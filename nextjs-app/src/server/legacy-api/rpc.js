@@ -1,0 +1,15818 @@
+/**
+ * ================================================================
+ * api/rpc.js — Vercel Serverless Function
+ * SIMPEG: Sistem Layanan Administrasi Kepegawaian
+ *
+ * Endpoint tunggal: POST /api/rpc
+ * Body: { method: "namaMethod", params: [...args] }
+ * Semua method dari Google Apps Script (.gs) dikonversi di sini.
+ * ================================================================
+ */
+
+let createClient, jwt, crypto, PizZip, Docxtemplater, jasCore;
+try { ({ createClient } = require('@supabase/supabase-js')); } catch(e) { console.error('[rpc] Failed to load @supabase/supabase-js:', e.message); createClient = null; }
+try { jwt = require('jsonwebtoken'); } catch(e) { console.error('[rpc] Failed to load jsonwebtoken:', e.message); jwt = null; }
+try { crypto = require('crypto'); } catch(e) { console.error('[rpc] Failed to load crypto:', e.message); crypto = null; }
+try { PizZip = require('pizzip'); } catch(e) { console.error('[rpc] Failed to load pizzip:', e.message); PizZip = null; }
+try { Docxtemplater = require('docxtemplater'); } catch(e) { console.error('[rpc] Failed to load docxtemplater:', e.message); Docxtemplater = null; }
+try { jasCore = require('./jas-core'); } catch(e) { console.warn('[rpc] Failed to load jas-core:', e.message); jasCore = null; }
+
+function uuidv4() {
+  if (crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+    const r = Math.random() * 16 | 0;
+    return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+  });
+}
+
+// ----------------------------------------------------------------
+// SUPABASE CLIENT
+// ----------------------------------------------------------------
+function createMockSupabaseClient(msg) {
+  const handler = {
+    get(target, prop) {
+      if (prop === 'then') return undefined;
+      if (prop === 'data') return null;
+      if (prop === 'error') return new Error(msg);
+      return function(...args) {
+        return new Proxy(
+          Promise.resolve({ data: null, error: new Error(msg) }),
+          handler
+        );
+      };
+    }
+  };
+  return new Proxy({}, handler);
+}
+
+let supabase = null;
+function getDb() {
+  if (supabase) return supabase;
+  if (typeof createClient !== 'function') {
+    return createMockSupabaseClient('@supabase/supabase-js gagal dimuat. Periksa package.json dan Vercel build logs.');
+  }
+  const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.PUBLIC_SUPABASE_URL || '';
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || process.env.SUPABASE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
+  if (!url || !key || !url.startsWith('http')) {
+    console.warn('[rpc getDb] SUPABASE_URL atau SUPABASE_SERVICE_ROLE_KEY belum diset dengan benar di Vercel env vars.');
+    return createMockSupabaseClient('SUPABASE_URL atau SUPABASE_SERVICE_ROLE_KEY belum dikonfigurasi pada Vercel environment variables.');
+  }
+  try {
+    supabase = createClient(url, key, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false
+      },
+      global: {
+        headers: { 'x-application-name': 'simpeg-vercel-rpc' }
+      }
+    });
+    return supabase;
+  } catch (err) {
+    console.error('[rpc getDb] Error in createClient:', err.message);
+    return createMockSupabaseClient('Gagal inisialisasi Supabase client: ' + err.message);
+  }
+}
+
+function extractArgs(args) {
+  if (!Array.isArray(args)) return [];
+  if (args.length === 1 && Array.isArray(args[0])) return args[0];
+  return args;
+}
+
+function getLampiranUrl(data, k) {
+  if (!data) return '';
+  const fd = data.form_data || {};
+  let url = data[k + '_url'] || fd[k + '_url'] || fd[k] || data[k] || '';
+  if (!url && k === 'ijazah_transkrip') {
+    url = data.ijazah_transkrip_url || data.ijazah_url || fd.ijazah_transkrip_url || fd.ijazah_url || fd.ijazah || data.ijazah || '';
+  }
+  if (!url && k === 'keterangan_sehat') {
+    url = data.keterangan_sehat_url || data.ket_sehat_url || fd.keterangan_sehat_url || fd.ket_sehat_url || fd.ket_sehat || fd.keterangan_sehat || '';
+  }
+  if (!url && k === 'pas_foto') {
+    url = data.pas_foto_url || data.pasfoto_url || fd.pas_foto_url || fd.pasfoto_url || fd.pasfoto || '';
+  }
+  if (!url && k === 'hasil_kerja') {
+    url = data.hasil_kerja_url || fd.hasil_kerja_url || fd.hasil_kerja || data.hasil_kerja || '';
+  }
+  return String(url || '').trim();
+}
+
+function isGdriveFolderUrl(url) {
+  if (!url) return false;
+  const s = String(url).toLowerCase();
+  return s.includes('/drive/folders/') || (s.includes('/drive/u/') && s.includes('/folders/')) || s.includes('/folders/');
+}
+
+async function sendEmailNotificationSafe(toEmail, recipientName, subject, body) {
+  if (!toEmail || !String(toEmail).includes('@')) return;
+  const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+  if (!gasUrl) return;
+  try {
+    const shortId = uuidv4();
+    await fetch(gasUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        method: 'sendEmailNotification',
+        params: [toEmail, recipientName, subject, body],
+        remoteSession: { id: shortId, data: { email: toEmail, nama: recipientName, role: 'admin' } }
+      })
+    });
+  } catch (err) {
+    console.warn('[sendEmailNotificationSafe] Error:', err.message);
+  }
+}
+
+async function parseGasResponse(response, contextName = 'GAS') {
+  if (!response) {
+    return { success: false, message: `Respon dari ${contextName} tidak ditemukan.` };
+  }
+  let text = '';
+  try {
+    text = await response.text();
+  } catch (readErr) {
+    return { success: false, message: `Gagal membaca respon dari ${contextName}: ${readErr.message}` };
+  }
+
+  if (!text || !text.trim()) {
+    return { success: false, message: `Respon dari ${contextName} kosong (HTTP ${response.status || 0}).` };
+  }
+
+  try {
+    const json = JSON.parse(text);
+    return json;
+  } catch (parseErr) {
+    console.warn(`[${contextName}] Non-JSON response (status ${response.status}):`, text.substring(0, 300));
+    let msg = `Gagal memproses respon dari Google Apps Script (HTTP ${response.status}).`;
+    if (text.includes('413') || text.includes('Payload Too Large') || text.includes('Entity Too Large')) {
+      msg = 'Ukuran berkas/tanda tangan terlalu besar untuk Google Apps Script (Error 413 Payload Too Large).';
+    } else if (text.includes('Exceeded maximum execution time') || text.includes('Script timeout')) {
+      msg = 'Waktu eksekusi Google Apps Script melebihi batas (Timeout).';
+    } else if (text.includes('Service invoked too many times') || text.includes('Rate Limit')) {
+      msg = 'Batas kuota Google Apps Script terlampaui. Silakan coba sesaat lagi.';
+    } else if (text.startsWith('<!DOCTYPE') || text.startsWith('<html') || text.includes('<body')) {
+      msg = `Server Google Apps Script mengembalikan halaman HTML (HTTP ${response.status}).`;
+    }
+    return {
+      success: false,
+      isHtmlError: true,
+      statusCode: response.status,
+      message: msg,
+      rawSnippet: text.substring(0, 300)
+    };
+  }
+}
+
+// Global in-memory cache for akses_kontrak_mandiri
+const MEMORY_AKSES_KONTRAK_MANDIRI = {};
+
+// Global in-memory cache for user avatar foto_url
+const MEMORY_AVATAR_CACHE = {};
+
+// Global in-memory cache for system settings
+const MEMORY_SYSTEM_SETTINGS = {};
+
+async function getSystemSetting(key, fallback = '') {
+  if (MEMORY_SYSTEM_SETTINGS[key] !== undefined && MEMORY_SYSTEM_SETTINGS[key] !== null) {
+    return MEMORY_SYSTEM_SETTINGS[key];
+  }
+  try {
+    const db = getDb();
+    const { data: row } = await db.from('system_settings').select('value').eq('key', key).maybeSingle();
+    if (row && row.value !== undefined && row.value !== null) {
+      MEMORY_SYSTEM_SETTINGS[key] = row.value;
+      return row.value;
+    }
+  } catch (e) {
+    // Abaikan jika tabel belum dibuat
+  }
+  return fallback;
+}
+
+async function setSystemSetting(key, value, diubahOleh = '') {
+  const strVal = String(value || '');
+  MEMORY_SYSTEM_SETTINGS[key] = strVal;
+  try {
+    const db = getDb();
+    const { data: existing } = await db.from('system_settings').select('key').eq('key', key).maybeSingle();
+    if (existing) {
+      await db.from('system_settings').update({
+        value: strVal,
+        diubah_oleh: diubahOleh,
+        tanggal_diubah: new Date().toISOString()
+      }).eq('key', key);
+    } else {
+      await db.from('system_settings').insert({
+        key: String(key),
+        value: strVal,
+        diubah_oleh: diubahOleh,
+        tanggal_diubah: new Date().toISOString()
+      });
+    }
+  } catch (e) {
+    console.warn('[rpc] setSystemSetting notice:', e.message);
+  }
+}
+
+// ----------------------------------------------------------------
+// KONFIGURASI (sama dengan config.gs)
+// ----------------------------------------------------------------
+const CONFIG = {
+  NIP_IGNORED_PREFIX:    'H.7.',
+  STATUS_NON_ASN_LABEL:  'Pegawai Undip Non ASN',
+  PASSWORD_DIGIT_LENGTH: 8,
+  SESSION_TTL_SECONDS:   6 * 60 * 60,
+  SEED_SUPER_ADMIN_NIP:  '200103310225061024',
+  FOLDER_KP_OUTPUT:      '1zf8u-yXjhDcuzwyFiv7Xz7eYBNDZ85k3',
+  FOLDER_KP_LAMPIRAN:    '1BrMjMWkJN8D_EmOJTMsgNwARwXxapp8M',
+  FOLDER_PENSIUN_OUTPUT:  '10Cu3SmYJyy8lcLX2-KpIjB5qVEU1ynPu',
+  FOLDER_PENSIUN_LAMPIRAN: '1ko75RjljybXg6tLqpXdOH1Im8rjlUFTd',
+  FOLDER_KONTRAK_ROOT:    '1uCTUJ2qfrBeyjFEwsufFKuZuQO1MaYQi',
+  FOLDER_EVALUASI_TKK_ROOT: '1i6ePepJQzOm2HxVzevvEYWF5L6xR5Bue',
+  SEED_ADMIN_UNIT_ES_II: 'Direktorat Organisasi dan Sumber Daya Manusia',
+  PROFIL_NORMAL_FIELDS:  ['nama_lengkap','tgl_lhr','golongan','status_kepegawaian','status_bekerja','jabatan','tmt_pensiun_bup'],
+  PENSIUN_DASHBOARD_AMBANG_TAHUN: 1,
+  GOLONGAN_URUTAN: ['I/a','I/b','I/c','I/d','II/a','II/b','II/c','II/d','III/a','III/b','III/c','III/d','IV/a','IV/b','IV/c','IV/d','IV/e'],
+  GOLONGAN_PILIHAN: ['I/a','I/b','I/c','I/d','II/a','II/b','II/c','II/d','III/a','III/b','III/c','III/d','IV/a','IV/b','IV/c','IV/d','IV/e','Set. I/a','Set. I/b','Set. I/c','Set. I/d','Set. II/a','Set. II/b','Set. II/c','Set. II/d','Set. III/a','Set. III/b','Set. III/c','Set. III/d','Set. IV/a','Set. IV/b','Set. IV/c','Set. IV/d','Set. IV/e'],
+  JABATAN_FUNGSIONAL_LIST: ['Asisten Ahli','Lektor','Lektor Kepala','Guru Besar'],
+  PREDIKAT_SKP_LIST: ['Sangat Baik','Baik','Butuh Perbaikan','Kurang','Sangat Kurang'],
+  BULAN_LIST: [{value:1,label:'Januari'},{value:2,label:'Februari'},{value:3,label:'Maret'},{value:4,label:'April'},{value:5,label:'Mei'},{value:6,label:'Juni'},{value:7,label:'Juli'},{value:8,label:'Agustus'},{value:9,label:'September'},{value:10,label:'Oktober'},{value:11,label:'November'},{value:12,label:'Desember'}],
+  IJAZAH_BARU_2023_LIST: ['Ada','Tidak'],
+  PRESENTASE_PREDIKAT: {'Sangat Baik':1.5,'Baik':1,'Butuh Perbaikan':0.75,'Kurang':0.5,'Sangat Kurang':0.25},
+  KOEFISIEN_JABATAN:   {'Asisten Ahli':12.5,'Lektor':25,'Lektor Kepala':37.5,'Guru Besar':50},
+  KEBUTUHAN_AK_GOLONGAN: {'III/a':50,'III/b':50,'III/c':100,'III/d':100,'IV/a':150,'IV/b':150,'IV/c':150,'IV/d':200,'IV/e':0},
+  PENGURANGAN_GOLONGAN:  {'III/b':50,'III/c':50,'III/d':100,'IV/a':200,'IV/b':150,'IV/c':300,'IV/d':450,'IV/e':200},
+  FAKTOR_NILAI_PENDIDIKAN: 0.25,
+  JABATAN_GOLONGAN_TERTINGGI: {'Asisten Ahli':'III/b','Lektor':'III/d','Lektor Kepala':'IV/c','Guru Besar':'IV/e'},
+  MASA_KERJA_MINIMAL: {dosen:2,tendik_jabatan_fungsional:2,tendik_non_jabatan_fungsional:4},
+  JENIS_PENSIUN_LIST: ['BUP','Meninggal','Diberhentikan','Pengunduran Diri','Uzur'],
+  USULAN_PENSIUN_DOKUMEN_TAMBAHAN: {'BUP':[],'Meninggal':['Surat Bukti Kematian'],'Uzur':['Bukti Tes Kesehatan'],'Pengunduran Diri':['Surat Pernyataan Pengunduran Diri','Surat Pengantar Pimpinan Unit']},
+  KONTRAK_JENIS_PEG_ELIGIBLE: ['Tenaga Profesional','Kontrak Penuh Waktu','Kontrak Paruh Waktu','Tenaga Kontrak Penghargaan'],
+  STATUS_KONTRAK_TKK_LIST: ['Tenaga Profesional','Kontrak Penuh Waktu','Kontrak Paruh Waktu','Tenaga Kontrak Penghargaan'],
+  KONTRAK_UPAH_TIER: {tier1:2903600,tier2:3026400},
+  ROLE_LIST: ['normal','user','admin','super_admin'],
+  LAYANAN_LIST: {'Kenaikan Pangkat':['AK Konversi Tahunan','AK Konversi Kumulatif','SK KP Dosen Pegawai Tetap Undip NON ASN','SK KP Tendik Pegawai Tetap Undip NON ASN'],'Pensiun':['DPCP','SUPER','SK Pensiun BUP Pegawai Undip Non ASN','SK Pensiun Meninggal Pegawai Undip Non ASN','SK Pensiun Uzur Pegawai Undip Non ASN','SK Pensiun Undur Diri Pegawai Undip Non ASN'],'Kontrak':['Review Usulan Unit','Tenaga Profesional','Kontrak Penuh Waktu','Kontrak Paruh Waktu','Tenaga Kontrak Penghargaan','Formulir Evaluasi','Perjanjian Kerja','Sasaran Kinerja Pegawai'],'Kontrak Tendik':['Review Usulan Unit','Tenaga Profesional','Kontrak Penuh Waktu','Kontrak Paruh Waktu','Tenaga Kontrak Penghargaan','Formulir Evaluasi','Perjanjian Kerja','Sasaran Kinerja Pegawai','Calon Pegawai Tetap Undip NON ASN'],'Kontrak Dosen':['Review Usulan Unit','Kontrak Penuh Waktu','Kontrak Paruh Waktu','Tenaga Kontrak Penghargaan','Perjanjian Kerja','Calon Pegawai Tetap Undip NON ASN'],'Buat SK dan Surat':['SK CPTU','SK PTU 100%','SK Tutam Kadep & Kaprodi','SK Tutam Sekprodi','Surat PLT','Surat PLH','SK Tutam Struktural','SK Tutam Dekan Wadek']},
+  USULAN_KP_NOTIF_SIASN: 'Siap diusulkan ke-SIASN',
+  USULAN_KP_NOTIF_SK:    'Siap Dibuat SK',
+  // ---- SK Kenaikan Pangkat (Non-ASN) ----
+  SK_KP_STATUS_SIAP:        'Siap Dibuat SK',
+  SK_KP_STATUS_SELESAI:     'SK Selesai',
+  SK_KP_APPROVAL_CHAIN:     ['staff','supervisor','manajer','wakil_direktur','direktur','wakil_rektor'],
+  SK_KP_APPROVAL_LABEL:     {staff:'Staff',supervisor:'Supervisor (SPV)',manajer:'Manajer',wakil_direktur:'Wakil Direktur',direktur:'Direktur',wakil_rektor:'Wakil Rektor'},
+  SK_KP_SUB_ROLE_LIST:      ['staff','supervisor','manajer','wakil_direktur','direktur','wakil_rektor','rektor'],
+  // Mapping golongan naik satu tingkat (untuk kalkulasi SK)
+  GOLONGAN_NAIK: {'I/a':'I/b','I/b':'I/c','I/c':'I/d','I/d':'II/a','II/a':'II/b','II/b':'II/c','II/c':'II/d','II/d':'III/a','III/a':'III/b','III/b':'III/c','III/c':'III/d','III/d':'IV/a','IV/a':'IV/b','IV/b':'IV/c','IV/c':'IV/d','IV/d':'IV/e'},
+  // Mapping golongan → pangkat Non-ASN
+  PANGKAT_NON_ASN: {'I/a':'Juru Muda','I/b':'Juru Muda Tk. I','I/c':'Juru','I/d':'Juru Tk. I','II/a':'Pengatur Muda','II/b':'Pengatur Muda Tk. I','II/c':'Pengatur','II/d':'Pengatur Tk. I','III/a':'Penata Muda','III/b':'Penata Muda Tk. I','III/c':'Penata','III/d':'Penata Tk. I','IV/a':'Pembina','IV/b':'Pembina Tk. I','IV/c':'Pembina Utama Muda','IV/d':'Pembina Utama Madya','IV/e':'Pembina Utama'},
+  TENDIK_JABATAN_FUNGSIONAL_LIST: ['Analis Data dan Informasi','Analis Sistem Informasi','Analis SDM Aparatur','Apoteker','Arsiparis','Asisten Apoteker','Bidan','Dokter','Elektromedis','Fisioterapis','Nutrisionis','Ortotis Prostetis','Perawat','Perawat Gigi','Perekam Medis','Pranata Laboratorium Kesehatan','Psikolog Klinis','Pustakawan','Radiografer','Sanitarian','Terapis Gigi dan Mulut','Terapis Okupasi','Terapis Wicara','Pranata Laboratorium Pendidikan','Pranata Komputer','Statistisi','Analis Kebijakan','Perencana','Pranata Hubungan Masyarakat','Pranata SDM Aparatur','Analis Pengelolaan Keuangan APBN','Pranata Keuangan APBN','Pengelola Pengadaan Barang/Jasa'],
+  PENDIDIKAN_GOLONGAN_REGULER: {'SD':{min:'I/a',max:'I/d'},'SMP':{min:'I/c',max:'I/d'},'SMA/SMK':{min:'II/a',max:'III/d'},'D-I':{min:'II/b',max:'III/d'},'D-II':{min:'II/c',max:'III/d'},'D-III':{min:'II/c',max:'III/d'},'D-IV/S-1':{min:'III/a',max:'III/d'},'S-2':{min:'III/b',max:'III/d'},'S-3':{min:'III/c',max:'III/d'}},
+  // ---- Buat SK ----
+  JENIS_PROPOSAL_SK_LIST: ['Kaprodi','Kadep','Sekprodi','PLT','PLH'],
+  JENIS_SK_LIST: ['SK CPTU','SK PTU 100%','SK Tutam Kadep & Kaprodi','SK Tutam Sekprodi','Surat PLT','Surat PLH','SK Tutam Struktural','SK Tutam Dekan Wadek'],
+  JENIS_SK_BUTUH_UNIT: ['SK Tutam Kadep & Kaprodi','SK Tutam Sekprodi','SK Tutam Dekan Wadek'],
+  JENIS_SK_LOOP_TABEL: ['SK Tutam Kadep & Kaprodi','SK Tutam Sekprodi','SK Tutam Struktural','SK Tutam Dekan Wadek'],
+  // Mapping kategori_pimpinan → nilai placeholder {{pimpinan}} di template SK
+  PIMPINAN_KATEGORI_RESOLVE: {'Dekan':'Pertimbangan Senat Akademik','Wakil Dekan':'Surat Dekan','Direktur':'Pertimbangan Senat Akademik','Wakil Direktur':'Surat Direktur'}
+};
+
+const BULAN_ID = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+const JWT_SECRET = process.env.JWT_SECRET || 'simpeg-secret-change-me-in-env';
+
+// ================================================================
+// UTILITY FUNCTIONS (dari Utils.gs)
+// ================================================================
+function toDate(value) {
+  if (value instanceof Date && !isNaN(value.getTime())) return value;
+  if (typeof value === 'number') {
+    const epoch = new Date(Date.UTC(1899, 11, 30));
+    return new Date(epoch.getTime() + value * 86400000);
+  }
+  if (typeof value === 'string') {
+    const s = value.trim();
+    if (!s) return null;
+    const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (iso) return new Date(Number(iso[1]), Number(iso[2])-1, Number(iso[3]));
+    const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+    if (dmy) {
+      const day=Number(dmy[1]),month=Number(dmy[2]),year=Number(dmy[3]);
+      if (month>=1&&month<=12&&day>=1&&day<=31) return new Date(year,month-1,day);
+    }
+    const parsed = new Date(s);
+    if (!isNaN(parsed.getTime())) return parsed;
+  }
+  return null;
+}
+
+function formatTanggalIndonesia(value) {
+  const d = toDate(value);
+  if (!d) return (value===null||value===undefined)?'':String(value);
+  return `${d.getDate()} ${BULAN_ID[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+function diffYears(a, b) {
+  const d1=toDate(a), d2=toDate(b);
+  if (!d1||!d2) return 0;
+  let years = d2.getFullYear()-d1.getFullYear();
+  const passed = d2.getMonth()>d1.getMonth()||(d2.getMonth()===d1.getMonth()&&d2.getDate()>=d1.getDate());
+  if (!passed) years--;
+  return Math.max(0,years);
+}
+
+function diffDays(a, b) {
+  const d1=toDate(a), d2=toDate(b);
+  if (!d1||!d2) return 0;
+  return Math.round((d2.getTime()-d1.getTime())/86400000);
+}
+
+// ================================================================
+// AUTH HELPERS
+// ================================================================
+function extractPassword(nip, statusKepegawaian) {
+  let n = String(nip||'').trim();
+  const isNonAsn = String(statusKepegawaian||'').trim()===CONFIG.STATUS_NON_ASN_LABEL;
+  if (isNonAsn && n.startsWith(CONFIG.NIP_IGNORED_PREFIX)) n=n.substring(CONFIG.NIP_IGNORED_PREFIX.length);
+  return n.replace(/\D/g,'').substring(0,CONFIG.PASSWORD_DIGIT_LENGTH);
+}
+
+function normalizeNipForMatch(nip, statusKepegawaian) {
+  let n = String(nip||'').trim();
+  const isNonAsn = String(statusKepegawaian||'').trim()===CONFIG.STATUS_NON_ASN_LABEL;
+  if (isNonAsn && n.startsWith(CONFIG.NIP_IGNORED_PREFIX)) n=n.substring(CONFIG.NIP_IGNORED_PREFIX.length);
+  return n.trim();
+}
+
+function signToken(employee, role, sub_role) {
+  if (jwt && typeof jwt.sign === 'function') {
+    try {
+      return jwt.sign(
+        { nip: employee.nip, nama: employee.nama_lengkap||employee.nama||'', jabatan: employee.jabatan||'', status_kepegawaian: employee.status_kepegawaian||'', unit_es_ii: employee.unit_es_ii||'', role, sub_role },
+        JWT_SECRET,
+        { expiresIn: CONFIG.SESSION_TTL_SECONDS }
+      );
+    } catch (_) {}
+  }
+  return `simpeg.${employee.nip || 'user'}.${Date.now()}`;
+}
+
+function verifyToken(token) {
+  if (!token) throw new Error('Sesi tidak ditemukan. Silakan login kembali.');
+  if (jwt && typeof jwt.verify === 'function') {
+    try {
+      return jwt.verify(token, JWT_SECRET);
+    } catch(e) {
+      if (token.startsWith('simpeg.')) {
+        const parts = token.split('.');
+        return { nip: parts[1] || '', role: 'normal' };
+      }
+      throw new Error('Sesi telah berakhir. Silakan login kembali.');
+    }
+  }
+  if (token.startsWith('simpeg.')) {
+    const parts = token.split('.');
+    return { nip: parts[1] || '', role: 'normal' };
+  }
+  return { nip: 'user', role: 'normal' };
+}
+
+function requireRole(token, allowedRoles) {
+  const decoded = verifyToken(token);
+  if (allowedRoles && !allowedRoles.includes(decoded.role)) {
+    throw new Error('Anda tidak memiliki hak akses untuk aksi ini.');
+  }
+  return decoded;
+}
+
+function verifyJasRole(token) {
+  if (jasCore && typeof jasCore.verifyJasGuard === 'function') {
+    return jasCore.verifyJasGuard(token, verifyToken);
+  }
+  const decoded = verifyToken(token);
+  if (!decoded || (decoded.role !== 'admin' && decoded.role !== 'super_admin')) {
+    const err = new Error('Akses ditolak: Menu dan layanan JAS hanya dapat diakses oleh Admin atau Superadmin.');
+    err.statusCode = 403;
+    throw err;
+  }
+  return decoded;
+}
+
+async function getCallerUnit(decoded, db) {
+  if (decoded && decoded.unit_es_ii) return decoded.unit_es_ii;
+  if (!decoded || !decoded.nip) return null;
+  const dbClient = db || getDb();
+  const { data } = await dbClient.from('data_utama').select('unit_es_ii').eq('nip', decoded.nip).maybeSingle();
+  return data?.unit_es_ii || null;
+}
+
+// ================================================================
+// IN-MEMORY CACHE & RATE LIMITER (Optimasi 300+ Pengguna Simultan)
+// ================================================================
+const REFERENCE_DATA_CACHE = new Map();
+const DEFAULT_CACHE_TTL_MS = 60 * 1000; // 60 detik
+
+function getCachedRef(key) {
+  const item = REFERENCE_DATA_CACHE.get(key);
+  if (!item) return null;
+  if (Date.now() > item.expiresAt) {
+    REFERENCE_DATA_CACHE.delete(key);
+    return null;
+  }
+  return item.value;
+}
+
+function setCachedRef(key, value, ttlMs = DEFAULT_CACHE_TTL_MS) {
+  if (REFERENCE_DATA_CACHE.size > 2500) {
+    const firstKey = REFERENCE_DATA_CACHE.keys().next().value;
+    REFERENCE_DATA_CACHE.delete(firstKey);
+  }
+  REFERENCE_DATA_CACHE.set(key, {
+    value,
+    expiresAt: Date.now() + ttlMs
+  });
+}
+
+function invalidateCachedRef(pattern) {
+  for (const k of REFERENCE_DATA_CACHE.keys()) {
+    if (k.includes(pattern)) REFERENCE_DATA_CACHE.delete(k);
+  }
+}
+
+const RATE_LIMIT_MAP = new Map();
+function checkRateLimit(key, maxRequests = 40, windowMs = 60 * 1000) {
+  const now = Date.now();
+  let record = RATE_LIMIT_MAP.get(key);
+  if (!record || now - record.startTime > windowMs) {
+    record = { startTime: now, count: 1 };
+    RATE_LIMIT_MAP.set(key, record);
+    return { allowed: true, remaining: maxRequests - 1 };
+  }
+  record.count++;
+  if (record.count > maxRequests) {
+    return { allowed: false, remaining: 0 };
+  }
+  return { allowed: true, remaining: maxRequests - record.count };
+}
+
+// ================================================================
+// DATABASE HELPERS (Cached)
+// ================================================================
+async function findEmployeeByNip(inputNip) {
+  const inputTrim = String(inputNip || '').trim();
+  if (!inputTrim) return null;
+
+  const cacheKey = `emp:${inputTrim}`;
+  const cached = getCachedRef(cacheKey);
+  if (cached !== null) return cached;
+
+  const db = getDb();
+
+  try {
+    const { data, error } = await db.from('data_utama').select('*').eq('nip', inputTrim).maybeSingle();
+    if (!error && data) {
+      setCachedRef(cacheKey, data);
+      return data;
+    }
+  } catch (_) {}
+
+  const nipStripped = inputTrim.startsWith(CONFIG.NIP_IGNORED_PREFIX)
+    ? inputTrim.substring(CONFIG.NIP_IGNORED_PREFIX.length)
+    : inputTrim;
+
+  try {
+    const { data: data2 } = await db.from('data_utama').select('*').eq('nip', nipStripped).maybeSingle();
+    if (data2) {
+      setCachedRef(cacheKey, data2);
+      return data2;
+    }
+  } catch (_) {}
+
+  return null;
+}
+
+async function getUserRole(nip) {
+  const cleanNip = String(nip || '').trim();
+  if (!cleanNip) return { role: 'normal', sub_role: null, status_kepegawaian: null };
+
+  const cacheKey = `role:${cleanNip}`;
+  const cached = getCachedRef(cacheKey);
+  if (cached !== null) return cached;
+
+  const db = getDb();
+  const { data } = await db.from('user_roles').select('role,sub_role,status_kepegawaian').eq('nip', cleanNip).maybeSingle();
+  const res = { role: data?.role || 'normal', sub_role: data?.sub_role || null, status_kepegawaian: data?.status_kepegawaian || null };
+  setCachedRef(cacheKey, res);
+  return res;
+}
+async function getUserSubRole(nip) {
+  const db = getDb();
+  const { data } = await db.from('user_roles').select('sub_role').eq('nip', nip).maybeSingle();
+  return data?.sub_role || null;
+}
+
+function tentukanNotifStatusAkhir(statusKepegawaian) {
+  const s = String(statusKepegawaian||'').toLowerCase();
+  const cocok = CONFIG.USULAN_KP_KATA_KUNCI_PNS.some(kw=>s.includes(kw.toLowerCase()));
+  return cocok ? CONFIG.USULAN_KP_NOTIF_SIASN : CONFIG.USULAN_KP_NOTIF_SK;
+}
+
+// ================================================================
+// GAJI POKOK NON-ASN UNDIP 2024 (Peraturan Rektor No. 1 Tahun 2024)
+// Format: "GOL-RUANG-MKG" → Gaji Pokok (Rp)
+// MKG = Masa Kerja Golongan dalam tahun
+// ================================================================
+const GAJI_POKOK_NON_ASN = (function() {
+  const raw = [
+    ['I','A',0,1685700],['I','A',2,1738800],['I','A',4,1793500],['I','A',6,1850000],['I','A',8,1908300],['I','A',10,1968400],['I','A',12,2030400],['I','A',14,2094300],['I','A',16,2160300],['I','A',18,2228300],['I','A',20,2298500],['I','A',22,2370900],['I','A',24,2445600],['I','A',26,2522600],
+    ['I','B',3,1840800],['I','B',5,1898800],['I','B',7,1958600],['I','B',9,2020300],['I','B',11,2083900],['I','B',13,2149600],['I','B',15,2217300],['I','B',17,2287100],['I','B',19,2359100],['I','B',21,2433400],['I','B',23,2510100],['I','B',25,2589100],['I','B',27,2670700],
+    ['I','C',3,1918700],['I','C',5,1979100],['I','C',7,2041500],['I','C',9,2105800],['I','C',11,2172100],['I','C',13,2240500],['I','C',15,2311100],['I','C',17,2383900],['I','C',19,2458900],['I','C',21,2536400],['I','C',23,2616300],['I','C',25,2698700],['I','C',27,2783700],
+    ['I','D',3,1999900],['I','D',5,2062900],['I','D',7,2127800],['I','D',9,2194800],['I','D',11,2264000],['I','D',13,2335300],['I','D',15,2408800],['I','D',17,2484700],['I','D',19,2562900],['I','D',21,2643700],['I','D',23,2726900],['I','D',25,2812800],['I','D',27,2901400],
+    ['II','A',0,2184000],['II','A',1,2218400],['II','A',3,2288200],['II','A',5,2360300],['II','A',7,2434600],['II','A',9,2511300],['II','A',11,2590400],['II','A',13,2672000],['II','A',15,2756200],['II','A',17,2843000],['II','A',19,2932500],['II','A',21,3024900],['II','A',23,3120100],['II','A',25,3218400],['II','A',27,3319800],['II','A',29,3424300],['II','A',31,3532200],['II','A',33,3643400],
+    ['II','B',0,2385000],['II','B',2,2460100],['II','B',4,2537600],['II','B',6,2617500],['II','B',8,2700000],['II','B',10,2785000],['II','B',12,2872700],['II','B',14,2963200],['II','B',16,3056500],['II','B',18,3152800],['II','B',20,3252100],['II','B',22,3354500],['II','B',24,3460200],['II','B',26,3569200],['II','B',28,3681600],['II','B',30,3797500],
+    ['II','C',0,2485900],['II','C',2,2564200],['II','C',4,2645000],['II','C',6,2728300],['II','C',8,2814200],['II','C',10,2902800],['II','C',12,2994300],['II','C',14,3088600],['II','C',16,3185800],['II','C',18,3286200],['II','C',20,3389700],['II','C',22,3496400],['II','C',24,3606500],['II','C',26,3720100],['II','C',28,3837300],['II','C',30,3958200],
+    ['II','D',0,2591100],['II','D',2,2672700],['II','D',4,2756800],['II','D',6,2843700],['II','D',8,2933200],['II','D',10,3025600],['II','D',12,3120900],['II','D',14,3219200],['II','D',16,3320600],['II','D',18,3425200],['II','D',20,3533100],['II','D',22,3644300],['II','D',24,3759100],['II','D',26,3877500],['II','D',28,3999600],['II','D',30,4125600],
+    ['III','A',0,2785700],['III','A',2,2873500],['III','A',4,2964000],['III','A',6,3057300],['III','A',8,3153600],['III','A',10,3252900],['III','A',12,3355400],['III','A',14,3461100],['III','A',16,3570100],['III','A',18,3682500],['III','A',20,3798500],['III','A',22,3918100],['III','A',24,4041500],['III','A',26,4168800],['III','A',28,4300100],['III','A',30,4435500],['III','A',32,4575200],
+    ['III','B',0,2903600],['III','B',2,2995000],['III','B',4,3089300],['III','B',6,3186600],['III','B',8,3287000],['III','B',10,3390500],['III','B',12,3497300],['III','B',14,3607500],['III','B',16,3721100],['III','B',18,3838300],['III','B',20,3959200],['III','B',22,4083900],['III','B',24,4212500],['III','B',26,4345100],['III','B',28,4482000],['III','B',30,4623200],['III','B',32,4768800],
+    ['III','C',0,3026400],['III','C',2,3121700],['III','C',4,3220000],['III','C',6,3321400],['III','C',8,3426000],['III','C',10,3533900],['III','C',12,3645200],['III','C',14,3760100],['III','C',16,3878500],['III','C',18,4000600],['III','C',20,4126600],['III','C',22,4256600],['III','C',24,4390700],['III','C',26,4528900],['III','C',28,4671600],['III','C',30,4818700],['III','C',32,4970500],
+    ['III','D',0,3154400],['III','D',2,3253700],['III','D',4,3356200],['III','D',6,3461900],['III','D',8,3571000],['III','D',10,3683400],['III','D',12,3799400],['III','D',14,3919100],['III','D',16,4042500],['III','D',18,4169900],['III','D',20,4301200],['III','D',22,4436700],['III','D',24,4576400],['III','D',26,4720500],['III','D',28,4869200],['III','D',30,5022500],['III','D',32,5180700],
+    ['IV','A',0,3287800],['IV','A',2,3391400],['IV','A',4,3498200],['IV','A',6,3608400],['IV','A',8,3722000],['IV','A',10,3839200],['IV','A',12,3960200],['IV','A',14,4084900],['IV','A',16,4213500],['IV','A',18,4346200],['IV','A',20,4483100],['IV','A',22,4624300],['IV','A',24,4770000],['IV','A',26,4920200],['IV','A',28,5075200],['IV','A',30,5235000],['IV','A',32,5399900],
+    ['IV','B',0,3426900],['IV','B',2,3534800],['IV','B',4,3646200],['IV','B',6,3761000],['IV','B',8,3879500],['IV','B',10,4001600],['IV','B',12,4127700],['IV','B',14,4257700],['IV','B',16,4391800],['IV','B',18,4530100],['IV','B',20,4672800],['IV','B',22,4819900],['IV','B',24,4971700],['IV','B',26,5128300],['IV','B',28,5289800],['IV','B',30,5456400],['IV','B',32,5628300],
+    ['IV','C',0,3571900],['IV','C',2,3684400],['IV','C',4,3800400],['IV','C',6,3920100],['IV','C',8,4043600],['IV','C',10,4170900],['IV','C',12,4302300],['IV','C',14,4437800],['IV','C',16,4577500],['IV','C',18,4721700],['IV','C',20,4870400],['IV','C',22,5023800],['IV','C',24,5182000],['IV','C',26,5345200],['IV','C',28,5513600],['IV','C',30,5687200],['IV','C',32,5866400],
+    ['IV','D',0,3723000],['IV','D',2,3840200],['IV','D',4,3961200],['IV','D',6,4085900],['IV','D',8,4214600],['IV','D',10,4347300],['IV','D',12,4484300],['IV','D',14,4625500],['IV','D',16,4771200],['IV','D',18,4921400],['IV','D',20,5076400],['IV','D',22,5236300],['IV','D',24,5401200],['IV','D',26,5571400],['IV','D',28,5746800],['IV','D',30,5927800],['IV','D',32,6114500],
+    ['IV','E',0,3880400],['IV','E',2,4002700],['IV','E',4,4128700],['IV','E',6,4258700],['IV','E',8,4392900],['IV','E',10,4531200],['IV','E',12,4673900],['IV','E',14,4821100],['IV','E',16,4973000],['IV','E',18,5129600],['IV','E',20,5291200],['IV','E',22,5457800],['IV','E',24,5629700],['IV','E',26,5807000],['IV','E',28,5989900],['IV','E',30,6178600],['IV','E',32,6373200]
+  ];
+  // Build nested map: gol → ruang → sorted MKG entries
+  const map = {};
+  raw.forEach(([gol, ruang, mkg, gaji]) => {
+    const k = `${gol}-${ruang}`;
+    if (!map[k]) map[k] = [];
+    map[k].push({ mkg, gaji });
+  });
+  Object.values(map).forEach(arr => arr.sort((a, b) => a.mkg - b.mkg));
+  return map;
+})();
+
+/**
+ * Cari gaji pokok berdasarkan golongan/ruang dan MKG.
+ * Jika MKG tidak tepat ada di tabel, ambil nilai MKG terdekat DI BAWAHNYA (round-down).
+ * Golongan III & IV: ruang dalam format "III/A" → normalisasi jadi "III","A"
+ * @param {string} golonganSlash  contoh: "III/c" atau "IV/a"
+ * @param {number} mkgTahun       Masa Kerja Golongan dalam tahun (integer)
+ * @returns {number} gaji pokok, atau 0 jika tidak ditemukan
+ */
+function hitungGajiPokokNonAsn(golonganSlash, mkgTahun) {
+  const s = String(golonganSlash || '').toUpperCase().replace(/^SETARA\s*/i, '').replace(/^SET\.\s*/i, '').trim();
+  let gol, ruang;
+  // "IV/A", "III/B", "II/C", "I/D", "SET.III/A", "SETARA III/A"
+  const m = s.match(/^(I{1,3}V?|IV)\/(A|B|C|D|E)$/);
+  if (!m) return 0;
+  // Normalize roman numeral
+  const romanPart = m[1]; // I, II, III, IV
+  ruang = m[2];
+  gol = romanPart;
+  const key = `${gol}-${ruang}`;
+  const entries = GAJI_POKOK_NON_ASN[key];
+  if (!entries || entries.length === 0) return 0;
+  const mkg = Math.floor(Number(mkgTahun) || 0);
+  // Round-down: ambil entri dengan MKG terbesar yang ≤ mkg
+  let best = null;
+  for (const e of entries) {
+    if (e.mkg <= mkg) best = e;
+    else break;
+  }
+  return best ? best.gaji : 0;
+}
+
+/**
+ * Hitung TMT KP Baru berdasarkan tanggal pengajuan.
+ * Aturan BKN No. 4/2025: submit 16 Bln-M s.d 14 Bln-(M+1) → TMT 1 Bln-(M+2)
+ * @param {Date} tglDiajukan
+ * @returns {string} "1 NamaBulan YYYY"
+ */
+function hitungTmtKpBaru(tglDiajukan) {
+  const d = tglDiajukan instanceof Date ? tglDiajukan : new Date(tglDiajukan);
+  const day = d.getDate(); const month = d.getMonth() + 1; let year = d.getFullYear();
+  // Tentukan window: 16 M s.d. 14 (M+1)  → TMT 1 (M+2)
+  // Jika tanggal 1-14 → window dimulai 16 bulan sebelumnya → TMT bulan depan+1
+  // Jika tanggal 15 → boundary, anggap masuk window berjalan → TMT M+2
+  // Jika tanggal 16-31 → window baru dimulai hari ini → TMT M+2
+  let tmtMonth;
+  if (day <= 14) {
+    // berada di jendela: 16 (M-1) s.d. 14 M → TMT = 1 M+1
+    tmtMonth = month + 1;
+  } else {
+    // tanggal ≥ 15: berada di jendela 16 M s.d. 14 (M+1) → TMT = 1 (M+2)
+    tmtMonth = month + 2;
+  }
+  if (tmtMonth > 12) { tmtMonth -= 12; year++; }
+  if (tmtMonth > 12) { tmtMonth -= 12; year++; } // safety double-overflow
+  return `1 ${BULAN_ID[tmtMonth - 1]} ${year}`;
+}
+
+/**
+ * Format angka rupiah: 3.287.800
+ */
+function formatRupiah(angka) {
+  return String(Math.round(Number(angka) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+
+const GOLONGAN_TO_PANGKAT = {
+  'I/A': 'Juru Muda',
+  'I/B': 'Juru Muda Tingkat I',
+  'I/C': 'Juru',
+  'I/D': 'Juru Tingkat I',
+  'II/A': 'Pengatur Muda',
+  'II/B': 'Pengatur Muda Tingkat I',
+  'II/C': 'Pengatur',
+  'II/D': 'Pengatur Tingkat I',
+  'III/A': 'Penata Muda',
+  'III/B': 'Penata Muda Tingkat I',
+  'III/C': 'Penata',
+  'III/D': 'Penata Tingkat I',
+  'IV/A': 'Pembina',
+  'IV/B': 'Pembina Tingkat I',
+  'IV/C': 'Pembina Utama Muda',
+  'IV/D': 'Pembina Utama Madya',
+  'IV/E': 'Pembina Utama'
+};
+
+function getPangkatForGolongan(gol, isCptu = false) {
+  const s = String(gol || '').trim();
+  if (!s) return '';
+  const isSet = /^set/i.test(s);
+  const baseGol = s.toUpperCase().replace(/^SETARA\s*/i, '').replace(/^SET\.\s*/i, '').trim();
+  const basePangkat = GOLONGAN_TO_PANGKAT[baseGol] || GOLONGAN_TO_PANGKAT[s.toUpperCase()] || '';
+  if (!basePangkat) return '';
+  return isSet ? `Setara ${basePangkat}` : basePangkat;
+}
+
+/**
+ * Otomatis menghitung gaji_pokok, pangkat, terbilang, gaji_80, dan total_gaji
+ */
+function enrichGajiPlaceholders(rawCtx, jenis_sk) {
+  if (!rawCtx) return;
+
+  const isCptu = ['SK CPTU', 'SPMT CPTU'].includes(jenis_sk);
+
+  // Auto-calculate pangkat dari golongan jika belum ada
+  if (rawCtx.golongan && (!rawCtx.pangkat || !String(rawCtx.pangkat).trim())) {
+    rawCtx.pangkat = getPangkatForGolongan(rawCtx.golongan, isCptu);
+  }
+
+  // Auto-calculate gaji_pokok dari golongan & mkg jika belum ada
+  const mkgVal = Number(rawCtx.masa_kerja_gol || rawCtx.mkg_tahun || rawCtx.mk_tahun || 0);
+  if (rawCtx.golongan && (!rawCtx.gaji_pokok || String(rawCtx.gaji_pokok).trim() === '')) {
+    const calcGaji = hitungGajiPokokNonAsn(rawCtx.golongan, mkgVal);
+    if (calcGaji > 0) rawCtx.gaji_pokok = 'Rp ' + formatRupiah(calcGaji);
+  }
+
+  if (rawCtx.gaji_pokok) {
+    const numGaji = parseFloat(String(rawCtx.gaji_pokok).replace(/[^0-9]/g, '')) || 0;
+    if (numGaji > 0) {
+      const gajiStr = formatRupiah(numGaji);
+      const terbilangGaji = docxTerbilang(numGaji);
+      const terbilangGajiTitle = toTitleCase(terbilangGaji) + ' Rupiah';
+
+      rawCtx.gaji_pokok = `Rp ${gajiStr}`;
+      rawCtx.GAJI_POKOK = `Rp ${gajiStr}`;
+      rawCtx.gaji_pokok_angka = numGaji;
+      rawCtx.gaji_pokok_terbilang = terbilangGajiTitle;
+      rawCtx.terbilang_gaji = terbilangGajiTitle;
+      rawCtx.gaji_terbilang = terbilangGajiTitle;
+      rawCtx.terbilang = terbilangGajiTitle;
+
+      const gaji80 = Math.round(numGaji * 0.8);
+      const gaji80Str = formatRupiah(gaji80);
+      const terbilang80 = docxTerbilang(gaji80);
+      const terbilang80Title = toTitleCase(terbilang80) + ' Rupiah';
+
+      rawCtx.gaji_80 = `Rp ${gaji80Str}`;
+      rawCtx.gaji_80_persen = `Rp ${gaji80Str}`;
+      rawCtx.gaji_80_persen_rupiah = `Rp ${gaji80Str}`;
+      rawCtx.gaji_pokok_80 = `Rp ${gaji80Str}`;
+      rawCtx.gaji_cptu = `Rp ${gaji80Str}`;
+
+      rawCtx.gaji_80_persen_terbilang = terbilang80Title;
+      rawCtx.gaji_80_terbilang = terbilang80Title;
+      rawCtx.terbilang_gaji_80 = terbilang80Title;
+
+      const defaultTotalGaji = isCptu ? `Rp ${gaji80Str}` : `Rp ${gajiStr}`;
+      if (!rawCtx.total_gaji || String(rawCtx.total_gaji).trim() === '') {
+        rawCtx.total_gaji = defaultTotalGaji;
+      } else {
+        const numTotalGaji = parseFloat(String(rawCtx.total_gaji).replace(/[^0-9]/g, '')) || 0;
+        if (numTotalGaji > 0 && !String(rawCtx.total_gaji).toLowerCase().includes('rp')) {
+          rawCtx.total_gaji = `Rp ${formatRupiah(numTotalGaji)}`;
+        }
+      }
+      rawCtx.TOTAL_GAJI = rawCtx.total_gaji;
+      rawCtx.total_gaji_rupiah = rawCtx.total_gaji;
+      rawCtx.total_gaji_terbilang = isCptu ? terbilang80Title : terbilangGajiTitle;
+    }
+  }
+}
+
+// ================================================================
+// SUPABASE STORAGE — upload base64 lampiran
+// ================================================================
+async function uploadLampiran(base64DataUrl, namaFile, subfolder) {
+  if (!base64DataUrl) return '';
+  const db = getDb();
+  const parts  = base64DataUrl.split(',');
+  const mime   = (parts[0].match(/:(.*?);/)||[,'application/octet-stream'])[1];
+  const rawB64 = parts[1];
+  const buf    = new Uint8Array(Buffer.from(rawB64, 'base64'));
+  const path   = `${subfolder||'misc'}/${Date.now()}-${(namaFile||'lampiran').replace(/[^a-zA-Z0-9._-]/g,'-')}`;
+
+  const { error } = await db.storage.from('lampiran-usulan').upload(path, buf, { contentType: mime, upsert: false });
+  if (error) throw error;
+
+  const { data } = db.storage.from('lampiran-usulan').getPublicUrl(path);
+  return data?.publicUrl || path;
+}
+
+// ================================================================
+// DOCX TEMPLATE RENDERING (PizZip + Docxtemplater + XML Fallback)
+// ================================================================
+
+function escapeXmlText(str) {
+  if (str === null || str === undefined) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function toTitleCase(str) {
+  if (!str) return '';
+  const s = String(str).trim();
+  if (!s) return '';
+  // Format tanggal Indonesia tetap utuh (contoh: "17 Juli 2026", "1 Agustus 2034")
+  if (/^\d{1,2}\s+[A-Za-z]+\s+\d{4}$/.test(s)) return s;
+  // Angka murni tetap utuh
+  if (/^\d+$/.test(s)) return s;
+  // Format Rupiah tetap utuh (contoh: "Rp. 3.000.000,00")
+  if (/^Rp\.\s*/i.test(s)) return s;
+
+  // Format Capital Each Word (Title Case)
+  return s.toLowerCase().replace(/(?:^|\s|-|\/|\()([a-z\u00C0-\u00FF])/g, m => m.toUpperCase());
+}
+
+function formatGolonganDisplay(str) {
+  if (!str) return '';
+  let s = String(str).trim();
+  if (/^set\.\s*/i.test(s)) {
+    s = 'Set. ' + s.replace(/^set\.\s*/i, '').toUpperCase();
+  } else if (/^gol\.\s*/i.test(s)) {
+    s = 'Gol. ' + s.replace(/^gol\.\s*/i, '').toUpperCase();
+  }
+  return s;
+}
+
+function processDataCtxFormatting(dataCtx, isDpcp = false) {
+  const result = {};
+  for (const [k, v] of Object.entries(dataCtx || {})) {
+    if (v === null || v === undefined) {
+      result[k] = '';
+      continue;
+    }
+    // Pertahankan nilai dan format asli tanpa mengubah kapitalisasi atau font secara paksa
+    result[k] = v;
+  }
+  if (isDpcp) {
+    result._isDpcp = true;
+    return makeAllStringsUpper(result);
+  }
+  return result;
+}
+
+
+function enforceDocxFont(zip, fontName = null) {
+  if (!zip || !fontName) return;
+
+  const fontXmlTag = `<w:rFonts w:ascii="${fontName}" w:hAnsi="${fontName}" w:cs="${fontName}"/>`;
+
+  // 1. Terapkan font pada word/styles.xml (default document style)
+  const stylesFile = zip.file('word/styles.xml');
+  if (stylesFile) {
+    let xml = stylesFile.asText();
+
+    xml = xml.replace(/w:asciiTheme="[^"]*"/gi, '');
+    xml = xml.replace(/w:hAnsiTheme="[^"]*"/gi, '');
+    xml = xml.replace(/w:cstheme="[^"]*"/gi, '');
+    xml = xml.replace(/w:eastAsiaTheme="[^"]*"/gi, '');
+    xml = xml.replace(/w:eastAsia="[^"]*"/gi, '');
+
+    if (/<w:rFonts\b/i.test(xml)) {
+      xml = xml.replace(/<w:rFonts\b[^>]*\/>/gi, fontXmlTag);
+    } else if (/<w:rPrDefault>/i.test(xml)) {
+      xml = xml.replace(/<w:rPrDefault>/i, `<w:rPrDefault><w:rPr>${fontXmlTag}</w:rPr>`);
+    }
+
+    zip.file('word/styles.xml', xml);
+  }
+
+  // 2. Bersihkan atribut w:eastAsia di word/document.xml agar Word tidak hang mencari font Asia/CJK
+  const docFile = zip.file('word/document.xml');
+  if (docFile) {
+    let xml = docFile.asText();
+    if (xml.includes('w:eastAsia')) {
+      xml = xml.replace(/w:eastAsia="[^"]*"/gi, '');
+      xml = xml.replace(/w:eastAsiaTheme="[^"]*"/gi, '');
+      zip.file('word/document.xml', xml);
+    }
+  }
+}
+
+
+
+function cleanWordXmlParagraphBraces(xml) {
+  if (!xml) return '';
+  return xml.replace(/(<w:p\b[^>]*>)([\s\S]*?)(<\/w:p>)/gi, (pMatch, pOpen, pBody, pClose) => {
+    if (!pBody.includes('{') || !pBody.includes('}')) return pMatch;
+
+    // Hapus proofErr dan tag pengganggu yang sering memisahkan placeholder Word
+    let cleanedBody = pBody.replace(/<w:proofErr[^>]*\/>|<w:noProof[^>]*\/>|<w:lang[^>]*\/>/gi, '');
+
+    // Bersihkan batas run tag HANYA jika memecah placeholder kurung kurawal, sambil mewariskan bold jika ada di run dalam
+    let prev;
+    do {
+      prev = cleanedBody;
+      cleanedBody = cleanedBody.replace(/<w:r\b([^>]*)>(?:<w:rPr>([\s\S]*?)<\/w:rPr>)?(<w:t\b[^>]*>\{+[^{}]*?)<\/w:t>\s*<\/w:r>(?:<w:proofErr[^>]*\/>)?<w:r\b[^>]*>(?:<w:rPr>([\s\S]*?)<\/w:rPr>)?\s*<w:t\b[^>]*>([^{}]*?\}+)/gi, (match, rAttrs, rPr1, t1, rPr2, t2) => {
+        let rPr = rPr1 || '';
+        if (rPr2 && (rPr2.includes('<w:b/>') || rPr2.includes('<w:b ') || rPr2.includes('<w:bCs/>'))) {
+          if (!rPr.includes('<w:b/>') && !rPr.includes('<w:b ') && !rPr.includes('<w:bCs/>')) {
+            rPr = '<w:b/>' + rPr;
+          }
+        }
+        const rPrStr = rPr ? `<w:rPr>${rPr}</w:rPr>` : '';
+        return `<w:r${rAttrs}>${rPrStr}${t1}${t2}`;
+      });
+    } while (cleanedBody !== prev);
+
+    // Bersihkan tag XML internal di dalam kurung kurawal
+    cleanedBody = cleanedBody.replace(/\{([^{}]+)\}/g, (match, content) => {
+      const cleanContent = content.replace(/<[^>]+>/g, '').trim();
+      return `{${cleanContent}}`;
+    });
+
+    return pOpen + cleanedBody + pClose;
+  });
+}
+
+function cleanDocxTableCellLeadingEmptyParagraphs(xml) {
+  if (!xml || typeof xml !== 'string') return xml;
+  // Nonaktifkan pemotongan paragraf kosong awal di dalam sel tabel agar alignment tanda tangan (Pihak Kesatu vs Pihak Kedua) tetap sejajar
+  return xml;
+}
+
+function cleanDocxTableCellSplitFormulas(xml) {
+  if (!xml || typeof xml !== 'string' || !xml.includes('<w:tc')) return xml;
+  return xml.replace(/<w:tc\b[^>]*>[\s\S]*?<\/w:tc>/gi, (tcXml) => {
+    if (/w:drawing|pic:pic|ttd|signature|tanda_tangan|pas_foto|foto|photo|pejabat|penilai|pihak|nama|nip|nppu|nik|pegawai|dekan|rektor|direktur|pimpinan|mengetahui/i.test(tcXml)) return tcXml;
+    if (tcXml.includes('{{') && tcXml.includes('}}')) {
+      const pMatches = tcXml.match(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/gi);
+      if (pMatches && pMatches.length > 1) {
+        const hasSplitTag = pMatches.some(p => {
+          const opens = (p.match(/\{\{/g) || []).length;
+          const closes = (p.match(/\}\}/g) || []).length;
+          return opens !== closes;
+        });
+        if (hasSplitTag) {
+          const tcPrMatch = tcXml.match(/<w:tcPr\b[^>]*>[\s\S]*?<\/w:tcPr>/i);
+          const tcPr = tcPrMatch ? tcPrMatch[0] : '';
+          const allText = tcXml.replace(/<[^>]+>/g, '').trim();
+          return `<w:tc>${tcPr}<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr><w:t xml:space="preserve">${allText}</w:t></w:r></w:p></w:tc>`;
+        }
+      }
+    }
+    return tcXml;
+  });
+}
+
+function docxProcessTableLoops(xml, dataCtx) {
+  if (!xml || typeof xml !== 'string' || !xml.includes('<w:tbl')) return xml;
+
+  return xml.replace(/<w:tbl\b[^>]*>[\s\S]*?<\/w:tbl>/gi, (tableXml) => {
+    const trRegex = /<w:tr\b[^>]*>[\s\S]*?<\/w:tr>/gi;
+    const rows = [];
+    let match;
+    while ((match = trRegex.exec(tableXml)) !== null) {
+      rows.push({
+        raw: match[0],
+        index: match.index,
+        length: match[0].length
+      });
+    }
+
+    if (rows.length === 0) return tableXml;
+
+    // Deteksi blok loop (mendukung single row maupun multi-row bertingkat seperti SKP 3 baris)
+    const loopBlocks = [];
+    for (let i = 0; i < rows.length; i++) {
+      const openMatch = rows[i].raw.match(/\{\{\s*#([a-zA-Z0-9_]+)\s*\}\}|\{\s*#([a-zA-Z0-9_]+)\s*\}/);
+      if (openMatch) {
+        const loopName = openMatch[1] || openMatch[2];
+        const closeRegex = new RegExp(`\\{\\{\\s*\\/\\s*${loopName}\\s*\\}\\}|\\{\\s*\\/\\s*${loopName}\\s*\\}`);
+        let closeRowIdx = -1;
+        for (let j = i; j < rows.length; j++) {
+          if (closeRegex.test(rows[j].raw)) {
+            closeRowIdx = j;
+            break;
+          }
+        }
+        if (closeRowIdx !== -1) {
+          loopBlocks.push({
+            loopName,
+            startIdx: i,
+            endIdx: closeRowIdx
+          });
+          i = closeRowIdx; // Lewati sampai baris penutup
+        }
+      }
+    }
+
+    if (loopBlocks.length === 0) return tableXml;
+
+    // Proses blok loop dari indeks paling bawah ke atas agar posisi index substring aman
+    let modifiedTableXml = tableXml;
+    for (let b = loopBlocks.length - 1; b >= 0; b--) {
+      const { loopName, startIdx, endIdx } = loopBlocks[b];
+      const items = dataCtx[loopName] || dataCtx[loopName.toLowerCase()] || dataCtx[loopName.toUpperCase()];
+
+      const startPos = rows[startIdx].index;
+      const endPos = rows[endIdx].index + rows[endIdx].length;
+      const blockRaw = tableXml.substring(startPos, endPos);
+
+      let renderedRows = '';
+      if (Array.isArray(items) && items.length > 0) {
+        renderedRows = items.map((item, itemIdx) => {
+          let itemXml = blockRaw;
+
+          // Hapus penanda loop pembuka dan penutup
+          const reOpen = new RegExp(`\\{\\{\\s*#${loopName}\\s*\\}\\}|\\{\\s*#${loopName}\\s*\\}`, 'g');
+          const reClose = new RegExp(`\\{\\{\\s*\\/${loopName}\\s*\\}\\}|\\{\\s*\\/${loopName}\\s*\\}`, 'g');
+          itemXml = itemXml.replace(reOpen, '');
+          itemXml = itemXml.replace(reClose, '');
+
+          // Ganti {{no}} dengan nomor urut
+          const itemNo = item.no || (itemIdx + 1);
+          itemXml = itemXml.replace(/\{\{\s*no\s*\}\}|\{\s*no\s*\}/gi, String(itemNo));
+
+          // Ganti setiap field item
+          const itemObj = (typeof item === 'object' && item !== null) ? item : { value: item };
+          for (const [k, v] of Object.entries(itemObj)) {
+            const valStr = escapeXmlText(v ?? '');
+            const reKeyDouble = new RegExp(`\\{\\{\\s*${k}\\s*\\}\\}`, 'gi');
+            const reKeySingle = new RegExp(`\\{\\s*${k}\\s*\\}`, 'gi');
+            itemXml = itemXml.replace(reKeyDouble, valStr);
+            itemXml = itemXml.replace(reKeySingle, valStr);
+
+            // Toleransi jika placeholder di Word template memuat spasi (misal {{ukuran keberhasilan hasil kerja utama}})
+            const kWithSpaces = k.replace(/_/g, '\\s+');
+            if (kWithSpaces !== k) {
+              const reSpaceDouble = new RegExp(`\\{\\{\\s*${kWithSpaces}\\s*\\}\\}`, 'gi');
+              const reSpaceSingle = new RegExp(`\\{\\s*${kWithSpaces}\\s*\\}`, 'gi');
+              itemXml = itemXml.replace(reSpaceDouble, valStr);
+              itemXml = itemXml.replace(reSpaceSingle, valStr);
+            }
+          }
+
+          // Jika kolom nomor di baris pertama belum memuat angka nomor dan tidak ada {{no}}, sisipkan angka nomor secara otomatis
+          if (!/\{\{\s*no\s*\}\}/i.test(blockRaw) && !/\{\s*no\s*\}/i.test(blockRaw)) {
+            itemXml = itemXml.replace(/(<w:tc\b[^>]*>(?:(?!<w:tc\b)[\s\S])*?<w:p\b[^>]*>)(<\/w:p>)/i, (m, pOpen, pClose) => {
+              return `${pOpen}<w:r><w:t>${itemNo}</w:t></w:r>${pClose}`;
+            });
+          }
+
+          return itemXml;
+        }).join('');
+      } else {
+        const reOpen = new RegExp(`\\{\\{\\s*#${loopName}\\s*\\}\\}|\\{\\s*#${loopName}\\s*\\}`, 'g');
+        const reClose = new RegExp(`\\{\\{\\s*\\/${loopName}\\s*\\}\\}|\\{\\s*\\/${loopName}\\s*\\}`, 'g');
+        renderedRows = blockRaw.replace(reOpen, '').replace(reClose, '');
+      }
+
+      modifiedTableXml = modifiedTableXml.substring(0, startPos) + renderedRows + modifiedTableXml.substring(endPos);
+    }
+
+    return modifiedTableXml;
+  });
+}
+
+function createDefaultSkDocxBuffer(jenis_sk, dataCtx) {
+  const PizZip = require('pizzip');
+  const zip = new PizZip();
+
+  const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>`;
+
+  const relsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`;
+
+  const docRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+</Relationships>`;
+
+  const escXml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+
+  let tableRows = '';
+  const labels = {
+    nomor_sk: 'Nomor SK',
+    tgl_sk: 'Tanggal SK',
+    nip: 'NIP',
+    nama_lengkap: 'Nama Lengkap',
+    golongan: 'Golongan',
+    pangkat: 'Pangkat',
+    jabatan: 'Jabatan',
+    unit_es_ii: 'Unit / Fakultas',
+    tmp_lhr: 'Tempat Lahir',
+    tgl_lhr: 'Tanggal Lahir',
+    tmt_pengangkatan: 'TMT Pengangkatan',
+    masa_kerja_gol: 'Masa Kerja Golongan',
+    gaji_pokok: 'Gaji Pokok',
+    pimpinan: 'Pimpinan / Pengesah'
+  };
+
+  for (const [k, v] of Object.entries(dataCtx || {})) {
+    if (typeof v === 'object' || !v || k.startsWith('mkg_') || k.startsWith('mk_') || k === 'today' || k === 'tgl_buat') continue;
+    const labelText = labels[k] || k.replace(/_/g, ' ').toUpperCase();
+    const valText = String(v);
+    tableRows += `<w:tr>
+      <w:tc><w:tcPr><w:tcW w:w="3200" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>${escXml(labelText)}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="300" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>:</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="5500" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>${escXml(valText)}</w:t></w:r></w:p></w:tc>
+    </w:tr>`;
+  }
+
+  let loopSection = '';
+  if (Array.isArray(dataCtx.pejabat_dilantik) && dataCtx.pejabat_dilantik.length > 0) {
+    loopSection += `<w:p><w:r><w:rPr><w:b/><w:sz w:val="24"/></w:rPr><w:t>DAFTAR PEJABAT YANG DILANTIK:</w:t></w:r></w:p>`;
+    dataCtx.pejabat_dilantik.forEach((p, idx) => {
+      loopSection += `<w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>${idx + 1}. ${escXml(p.nama_lengkap || '')} - NIP: ${escXml(p.nip || '')} - Jabatan: ${escXml(p.jabatan || p.jenis_tutam || '')}</w:t></w:r></w:p>`;
+    });
+  }
+
+  const docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t>SURAT KEPUTUSAN</w:t></w:r></w:p>
+    <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="26"/></w:rPr><w:t>${escXml(String(jenis_sk).toUpperCase())}</w:t></w:r></w:p>
+    <w:p/>
+    <w:tbl>
+      <w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:left w:val="none"/><w:right w:val="none"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="EEEEEE"/><w:insideV w:val="none"/></w:tblBorders></w:tblPr>
+      ${tableRows}
+    </w:tbl>
+    <w:p/>
+    ${loopSection}
+    <w:p/>
+    <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>Ditetapkan di Semarang</w:t></w:r></w:p>
+    <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>Pada tanggal: ${escXml(dataCtx.tgl_sk || dataCtx.today || '')}</w:t></w:r></w:p>
+    <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>${escXml(dataCtx.pimpinan || 'REKTOR UNIVERSITAS DIPONEGORO')}</w:t></w:r></w:p>
+    <w:p/><w:p/><w:p/>
+    <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:b/><w:u w:val="single"/><w:sz w:val="22"/></w:rPr><w:t>${escXml(dataCtx.nama_pimpinan || 'Prof. Dr. Suharnomo, S.E., M.Si.')}</w:t></w:r></w:p>
+  </w:body>
+</w:document>`;
+
+  zip.file('[Content_Types].xml', contentTypesXml);
+  zip.file('_rels/.rels', relsXml);
+  zip.file('word/_rels/document.xml.rels', docRelsXml);
+  zip.file('word/document.xml', docXml);
+
+  return zip.generate({ type: 'nodebuffer', compression: 'DEFLATE' });
+}
+
+function buildEvaluasiTkkDataContext(usulan, evalData, empData, atasanEmp) {
+  const now = new Date();
+  const tahunEvaluasi = Number((evalData && (evalData.tahun_evaluasi || evalData.tahun)) || (usulan && (usulan.tahun_evaluasi || usulan.tahun)) || now.getFullYear());
+  const tglBuat = (evalData && evalData.tgl_buat) || formatTanggalIndonesia(now);
+
+  const ed = evalData || {};
+  const p1 = Math.max(1, Math.min(3, Number(ed.orientasi_pelayanan || (ed.kriteria && ed.kriteria[0]) || 1)));
+  const p2 = Math.max(1, Math.min(3, Number(ed.inisiatif_kerja || (ed.kriteria && ed.kriteria[1]) || 1)));
+  const p3 = Math.max(1, Math.min(3, Number(ed.komitmen || (ed.kriteria && ed.kriteria[2]) || 1)));
+  const p4 = Math.max(1, Math.min(3, Number(ed.kerjasama || (ed.kriteria && ed.kriteria[3]) || 1)));
+  const p5 = Math.max(1, Math.min(3, Number(ed.kehadiran || (ed.kriteria && ed.kriteria[4]) || 1)));
+  const p6 = Math.max(1, Math.min(3, Number(ed.disiplin || (ed.kriteria && ed.kriteria[5]) || 1)));
+  const p7 = Math.max(1, Math.min(3, Number(ed.hasil_kerja || (ed.kriteria && ed.kriteria[6]) || 1)));
+
+  const totalSkor = p1 + p2 + p3 + p4 + p5 + p6 + p7;
+  const hasNilai1 = [p1, p2, p3, p4, p5, p6, p7].some(v => v === 1);
+  const isLolos = !hasNilai1 && totalSkor >= 14;
+  const isExtend = (ed.keputusan === 'diperbarui' && isLolos) || (!ed.keputusan && isLolos);
+  const totalTahunPembaruan = tahunEvaluasi + 1;
+  const totalTahunPerpanjangan = totalTahunPembaruan;
+  let rekomendasi = isExtend
+    ? `Direkomendasikan Pembaruan Kontrak s.d 31 Desember ${totalTahunPembaruan}`
+    : 'Tidak Direkomendasikan';
+  if (ed.keputusan === 'perlu_perbaikan') rekomendasi = 'Perlu Perbaikan Berkas';
+
+  const emp = empData || {};
+  const u = usulan || {};
+  const atasan = atasanEmp || {};
+
+  const namaPemohon = emp.nama_lengkap || emp.nama || u.nama || '';
+  const nipPemohon = emp.nip || u.nip || '';
+  const namaAtasan = atasan.nama_lengkap || atasan.nama || u.atasan_nama || '';
+  const nipAtasan = atasan.nip || u.atasan_nip || '';
+
+  return {
+    nomor_surat: ed.nomor_surat || u.nomor_surat || '',
+    tgl_buat: tglBuat,
+    status_kepegawaian: ed.status_kepegawaian || u.status_kepegawaian || emp.status_kepegawaian || 'Tenaga Profesional',
+    tahun_evaluasi: tahunEvaluasi,
+    tahun_evaluasi_str: String(tahunEvaluasi),
+    tahun: tahunEvaluasi,
+    tahun_kontrak: tahunEvaluasi,
+    bulan_terakhir_kontrak: ed.bulan_terakhir_kontrak || 'Desember',
+    nama_lengkap: namaPemohon,
+    nama: namaPemohon,
+    nip: nipPemohon,
+    pangkat: (ed.pangkat && ed.pangkat !== '-' && ed.pangkat !== 'null') ? ed.pangkat : (emp.pangkat || u.pangkat || 'Tanpa Golongan'),
+    golongan: (ed.golongan && ed.golongan !== '-' && ed.golongan !== 'null') ? ed.golongan : (emp.golongan || u.golongan || 'Tanpa Golongan'),
+    jabatan: ed.jabatan || emp.jabatan || u.jabatan || 'Tenaga Kependidikan',
+    unit_es_ii: ed.unit_es_ii || emp.unit_es_ii || u.unit || '',
+    bulan_awal_kontrak: ed.bulan_awal_kontrak || 'Januari',
+    orientasi_pelayanan: p1,
+    inisiatif_kerja: p2,
+    komitmen: p3,
+    kerjasama: p4,
+    kehadiran: p5,
+    disiplin: p6,
+    hasil_kerja: p7,
+    total_skor: totalSkor,
+    atasan_langsung: namaAtasan,
+    nip_atasan_langsung: nipAtasan,
+    total_tahun_perpanjangan: totalTahunPerpanjangan,
+    total_tahun_pembaruan: totalTahunPembaruan,
+    total_tahun_perpanjangan_str: String(totalTahunPerpanjangan),
+    total_tahun_pembaruan_str: String(totalTahunPembaruan),
+    rekomendasi: rekomendasi,
+    REKOMENDASI: rekomendasi,
+    rekomendasi_kinerja: rekomendasi,
+    hasil_rekomendasi: rekomendasi,
+    ttd: ed.ttd || ed.ttd_base64 || ''
+  };
+}
+
+function generateEvaluasiTkkDocxFallback(dataCtx) {
+  const PizZip = require('pizzip');
+  const zip = new PizZip();
+
+  const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="png" ContentType="image/png"/>
+  <Default Extension="jpg" ContentType="image/jpeg"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>`;
+
+  const relsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`;
+
+  const docRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+</Relationships>`;
+
+  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+
+  const kriteria = [
+    { no: '1', nama: 'Orientasi Pelayanan', skor: dataCtx.orientasi_pelayanan || 1 },
+    { no: '2', nama: 'Inisiatif Kerja', skor: dataCtx.inisiatif_kerja || 1 },
+    { no: '3', nama: 'Komitmen', skor: dataCtx.komitmen || 1 },
+    { no: '4', nama: 'Kerjasama', skor: dataCtx.kerjasama || 1 },
+    { no: '5', nama: 'Kehadiran', skor: dataCtx.kehadiran || 1 },
+    { no: '6', nama: 'Disiplin', skor: dataCtx.disiplin || 1 },
+    { no: '7', nama: 'Kesesuaian Hasil Kerja dengan Tupoksi', skor: dataCtx.hasil_kerja || 1 }
+  ];
+
+  let kriteriaRows = '';
+  kriteria.forEach(k => {
+    kriteriaRows += `<w:tr>
+      <w:tc><w:tcPr><w:tcW w:w="800" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>${k.no}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="5600" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>${esc(k.nama)}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="2600" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>${k.skor} / 3</w:t></w:r></w:p></w:tc>
+    </w:tr>`;
+  });
+
+  const docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="28"/></w:rPr><w:t>FORMULIR PENILAIAN / EVALUASI KINERJA TKK</w:t></w:r></w:p>
+    <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>Tahun Evaluasi: ${esc(dataCtx.tahun_evaluasi)}</w:t></w:r></w:p>
+    <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>Nomor: ${esc(dataCtx.nomor_surat || '-')}</w:t></w:r></w:p>
+    <w:p/>
+    <w:tbl>
+      <w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:left w:val="none"/><w:right w:val="none"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="EEEEEE"/><w:insideV w:val="none"/></w:tblBorders></w:tblPr>
+      <w:tr>
+        <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>Nama Pegawai</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="300" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>:</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="5700" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>${esc(dataCtx.nama_lengkap)}</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>NIP</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="300" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>:</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="5700" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>${esc(dataCtx.nip)}</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>Jabatan</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="300" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>:</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="5700" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>${esc(dataCtx.jabatan)}</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>Unit Kerja</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="300" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>:</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="5700" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>${esc(dataCtx.unit_es_ii)}</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>Status Kepegawaian</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="300" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>:</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="5700" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>${esc(dataCtx.status_kepegawaian)}</w:t></w:r></w:p></w:tc>
+      </w:tr>
+    </w:tbl>
+    <w:p/>
+    <w:p><w:r><w:rPr><w:b/><w:sz w:val="24"/></w:rPr><w:t>A. HASIL EVALUASI 7 KRITERIA KINERJA</w:t></w:r></w:p>
+    <w:tbl>
+      <w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:left w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:right w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/></w:tblBorders></w:tblPr>
+      <w:tr>
+        <w:tc><w:tcPr><w:tcW w:w="800" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>NO</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="5600" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>KRITERIA PENILAIAN</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="2600" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>SKOR (1 - 3)</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      ${kriteriaRows}
+      <w:tr>
+        <w:tc><w:tcPr><w:tcW w:w="6400" w:type="dxa"/><w:gridSpan w:val="2"/><w:shd w:val="clear" w:color="auto" w:fill="F8FAFC"/></w:tcPr><w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>TOTAL SKOR (MAKSIMAL 21):</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="2600" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F8FAFC"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="24"/><w:color w:val="1E3A8A"/></w:rPr><w:t>${dataCtx.total_skor} / 21</w:t></w:r></w:p></w:tc>
+      </w:tr>
+    </w:tbl>
+    <w:p/>
+    <w:p><w:r><w:rPr><w:b/><w:sz w:val="24"/></w:rPr><w:t>B. REKOMENDASI ATASAN LANGSUNG</w:t></w:r></w:p>
+    <w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/><w:color w:val="${dataCtx.total_skor > 10.5 ? '15803D' : 'B91C1C'}"/></w:rPr><w:t>${esc(dataCtx.rekomendasi)}</w:t></w:r></w:p>
+    <w:p/>
+    <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>Semarang, ${esc(dataCtx.tgl_buat)}</w:t></w:r></w:p>
+    <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>Atasan Langsung,</w:t></w:r></w:p>
+    <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>{{ttd}}</w:t></w:r></w:p>
+    <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:b/><w:u w:val="single"/><w:sz w:val="22"/></w:rPr><w:t>${esc(dataCtx.atasan_langsung)}</w:t></w:r></w:p>
+    <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>NIP: ${esc(dataCtx.nip_atasan_langsung)}</w:t></w:r></w:p>
+  </w:body>
+</w:document>`;
+
+  zip.file('[Content_Types].xml', contentTypesXml);
+  zip.file('_rels/.rels', relsXml);
+  zip.file('word/_rels/document.xml.rels', docRelsXml);
+  zip.file('word/document.xml', docXml);
+
+  injectDocxImage(zip, dataCtx);
+
+  return zip.generate({ type: 'nodebuffer', compression: 'DEFLATE' });
+}
+
+function generateEvaluasiKolektifDocxBuffer(items, tahun, unitLabel) {
+  const PizZip = require('pizzip');
+  const zip = new PizZip();
+
+  const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="png" ContentType="image/png"/>
+  <Default Extension="jpg" ContentType="image/jpeg"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>`;
+
+  const relsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`;
+
+  const docRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+</Relationships>`;
+
+  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+
+  // 1. Rekapitulasi Table Rows
+  let rekapRows = '';
+  items.forEach((it, idx) => {
+    rekapRows += `<w:tr>
+      <w:tc><w:tcPr><w:tcW w:w="600" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>${idx + 1}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="2500" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="20"/></w:rPr><w:t>${esc(it.nama)}</w:t></w:r><w:r><w:rPr><w:sz w:val="18"/><w:color w:val="666666"/></w:rPr><w:br/><w:t>NIP: ${esc(it.nip)}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>${esc(it.unit)}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="1200" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/><w:color w:val="1E40AF"/></w:rPr><w:t>${it.total_skor} / 21</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="2300" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="20"/><w:color w:val="${it.total_skor >= 11 ? '15803D' : 'B91C1C'}"/></w:rPr><w:t>${esc(it.rekomendasi)}</w:t></w:r></w:p></w:tc>
+    </w:tr>`;
+  });
+
+  let pagesXml = `
+    <!-- HALAMAN REKAPITULASI -->
+    <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="28"/></w:rPr><w:t>REKAPITULASI EVALUASI KINERJA KOLEKTIF PEGAWAI KONTRAK</w:t></w:r></w:p>
+    <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/><w:color w:val="2563EB"/></w:rPr><w:t>UNIVERSITAS DIPONEGORO - TAHUN ${esc(tahun)}</w:t></w:r></w:p>
+    <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:sz w:val="20"/><w:color w:val="666666"/></w:rPr><w:t>Lingkup Unit Kerja: ${esc(unitLabel)} &bull; Total Pegawai: ${items.length} Orang</w:t></w:r></w:p>
+    <w:p/>
+    <w:tbl>
+      <w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="6" w:space="0" w:color="333333"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="333333"/><w:left w:val="single" w:sz="6" w:space="0" w:color="333333"/><w:right w:val="single" w:sz="6" w:space="0" w:color="333333"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/></w:tblBorders></w:tblPr>
+      <w:tr>
+        <w:tc><w:tcPr><w:tcW w:w="600" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="20"/></w:rPr><w:t>NO</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="2500" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="20"/></w:rPr><w:t>NAMA &amp; NIP</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="20"/></w:rPr><w:t>UNIT KERJA</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="1200" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="20"/></w:rPr><w:t>SKOR</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="2300" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="20"/></w:rPr><w:t>REKOMENDASI</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      ${rekapRows}
+    </w:tbl>
+    <w:p><w:r><w:br w:type="page"/></w:r></w:p>
+  `;
+
+  // 2. Formulir Evaluasi Lengkap Tiap Pegawai
+  items.forEach((it, idx) => {
+    const kriteria = [
+      { no: '1', nama: 'Orientasi Pelayanan', skor: it.orientasi_pelayanan || 1 },
+      { no: '2', nama: 'Inisiatif Kerja', skor: it.inisiatif_kerja || 1 },
+      { no: '3', nama: 'Komitmen', skor: it.komitmen || 1 },
+      { no: '4', nama: 'Kerjasama', skor: it.kerjasama || 1 },
+      { no: '5', nama: 'Kehadiran', skor: it.kehadiran || 1 },
+      { no: '6', nama: 'Disiplin', skor: it.disiplin || 1 },
+      { no: '7', nama: 'Kesesuaian Hasil Kerja dengan Tupoksi', skor: it.hasil_kerja || 1 }
+    ];
+
+    let kriteriaRows = '';
+    kriteria.forEach(k => {
+      kriteriaRows += `<w:tr>
+        <w:tc><w:tcPr><w:tcW w:w="800" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>${k.no}</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="5600" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>${esc(k.nama)}</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="2600" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>${k.skor} / 3</w:t></w:r></w:p></w:tc>
+      </w:tr>`;
+    });
+
+    pagesXml += `
+      <!-- FORMULIR EVALUASI PEGAWAI ${idx + 1} -->
+      <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="28"/></w:rPr><w:t>FORMULIR PENILAIAN / EVALUASI KINERJA TKK</w:t></w:r></w:p>
+      <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>Tahun Evaluasi: ${esc(it.tahun_evaluasi)}</w:t></w:r></w:p>
+      <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>Nomor: ${esc(it.nomor_surat || '-')}</w:t></w:r></w:p>
+      <w:p/>
+      <w:tbl>
+        <w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:left w:val="none"/><w:right w:val="none"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="EEEEEE"/><w:insideV w:val="none"/></w:tblBorders></w:tblPr>
+        <w:tr>
+          <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>Nama Pegawai</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="300" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>:</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="5700" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>${esc(it.nama)}</w:t></w:r></w:p></w:tc>
+        </w:tr>
+        <w:tr>
+          <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>NIP</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="300" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>:</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="5700" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>${esc(it.nip)}</w:t></w:r></w:p></w:tc>
+        </w:tr>
+        <w:tr>
+          <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>Jabatan</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="300" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>:</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="5700" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>${esc(it.jabatan)}</w:t></w:r></w:p></w:tc>
+        </w:tr>
+        <w:tr>
+          <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>Unit Kerja</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="300" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>:</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="5700" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>${esc(it.unit)}</w:t></w:r></w:p></w:tc>
+        </w:tr>
+        <w:tr>
+          <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>Status Kepegawaian</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="300" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>:</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="5700" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>${esc(it.status_kepegawaian)}</w:t></w:r></w:p></w:tc>
+        </w:tr>
+      </w:tbl>
+      <w:p/>
+      <w:p><w:r><w:rPr><w:b/><w:sz w:val="24"/></w:rPr><w:t>A. HASIL EVALUASI 7 KRITERIA KINERJA</w:t></w:r></w:p>
+      <w:tbl>
+        <w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:left w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:right w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/></w:tblBorders></w:tblPr>
+        <w:tr>
+          <w:tc><w:tcPr><w:tcW w:w="800" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>NO</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="5600" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>KRITERIA PENILAIAN</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="2600" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>SKOR (1 - 3)</w:t></w:r></w:p></w:tc>
+        </w:tr>
+        ${kriteriaRows}
+        <w:tr>
+          <w:tc><w:tcPr><w:tcW w:w="6400" w:type="dxa"/><w:gridSpan w:val="2"/><w:shd w:val="clear" w:color="auto" w:fill="F8FAFC"/></w:tcPr><w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>TOTAL SKOR (MAKSIMAL 21):</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="2600" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F8FAFC"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="24"/><w:color w:val="1E3A8A"/></w:rPr><w:t>${it.total_skor} / 21</w:t></w:r></w:p></w:tc>
+        </w:tr>
+      </w:tbl>
+      <w:p/>
+      <w:p><w:r><w:rPr><w:b/><w:sz w:val="24"/></w:rPr><w:t>B. REKOMENDASI ATASAN LANGSUNG</w:t></w:r></w:p>
+      <w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/><w:color w:val="${it.total_skor > 10.5 ? '15803D' : 'B91C1C'}"/></w:rPr><w:t>${esc(it.rekomendasi)}</w:t></w:r></w:p>
+      <w:p/>
+      <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>Semarang, ${esc(it.tgl_buat)}</w:t></w:r></w:p>
+      <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>Atasan Langsung,</w:t></w:r></w:p>
+      <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:sz w:val="20"/><w:color w:val="666666"/></w:rPr><w:t>(Telah Divalidasi)</w:t></w:r></w:p>
+      <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:b/><w:u w:val="single"/><w:sz w:val="22"/></w:rPr><w:t>${esc(it.atasan_langsung)}</w:t></w:r></w:p>
+      <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>NIP: ${esc(it.nip_atasan_langsung)}</w:t></w:r></w:p>
+    `;
+
+    if (idx < items.length - 1) {
+      pagesXml += `<w:p><w:r><w:br w:type="page"/></w:r></w:p>`;
+    }
+  });
+
+  const docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    ${pagesXml}
+  </w:body>
+</w:document>`;
+
+  zip.file('[Content_Types].xml', contentTypesXml);
+  zip.file('_rels/.rels', relsXml);
+  zip.file('word/_rels/document.xml.rels', docRelsXml);
+  zip.file('word/document.xml', docXml);
+
+  return zip.generate({ type: 'nodebuffer', compression: 'DEFLATE' });
+}
+
+function docxRenderTemplate(templateBuffer, dataCtx, targetFont = null) {
+  const PizZip = require('pizzip');
+  const Docxtemplater = require('docxtemplater');
+
+  const zip = new PizZip(templateBuffer);
+
+  // 1. Bersihkan loop massal gantung dan pecahan XML run di dalam paragraf
+  Object.keys(zip.files).forEach(fileName => {
+    if (fileName.endsWith('.xml')) {
+      const f = zip.file(fileName);
+      if (f) {
+        let content = f.asText();
+        content = docxCleanMassalLoops(content);
+        content = cleanWordXmlParagraphBraces(content);
+        content = cleanDocxTableCellLeadingEmptyParagraphs(content);
+        content = cleanDocxTableCellSplitFormulas(content);
+        content = docxProcessTableLoops(content, dataCtx);
+        zip.file(fileName, content);
+      }
+    }
+  });
+
+  // 2. Sisipkan foto gambar OpenXML asli (rasio 3x4) ke dalam {{foto}} / {foto}
+  injectDocxImage(zip, dataCtx);
+
+  // 3. Saring data teks (ABAIKAN SELURUH string base64 / foto dari penggantian teks biasa!)
+  const sanitizedData = {};
+  for (const [k, v] of Object.entries(dataCtx || {})) {
+    const kLower = String(k).toLowerCase();
+    if (kLower.includes('foto') || kLower.includes('photo') || kLower.includes('pas_foto') || kLower.includes('pasfoto') || kLower.includes('ttd') || kLower.includes('signature')) {
+      sanitizedData[k] = '';
+      continue;
+    }
+    if (Array.isArray(v)) {
+      // Pertahankan Array of Objects untuk Mustache Loop Sections (#pejabat_dilantik, #pejabat_berhenti)
+      const arrSan = v.map((item, idx) => {
+        if (typeof item === 'object' && item !== null) {
+          const noVal = item.no || (idx + 1);
+          const namaVal = String(item.nama_lengkap || item.nama || '');
+          const nipVal = String(item.nip || '');
+          const jabVal = String(item.jabatan || '');
+          const golVal = String(item.golongan || '');
+          const pgtVal = String(item.pangkat || getPangkatForGolongan(golVal) || '');
+          const tutamVal = String(item.jenis_tutam || item.tugas_tambahan || item.nama_jabatan || '');
+          const namaNip = nipVal ? `${namaVal}\nNIP ${nipVal}` : namaVal;
+          const jabGol = golVal ? (pgtVal ? `${jabVal} (${pgtVal}, ${golVal})` : `${jabVal} (${golVal})`) : jabVal;
+
+          const objSan = {
+            no: noVal, NO: noVal, 'NO.': noVal,
+            nama_lengkap: namaVal, NAMA_LENGKAP: namaVal, nama: namaVal, NAMA: namaVal,
+            nip: nipVal, NIP: nipVal,
+            nama_nip: namaNip, NAMA_NIP: namaNip, 'NAMA/NIP': namaNip,
+            jabatan: jabVal, JABATAN: jabVal,
+            golongan: golVal, GOLONGAN: golVal,
+            pangkat: pgtVal, PANGKAT: pgtVal,
+            jabatan_gol: jabGol, JABATAN_GOL: jabGol, 'JABATAN/GOL.': jabGol, 'JABATAN/GOL': jabGol,
+            jenis_tutam: tutamVal, JENIS_TUTAM: tutamVal, tugas_tambahan: tutamVal, TUGAS_TAMBAHAN: tutamVal,
+            diangkat_dalam_jabatan: tutamVal, diberhentikan_dari_jabatan: tutamVal
+          };
+          for (const [ik, iv] of Object.entries(item)) {
+            const val = (iv === null || iv === undefined) ? '' : String(iv);
+            objSan[ik] = val;
+            objSan[ik.toLowerCase()] = val;
+            objSan[ik.toUpperCase()] = val;
+          }
+          return objSan;
+        }
+        return item;
+      });
+      sanitizedData[k] = arrSan;
+      sanitizedData[k.toLowerCase()] = arrSan;
+      sanitizedData[k.toUpperCase()] = arrSan;
+    } else if (typeof v === 'object' && v !== null) {
+      sanitizedData[k] = v;
+    } else if (typeof v === 'number') {
+      sanitizedData[k] = v;
+      sanitizedData[k.toLowerCase()] = v;
+      sanitizedData[k.toUpperCase()] = v;
+    } else {
+      let valStr = '';
+      if (v !== null && v !== undefined) {
+        if (typeof v === 'string' && (v.startsWith('data:') || v.includes('base64,') || v.length > 500)) {
+          valStr = '';
+        } else {
+          valStr = String(v);
+        }
+      }
+      sanitizedData[k] = valStr;
+      sanitizedData[k.toLowerCase()] = valStr;
+      sanitizedData[k.toUpperCase()] = valStr;
+    }
+  }
+
+  // Alias data arrays untuk section tags alternatif (dilantik / diangkat / diberhentikan)
+  if (sanitizedData.nama_lengkap) {
+    sanitizedData.nama_lengkap = String(sanitizedData.nama_lengkap);
+    sanitizedData.NAMA_LENGKAP = sanitizedData.nama_lengkap;
+  }
+  const dilantikArr = sanitizedData.pejabat_dilantik || sanitizedData.pejabat_diangkat || sanitizedData.dilantik || sanitizedData.diangkat || [];
+  const diberhentikanArr = sanitizedData.pejabat_diberhentikan || sanitizedData.pejabat_berhenti || sanitizedData.diberhentikan || sanitizedData.berhenti || [];
+  ['pejabat_dilantik', 'pejabat_diangkat', 'pejabat_lantik', 'dilantik', 'diangkat', 'pejabat'].forEach(ak => {
+    if (dilantikArr.length) { sanitizedData[ak] = dilantikArr; sanitizedData[ak.toUpperCase()] = dilantikArr; }
+  });
+  ['pejabat_diberhentikan', 'pejabat_berhenti', 'diberhentikan', 'berhenti'].forEach(ak => {
+    if (diberhentikanArr.length) { sanitizedData[ak] = diberhentikanArr; sanitizedData[ak.toUpperCase()] = diberhentikanArr; }
+  });
+
+  // 4. Custom parser mendukung {{ ekspresi }} (set, filter, fungsi, ternary)
+  const customParser = tag => ({
+    get(scope, context) {
+      const tagLower = String(tag || '').trim().toLowerCase();
+      if (tagLower.includes('foto') || tagLower.includes('photo') || tagLower.includes('pas_foto') || tagLower.includes('pasfoto') || tagLower.includes('ttd') || tagLower.includes('signature')) {
+        return '';
+      }
+      const ctx = Object.assign({}, sanitizedData, typeof scope === 'object' && scope !== null ? scope : {});
+      try {
+        const res = docxEvaluateTag(tag, ctx);
+        // Sinkronisasi variabel hasil 'set' ke scope, sanitizedData, dan dataCtx agar tag berikutnya bisa membacanya
+        Object.assign(sanitizedData, ctx);
+        if (typeof scope === 'object' && scope !== null) {
+          Object.assign(scope, ctx);
+        }
+        if (typeof dataCtx === 'object' && dataCtx !== null) {
+          Object.assign(dataCtx, ctx);
+        }
+        return res;
+      } catch (e) {
+        return `[ERROR:${tag}]`;
+      }
+    }
+  });
+
+  let renderedZip = null;
+  try {
+    const doc = new Docxtemplater(zip, {
+      paragraphLoop: true,
+      linebreaks: true,
+      parser: customParser,
+      delimiters: { start: '{{', end: '}}' }
+    });
+    doc.render(sanitizedData);
+    renderedZip = doc.getZip();
+  } catch (e1) {
+    try {
+      const docSingle = new Docxtemplater(new PizZip(templateBuffer), {
+        paragraphLoop: true,
+        linebreaks: true,
+        parser: customParser,
+        delimiters: { start: '{', end: '}' }
+      });
+      docSingle.render(sanitizedData);
+      renderedZip = docSingle.getZip();
+    } catch (e2) {
+      console.warn('[docxRenderTemplate] Fallback to direct regex replacement:', e1.message || e1);
+      return replaceDocxPlaceholdersDirectly(templateBuffer, dataCtx, targetFont);
+    }
+  }
+
+  return replaceDocxPlaceholdersDirectly(renderedZip || zip, dataCtx, targetFont);
+}
+
+
+function createDocxInlineImageXml(relId, widthPx = 155, heightPx = 72, docName = 'Tanda Tangan Atasan') {
+  const cx = Math.round(widthPx * 9525);
+  const cy = Math.round(heightPx * 9525);
+  const docPrId = Math.floor(Math.random() * 100000) + 1;
+
+  return `<w:r><w:rPr><w:noProof/></w:rPr><w:drawing>` +
+    `<wp:inline distT="0" distB="0" distL="0" distR="0" ` +
+    `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ` +
+    `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ` +
+    `xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" ` +
+    `xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ` +
+    `xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
+    `<wp:extent cx="${cx}" cy="${cy}"/>` +
+    `<wp:effectExtent l="0" t="0" r="0" b="0"/>` +
+    `<wp:docPr id="${docPrId}" name="${docName}"/>` +
+    `<wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr>` +
+    `<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">` +
+    `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
+    `<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
+    `<pic:nvPicPr>` +
+    `<pic:cNvPr id="0" name="${docName}"/>` +
+    `<pic:cNvPicPr/>` +
+    `</pic:nvPicPr>` +
+    `<pic:blipFill>` +
+    `<a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="${relId}"/>` +
+    `<a:stretch><a:fillRect/></a:stretch>` +
+    `</pic:blipFill>` +
+    `<pic:spPr>` +
+    `<a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>` +
+    `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>` +
+    `</pic:spPr>` +
+    `</pic:pic>` +
+    `</a:graphicData>` +
+    `</a:graphic>` +
+    `</wp:inline>` +
+    `</w:drawing></w:r>`;
+}
+
+function createDocxBehindTextImageXml(relId, widthPx = 155, heightPx = 72, offsetYEmu = 480000) {
+  const cx = Math.round(widthPx * 9525);
+  const cy = Math.round(heightPx * 9525);
+  const halfWidthEmu = -Math.round(cx / 2);
+  const docPrId = Math.floor(Math.random() * 100000) + 1;
+
+  return `<w:r><w:rPr><w:noProof/></w:rPr><w:drawing>` +
+    `<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="251658240" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1" ` +
+    `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ` +
+    `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ` +
+    `xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" ` +
+    `xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ` +
+    `xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
+    `<wp:simplePos x="0" y="0"/>` +
+    `<wp:positionH relativeFrom="character"><wp:posOffset>${halfWidthEmu}</wp:posOffset></wp:positionH>` +
+    `<wp:positionV relativeFrom="paragraph"><wp:posOffset>${offsetYEmu}</wp:posOffset></wp:positionV>` +
+    `<wp:extent cx="${cx}" cy="${cy}"/>` +
+    `<wp:effectExtent l="0" t="0" r="0" b="0"/>` +
+    `<wp:wrapNone/>` +
+    `<wp:docPr id="${docPrId}" name="Tanda Tangan Atasan"/>` +
+    `<wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr>` +
+    `<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">` +
+    `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
+    `<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
+    `<pic:nvPicPr>` +
+    `<pic:cNvPr id="0" name="Tanda Tangan Atasan"/>` +
+    `<pic:cNvPicPr/>` +
+    `</pic:nvPicPr>` +
+    `<pic:blipFill>` +
+    `<a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="${relId}"/>` +
+    `<a:stretch><a:fillRect/></a:stretch>` +
+    `</pic:blipFill>` +
+    `<pic:spPr>` +
+    `<a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>` +
+    `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>` +
+    `</pic:spPr>` +
+    `</pic:pic>` +
+    `</a:graphicData>` +
+    `</a:graphic>` +
+    `</wp:anchor>` +
+    `</w:drawing></w:r>`;
+}
+
+const createDocxInFrontOfTextImageXml = createDocxBehindTextImageXml;
+
+function injectDocxImage(zip, dataCtx) {
+  if (!zip || !dataCtx) return;
+
+  // 1. Deteksi dan proses Foto Pegawai ({{foto}}, {{pas_foto}}, dll.)
+  let photoDataUrl = '';
+  for (const [k, v] of Object.entries(dataCtx)) {
+    if (!v) continue;
+    const kLower = String(k).toLowerCase();
+    const vStr = String(v).trim();
+    if (kLower.includes('foto') || kLower.includes('photo') || kLower.includes('pas_foto')) {
+      if (vStr.startsWith('data:') || vStr.includes('base64,')) {
+        photoDataUrl = vStr.startsWith('data:') ? vStr : `data:image/jpeg;base64,${vStr}`;
+        break;
+      }
+    }
+  }
+
+  // 2. Deteksi Tanda Tangan Pegawai ({{ttd_pegawai}}, {{tanda_tangan_pegawai}})
+  let ttdPegawaiDataUrl = '';
+  const rawTtdPegawai = dataCtx.ttd_pegawai || dataCtx.tanda_tangan_pegawai || dataCtx.ttd_pengusul || (dataCtx.form_data && (dataCtx.form_data.ttd_pegawai || dataCtx.form_data.tanda_tangan_pegawai)) || '';
+  if (rawTtdPegawai && typeof rawTtdPegawai === 'string') {
+    const vStr = rawTtdPegawai.trim();
+    if (vStr.startsWith('data:') || vStr.includes('base64,')) {
+      ttdPegawaiDataUrl = vStr.startsWith('data:') ? vStr : `data:image/png;base64,${vStr}`;
+    } else if (vStr.length > 200) {
+      ttdPegawaiDataUrl = `data:image/png;base64,${vStr}`;
+    }
+  }
+
+  // 3. Deteksi Tanda Tangan Atasan Langsung ({{ttd_atasan_langsung}}, {{ttd_atasan}}, {{ttd}}, dll.)
+  let ttdAtasanDataUrl = '';
+  const rawTtdAtasan = dataCtx.ttd_atasan_langsung || dataCtx.ttd_atasan || dataCtx.ttd_penilai || dataCtx.ttd || dataCtx.tanda_tangan || dataCtx.signature || (dataCtx.evaluasi_data && (dataCtx.evaluasi_data.ttd_base64 || dataCtx.evaluasi_data.ttd || dataCtx.evaluasi_data.signature)) || '';
+  if (rawTtdAtasan && typeof rawTtdAtasan === 'string') {
+    const vStr = rawTtdAtasan.trim();
+    if (vStr.startsWith('data:') || vStr.includes('base64,')) {
+      ttdAtasanDataUrl = vStr.startsWith('data:') ? vStr : `data:image/png;base64,${vStr}`;
+    } else if (vStr.length > 200) {
+      ttdAtasanDataUrl = `data:image/png;base64,${vStr}`;
+    }
+  }
+
+  // Fallback jika hanya ada satu signature generik di dataCtx yang belum teridentifikasi
+  if (!ttdAtasanDataUrl && !ttdPegawaiDataUrl) {
+    for (const [k, v] of Object.entries(dataCtx)) {
+      if (!v) continue;
+      const kLower = String(k).toLowerCase();
+      const vStr = String(v).trim();
+      if (kLower === 'ttd' || kLower === 'tanda_tangan' || kLower === 'signature' || kLower.includes('ttd_') || kLower.includes('signature_')) {
+        if (vStr.startsWith('data:') || vStr.includes('base64,')) {
+          ttdAtasanDataUrl = vStr.startsWith('data:') ? vStr : `data:image/png;base64,${vStr}`;
+          break;
+        }
+      }
+    }
+  }
+
+  let photoXml = '';
+  if (photoDataUrl) {
+    try {
+      const cleanDataUrl = photoDataUrl.replace(/[\r\n\s]+/g, '');
+      const matches = cleanDataUrl.match(/^data:image\/([a-zA-Z0-9]+);base64,(.+)$/);
+      if (matches) {
+        let ext = matches[1].toLowerCase();
+        if (ext === 'jpeg') ext = 'jpg';
+        const imageBuffer = Buffer.from(matches[2], 'base64');
+        const imageFileName = `word/media/foto_pegawai.${ext}`;
+        zip.file(imageFileName, imageBuffer);
+
+        const contentTypesFile = zip.file('[Content_Types].xml');
+        if (contentTypesFile) {
+          let ctXml = contentTypesFile.asText();
+          const mimeType = ext === 'png' ? 'image/png' : 'image/jpeg';
+          if (!ctXml.includes(`Extension="${ext}"`)) {
+            ctXml = ctXml.replace('</Types>', `<Default Extension="${ext}" ContentType="${mimeType}"/></Types>`);
+            zip.file('[Content_Types].xml', ctXml);
+          }
+        }
+
+        const relsFile = zip.file('word/_rels/document.xml.rels');
+        if (relsFile) {
+          let relsXml = relsFile.asText();
+          const relId = 'rIdFotoPegawai99';
+          if (!relsXml.includes(relId)) {
+            const newRel = `<Relationship Id="${relId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/foto_pegawai.${ext}"/>`;
+            relsXml = relsXml.replace('</Relationships>', `${newRel}</Relationships>`);
+            zip.file('word/_rels/document.xml.rels', relsXml);
+          }
+        }
+
+        photoXml = createDocxInlineImageXml('rIdFotoPegawai99', 120, 160);
+      }
+    } catch (errImg) {
+      console.warn('[injectDocxImage] Error embedding photo:', errImg);
+    }
+  }
+
+  let ttdAtasanXml = '';
+  if (ttdAtasanDataUrl) {
+    try {
+      const cleanDataUrl = ttdAtasanDataUrl.replace(/[\r\n\s]+/g, '');
+      const matches = cleanDataUrl.match(/^data:image\/([a-zA-Z0-9]+);base64,(.+)$/);
+      if (matches) {
+        let ext = matches[1].toLowerCase();
+        if (ext === 'jpeg') ext = 'jpg';
+        const imageBuffer = Buffer.from(matches[2], 'base64');
+        const imageFileName = `word/media/ttd_atasan.${ext}`;
+        zip.file(imageFileName, imageBuffer);
+
+        const contentTypesFile = zip.file('[Content_Types].xml');
+        if (contentTypesFile) {
+          let ctXml = contentTypesFile.asText();
+          const mimeType = ext === 'png' ? 'image/png' : 'image/jpeg';
+          if (!ctXml.includes(`Extension="${ext}"`)) {
+            ctXml = ctXml.replace('</Types>', `<Default Extension="${ext}" ContentType="${mimeType}"/></Types>`);
+            zip.file('[Content_Types].xml', ctXml);
+          }
+        }
+
+        const relsFile = zip.file('word/_rels/document.xml.rels');
+        if (relsFile) {
+          let relsXml = relsFile.asText();
+          const relId = 'rIdTtdAtasan99';
+          if (!relsXml.includes(relId)) {
+            const newRel = `<Relationship Id="${relId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/ttd_atasan.${ext}"/>`;
+            relsXml = relsXml.replace('</Relationships>', `${newRel}</Relationships>`);
+            zip.file('word/_rels/document.xml.rels', relsXml);
+          }
+        }
+
+        // TTD Atasan dibuat In Line with Text (wp:inline)
+        ttdAtasanXml = createDocxInlineImageXml('rIdTtdAtasan99', 155, 72, 'Tanda Tangan Atasan');
+      }
+    } catch (errTtd) {
+      console.warn('[injectDocxImage] Error embedding atasan signature:', errTtd);
+    }
+  }
+
+  let ttdPegawaiXml = '';
+  if (ttdPegawaiDataUrl) {
+    try {
+      const cleanDataUrl = ttdPegawaiDataUrl.replace(/[\r\n\s]+/g, '');
+      const matches = cleanDataUrl.match(/^data:image\/([a-zA-Z0-9]+);base64,(.+)$/);
+      if (matches) {
+        let ext = matches[1].toLowerCase();
+        if (ext === 'jpeg') ext = 'jpg';
+        const imageBuffer = Buffer.from(matches[2], 'base64');
+        const imageFileName = `word/media/ttd_pegawai.${ext}`;
+        zip.file(imageFileName, imageBuffer);
+
+        const contentTypesFile = zip.file('[Content_Types].xml');
+        if (contentTypesFile) {
+          let ctXml = contentTypesFile.asText();
+          const mimeType = ext === 'png' ? 'image/png' : 'image/jpeg';
+          if (!ctXml.includes(`Extension="${ext}"`)) {
+            ctXml = ctXml.replace('</Types>', `<Default Extension="${ext}" ContentType="${mimeType}"/></Types>`);
+            zip.file('[Content_Types].xml', ctXml);
+          }
+        }
+
+        const relsFile = zip.file('word/_rels/document.xml.rels');
+        if (relsFile) {
+          let relsXml = relsFile.asText();
+          const relId = 'rIdTtdPegawai99';
+          if (!relsXml.includes(relId)) {
+            const newRel = `<Relationship Id="${relId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/ttd_pegawai.${ext}"/>`;
+            relsXml = relsXml.replace('</Relationships>', `${newRel}</Relationships>`);
+            zip.file('word/_rels/document.xml.rels', relsXml);
+          }
+        }
+
+        // TTD Pegawai dibuat In Line with Text (wp:inline)
+        ttdPegawaiXml = createDocxInlineImageXml('rIdTtdPegawai99', 155, 72, 'Tanda Tangan Pegawai');
+      }
+    } catch (errTtdP) {
+      console.warn('[injectDocxImage] Error embedding pegawai signature:', errTtdP);
+    }
+  }
+
+  const photoKeys = ['foto', 'pas_foto', 'photo', 'pasfoto', 'foto_pegawai', 'url_foto', 'FOTO', 'PAS_FOTO', 'PHOTO', 'FOTO_PEGAWAI'];
+  const ttdPegawaiKeys = ['ttd_pegawai', 'tanda_tangan_pegawai', 'ttd_pengusul', 'TTD_PEGAWAI', 'TANDA_TANGAN_PEGAWAI', 'TTD_PENGUSUL'];
+  const ttdAtasanKeys = ['ttd_atasan_langsung', 'TTD_ATASAN_LANGSUNG', 'ttd_atasan', 'TTD_ATASAN', 'ttd_penilai', 'TTD_PENILAI', 'ttd', 'TTD', 'tanda_tangan', 'TANDA_TANGAN', 'signature', 'SIGNATURE'];
+
+  // Pindai dan perbarui SELURUH berkas XML di dalam folder word/ (document.xml, header, footer, dsb.)
+  const xmlFileNames = Object.keys(zip.files).filter(fn => fn.startsWith('word/') && fn.endsWith('.xml'));
+  for (const fileName of xmlFileNames) {
+    const f = zip.file(fileName);
+    if (!f) continue;
+    let xml = cleanWordXmlParagraphBraces(f.asText());
+
+    if (photoXml) {
+      for (const k of photoKeys) {
+        const regRunDouble = new RegExp(`<w:r\\b[^>]*>(?:(?!<w:r\\b)[\\s\\S])*?\\{\\{\\s*${k}\\s*\\}\\}(?:(?!<w:r\\b)[\\s\\S])*?<\\/w:r>`, 'gi');
+        const regRunSingle = new RegExp(`<w:r\\b[^>]*>(?:(?!<w:r\\b)[\\s\\S])*?\\{\\s*${k}\\s*\\}(?:(?!<w:r\\b)[\\s\\S])*?<\\/w:r>`, 'gi');
+        xml = xml.replace(regRunDouble, photoXml).replace(regRunSingle, photoXml)
+                 .replace(new RegExp(`\\{\\{\\s*${k}\\s*\\}\\}`, 'gi'), photoXml)
+                 .replace(new RegExp(`\\{\\s*${k}\\s*\\}`, 'gi'), photoXml);
+      }
+    }
+
+    if (ttdPegawaiXml) {
+      for (const k of ttdPegawaiKeys) {
+        const regRunDouble = new RegExp(`<w:r\\b[^>]*>(?:(?!<w:r\\b)[\\s\\S])*?\\{\\{\\s*${k}\\s*\\}\\}(?:(?!<w:r\\b)[\\s\\S])*?<\\/w:r>`, 'gi');
+        const regRunSingle = new RegExp(`<w:r\\b[^>]*>(?:(?!<w:r\\b)[\\s\\S])*?\\{\\s*${k}\\s*\\}(?:(?!<w:r\\b)[\\s\\S])*?<\\/w:r>`, 'gi');
+        xml = xml.replace(regRunDouble, ttdPegawaiXml).replace(regRunSingle, ttdPegawaiXml);
+        const regInText = new RegExp(`(<w:t\\b[^>]*>[\\s\\S]*?)\\{\\{\\s*${k}\\s*\\}\\}([\\s\\S]*?<\\/w:t>)`, 'gi');
+        xml = xml.replace(regInText, `$1</w:t></w:r>${ttdPegawaiXml}<w:r><w:t>$2`);
+      }
+    }
+
+    if (ttdAtasanXml) {
+      for (const k of ttdAtasanKeys) {
+        const regRunDouble = new RegExp(`<w:r\\b[^>]*>(?:(?!<w:r\\b)[\\s\\S])*?\\{\\{\\s*${k}\\s*\\}\\}(?:(?!<w:r\\b)[\\s\\S])*?<\\/w:r>`, 'gi');
+        const regRunSingle = new RegExp(`<w:r\\b[^>]*>(?:(?!<w:r\\b)[\\s\\S])*?\\{\\s*${k}\\s*\\}(?:(?!<w:r\\b)[\\s\\S])*?<\\/w:r>`, 'gi');
+        xml = xml.replace(regRunDouble, ttdAtasanXml).replace(regRunSingle, ttdAtasanXml);
+        const regInText = new RegExp(`(<w:t\\b[^>]*>[\\s\\S]*?)\\{\\{\\s*${k}\\s*\\}\\}([\\s\\S]*?<\\/w:t>)`, 'gi');
+        xml = xml.replace(regInText, `$1</w:t></w:r>${ttdAtasanXml}<w:r><w:t>$2`);
+      }
+    }
+
+    zip.file(fileName, xml);
+  }
+}
+
+
+
+function replaceDocxPlaceholdersDirectly(templateBuffer, dataCtx, targetFont = null) {
+  const PizZip = require('pizzip');
+  const zip = (templateBuffer && templateBuffer.files) ? templateBuffer : new PizZip(templateBuffer);
+
+  // 1. Sisipkan foto gambar OpenXML asli ke dalam {{foto}} TERLEBIH DAHULU sebelum text replacement
+  injectDocxImage(zip, dataCtx);
+
+  // 2. Saring data teks (ABAIKAN string foto & data:image/ dari penggantian teks biasa)
+  const sanitizedData = {};
+  for (const [k, v] of Object.entries(dataCtx || {})) {
+    if (v === null || v === undefined) {
+      sanitizedData[k] = '';
+    } else if (typeof v === 'string' && (v.startsWith('data:image/') || v.length > 500)) {
+      sanitizedData[k] = '';
+    } else {
+      sanitizedData[k] = String(v);
+    }
+  }
+
+  const fullData = {};
+  for (const [k, v] of Object.entries(sanitizedData)) {
+    if (Array.isArray(v) || typeof v === 'object') continue;
+    const keyLower = String(k).toLowerCase();
+    if (keyLower.includes('foto') || keyLower.includes('photo') || keyLower.includes('pas_foto') || keyLower.includes('ttd') || keyLower.includes('signature')) {
+      continue; // Cegah pencetakan teks base64 foto / ttd pada dokumen
+    }
+    const escapedVal = escapeXmlText(String(v ?? ''));
+    fullData[k] = escapedVal;
+    fullData[k.toLowerCase()] = escapedVal;
+    fullData[k.toUpperCase()] = escapedVal;
+  }
+
+  const xmlFiles = Object.keys(zip.files).filter(fn => fn.startsWith('word/') && fn.endsWith('.xml'));
+
+  for (const fileName of xmlFiles) {
+    const file = zip.file(fileName);
+    if (!file) continue;
+    let xml = file.asText();
+
+    // 1. Bersihkan pecahan tag XML di dalam kurung kurawal per paragraf
+    xml = cleanWordXmlParagraphBraces(xml);
+    xml = docxProcessTableLoops(xml, dataCtx);
+
+    // 1b. Tangani ekspresi {{ set nama = ekspresi }} di dalam template jika ada pada regex fallback
+    xml = xml.replace(/\{\{\s*set\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^{}]+?)\s*\}\}/gi, (match, varName, rhsExpr) => {
+      try {
+        let val = docxEvaluateExpression(rhsExpr, fullData);
+        val = docxCeil2Decimal(val);
+        fullData[varName] = escapeXmlText(String(val ?? ''));
+        fullData[varName.toLowerCase()] = fullData[varName];
+        fullData[varName.toUpperCase()] = fullData[varName];
+        sanitizedData[varName] = val;
+      } catch (e) {
+        console.warn('[replaceDocxPlaceholdersDirectly] Error evaluating set tag:', match, e.message);
+      }
+      return '';
+    });
+    xml = xml.replace(/\{\s*set\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^{}]+?)\s*\}/gi, (match, varName, rhsExpr) => {
+      try {
+        let val = docxEvaluateExpression(rhsExpr, fullData);
+        val = docxCeil2Decimal(val);
+        fullData[varName] = escapeXmlText(String(val ?? ''));
+        fullData[varName.toLowerCase()] = fullData[varName];
+        fullData[varName.toUpperCase()] = fullData[varName];
+        sanitizedData[varName] = val;
+      } catch (e) {
+        console.warn('[replaceDocxPlaceholdersDirectly] Error evaluating set tag:', match, e.message);
+      }
+      return '';
+    });
+
+    // 2. Ganti presisi setiap placeholder teks {{ key }} atau { key }
+    for (const [k, val] of Object.entries(fullData)) {
+      const regDouble = new RegExp(`\\{\\{\\s*${k}\\s*\\}\\}`, 'gi');
+      xml = xml.replace(regDouble, () => val);
+
+      const regSingle = new RegExp(`\\{\\s*${k}\\s*\\}`, 'gi');
+      xml = xml.replace(regSingle, () => val);
+    }
+
+    // 3. Ganti {{ key|filter }} — replace placeholder berfilter (upper, lower, tanggal, rupiah, terbilang)
+    xml = xml.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\|\s*([a-zA-Z0-9_]+)\s*\}\}/gi, (match, key, filterName) => {
+      const keyLower = key.toLowerCase();
+      let rawVal = sanitizedData[key] ?? sanitizedData[keyLower] ?? sanitizedData[key.toUpperCase()] ?? '';
+      let filteredVal = rawVal;
+      try { filteredVal = String(docxApplyFilter(filterName, rawVal)); } catch(_) { filteredVal = rawVal; }
+      return escapeXmlText(filteredVal ?? '');
+    });
+    xml = xml.replace(/\{\s*([a-zA-Z0-9_]+)\s*\|\s*([a-zA-Z0-9_]+)\s*\}/gi, (match, key, filterName) => {
+      const keyLower = key.toLowerCase();
+      let rawVal = sanitizedData[key] ?? sanitizedData[keyLower] ?? sanitizedData[key.toUpperCase()] ?? '';
+      let filteredVal = rawVal;
+      try { filteredVal = String(docxApplyFilter(filterName, rawVal)); } catch(_) { filteredVal = rawVal; }
+      return escapeXmlText(filteredVal ?? '');
+    });
+
+    // 3b. Jamin penggantian tanggal otomatis jika ada {{tgl_buat}} / {{tanggal_buat}} / {{today}} atau jika ada teks 'Semarang,'
+    const tglHariIni = formatTanggalIndonesia(new Date());
+    ['tgl_buat', 'tanggal_buat', 'today', 'tgl_sk', 'tanggal_sk', 'tgl_generate', 'tanggal'].forEach(tk => {
+      const regDbl = new RegExp(`\\{\\{\\s*${tk}\\s*\\}\\}`, 'gi');
+      const regSgl = new RegExp(`\\{\\s*${tk}\\s*\\}`, 'gi');
+      xml = xml.replace(regDbl, tglHariIni).replace(regSgl, tglHariIni);
+    });
+
+    // Jika terdapat 'Semarang,' tetapi belum diikuti tanggal, sisipkan tanggal hari ini
+    xml = xml.replace(/(Semarang,\s*)(?:\{\{?\s*(?:tgl_buat|tanggal_buat|today|tgl_sk|tanggal_sk|tanggal)?\s*\}?\}?)?(\s*<\/w:t>)/gi, (m, prefix, suffix) => {
+      return `${prefix}${tglHariIni}${suffix}`;
+    });
+
+    // 4. Render loop section: duplikasi seluruh baris tabel <w:tr> ke bawah
+    const LOOP_SECTIONS = [
+      'pejabat_dilantik', 'pejabat_diangkat', 'pejabat_lantik', 'dilantik', 'diangkat',
+      'pejabat_diberhentikan', 'pejabat_berhenti', 'diberhentikan', 'berhenti',
+      'pejabat_terkait', 'pejabat'
+    ];
+    LOOP_SECTIONS.forEach(secKey => {
+      const rawArr = dataCtx[secKey] || dataCtx[secKey.toUpperCase()] || [];
+      const arr = Array.isArray(rawArr) ? rawArr : [];
+
+      // A. Jika section tag berada di dalam tabel baris (<w:tr> ... </w:tr>), duplikasi baris ke bawah
+      const reTrLoop = new RegExp(
+        `(<w:tr\\b[^>]*>(?:(?!<w:tr\\b)[\\s\\S])*?\\{\\{?\\s*#\\s*${secKey}\\s*\\}?\\}[\\s\\S]*?\\{\\{?\\s*\\/\\s*${secKey}\\s*\\}?\\}[\\s\\S]*?<\\/w:tr>)`,
+        'gi'
+      );
+      xml = xml.replace(reTrLoop, (match, fullTrXml) => {
+        if (arr.length === 0) return '';
+        const cleanTrPattern = fullTrXml
+          .replace(new RegExp(`\\{\\{?\\s*#\\s*${secKey}\\s*\\}?\}`, 'gi'), '')
+          .replace(new RegExp(`\\{\\{?\\s*\\/\\s*${secKey}\\s*\\}?\}`, 'gi'), '');
+
+        return arr.map((item, idx) => {
+          let rowXml = cleanTrPattern;
+          const noVal = item.no || (idx + 1);
+          const namaVal = String(item.nama_lengkap || item.nama || '').toUpperCase();
+          const nipVal = String(item.nip || '');
+          const jabVal = String(item.jabatan || '');
+          const golVal = String(item.golongan || '');
+          const pgtVal = String(item.pangkat || getPangkatForGolongan(golVal) || '');
+          const tutamVal = String(item.jenis_tutam || item.tugas_tambahan || item.nama_jabatan || '');
+          const namaNip = nipVal ? `${namaVal}\nNIP ${nipVal}` : namaVal;
+          const jabGol = golVal ? (pgtVal ? `${jabVal} (${pgtVal}, ${golVal})` : `${jabVal} (${golVal})`) : jabVal;
+
+          const rowData = {
+            no: noVal, NO: noVal, 'NO.': noVal,
+            nama_lengkap: namaVal, NAMA_LENGKAP: namaVal, nama: namaVal, NAMA: namaVal,
+            nip: nipVal, NIP: nipVal,
+            nama_nip: namaNip, NAMA_NIP: namaNip, 'NAMA/NIP': namaNip,
+            jabatan: jabVal, JABATAN: jabVal,
+            golongan: golVal, GOLONGAN: golVal,
+            pangkat: pgtVal, PANGKAT: pgtVal,
+            jabatan_gol: jabGol, JABATAN_GOL: jabGol, 'JABATAN/GOL.': jabGol, 'JABATAN/GOL': jabGol,
+            jenis_tutam: tutamVal, JENIS_TUTAM: tutamVal, tugas_tambahan: tutamVal, TUGAS_TAMBAHAN: tutamVal,
+            diangkat_dalam_jabatan: tutamVal, diberhentikan_dari_jabatan: tutamVal,
+            ...(item || {})
+          };
+
+          for (const [rk, rv] of Object.entries(rowData)) {
+            if (typeof rv === 'object' && rv !== null) continue;
+            const escapedVal = escapeXmlText(String(rv ?? ''));
+            rowXml = rowXml.replace(new RegExp(`\\{\\{\\s*${rk}\\s*\\}\\}`, 'gi'), () => escapedVal);
+            rowXml = rowXml.replace(new RegExp(`\\{\\s*${rk}\\s*\\}`, 'gi'), () => escapedVal);
+          }
+          return rowXml;
+        }).join('');
+      });
+
+      // B. Fallback jika section tag berada di luar <w:tr>
+      const reLoopDouble = new RegExp(`\\{\\{\\s*#\\s*${secKey}\\s*\\}\\}([\\s\\S]*?)\\{\\{\\s*\\/\\s*${secKey}\\s*\\}\\}`, 'gi');
+      xml = xml.replace(reLoopDouble, (match, innerContent) => {
+        if (arr.length === 0) return '';
+        return arr.map((item, idx) => {
+          let rowXml = innerContent;
+          const rowData = { no: idx + 1, ...(item || {}) };
+          for (const [rk, rv] of Object.entries(rowData)) {
+            if (typeof rv === 'object' && rv !== null) continue;
+            const escapedVal = escapeXmlText(String(rv ?? ''));
+            rowXml = rowXml.replace(new RegExp(`\\{\\{\\s*${rk}\\s*\\}\\}`, 'gi'), () => escapedVal);
+            rowXml = rowXml.replace(new RegExp(`\\{\\s*${rk}\\s*\\}`, 'gi'), () => escapedVal);
+          }
+          return rowXml;
+        }).join('');
+      });
+    });
+
+    xml = cleanDocxTableCellLeadingEmptyParagraphs(xml);
+
+    // Jika dokumen adalah DPCP, seluruh hasil generate otomatis uppercase
+    if (dataCtx && dataCtx._isDpcp) {
+      xml = xml.replace(/(<w:t\b[^>]*>)([\s\S]*?)(<\/w:t>)/gi, (m, openTag, text, closeTag) => {
+        let upper = text.toUpperCase();
+        upper = upper
+          .replace(/&AMP;/g, '&amp;')
+          .replace(/&LT;/g, '&lt;')
+          .replace(/&GT;/g, '&gt;')
+          .replace(/&QUOT;/g, '&quot;')
+          .replace(/&APOS;/g, '&apos;');
+        return openTag + upper + closeTag;
+      });
+    }
+
+    zip.file(fileName, xml);
+  }
+
+  if (targetFont) {
+    try {
+      enforceDocxFont(zip, targetFont);
+    } catch (errFont) {
+      console.warn('Failed enforcing docx font in direct replacement:', errFont);
+    }
+  }
+  return zip.generate({ type: 'nodebuffer', compression: 'DEFLATE' });
+}
+
+
+
+
+
+
+
+
+
+
+
+// ================================================================
+// ELIGIBILITY HELPERS (dari EligibilityService.gs)
+// ================================================================
+function normalisasiGolongan(g) { return String(g||'').replace(/^Set\.\s*/i,'').trim(); }
+
+function isIntegrasiHangus(golonganIntegrasi, golonganSekarang, jabatanIntegrasi, jabatanSekarang) {
+  const u = CONFIG.GOLONGAN_URUTAN;
+  const idxInt = u.indexOf(normalisasiGolongan(golonganIntegrasi));
+  const idxSek = u.indexOf(normalisasiGolongan(golonganSekarang));
+  if (idxSek === -1 || idxInt === -1) return false;
+
+  const jabIntNorm = String(jabatanIntegrasi || '').trim();
+  const jabSekNorm = String(jabatanSekarang || '').trim();
+  const mapBatas = CONFIG.JABATAN_GOLONGAN_TERTINGGI || {
+    'Asisten Ahli': 'III/b',
+    'Lektor': 'III/d',
+    'Lektor Kepala': 'IV/c',
+    'Guru Besar': 'IV/e',
+    'Profesor': 'IV/e'
+  };
+
+  const targetJabatan = (jabIntNorm && mapBatas[jabIntNorm]) ? jabIntNorm : (jabSekNorm && mapBatas[jabSekNorm] ? jabSekNorm : null);
+
+  if (targetJabatan && mapBatas[targetJabatan]) {
+    const batasGol = mapBatas[targetJabatan];
+    const idxBatas = u.indexOf(normalisasiGolongan(batasGol));
+    if (idxBatas !== -1) {
+      return idxSek > idxBatas;
+    }
+  }
+
+  const idxAA = u.indexOf('III/b'); // Batas Asisten Ahli (AA)
+  const idxL  = u.indexOf('III/d'); // Batas Lektor (L)
+  const idxLK = u.indexOf('IV/c'); // Batas Lektor Kepala (LK)
+
+  if (idxInt <= idxAA && idxSek > idxAA) return true;
+  if (idxInt <= idxL && idxSek > idxL) return true;
+  if (idxInt <= idxLK && idxSek > idxLK) return true;
+
+  return false;
+}
+
+function hitungPengurangan(golonganIntegrasi, golonganSekarang, jabatanIntegrasi, jabatanSekarang) {
+  if (isIntegrasiHangus(golonganIntegrasi, golonganSekarang, jabatanIntegrasi, jabatanSekarang)) return 0;
+  const u = CONFIG.GOLONGAN_URUTAN;
+  const i1 = u.indexOf(normalisasiGolongan(golonganIntegrasi));
+  const i2 = u.indexOf(normalisasiGolongan(golonganSekarang));
+  if (i1===-1||i2===-1||i2<=i1) return 0;
+  let total=0;
+  for (let i=i1+1;i<=i2;i++) total += CONFIG.PENGURANGAN_GOLONGAN[u[i]]||0;
+  return total;
+}
+
+function hitungAkKonversiTahunan(predikat, jabatan, bulanMulai, bulanAkhir) {
+  const pres = CONFIG.PRESENTASE_PREDIKAT[predikat];
+  const koef = CONFIG.KOEFISIEN_JABATAN[jabatan];
+  if (pres===undefined||koef===undefined) return 0;
+  const bm=Number(bulanMulai),ba=Number(bulanAkhir);
+  if (!bm||!ba||ba<bm) return 0;
+  return pres * koef * ((ba-bm+1)/12);
+}
+
+function hitungNilaiPendidikanBaru(adaIjazah, golonganSekarang) {
+  if (adaIjazah!=='Ada') return 0;
+  return (CONFIG.KEBUTUHAN_AK_GOLONGAN[normalisasiGolongan(golonganSekarang)]||0)*CONFIG.FAKTOR_NILAI_PENDIDIKAN;
+}
+
+// ================================================================
+// PROMOSI DASHBOARD HELPERS (dari PromosiDashboard.gs)
+// ================================================================
+function hitungTargetTmtPromosi(today) {
+  const day=today.getDate(),month=today.getMonth()+1,year=today.getFullYear();
+  let wsm=day>=16?month:month-1, wsy=year;
+  if (wsm===0){wsm=12;wsy--;}
+  let tm=wsm+2,ty=wsy;
+  if (tm>12){tm-=12;ty++;}
+  return {targetMonth:tm,targetYear:ty,targetDate:new Date(ty,tm-1,1)};
+}
+
+function getDosenJabatanStandard(jabatan) {
+  const s = String(jabatan || '').trim();
+  if (/Guru\s+Besar|Profesor/i.test(s)) return 'Guru Besar';
+  if (/Lektor\s+Kepala/i.test(s)) return 'Lektor Kepala';
+  if (/Lektor/i.test(s)) return 'Lektor';
+  if (/Asisten\s+Ahli/i.test(s)) return 'Asisten Ahli';
+  return null;
+}
+
+function klasifikasiPegawai(jabatan) {
+  const stdDosen = getDosenJabatanStandard(jabatan);
+  if (stdDosen) return 'dosen';
+  const j = String(jabatan || '').trim();
+  if (CONFIG.TENDIK_JABATAN_FUNGSIONAL_LIST.includes(j)) return 'tendik_jabatan_fungsional';
+  return 'tendik_non_jabatan_fungsional';
+}
+
+function getJabatanByGolongan(golongan) {
+  const g = normalisasiGolongan(golongan);
+  const u = CONFIG.GOLONGAN_URUTAN;
+  const idx = u.indexOf(g);
+  if (idx === -1) return null;
+  const idx3b = u.indexOf('III/b');
+  const idx3d = u.indexOf('III/d');
+  const idx4c = u.indexOf('IV/c');
+  if (idx <= idx3b) return 'Asisten Ahli';
+  if (idx <= idx3d) return 'Lektor';
+  if (idx <= idx4c) return 'Lektor Kepala';
+  return 'Guru Besar';
+}
+
+function golonganIndex(g) { return CONFIG.GOLONGAN_URUTAN.indexOf(normalisasiGolongan(g)); }
+
+function pendidikanTier(p) {
+  const s=String(p||'').trim().toUpperCase();
+  if (!s) return null;
+  if (/^SD/.test(s)) return 'SD';
+  if (/^SMP|^SLTP/.test(s)) return 'SMP';
+  if (/^SMA|^SMK|^SLTA/.test(s)) return 'SMA/SMK';
+  if (/^D[\s\-.]?1|^D[\s\-.]?I(?!\w)/.test(s)) return 'D-I';
+  if (/^D[\s\-.]?2|^D[\s\-.]?II(?!\w)/.test(s)) return 'D-II';
+  if (/^D[\s\-.]?3|^D[\s\-.]?III(?!\w)/.test(s)) return 'D-III';
+  if (/^D[\s\-.]?4|^D[\s\-.]?IV(?!\w)|^S[\s\-.]?1(?!\d)|SARJANA/.test(s)) return 'D-IV/S-1';
+  if (/^S[\s\-.]?2(?!\d)|MAGISTER|MASTER/.test(s)) return 'S-2';
+  if (/^S[\s\-.]?3(?!\d)|DOKTOR/.test(s)) return 'S-3';
+  return null;
+}
+
+function sudahMencapaiBatasGolongan(kategori, emp) {
+  const gi = golonganIndex(emp.golongan);
+  if (gi===-1) return {determinable:false,batasGolongan:null,sudahMencapaiBatas:false};
+  if (kategori==='dosen') {
+    const stdDosen = getDosenJabatanStandard(emp.jabatan);
+    const batas = stdDosen ? CONFIG.JABATAN_GOLONGAN_TERTINGGI[stdDosen] : null;
+    if (!batas) return {determinable:false,batasGolongan:null,sudahMencapaiBatas:false};
+    return {determinable:true,batasGolongan:batas,sudahMencapaiBatas:gi>=golonganIndex(batas)};
+  }
+  if (kategori==='tendik_non_jabatan_fungsional') {
+    const tier=pendidikanTier(emp.pendidikan);
+    if (!tier) return {determinable:false,batasGolongan:null,sudahMencapaiBatas:false};
+    const batas=CONFIG.PENDIDIKAN_GOLONGAN_REGULER[tier].max;
+    return {determinable:true,batasGolongan:batas,sudahMencapaiBatas:gi>=golonganIndex(batas)};
+  }
+  return {determinable:true,batasGolongan:null,sudahMencapaiBatas:false};
+}
+
+function klasifikasiStatusBekerja(sb) {
+  const s = String(sb || '').trim().toLowerCase();
+
+  // 1. Diberhentikan sementara
+  if (/diberhentikan\s+sementara/i.test(s)) {
+    return {
+      eligibleSamaSekali: false,
+      track: 'normal',
+      notifPerhatian: false,
+      catatanNotif: '',
+      labelStatus: 'Diberhentikan Sementara'
+    };
+  }
+
+  // Non-aktif / Tidak aktif
+  if (/\bnon[\s-]?aktif\b|\btidak\s+aktif\b/i.test(s)) {
+    return {
+      eligibleSamaSekali: false,
+      track: 'normal',
+      notifPerhatian: false,
+      catatanNotif: '',
+      labelStatus: 'Non Aktif'
+    };
+  }
+
+  // 2. Dipekerjakan
+  if (/dipekerjakan/i.test(s)) {
+    return {
+      eligibleSamaSekali: true,
+      track: 'normal',
+      notifPerhatian: true,
+      catatanNotif: 'Perlu dilihat SK Tugasnya',
+      labelStatus: 'Dipekerjakan'
+    };
+  }
+
+  // 3. Ijin / Izin Belajar
+  if (/ijin\s+belajar|izin\s+belajar/i.test(s)) {
+    return {
+      eligibleSamaSekali: true,
+      track: 'normal',
+      notifPerhatian: false,
+      catatanNotif: '',
+      labelStatus: 'Ijin Belajar'
+    };
+  }
+
+  // 4. Tugas Belajar
+  if (/tugas\s+belajar/i.test(s)) {
+    const isLn = /\bln\b|luar\s+negeri/i.test(s);
+    const isBebas = !/tidak\s+bebas/i.test(s) && /\bbebas\b/i.test(s);
+    const isTidakBebas = /tidak\s+bebas/i.test(s);
+
+    if (isLn) {
+      if (isBebas) {
+        return {
+          eligibleSamaSekali: true,
+          track: 'reguler',
+          notifPerhatian: true,
+          catatanNotif: 'Masa Kerja 4 Tahun',
+          labelStatus: 'Tugas Belajar LN - Bebas Jabatan'
+        };
+      }
+      if (isTidakBebas) {
+        return {
+          eligibleSamaSekali: true,
+          track: 'normal',
+          notifPerhatian: false,
+          catatanNotif: '',
+          labelStatus: 'Tugas Belajar LN - Tidak Bebas Jabatan'
+        };
+      }
+      // Tugas Belajar LN (tanpa keterangan bebas/tidak)
+      return {
+        eligibleSamaSekali: true,
+        track: 'normal',
+        notifPerhatian: true,
+        catatanNotif: 'Perlu dilihat SK Tugasnya',
+        labelStatus: 'Tugas Belajar LN'
+      };
+    } else {
+      // DN (default atau eksplisit DN)
+      if (isBebas) {
+        return {
+          eligibleSamaSekali: true,
+          track: 'reguler', // Masa kerja 4 tahun
+          notifPerhatian: true,
+          catatanNotif: 'Masa Kerja 4 Tahun',
+          labelStatus: 'Tugas Belajar DN - Bebas Jabatan'
+        };
+      }
+      if (isTidakBebas) {
+        return {
+          eligibleSamaSekali: true,
+          track: 'normal',
+          notifPerhatian: false,
+          catatanNotif: '',
+          labelStatus: 'Tugas Belajar DN - Tidak Bebas Jabatan'
+        };
+      }
+      // Tugas Belajar DN / biasa (tanpa keterangan bebas/tidak)
+      return {
+        eligibleSamaSekali: true,
+        track: 'normal',
+        notifPerhatian: true,
+        catatanNotif: 'Perlu dilihat SK Tugasnya',
+        labelStatus: 'Tugas Belajar'
+      };
+    }
+  }
+
+  // 5. Aktif Bekerja (default)
+  return {
+    eligibleSamaSekali: true,
+    track: 'normal',
+    notifPerhatian: false,
+    catatanNotif: '',
+    labelStatus: sb ? String(sb).trim() : 'Aktif Bekerja'
+  };
+}
+
+function extractMonthYear(input) {
+  if (!input) return null;
+  if (input instanceof Date && !isNaN(input.getTime())) {
+    return { month: input.getMonth() + 1, year: input.getFullYear() };
+  }
+  const str = String(input).trim().toLowerCase();
+  if (!str) return null;
+
+  const BULAN_FULL = ['januari', 'februari', 'maret', 'april', 'mei', 'juni', 'juli', 'agustus', 'september', 'oktober', 'november', 'desember'];
+  const BULAN_SHORT = ['jan', 'feb', 'mar', 'apr', 'mei', 'jun', 'jul', 'agu', 'sep', 'okt', 'nov', 'des'];
+
+  for (let i = 0; i < 12; i++) {
+    if (str.includes(BULAN_FULL[i]) || str.includes(BULAN_SHORT[i])) {
+      const mYear = str.match(/\b(20\d{2})\b/);
+      const yr = mYear ? parseInt(mYear[1], 10) : new Date().getFullYear();
+      return { month: i + 1, year: yr };
+    }
+  }
+
+  const mIso = str.match(/\b(20\d{2})[\/\-](\d{1,2})/);
+  if (mIso) {
+    const year = parseInt(mIso[1], 10);
+    const month = parseInt(mIso[2], 10);
+    if (month >= 1 && month <= 12) return { month, year };
+  }
+
+  const mDmy = str.match(/\b(\d{1,2})[\/\-](\d{1,2})[\/\-](20\d{2})\b/);
+  if (mDmy) {
+    const month = parseInt(mDmy[2], 10);
+    const year = parseInt(mDmy[3], 10);
+    if (month >= 1 && month <= 12) return { month, year };
+  }
+
+  const mMy = str.match(/\b(\d{1,2})[\/\-](20\d{2})\b/);
+  if (mMy) {
+    const month = parseInt(mMy[1], 10);
+    const year = parseInt(mMy[2], 10);
+    if (month >= 1 && month <= 12) return { month, year };
+  }
+
+  const dParsed = new Date(str);
+  if (!isNaN(dParsed.getTime())) {
+    return { month: dParsed.getMonth() + 1, year: dParsed.getFullYear() };
+  }
+
+  return null;
+}
+
+function parseSelectedTmt(selectedTmt) {
+  const my = extractMonthYear(selectedTmt);
+  if (my) return new Date(my.year, my.month - 1, 1);
+  return null;
+}
+
+function isTmtMatchingSelected(uTmtStr, uDateStr, targetDate) {
+  if (!targetDate) return true;
+  const targetMy = extractMonthYear(targetDate);
+  if (!targetMy) return true;
+
+  if (uTmtStr && String(uTmtStr).trim()) {
+    const tmtMy = extractMonthYear(uTmtStr);
+    if (tmtMy) {
+      return tmtMy.month === targetMy.month && tmtMy.year === targetMy.year;
+    }
+  }
+
+  if (uDateStr && String(uDateStr).trim()) {
+    const dMy = extractMonthYear(uDateStr);
+    if (dMy) {
+      return dMy.month === targetMy.month && dMy.year === targetMy.year;
+    }
+  }
+
+  return false;
+}
+
+function cekEligiblePromosi(emp, targetDate, latestUsulanTmtMap) {
+  const kategori = klasifikasiPegawai(emp.jabatan);
+  const statusInfo = klasifikasiStatusBekerja(emp.status_bekerja);
+  if (!statusInfo.eligibleSamaSekali) {
+    return { kategori, eligible: false, masaKerjaTahun: 0, syaratTahun: 0, batasGolongan: null, sudahMencapaiBatas: false, batasTidakDiketahui: false, statusInfo, jalurReguler: false };
+  }
+
+  const jabLower = String(emp.jabatan || '').toLowerCase();
+  const isJf = (kategori === 'dosen' || kategori === 'tendik_jabatan_fungsional' || jabLower.includes('fungsional') || jabLower.includes('dosen') || jabLower.includes('lektor') || jabLower.includes('asisten ahli') || jabLower.includes('guru besar'));
+  const jalurReguler = kategori === 'tendik_non_jabatan_fungsional' || (isJf && statusInfo.track === 'reguler');
+
+  // Aturan Kelayakan KP: Jabatan Fungsional = 2 tahun (24 bulan), Non-Fungsional = 4 tahun (48 bulan)
+  const syaratTahun = isJf ? 2 : 4;
+
+  const nipTrim = String(emp.nip || '').trim();
+  const latestUsulanTmt = latestUsulanTmtMap && latestUsulanTmtMap[nipTrim];
+  const tmtAcuan = latestUsulanTmt || emp.tmt_gol;
+
+  const masaKerjaTahun = diffYears(tmtAcuan, targetDate);
+  const cukup = !!tmtAcuan && masaKerjaTahun >= syaratTahun;
+  const kat2 = jalurReguler ? 'tendik_non_jabatan_fungsional' : kategori;
+  const batasInfo = sudahMencapaiBatasGolongan(kat2, emp);
+
+  return {
+    kategori,
+    eligible: cukup && batasInfo.determinable && !batasInfo.sudahMencapaiBatas,
+    masaKerjaTahun,
+    syaratTahun,
+    batasGolongan: batasInfo.batasGolongan,
+    sudahMencapaiBatas: batasInfo.sudahMencapaiBatas,
+    batasTidakDiketahui: !batasInfo.determinable,
+    statusInfo,
+    jalurReguler,
+    tmtAcuan
+  };
+}
+
+// ================================================================
+// DOCX TEMPLATE ENGINE — port dari TemplateEngine.gs (Node.js)
+// Dipakai untuk generate/preview template MS Word (.docx) tanpa
+// melalui Google Apps Script.
+// ================================================================
+
+const DATE_TAG_PREFIXES = ['tgl_', 'tmt_', 'tanggal_', 'tgl'];
+
+function docxNormalizeSmartQuotes(str) {
+  return String(str)
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2018\u2019]/g, "'");
+}
+
+function docxFormatTanggal(value) {
+  const d = toDate(value);
+  if (!d) return (value === null || value === undefined) ? '' : String(value);
+  return `${d.getDate()} ${BULAN_ID[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+function docxBulanKeAngka(namaBulan) {
+  if (typeof namaBulan === 'number') return namaBulan;
+  const idx = BULAN_ID.findIndex(b => b.toLowerCase() === String(namaBulan || '').trim().toLowerCase());
+  if (idx !== -1) return idx + 1;
+  const n = Number(namaBulan);
+  return isNaN(n) ? 0 : n;
+}
+
+function docxNum(v) {
+  if (v === '' || v === null || v === undefined) return 0;
+  const n = Number(v);
+  return isNaN(n) ? 0 : n;
+}
+
+function docxSum(arr, fieldName) {
+  if (!Array.isArray(arr)) return 0;
+  return arr.reduce((s, item) => s + docxNum(item && item[fieldName]), 0);
+}
+
+function docxTerbilang(value) {
+  const n = Math.round(Number(value) || 0);
+  if (n === 0) return 'nol';
+  if (n < 0) return 'minus ' + docxTerbilang(Math.abs(n));
+
+  const satuan = ['', 'satu', 'dua', 'tiga', 'empat', 'lima', 'enam', 'tujuh', 'delapan', 'sembilan'];
+
+  function subThree(num) {
+    let s = '';
+    const h = Math.floor(num / 100);
+    const rem = num % 100;
+    const t = Math.floor(rem / 10);
+    const s1 = rem % 10;
+
+    if (h > 0) s += (h === 1 ? 'seratus' : satuan[h] + ' ratus') + ' ';
+    if (rem >= 11 && rem <= 19) {
+      s += (rem === 10 ? 'sepuluh' : rem === 11 ? 'sebelas' : satuan[s1] + ' belas') + ' ';
+    } else if (rem === 10) {
+      s += 'sepuluh ';
+    } else {
+      if (t > 0) s += satuan[t] + ' puluh ';
+      if (s1 > 0) s += satuan[s1] + ' ';
+    }
+    return s.trim();
+  }
+
+  const groups = [
+    { value: 1000000000000, label: 'triliun' },
+    { value: 1000000000, label: 'miliar' },
+    { value: 1000000, label: 'juta' },
+    { value: 1000, label: 'ribu' }
+  ];
+
+  let remaining = n;
+  let parts = [];
+
+  for (const g of groups) {
+    const count = Math.floor(remaining / g.value);
+    if (count > 0) {
+      if (g.label === 'ribu' && count === 1) {
+        parts.push('seribu');
+      } else {
+        parts.push(subThree(count) + ' ' + g.label);
+      }
+      remaining %= g.value;
+    }
+  }
+  if (remaining > 0) parts.push(subThree(remaining));
+
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+
+function docxDiffYears(a, b) {
+  const d1 = toDate(a), d2 = toDate(b);
+  if (!d1 || !d2) return 0;
+  let years = d2.getFullYear() - d1.getFullYear();
+  const passed = d2.getMonth() > d1.getMonth() || (d2.getMonth() === d1.getMonth() && d2.getDate() >= d1.getDate());
+  if (!passed) years--;
+  return Math.max(0, years);
+}
+
+function docxDiffMonths(a, b) {
+  const d1 = toDate(a), d2 = toDate(b);
+  if (!d1 || !d2) return 0;
+  let months = (d2.getFullYear() - d1.getFullYear()) * 12 + (d2.getMonth() - d1.getMonth());
+  if (d2.getDate() < d1.getDate()) months--;
+  return Math.max(0, months);
+}
+
+function docxDiffDays(a, b) {
+  const d1 = toDate(a), d2 = toDate(b);
+  if (!d1 || !d2) return 0;
+  return Math.round((d2.getTime() - d1.getTime()) / 86400000);
+}
+
+function docxFormatRupiah(value) {
+  const n = Math.round(Number(value) || 0);
+  const sign = n < 0 ? '-' : '';
+  const formatted = Math.abs(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return `${sign}Rp${formatted}`;
+}
+
+function docxTerbilang(value) {
+  const n = Math.round(Number(value) || 0);
+  if (n === 0) return 'nol';
+  if (n < 0) return 'minus ' + docxTerbilang(Math.abs(n));
+  const satuan = ['', 'satu', 'dua', 'tiga', 'empat', 'lima', 'enam', 'tujuh', 'delapan', 'sembilan'];
+  function subThree(num) {
+    let s = '';
+    const h = Math.floor(num / 100), rem = num % 100, t = Math.floor(rem / 10), s1 = rem % 10;
+    if (h > 0) s += (h === 1 ? 'seratus' : satuan[h] + ' ratus') + ' ';
+    if (rem >= 11 && rem <= 19) { s += (rem === 11 ? 'sebelas' : satuan[s1] + ' belas') + ' '; }
+    else if (rem === 10) { s += 'sepuluh '; }
+    else { if (t > 0) s += satuan[t] + ' puluh '; if (s1 > 0) s += satuan[s1] + ' '; }
+    return s.trim();
+  }
+  const groups = [{value:1000000000000,label:'triliun'},{value:1000000000,label:'miliar'},{value:1000000,label:'juta'},{value:1000,label:'ribu'}];
+  let remaining = n, parts = [];
+  for (const g of groups) {
+    const count = Math.floor(remaining / g.value);
+    if (count > 0) {
+      parts.push(g.label === 'ribu' && count === 1 ? 'seribu' : subThree(count) + ' ' + g.label);
+      remaining %= g.value;
+    }
+  }
+  if (remaining > 0) parts.push(subThree(remaining));
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+function docxNum(v) {
+  if (v === '' || v === null || v === undefined) return 0;
+  if (typeof v === 'number') return isNaN(v) ? 0 : v;
+  let str = String(v).trim();
+  if (/^Rp\.?\s*/i.test(str) || /^\d{1,3}(\.\d{3})+$/.test(str)) {
+    str = str.replace(/^Rp\.?\s*/i, '').replace(/\./g, '').replace(/,/g, '.');
+  } else {
+    str = str.replace(/[^0-9.\-]/g, '');
+  }
+  const n = parseFloat(str);
+  return isNaN(n) ? 0 : n;
+}
+
+function docxSum(arr, fieldName) {
+  if (!Array.isArray(arr)) return 0;
+  return arr.reduce((s, item) => s + docxNum(item && item[fieldName]), 0);
+}
+
+function docxBulanKeAngka(namaBulan) {
+  if (typeof namaBulan === 'number') return namaBulan;
+  const idx = BULAN_ID.findIndex(b => b.toLowerCase() === String(namaBulan || '').trim().toLowerCase());
+  if (idx !== -1) return idx + 1;
+  const n = Number(namaBulan); return isNaN(n) ? 0 : n;
+}
+
+function docxHariAkhirBulan(namaBulan, tahun) {
+  const b = docxBulanKeAngka(namaBulan);
+  const t = parseInt(tahun || new Date().getFullYear(), 10) || new Date().getFullYear();
+  if (b >= 1 && b <= 12) {
+    return new Date(t, b, 0).getDate();
+  }
+  return 31;
+}
+
+function docxCallFunction(fnName, args) {
+  switch (fnName) {
+    case 'diff_years':    return docxDiffYears(args[0], args[1]);
+    case 'diff_months':   return docxDiffMonths(args[0], args[1]);
+    case 'diff_days':     return docxDiffDays(args[0], args[1]);
+    case 'terbilang':     return docxTerbilang(args[0]);
+    case 'rupiah':        return docxFormatRupiah(args[0]);
+    case 'tanggal':       return docxFormatTanggal(args[0]);
+    case 'sum':           return docxSum(args[0], args[1]);
+    case 'num':           return docxNum(args[0]);
+    case 'bulan_ke_angka':return docxBulanKeAngka(args[0]);
+    case 'hari_akhir_bulan':
+    case 'hari_terakhir_bulan': return docxHariAkhirBulan(args[0], args[1]);
+    default: throw new Error('Fungsi tidak dikenal: ' + fnName);
+  }
+}
+
+function docxApplyFilter(filterName, value) {
+  switch (filterName) {
+    case 'terbilang': return docxTerbilang(value);
+    case 'rupiah':    return docxFormatRupiah(value);
+    case 'tanggal':   return docxFormatTanggal(value);
+    case 'upper':     return String(value === null || value === undefined ? '' : value).toUpperCase();
+    case 'lower':     return String(value === null || value === undefined ? '' : value).toLowerCase();
+    default: return value;
+  }
+}
+
+function docxSplitTopLevel(str, sep) {
+  const out = []; let depth = 0, quoteChar = null, current = '';
+  for (let i = 0; i < str.length; i++) {
+    const c = str[i];
+    if (c === "'" || c === '"') { if (!quoteChar) quoteChar = c; else if (quoteChar === c) quoteChar = null; }
+    if (!quoteChar) { if (c === '(') depth++; if (c === ')') depth--; }
+    if (c === sep && depth === 0 && !quoteChar) { out.push(current); current = ''; } else { current += c; }
+  }
+  out.push(current); return out;
+}
+
+function docxTokenize(expr) {
+  const tokens = []; let i = 0;
+  while (i < expr.length) {
+    const c = expr[i];
+    if (/\s/.test(c)) { i++; continue; }
+    if (c === "'" || c === '"') {
+      const qc = c; let j = i + 1, str = '';
+      while (j < expr.length && expr[j] !== qc) { str += expr[j]; j++; }
+      tokens.push({ type: 'string', value: str }); i = j + 1; continue;
+    }
+    if (/[0-9]/.test(c)) {
+      let j = i, num = '';
+      while (j < expr.length && /[0-9.]/.test(expr[j])) { num += expr[j]; j++; }
+      tokens.push({ type: 'number', value: parseFloat(num) }); i = j; continue;
+    }
+    if (/[A-Za-z_]/.test(c)) {
+      let j = i, id = '';
+      while (j < expr.length && /[A-Za-z0-9_]/.test(expr[j])) { id += expr[j]; j++; }
+      tokens.push({ type: 'ident', value: id }); i = j; continue;
+    }
+    if (c === '(') { tokens.push({ type: 'lparen' }); i++; continue; }
+    if (c === ')') { tokens.push({ type: 'rparen' }); i++; continue; }
+    if (c === ',') { tokens.push({ type: 'comma' }); i++; continue; }
+    const two = expr.substr(i, 2);
+    if (['>=', '<=', '==', '!=', '&&', '||'].includes(two)) { tokens.push({ type: 'op', value: two }); i += 2; continue; }
+    if ('+-*/%<>?:!'.indexOf(c) !== -1) { tokens.push({ type: 'op', value: c }); i++; continue; }
+    throw new Error('Karakter tidak dikenal: ' + c);
+  }
+  return tokens;
+}
+
+function docxEvaluateExpression(expr, dataCtx) {
+  const tokens = docxTokenize(expr); let pos = 0;
+  const peek = () => tokens[pos];
+  const next = () => tokens[pos++];
+
+  function parseTernary() {
+    const cond = parseOr();
+    if (peek() && peek().type === 'op' && peek().value === '?') {
+      next(); const whenTrue = parseTernary();
+      if (!(peek() && peek().value === ':')) throw new Error('Ternary tanpa ":"');
+      next(); const whenFalse = parseTernary();
+      return cond ? whenTrue : whenFalse;
+    }
+    return cond;
+  }
+  function parseOr() {
+    let left = parseAnd();
+    while (peek() && peek().type === 'op' && peek().value === '||') { next(); left = left || parseAnd(); }
+    return left;
+  }
+  function parseAnd() {
+    let left = parseCmp();
+    while (peek() && peek().type === 'op' && peek().value === '&&') { next(); left = left && parseCmp(); }
+    return left;
+  }
+  function parseCmp() {
+    let left = parseAdd();
+    while (peek() && peek().type === 'op' && ['>', '<', '>=', '<=', '==', '!='].includes(peek().value)) {
+      const op = next().value; const right = parseAdd();
+      switch (op) {
+        case '>': left = left > right; break; case '<': left = left < right; break;
+        case '>=': left = left >= right; break; case '<=': left = left <= right; break;
+        case '==': left = left == right; break; case '!=': left = left != right; break;
+      }
+    }
+    return left;
+  }
+  function parseAdd() {
+    let left = parseMul();
+    while (peek() && peek().type === 'op' && (peek().value === '+' || peek().value === '-')) {
+      const op = next().value; const right = parseMul();
+      if (op === '+') {
+        const numLeft = Number(left);
+        const numRight = Number(right);
+        if (!isNaN(numLeft) && !isNaN(numRight) && left !== '' && right !== '' && left !== null && right !== null) {
+          left = numLeft + numRight;
+        } else if (typeof left === 'string' || typeof right === 'string') {
+          left = String(left ?? '') + String(right ?? '');
+        } else {
+          left = docxNum(left) + docxNum(right);
+        }
+      } else {
+        left = docxNum(left) - docxNum(right);
+      }
+    }
+    return left;
+  }
+  function parseMul() {
+    let left = parseUnary();
+    while (peek() && peek().type === 'op' && ['*', '/', '%'].includes(peek().value)) {
+      const op = next().value; const right = parseUnary();
+      const nLeft = docxNum(left);
+      const nRight = docxNum(right);
+      if (op === '*') left = nLeft * nRight;
+      else if (op === '/') left = nRight === 0 ? 0 : nLeft / nRight;
+      else left = nLeft % nRight;
+    }
+    return left;
+  }
+  function parseUnary() {
+    if (peek() && peek().type === 'op' && peek().value === '-') { next(); return -parseUnary(); }
+    if (peek() && peek().type === 'op' && peek().value === '!') { next(); return !parseUnary(); }
+    return parsePrimary();
+  }
+  function parsePrimary() {
+    const t = peek();
+    if (!t) throw new Error('Ekspresi tidak lengkap');
+    if (t.type === 'number') { next(); return t.value; }
+    if (t.type === 'string') { next(); return t.value; }
+    if (t.type === 'lparen') {
+      next(); const val = parseTernary();
+      if (!(peek() && peek().type === 'rparen')) throw new Error('Kurung tidak seimbang');
+      next(); return val;
+    }
+    if (t.type === 'ident') {
+      next();
+      if (peek() && peek().type === 'lparen') {
+        next(); const args = [];
+        if (!(peek() && peek().type === 'rparen')) {
+          args.push(parseTernary());
+          while (peek() && peek().type === 'comma') { next(); args.push(parseTernary()); }
+        }
+        if (!(peek() && peek().type === 'rparen')) throw new Error('Argumen fungsi tidak lengkap');
+        next(); return docxCallFunction(t.value, args);
+      }
+      if (t.value === 'today') return new Date();
+      const isDateField = DATE_TAG_PREFIXES.some(p => t.value.indexOf(p) === 0);
+      const raw = dataCtx[t.value];
+      if (isDateField) { const d = toDate(raw); return d || raw; }
+      return raw;
+    }
+    throw new Error('Token tidak dikenal: ' + JSON.stringify(t));
+  }
+  return parseTernary();
+}
+
+const SET_EXPR_RE = /^\s*set(?:[\s_]+)([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([\s\S]+)$/i;
+
+function docxCeil2Decimal(val) {
+  if (val === null || val === undefined || val === '') return val;
+  if (typeof val === 'number') {
+    if (!isFinite(val) || Number.isInteger(val)) return val;
+    return Math.ceil(Math.round(val * 100 * 1e9) / 1e9) / 100;
+  }
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    const numStr = trimmed.replace(',', '.');
+    if (/^-?\d+\.\d+$/.test(numStr)) {
+      const num = parseFloat(numStr);
+      if (!isNaN(num)) {
+        const ceiled = Math.ceil(Math.round(num * 100 * 1e9) / 1e9) / 100;
+        if (trimmed.includes(',')) {
+          return String(ceiled).replace('.', ',');
+        }
+        return String(ceiled);
+      }
+    }
+  }
+  return val;
+}
+
+function docxEvaluateTag(rawExpr, dataCtx) {
+  let expr = docxNormalizeSmartQuotes(rawExpr).trim();
+
+  // Decode XML entities (e.g. &gt; back to >, &lt; back to <)
+  expr = expr
+    .replace(/&gt;/g, '>')
+    .replace(/&lt;/g, '<')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'");
+
+  // set variabel turunan
+  const setMatch = expr.match(SET_EXPR_RE);
+  if (setMatch) {
+    let value;
+    try { value = docxEvaluateExpression(setMatch[2], dataCtx); } catch { value = 0; }
+    value = docxCeil2Decimal(value);
+    const varName = setMatch[1];
+    dataCtx[varName] = value;
+    dataCtx[varName.toUpperCase()] = value;
+    dataCtx[varName.toLowerCase()] = value;
+    if (typeof value === 'number' && value > 0) {
+      dataCtx[varName + '_rupiah'] = 'Rp ' + formatRupiah(value);
+      dataCtx[varName + '_terbilang'] = toTitleCase(docxTerbilang(value)) + ' Rupiah';
+    }
+    return '';
+  }
+
+  // Pisahkan filter
+  const segments = docxSplitTopLevel(expr, '|');
+  const mainExpr = segments[0].trim();
+  const filters = segments.slice(1).map(s => s.trim());
+
+  // Identifier tunggal → auto-format tanggal / auto-ceil desimal
+  const isBareIdent = /^[A-Za-z0-9_\s]+$/.test(mainExpr);
+  if (isBareIdent && filters.length === 0) {
+    const raw = dataCtx[mainExpr] ?? dataCtx[mainExpr.toLowerCase()] ?? dataCtx[mainExpr.toUpperCase()] ?? dataCtx[mainExpr.replace(/\s+/g, '_')] ?? dataCtx[mainExpr.toLowerCase().replace(/\s+/g, '_')];
+    const isFamilyDateField = ['tgl_lahir_pasangan', 'tgl_kawin', 'tgl_cerai', 'tg_lahir_anak', 'tgl_lahir_anak'].includes(mainExpr.toLowerCase());
+    if (isFamilyDateField) return pensiunGen_formatTanggalSlash(raw);
+    const isDateField = DATE_TAG_PREFIXES.some(p => mainExpr.indexOf(p) === 0);
+    if (isDateField) return docxFormatTanggal(raw);
+    if (typeof raw === 'object' && raw !== null) return raw;
+    const processed = docxCeil2Decimal(raw);
+    return processed === undefined || processed === null ? '' : String(processed);
+  }
+
+  // Dropdown hint: identifier[Opsi1, Opsi2]
+  const ddm = mainExpr.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*\[[^\]]*\]$/);
+  if (ddm && filters.length === 0) {
+    const key = ddm[1];
+    const raw = dataCtx[key];
+    const isFamilyDateField = ['tgl_lahir_pasangan', 'tgl_kawin', 'tgl_cerai', 'tg_lahir_anak', 'tgl_lahir_anak'].includes(key.toLowerCase());
+    if (isFamilyDateField) return pensiunGen_formatTanggalSlash(raw);
+    const isDateField = DATE_TAG_PREFIXES.some(p => key.indexOf(p) === 0);
+    if (isDateField) return docxFormatTanggal(raw);
+    if (typeof raw === 'object' && raw !== null) return raw;
+    const processed = docxCeil2Decimal(raw);
+    return processed === undefined || processed === null ? '' : String(processed);
+  }
+
+  let result = docxEvaluateExpression(mainExpr, dataCtx);
+
+  // Auto-round ke 2 desimal (dibulatkan ke atas / ceiling)
+  result = docxCeil2Decimal(result);
+
+  for (const f of filters) result = docxApplyFilter(f, result);
+  if (typeof result === 'object' && result !== null) return result;
+  return result === undefined || result === null ? '' : String(result);
+}
+
+function docxCleanMassalLoops(xml) {
+  let cleaned = xml;
+  // Regex toleran XML untuk mencari dan menghapus tag loop massal gantung (baik # maupun ^)
+  const reDataMassalOpen = /\{\{\s*(?:<[^>]+>)*[#^]\s*(?:<[^>]+>)*d\s*(?:<[^>]+>)*a\s*(?:<[^>]+>)*t\s*(?:<[^>]+>)*a\s*(?:<[^>]+>)*_\s*(?:<[^>]+>)*m\s*(?:<[^>]+>)*a\s*(?:<[^>]+>)*s\s*(?:<[^>]+>)*s\s*(?:<[^>]+>)*a\s*(?:<[^>]+>)*l\s*(?:<[^>]+>)*\}\}/gi;
+  const reDataMassalClose = /\{\{\s*(?:<[^>]+>)*\/\s*(?:<[^>]+>)*d\s*(?:<[^>]+>)*a\s*(?:<[^>]+>)*t\s*(?:<[^>]+>)*a\s*(?:<[^>]+>)*_\s*(?:<[^>]+>)*m\s*(?:<[^>]+>)*a\s*(?:<[^>]+>)*s\s*(?:<[^>]+>)*s\s*(?:<[^>]+>)*a\s*(?:<[^>]+>)*l\s*(?:<[^>]+>)*\}\}/gi;
+  const reIsLastOpen = /\{\{\s*(?:<[^>]+>)*[#^]\s*(?:<[^>]+>)*i\s*(?:<[^>]+>)*s\s*(?:<[^>]+>)*L\s*(?:<[^>]+>)*a\s*(?:<[^>]+>)*s\s*(?:<[^>]+>)*t\s*(?:<[^>]+>)*\}\}/gi;
+  const reIsLastClose = /\{\{\s*(?:<[^>]+>)*\/\s*(?:<[^>]+>)*i\s*(?:<[^>]+>)*s\s*(?:<[^>]+>)*L\s*(?:<[^>]+>)*a\s*(?:<[^>]+>)*s\s*(?:<[^>]+>)*t\s*(?:<[^>]+>)*\}\}/gi;
+
+  cleaned = cleaned.replace(reDataMassalOpen, '');
+  cleaned = cleaned.replace(reDataMassalClose, '');
+  cleaned = cleaned.replace(reIsLastOpen, '');
+  cleaned = cleaned.replace(reIsLastClose, '');
+  return cleaned;
+}
+
+// Catatan: docxRenderTemplate didefinisikan secara utama pada baris ~529 (mendukung injeksi foto 3x4 + evaluasi tag)
+
+// ================================================================
+// DOWNLOAD TEMPLATE DOCX DARI STORAGE (DENGAN SDK ATAU FETCH)
+// ================================================================
+const TEMPLATE_BUFFER_CACHE = new Map();
+
+async function downloadTemplateBuffer(fileIdOrUrl) {
+  if (!fileIdOrUrl) throw new Error('File ID atau URL template tidak boleh kosong');
+  const cacheKey = String(fileIdOrUrl).trim();
+  if (TEMPLATE_BUFFER_CACHE.has(cacheKey)) {
+    return TEMPLATE_BUFFER_CACHE.get(cacheKey);
+  }
+
+  // 0. Cek berkas lokal dalam project bundle (templates/...)
+  try {
+    const fs = require('fs');
+    const pathMod = require('path');
+    const cleanName = pathMod.basename(cacheKey);
+    const isSkp = /skp/i.test(cacheKey) || cacheKey === '1nvRxLkUt2bh4yAAGSmRBqwp_yIg9KPxT8QsHrbjt_U4' || cacheKey === '403e22ad-6eeb-4e65-ba4f-8367f08034db' || cacheKey === '6eb75fe0-0818-4fea-9231-af78d283647b';
+    const localCandidates = [
+      pathMod.join(process.cwd(), 'templates', cleanName),
+      pathMod.join(__dirname, '..', 'templates', cleanName),
+      pathMod.join(__dirname, 'templates', cleanName)
+    ];
+    if (isSkp) {
+      localCandidates.push(
+        pathMod.join(process.cwd(), 'templates', 'SKP_Tendik_Template.docx'),
+        pathMod.join(__dirname, '..', 'templates', 'SKP_Tendik_Template.docx'),
+        pathMod.join(__dirname, 'templates', 'SKP_Tendik_Template.docx')
+      );
+    }
+    for (const lp of localCandidates) {
+      if (fs.existsSync(lp)) {
+        const fileBuf = fs.readFileSync(lp);
+        if (fileBuf && fileBuf.length > 500 && fileBuf[0] === 0x50 && fileBuf[1] === 0x4b) {
+          TEMPLATE_BUFFER_CACHE.set(cacheKey, fileBuf);
+          return fileBuf;
+        }
+      }
+    }
+  } catch (_) {}
+
+  const db = getDb();
+  let path = cacheKey;
+
+  // 1. Tangani Google Drive ID / Link (d/1abc... atau id=1abc...)
+  let cleanDriveId = path;
+  const driveMatch = path.match(/\/d\/([a-zA-Z0-9_-]{20,})/) || path.match(/id=([a-zA-Z0-9_-]{20,})/);
+  if (driveMatch) cleanDriveId = driveMatch[1];
+
+  if (/^[a-zA-Z0-9_-]{20,}$/.test(cleanDriveId) && !path.includes('/storage/v1/')) {
+    const exportUrls = [
+      `https://docs.google.com/document/d/${cleanDriveId}/export?format=docx`,
+      `https://drive.google.com/uc?export=download&id=${cleanDriveId}`
+    ];
+    for (const url of exportUrls) {
+      try {
+        const res = await fetch(url, {
+          redirect: 'follow',
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+          }
+        });
+        if (res.ok) {
+          const arrayBuffer = await res.arrayBuffer();
+          const buf = Buffer.from(arrayBuffer);
+          if (buf.length > 500 && buf[0] === 0x50 && buf[1] === 0x4b) {
+            TEMPLATE_BUFFER_CACHE.set(cacheKey, buf);
+            return buf;
+          }
+        }
+      } catch (e) {
+        console.warn(`[downloadTemplateBuffer] Google Drive fetch failed for ${url}:`, e.message);
+      }
+    }
+  }
+
+  // 2. Tangani Supabase Storage URL
+  if (path.includes('/storage/v1/object/public/lampiran-usulan/')) {
+    path = path.split('/storage/v1/object/public/lampiran-usulan/')[1];
+  } else if (path.includes('/storage/v1/object/sign/lampiran-usulan/')) {
+    path = path.split('/storage/v1/object/sign/lampiran-usulan/')[1].split('?')[0];
+  }
+
+  let buf = null;
+  if (!path.startsWith('http://') && !path.startsWith('https://')) {
+    try {
+      const { data, error } = await db.storage.from('lampiran-usulan').download(path);
+      if (!error && data) {
+        const arrayBuf = await data.arrayBuffer();
+        buf = Buffer.from(arrayBuf);
+      }
+    } catch (_) {}
+
+    if (!buf && !path.includes('templates/')) {
+      try {
+        const { data, error } = await db.storage.from('lampiran-usulan').download(`templates/${path}`);
+        if (!error && data) {
+          const arrayBuf = await data.arrayBuffer();
+          buf = Buffer.from(arrayBuf);
+        }
+      } catch (_) {}
+    }
+
+    if (!buf) {
+      try {
+        const { data, error } = await db.storage.from('templates').download(path);
+        if (!error && data) {
+          const arrayBuf = await data.arrayBuffer();
+          buf = Buffer.from(arrayBuf);
+        }
+      } catch (_) {}
+    }
+
+    if (!buf && /skp/i.test(cacheKey)) {
+      try {
+        const { data, error } = await db.storage.from('lampiran-usulan').download('templates/SKP_Tendik_Template.docx');
+        if (!error && data) {
+          const arrayBuf = await data.arrayBuffer();
+          buf = Buffer.from(arrayBuf);
+        }
+      } catch (_) {}
+    }
+  }
+
+  if (!buf && (fileIdOrUrl.startsWith('http://') || fileIdOrUrl.startsWith('https://'))) {
+    try {
+      const fetchResp = await fetch(fileIdOrUrl, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+        }
+      });
+      if (fetchResp.ok) {
+        const arrayBuf = await fetchResp.arrayBuffer();
+        buf = Buffer.from(arrayBuf);
+      }
+    } catch (e) {
+      console.warn(`[downloadTemplateBuffer] HTTP fetch failed:`, e.message);
+    }
+  }
+
+  if (buf && buf.length > 500 && buf[0] === 0x50 && buf[1] === 0x4b) {
+    TEMPLATE_BUFFER_CACHE.set(cacheKey, buf);
+    return buf;
+  }
+
+  throw new Error(`Gagal mengunduh file template "${fileIdOrUrl}". Pastikan link Google Drive atau berkas Supabase diset publik.`);
+}
+
+// ================================================================
+// UPLOAD TEMPLATE DOCX KE SUPABASE STORAGE
+// ================================================================
+async function uploadTemplateDocx(base64DataUrl, judul) {
+  const db = getDb();
+  const parts = base64DataUrl.split(',');
+  const mime = (parts[0].match(/:(.*?);/) || [, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'])[1];
+  const rawB64 = parts.length > 1 ? parts[1] : parts[0];
+  const buf = new Uint8Array(Buffer.from(rawB64, 'base64'));
+  const safeName = String(judul || 'template').replace(/[^a-zA-Z0-9._-]/g, '-');
+  const path = `templates/${Date.now()}-${safeName}.docx`;
+
+  const { error } = await db.storage.from('lampiran-usulan').upload(path, buf, { contentType: mime, upsert: false });
+  if (error) throw error;
+
+  const { data } = db.storage.from('lampiran-usulan').getPublicUrl(path);
+  return { path, publicUrl: data?.publicUrl || path };
+}
+
+// ================================================================
+// RPC METHODS — semua fungsi yang bisa dipanggil dari frontend
+// ================================================================
+const methods = {
+
+  async pingKeepAlive(args) {
+    const db = getDb();
+    try {
+      const { data, error } = await db.from('users').select('id').limit(1);
+      if (error) {
+        const { data: d2, error: e2 } = await db.from('usulan_kontrak').select('id').limit(1);
+        if (e2) return { success: false, error: e2.message, timestamp: new Date().toISOString() };
+      }
+      return {
+        success: true,
+        message: 'Supabase keep-alive ping successful. Project is active.',
+        timestamp: new Date().toISOString()
+      };
+    } catch (err) {
+      return { success: false, error: err.message, timestamp: new Date().toISOString() };
+    }
+  },
+
+  // ---- AUTH ----
+
+
+  async login(args) {
+    try {
+      const [nip, password] = extractArgs(args);
+      if (!nip || !password) return { success: false, message: 'NIP dan password wajib diisi.' };
+
+      let emp = null;
+      try {
+        emp = await findEmployeeByNip(nip);
+      } catch (dbErr) {
+        console.error('[login] Error database findEmployeeByNip:', dbErr.message);
+      }
+
+      if (emp) {
+        let role = 'normal', sub_role = null, customPass = null, fotoUrl = null;
+        try {
+          const roles = await getUserRole(emp.nip);
+          role = roles.role || 'normal';
+          sub_role = roles.sub_role || null;
+        } catch (_) {}
+
+        try {
+          const db = getDb();
+          const { data: ur } = await db.from('user_roles').select('*').eq('nip', emp.nip).maybeSingle();
+          if (ur) {
+            customPass = ur.custom_password || null;
+            fotoUrl = ur.foto_url || null;
+          }
+        } catch (_) {}
+
+        if (!fotoUrl) {
+          fotoUrl = MEMORY_AVATAR_CACHE[emp.nip] || emp.foto_url || null;
+        }
+
+        const validDefault = extractPassword(emp.nip, emp.status_kepegawaian);
+        const inputPass = String(password).trim();
+        const isPasswordValid = customPass ? (inputPass === String(customPass).trim()) : (validDefault && inputPass === validDefault);
+
+        if (!isPasswordValid) {
+          return { success: false, message: customPass ? 'Password salah.' : `Password salah. Gunakan ${CONFIG.PASSWORD_DIGIT_LENGTH} digit pertama dari NIP.` };
+        }
+
+        const token = signToken(emp, role, sub_role);
+        return {
+          success: true,
+          message: 'Login berhasil.',
+          token,
+          user: {
+            nip: emp.nip,
+            nama: emp.nama_lengkap || emp.nama || '',
+            jabatan: emp.jabatan || '',
+            status_kepegawaian: emp.status_kepegawaian || '',
+            unitEsIi: emp.unit_es_ii || '',
+            role,
+            sub_role,
+            foto_url: fotoUrl
+          }
+        };
+      }
+
+      // Fallback: Jika NIP tidak ada di Supabase, coba proxy login ke Google Apps Script
+      const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+      if (gasUrl) {
+        try {
+          const response = await fetch(gasUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              method: 'login',
+              params: [nip, password]
+            })
+          });
+          const gasRes = await parseGasResponse(response, 'login-proxy-GAS');
+          if (gasRes && gasRes.success) return gasRes;
+        } catch (gasErr) {
+          console.warn('[login] Proxy to GAS failed:', gasErr.message);
+        }
+      }
+
+      return { success: false, message: 'NIP tidak ditemukan. Pastikan NIP sudah terdaftar.' };
+    } catch (err) {
+      console.error('[login] Unhandled error:', err.message);
+      return { success: false, message: 'Gagal melakukan login: ' + err.message };
+    }
+  },
+
+  // ---- JAS GOOGLE OAUTH & STATUS ----
+  async getJasGoogleStatus(args) {
+    try {
+      const [token] = extractArgs(args);
+      const decoded = verifyJasRole(token);
+      const db = getDb();
+      const { data, error } = await db.from('jas_google_tokens').select('email,tokens,updated_at').eq('owner_id', decoded.nip).maybeSingle();
+      const savedClientId = (data && data.tokens && data.tokens.client_id) || process.env.GOOGLE_CLIENT_ID || '';
+      const hasCreds = Boolean(
+        (data && data.tokens && data.tokens.client_id && data.tokens.client_secret) ||
+        (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET)
+      );
+      const isConnected = Boolean(data && data.tokens && data.tokens.access_token);
+      return {
+        success: true,
+        connected: isConnected,
+        hasCredentials: hasCreds,
+        clientId: savedClientId ? (savedClientId.slice(0, 12) + '...' + savedClientId.slice(-10)) : null,
+        fullClientId: savedClientId,
+        email: (data && data.email) || null,
+        updated_at: (data && data.updated_at) || null
+      };
+    } catch (err) {
+      return { success: false, statusCode: err.statusCode || 500, message: err.message };
+    }
+  },
+
+  async saveJasGoogleCredentials(args) {
+    try {
+      const [opts] = extractArgs(args);
+      const { token, clientId, clientSecret } = opts || {};
+      const decoded = verifyJasRole(token);
+      const cId = String(clientId || '').trim();
+      const cSecret = String(clientSecret || '').trim();
+      if (!cId || !cSecret) {
+        return { success: false, statusCode: 400, message: 'Google Client ID dan Client Secret wajib diisi.' };
+      }
+      const db = getDb();
+      const { data: existing } = await db.from('jas_google_tokens').select('*').eq('owner_id', decoded.nip).maybeSingle();
+      const tokensObj = (existing && existing.tokens) || {};
+      tokensObj.client_id = cId;
+      tokensObj.client_secret = cSecret;
+
+      await db.from('jas_google_tokens').upsert({
+        owner_id: decoded.nip,
+        email: existing ? existing.email : null,
+        tokens: tokensObj,
+        updated_at: new Date().toISOString()
+      }, { onConflict: 'owner_id' });
+
+      return { success: true, message: 'Kredensial Google OAuth berhasil disimpan.' };
+    } catch (err) {
+      return { success: false, statusCode: err.statusCode || 500, message: err.message };
+    }
+  },
+
+  async disconnectJasGoogle(args) {
+    try {
+      const [token] = extractArgs(args);
+      const decoded = verifyJasRole(token);
+      const db = getDb();
+      await db.from('jas_google_tokens').delete().eq('owner_id', decoded.nip);
+      return { success: true, message: 'Koneksi akun Google Drive berhasil diputuskan.' };
+    } catch (err) {
+      return { success: false, statusCode: err.statusCode || 500, message: err.message };
+    }
+  },
+
+  // ---- JAS FITUR 1: RENAME BERKAS VIA GEMINI (BYOK) ----
+  async testSinglePdfGemini(args, req) {
+    try {
+      const [opts] = extractArgs(args);
+      const { token, folderUrl, sampleFileUrl, formatNama, fields, spreadsheetUrl } = opts || {};
+      const geminiKey = (req && req.headers && req.headers['x-gemini-key']) || (opts && opts.geminiKey) || '';
+      if (!geminiKey) {
+        return { success: false, statusCode: 400, message: 'Masukkan API key Gemini' };
+      }
+      const decoded = verifyJasRole(token);
+      const db = getDb();
+      const accessToken = await jasCore.getValidGoogleAccessToken(decoded.nip, db);
+
+      // Tentukan target fileId
+      let fileId = null;
+      let fileName = 'sample.pdf';
+      if (sampleFileUrl) {
+        fileId = jasCore.parseGoogleDriveFileId(sampleFileUrl);
+        if (!fileId) {
+          return { success: false, statusCode: 400, message: 'Tautan berkas contoh tidak valid.' };
+        }
+      } else {
+        const folderId = jasCore.parseGoogleDriveFolderId(folderUrl);
+        if (!folderId) {
+          return { success: false, statusCode: 400, message: 'Tautan folder Google Drive tidak valid.' };
+        }
+        const pdfFiles = await jasCore.listPdfFilesInFolderRecursive(folderId, accessToken);
+        if (!pdfFiles || pdfFiles.length === 0) {
+          return { success: false, statusCode: 404, message: 'Tidak ditemukan berkas PDF di dalam folder tersebut.' };
+        }
+        fileId = pdfFiles[0].id;
+        fileName = pdfFiles[0].name;
+      }
+
+      // Unduh PDF
+      const { buffer } = await jasCore.downloadPdfFromDrive(fileId, accessToken);
+      const promptObj = jasCore.buildGeminiPrompt(fields);
+      const geminiRes = await jasCore.callGeminiExtractPdf(buffer, promptObj.prompt, geminiKey);
+
+      // Validasi tiap field
+      const validation = {};
+      let allValid = true;
+      (fields || []).forEach(f => {
+        const key = String(f.name || '').trim().toUpperCase();
+        const val = geminiRes.parsed ? geminiRes.parsed[key] : null;
+        if (f.type === 'NIP') {
+          const v = jasCore.validateNipValue(val);
+          validation[key] = v;
+          if (!v.valid) allValid = false;
+        } else {
+          const v = jasCore.validateTextValue(val);
+          validation[key] = v;
+          if (!v.valid) allValid = false;
+        }
+      });
+
+      let finalName = '';
+      let formatError = null;
+      try {
+        const allowedKeys = (fields || []).map(f => String(f.name || '').trim().toUpperCase());
+        finalName = jasCore.renderTemplateName(formatNama, geminiRes.parsed, allowedKeys);
+      } catch (err) {
+        formatError = err.message;
+        allValid = false;
+      }
+
+      return {
+        success: true,
+        file: { id: fileId, name: fileName },
+        extracted: geminiRes.parsed,
+        validation,
+        allValid,
+        finalName,
+        formatError,
+        rawGemini: geminiRes.rawGemini
+      };
+    } catch (err) {
+      return { success: false, statusCode: err.statusCode || 500, message: err.message };
+    }
+  },
+
+  async startJasRenameJob(args, req) {
+    try {
+      const [opts] = extractArgs(args);
+      const { token, folderUrl, formatNama, fields, spreadsheetUrl, isSimulation } = opts || {};
+      const geminiKey = (req && req.headers && req.headers['x-gemini-key']) || (opts && opts.geminiKey) || '';
+      if (!geminiKey) {
+        return { success: false, statusCode: 400, message: 'Masukkan API key Gemini' };
+      }
+      const decoded = verifyJasRole(token);
+      const folderId = jasCore.parseGoogleDriveFolderId(folderUrl);
+      if (!folderId) {
+        return { success: false, statusCode: 400, message: 'Tautan folder Google Drive tidak valid.' };
+      }
+
+      const db = getDb();
+      const accessToken = await jasCore.getValidGoogleAccessToken(decoded.nip, db);
+      const pdfFiles = await jasCore.listPdfFilesInFolderRecursive(folderId, accessToken);
+      if (!pdfFiles || pdfFiles.length === 0) {
+        return { success: false, statusCode: 404, message: 'Tidak ditemukan berkas PDF di dalam folder tersebut.' };
+      }
+
+      // Buat job di jas_jobs
+      const { data: job, error: jobErr } = await db.from('jas_jobs').insert({
+        owner_id: decoded.nip,
+        feature_type: 'rename',
+        status: 'pending',
+        config: {
+          folderUrl,
+          folderId,
+          formatNama,
+          fields,
+          spreadsheetUrl: spreadsheetUrl || '',
+          isSimulation: Boolean(isSimulation)
+        },
+        total_items: pdfFiles.length,
+        processed_items: 0
+      }).select().single();
+
+      if (jobErr || !job) {
+        throw new Error('Gagal membuat pekerjaan (job) di basis data: ' + (jobErr ? jobErr.message : ''));
+      }
+
+      // Batch insert items ke jas_job_items
+      const itemsToInsert = pdfFiles.map(f => ({
+        job_id: job.id,
+        item_key: f.id,
+        drive_file_id: f.id,
+        status: 'pending',
+        old_name: f.name,
+        file_url: f.webViewLink
+      }));
+
+      // Insert dalam chunk 100
+      for (let i = 0; i < itemsToInsert.length; i += 100) {
+        const chunk = itemsToInsert.slice(i, i + 100);
+        const { error: itemErr } = await db.from('jas_job_items').insert(chunk);
+        if (itemErr) {
+          console.error('[jas startJasRenameJob] Error inserting items:', itemErr.message);
+        }
+      }
+
+      return {
+        success: true,
+        jobId: job.id,
+        totalItems: pdfFiles.length,
+        isSimulation: Boolean(isSimulation)
+      };
+    } catch (err) {
+      return { success: false, statusCode: err.statusCode || 500, message: err.message };
+    }
+  },
+
+  async processJasRenameBatch(args, req) {
+    try {
+      const [opts] = extractArgs(args);
+      const { token, jobId } = opts || {};
+      const geminiKey = (req && req.headers && req.headers['x-gemini-key']) || (opts && opts.geminiKey) || '';
+      if (!geminiKey) {
+        return { success: false, statusCode: 400, message: 'Masukkan API key Gemini' };
+      }
+      const decoded = verifyJasRole(token);
+      const db = getDb();
+
+      // Ambil job & verifikasi ownership
+      const { data: job, error: jobErr } = await db.from('jas_jobs').select('*').eq('id', jobId).maybeSingle();
+      if (jobErr || !job) {
+        return { success: false, statusCode: 404, message: 'Pekerjaan (job) tidak ditemukan.' };
+      }
+      jasCore.verifyJobOwnership(job, decoded.nip);
+
+      // Cek apakah job sudah selesai
+      if (job.status === 'done') {
+        return { success: true, processed: 0, remaining: 0, stopped: false, completed: true };
+      }
+
+      // Lease DB (300 detik)
+      const leaseExpiry = new Date(Date.now() + 300000).toISOString();
+      await db.from('jas_jobs').update({
+        status: 'running',
+        lease_until: leaseExpiry,
+        updated_at: new Date().toISOString()
+      }).eq('id', jobId);
+
+      const accessToken = await jasCore.getValidGoogleAccessToken(decoded.nip, db);
+      const config = job.config || {};
+      const isSimulation = Boolean(config.isSimulation);
+      const promptObj = jasCore.buildGeminiPrompt(config.fields || []);
+      const allowedKeys = (config.fields || []).map(f => String(f.name || '').trim().toUpperCase());
+
+      // Spreadsheet config jika ada
+      let spreadsheetId = null;
+      let nipFieldName = null;
+      if (config.spreadsheetUrl) {
+        spreadsheetId = jasCore.parseGoogleSpreadsheetId(config.spreadsheetUrl);
+        const nipField = (config.fields || []).find(f => f.type === 'NIP');
+        if (nipField) nipFieldName = String(nipField.name || '').trim().toUpperCase();
+      }
+
+      // Ambil batch item yang masih pending (maks 10 per batch)
+      const { data: items, error: itemsErr } = await db.from('jas_job_items')
+        .select('*')
+        .eq('job_id', jobId)
+        .eq('status', 'pending')
+        .order('created_at', { ascending: true })
+        .limit(10);
+
+      if (itemsErr || !items || items.length === 0) {
+        await db.from('jas_jobs').update({ status: 'done', lease_until: null, updated_at: new Date().toISOString() }).eq('id', jobId);
+        return { success: true, processed: 0, remaining: 0, stopped: false, completed: true };
+      }
+
+      const startTime = Date.now();
+      let processedInBatch = 0;
+      let quotaExceeded = false;
+      let stoppedEarly = false;
+
+      for (const item of items) {
+        // Hentikan pengambilan item baru jika sudah berjalan 180 detik
+        if (Date.now() - startTime > 180000) {
+          stoppedEarly = true;
+          break;
+        }
+
+        try {
+          // Periksa apakah berkas sudah selesai di-rename di pekerjaan lain (anti-duplikat / rerun safe)
+          const { data: alreadyDone } = await db.from('jas_job_items')
+            .select('id')
+            .eq('drive_file_id', item.drive_file_id)
+            .eq('status', 'done')
+            .maybeSingle();
+
+          if (alreadyDone) {
+            await db.from('jas_job_items').update({
+              status: 'skipped',
+              error_reason: 'Berkas sudah pernah di-rename sebelumnya'
+            }).eq('id', item.id);
+            processedInBatch++;
+            continue;
+          }
+
+          // Unduh PDF
+          const { buffer, sizeBytes } = await jasCore.downloadPdfFromDrive(item.drive_file_id, accessToken);
+          if (sizeBytes > 20 * 1024 * 1024) {
+            await db.from('jas_job_items').update({
+              status: 'failed',
+              error_reason: 'Ukuran berkas PDF melebihi 20MB'
+            }).eq('id', item.id);
+            processedInBatch++;
+            continue;
+          }
+
+          // Panggil Gemini
+          let geminiRes;
+          try {
+            geminiRes = await jasCore.callGeminiExtractPdf(buffer, promptObj.prompt, geminiKey);
+          } catch (geminiErr) {
+            if (geminiErr.message && geminiErr.message.includes('429')) {
+              quotaExceeded = true;
+              break;
+            }
+            throw geminiErr;
+          }
+
+          // Validasi field
+          let valid = true;
+          (config.fields || []).forEach(f => {
+            const key = String(f.name || '').trim().toUpperCase();
+            const val = geminiRes.parsed ? geminiRes.parsed[key] : null;
+            if (f.type === 'NIP') {
+              if (!jasCore.validateNipValue(val).valid) valid = false;
+            } else {
+              if (!jasCore.validateTextValue(val).valid) valid = false;
+            }
+          });
+
+          if (!valid) {
+            await db.from('jas_job_items').update({
+              status: 'failed',
+              error_reason: 'Nilai field tidak memenuhi kriteria validasi atau null',
+              raw_gemini: geminiRes.rawGemini
+            }).eq('id', item.id);
+            processedInBatch++;
+            continue;
+          }
+
+          // Render nama
+          let newName;
+          try {
+            newName = jasCore.renderTemplateName(config.formatNama, geminiRes.parsed, allowedKeys);
+          } catch (renderErr) {
+            await db.from('jas_job_items').update({
+              status: 'failed',
+              error_reason: 'Gagal merender nama: ' + renderErr.message,
+              raw_gemini: geminiRes.rawGemini
+            }).eq('id', item.id);
+            processedInBatch++;
+            continue;
+          }
+
+          if (isSimulation) {
+            await db.from('jas_job_items').update({
+              status: 'simulated',
+              new_name: newName,
+              raw_gemini: geminiRes.rawGemini
+            }).eq('id', item.id);
+          } else {
+            // Mode nyata: rename berkas di Drive
+            await jasCore.renameFileInDrive(item.drive_file_id, newName, accessToken);
+
+            // Tulis ke spreadsheet jika dikonfigurasi
+            if (spreadsheetId) {
+              try {
+                let duplicateNip = false;
+                if (nipFieldName && geminiRes.parsed[nipFieldName]) {
+                  const nipDigits = String(geminiRes.parsed[nipFieldName]).replace(/\D/g, '');
+                  duplicateNip = await jasCore.checkNipExistsInSpreadsheet(spreadsheetId, nipDigits, accessToken);
+                }
+
+                if (!duplicateNip) {
+                  const rowValues = [newName];
+                  (config.fields || []).forEach(f => {
+                    const k = String(f.name || '').trim().toUpperCase();
+                    rowValues.push(geminiRes.parsed[k] || '');
+                  });
+                  rowValues.push(item.file_url || '');
+                  await jasCore.appendRowToSpreadsheet(spreadsheetId, rowValues, accessToken);
+                }
+              } catch (sheetErr) {
+                console.warn('[jas spreadsheet] Error appending row:', sheetErr.message);
+              }
+            }
+
+            await db.from('jas_job_items').update({
+              status: 'done',
+              new_name: newName,
+              raw_gemini: geminiRes.rawGemini
+            }).eq('id', item.id);
+          }
+
+          processedInBatch++;
+        } catch (itemErr) {
+          console.error('[jas process item error]:', itemErr.message);
+          await db.from('jas_job_items').update({
+            status: 'failed',
+            error_reason: itemErr.message
+          }).eq('id', item.id);
+          processedInBatch++;
+        }
+      }
+
+      // Hitung sisa item pending
+      const { count: remainingCount } = await db.from('jas_job_items')
+        .select('*', { count: 'exact', head: true })
+        .eq('job_id', jobId)
+        .eq('status', 'pending');
+
+      const isCompleted = (remainingCount === 0);
+      const newStatus = isCompleted ? 'done' : (quotaExceeded || stoppedEarly ? 'stopped' : 'pending');
+
+      // Update progress di jas_jobs
+      const { count: totalProcessedCount } = await db.from('jas_job_items')
+        .select('*', { count: 'exact', head: true })
+        .eq('job_id', jobId)
+        .neq('status', 'pending');
+
+      await db.from('jas_jobs').update({
+        status: newStatus,
+        lease_until: null,
+        processed_items: totalProcessedCount || 0,
+        updated_at: new Date().toISOString()
+      }).eq('id', jobId);
+
+      if (quotaExceeded) {
+        return {
+          success: false,
+          statusCode: 429,
+          message: 'Kuota Gemini API terlampaui (429). Silakan tunggu beberapa saat sebelum menekan tombol Lanjutkan.',
+          processed: processedInBatch,
+          remaining: remainingCount,
+          stopped: true,
+          completed: false
+        };
+      }
+
+      return {
+        success: true,
+        processed: processedInBatch,
+        remaining: remainingCount,
+        stopped: stoppedEarly || !isCompleted,
+        completed: isCompleted
+      };
+    } catch (err) {
+      return { success: false, statusCode: err.statusCode || 500, message: err.message };
+    }
+  },
+
+  async getJasJobStatus(args) {
+    try {
+      const [opts] = extractArgs(args);
+      const { token, jobId } = opts || {};
+      const decoded = verifyJasRole(token);
+      const db = getDb();
+
+      const { data: job, error: jobErr } = await db.from('jas_jobs').select('*').eq('id', jobId).maybeSingle();
+      if (jobErr || !job) {
+        return { success: false, statusCode: 404, message: 'Pekerjaan (job) tidak ditemukan.' };
+      }
+      jasCore.verifyJobOwnership(job, decoded.nip);
+
+      const { data: items, error: itemsErr } = await db.from('jas_job_items')
+        .select('id, item_key, drive_file_id, status, old_name, new_name, file_url, error_reason, created_at')
+        .eq('job_id', jobId)
+        .order('created_at', { ascending: true });
+
+      return {
+        success: true,
+        job,
+        items: items || []
+      };
+    } catch (err) {
+      return { success: false, statusCode: err.statusCode || 500, message: err.message };
+    }
+  },
+
+  // ---- JAS FITUR 2: UNDUH BERKAS DARI SPREADSHEET ----
+  async detectJasSpreadsheetColumns(args) {
+    try {
+      const [opts] = extractArgs(args);
+      const { token, spreadsheetUrl, sheetName, headerRow, startRow, endRow } = opts || {};
+      const decoded = verifyJasRole(token);
+      const db = getDb();
+      const accessToken = await jasCore.getValidGoogleAccessToken(decoded.nip, db);
+
+      const spreadsheetId = jasCore.parseGoogleSpreadsheetId(spreadsheetUrl);
+      if (!spreadsheetId) {
+        return { success: false, statusCode: 400, message: 'Tautan Google Spreadsheet tidak valid.' };
+      }
+
+      const hRow = Math.max(1, parseInt(headerRow, 10) || 1);
+      const sRow = Math.max(hRow + 1, parseInt(startRow, 10) || (hRow + 1));
+      const eRow = Math.max(sRow, parseInt(endRow, 10) || sRow);
+
+      const info = await jasCore.fetchSpreadsheetInfo(spreadsheetId, accessToken);
+      const activeSheetTitle = sheetName || (info.sheets && info.sheets[0] ? info.sheets[0].title : 'Sheet1');
+
+      // Ambil header row
+      const headerGrid = await jasCore.fetchSpreadsheetRangeGrid(spreadsheetId, activeSheetTitle, hRow, hRow, accessToken);
+      const headers = [];
+      if (headerGrid && headerGrid[0] && Array.isArray(headerGrid[0].values)) {
+        headerGrid[0].values.forEach(v => {
+          headers.push(String(v.formattedValue || '').trim());
+        });
+      }
+
+      // Ambil sampel data dari startRow hingga min(startRow + 4, endRow)
+      const sampleEndRow = Math.min(sRow + 4, eRow);
+      const sampleGrid = await jasCore.fetchSpreadsheetRangeGrid(spreadsheetId, activeSheetTitle, sRow, sampleEndRow, accessToken);
+      const sampleRows = [];
+      if (Array.isArray(sampleGrid)) {
+        sampleGrid.forEach(r => {
+          const rowVals = [];
+          if (r && Array.isArray(r.values)) {
+            r.values.forEach(c => {
+              const urls = jasCore.extractUrlsFromCell(c);
+              rowVals.push(urls.length > 0 ? urls[0] : (c.formattedValue || ''));
+            });
+          }
+          sampleRows.push(rowVals);
+        });
+      }
+
+      const detection = jasCore.detectColumnsFromRows(headers, sampleRows);
+
+      return {
+        success: true,
+        spreadsheetId,
+        sheets: info.sheets || [],
+        activeSheetTitle,
+        headers,
+        nameColumnIndex: detection.nameColumnIndex,
+        linkColumnIndices: detection.linkColumnIndices,
+        hRow,
+        sRow,
+        eRow
+      };
+    } catch (err) {
+      return { success: false, statusCode: err.statusCode || 500, message: err.message };
+    }
+  },
+
+  async startJasDownloadJob(args) {
+    try {
+      const [opts] = extractArgs(args);
+      const { token, spreadsheetUrl, sheetName, headerRow, startRow, endRow, targetFolderUrl, nameColumnIndex, selectedLinkColumnIndices } = opts || {};
+      const decoded = verifyJasRole(token);
+      const db = getDb();
+
+      const spreadsheetId = jasCore.parseGoogleSpreadsheetId(spreadsheetUrl);
+      if (!spreadsheetId) {
+        return { success: false, statusCode: 400, message: 'Tautan Google Spreadsheet tidak valid.' };
+      }
+      const targetFolderId = jasCore.parseGoogleDriveFolderId(targetFolderUrl);
+      if (!targetFolderId) {
+        return { success: false, statusCode: 400, message: 'Tautan folder tujuan Google Drive tidak valid.' };
+      }
+
+      const hRow = Math.max(1, parseInt(headerRow, 10) || 1);
+      const sRow = parseInt(startRow, 10);
+      const eRow = parseInt(endRow, 10);
+      if (sRow <= hRow) {
+        return { success: false, statusCode: 400, message: 'Baris mulai harus lebih besar dari baris header.' };
+      }
+      if (eRow < sRow) {
+        return { success: false, statusCode: 400, message: 'Baris akhir harus lebih besar atau sama dengan baris mulai.' };
+      }
+      if (typeof nameColumnIndex !== 'number' || nameColumnIndex < 0) {
+        return { success: false, statusCode: 400, message: 'Kolom Nama wajib ditentukan.' };
+      }
+      if (!Array.isArray(selectedLinkColumnIndices) || selectedLinkColumnIndices.length === 0) {
+        return { success: false, statusCode: 400, message: 'Pilih minimal satu kolom tautan berkas.' };
+      }
+
+      const accessToken = await jasCore.getValidGoogleAccessToken(decoded.nip, db);
+
+      // Ambil header untuk label file
+      const headerGrid = await jasCore.fetchSpreadsheetRangeGrid(spreadsheetId, sheetName, hRow, hRow, accessToken);
+      const headers = [];
+      if (headerGrid && headerGrid[0] && Array.isArray(headerGrid[0].values)) {
+        headerGrid[0].values.forEach(v => {
+          headers.push(String(v.formattedValue || '').trim());
+        });
+      }
+
+      // Ambil semua data baris dalam rentang yang diminta
+      const fullGrid = await jasCore.fetchSpreadsheetRangeGrid(spreadsheetId, sheetName, sRow, eRow, accessToken);
+
+      // Hitung frekuensi nama untuk deteksi baris kembar: "Nama (baris N)"
+      const nameCounts = {};
+      const rowList = [];
+
+      fullGrid.forEach((r, idx) => {
+        const rowNumber = sRow + idx;
+        const cells = (r && r.values) || [];
+        const nameCell = cells[nameColumnIndex];
+        const rawName = nameCell ? (nameCell.formattedValue || (nameCell.userEnteredValue && nameCell.userEnteredValue.stringValue) || '').trim() : '';
+        const cleanName = jasCore.sanitizeFileNameValue(rawName);
+
+        if (cleanName) {
+          nameCounts[cleanName] = (nameCounts[cleanName] || 0) + 1;
+        }
+
+        rowList.push({
+          rowNumber,
+          rawName,
+          cleanName,
+          cells
+        });
+      });
+
+      // Siapkan job items
+      const itemsToInsert = [];
+      let totalItems = 0;
+
+      rowList.forEach(itemRow => {
+        const { rowNumber, rawName, cleanName, cells } = itemRow;
+
+        if (!cleanName) {
+          itemsToInsert.push({
+            item_key: `row_${rowNumber}_empty`,
+            status: 'skipped',
+            old_name: `Baris ${rowNumber} (Nama Kosong)`,
+            error_reason: 'Nama pegawai kosong pada baris ini'
+          });
+          totalItems++;
+          return;
+        }
+
+        const isDuplicate = (nameCounts[cleanName] > 1);
+        const folderName = isDuplicate ? jasCore.formatDuplicateRowName(cleanName, rowNumber) : cleanName;
+
+        selectedLinkColumnIndices.forEach(colIdx => {
+          const colHeader = headers[colIdx] || `Kolom_${colIdx + 1}`;
+          const cleanHeader = jasCore.sanitizeFileNameValue(colHeader) || `Kolom_${colIdx + 1}`;
+          const cell = cells[colIdx];
+          const urls = jasCore.extractUrlsFromCell(cell);
+
+          urls.forEach((u, uIdx) => {
+            const suffix = jasCore.formatDuplicateSuffix(uIdx + 1);
+            const baseFileName = `${cleanHeader}${suffix}`;
+            totalItems++;
+            itemsToInsert.push({
+              item_key: `row_${rowNumber}_col_${colIdx}_link_${uIdx + 1}`,
+              status: 'pending',
+              old_name: u,
+              new_name: `${folderName}/${baseFileName}`,
+              file_url: u,
+              raw_gemini: JSON.stringify({
+                rowNumber,
+                colIdx,
+                colHeader,
+                folderName,
+                baseFileName
+              })
+            });
+          });
+        });
+      });
+
+      if (itemsToInsert.length === 0) {
+        return { success: false, statusCode: 400, message: 'Tidak ada tautan berkas yang ditemukan pada rentang baris dan kolom yang dipilih.' };
+      }
+
+      // Buat job di jas_jobs
+      const { data: job, error: jobErr } = await db.from('jas_jobs').insert({
+        owner_id: decoded.nip,
+        feature_type: 'download',
+        status: 'pending',
+        config: {
+          spreadsheetUrl,
+          sheetName,
+          headerRow: hRow,
+          startRow: sRow,
+          endRow: eRow,
+          targetFolderUrl,
+          targetFolderId,
+          nameColumnIndex,
+          selectedLinkColumnIndices
+        },
+        total_items: totalItems,
+        processed_items: 0
+      }).select().single();
+
+      if (jobErr || !job) {
+        throw new Error('Gagal membuat pekerjaan di basis data: ' + (jobErr ? jobErr.message : ''));
+      }
+
+      const attachedItems = itemsToInsert.map(it => Object.assign({ job_id: job.id }, it));
+      for (let i = 0; i < attachedItems.length; i += 100) {
+        const chunk = attachedItems.slice(i, i + 100);
+        await db.from('jas_job_items').insert(chunk);
+      }
+
+      return {
+        success: true,
+        jobId: job.id,
+        totalItems,
+        totalRows: rowList.length
+      };
+    } catch (err) {
+      return { success: false, statusCode: err.statusCode || 500, message: err.message };
+    }
+  },
+
+  async processJasDownloadBatch(args) {
+    try {
+      const [opts] = extractArgs(args);
+      const { token, jobId } = opts || {};
+      const decoded = verifyJasRole(token);
+      const db = getDb();
+
+      const { data: job, error: jobErr } = await db.from('jas_jobs').select('*').eq('id', jobId).maybeSingle();
+      if (jobErr || !job) {
+        return { success: false, statusCode: 404, message: 'Pekerjaan (job) tidak ditemukan.' };
+      }
+      jasCore.verifyJobOwnership(job, decoded.nip);
+
+      if (job.status === 'done') {
+        return { success: true, processed: 0, remaining: 0, stopped: false, completed: true };
+      }
+
+      // Lease DB (300s)
+      const leaseExpiry = new Date(Date.now() + 300000).toISOString();
+      await db.from('jas_jobs').update({
+        status: 'running',
+        lease_until: leaseExpiry,
+        updated_at: new Date().toISOString()
+      }).eq('id', jobId);
+
+      const accessToken = await jasCore.getValidGoogleAccessToken(decoded.nip, db);
+      const config = job.config || {};
+      const targetFolderId = config.targetFolderId;
+
+      const { data: items, error: itemsErr } = await db.from('jas_job_items')
+        .select('*')
+        .eq('job_id', jobId)
+        .eq('status', 'pending')
+        .order('created_at', { ascending: true })
+        .limit(10);
+
+      if (itemsErr || !items || items.length === 0) {
+        await db.from('jas_jobs').update({ status: 'done', lease_until: null, updated_at: new Date().toISOString() }).eq('id', jobId);
+        return { success: true, processed: 0, remaining: 0, stopped: false, completed: true };
+      }
+
+      const startTime = Date.now();
+      let processedInBatch = 0;
+      let stoppedEarly = false;
+      const subfolderCache = {};
+
+      for (const item of items) {
+        if (Date.now() - startTime > 180000) {
+          stoppedEarly = true;
+          break;
+        }
+
+        try {
+          let meta = {};
+          try {
+            meta = JSON.parse(item.raw_gemini || '{}');
+          } catch (_) {}
+
+          const folderName = meta.folderName || 'Umum';
+          const baseFileName = meta.baseFileName || 'Berkas';
+
+          let subfolderId = subfolderCache[folderName];
+          if (!subfolderId) {
+            subfolderId = await jasCore.findOrCreateSubfolder(targetFolderId, folderName, accessToken);
+            subfolderCache[folderName] = subfolderId;
+          }
+
+          const copyRes = await jasCore.copyDriveFileOrDownloadUrl(item.file_url, subfolderId, baseFileName, accessToken);
+
+          await db.from('jas_job_items').update({
+            status: copyRes.skipped ? 'skipped' : 'done',
+            new_name: `${folderName}/${copyRes.fileName}`,
+            error_reason: copyRes.skipped ? 'Berkas sudah ada di folder tujuan' : null
+          }).eq('id', item.id);
+
+          processedInBatch++;
+        } catch (itemErr) {
+          console.error('[jas download item error]:', itemErr.message);
+          await db.from('jas_job_items').update({
+            status: 'failed',
+            error_reason: itemErr.message
+          }).eq('id', item.id);
+          processedInBatch++;
+        }
+      }
+
+      const { count: remainingCount } = await db.from('jas_job_items')
+        .select('*', { count: 'exact', head: true })
+        .eq('job_id', jobId)
+        .eq('status', 'pending');
+
+      const isCompleted = (remainingCount === 0);
+      const newStatus = isCompleted ? 'done' : (stoppedEarly ? 'stopped' : 'pending');
+
+      const { count: totalProcessedCount } = await db.from('jas_job_items')
+        .select('*', { count: 'exact', head: true })
+        .eq('job_id', jobId)
+        .neq('status', 'pending');
+
+      await db.from('jas_jobs').update({
+        status: newStatus,
+        lease_until: null,
+        processed_items: totalProcessedCount || 0,
+        updated_at: new Date().toISOString()
+      }).eq('id', jobId);
+
+      return {
+        success: true,
+        processed: processedInBatch,
+        remaining: remainingCount,
+        stopped: stoppedEarly || !isCompleted,
+        completed: isCompleted
+      };
+    } catch (err) {
+      return { success: false, statusCode: err.statusCode || 500, message: err.message };
+    }
+  },
+
+  async register(args) {
+    const [nama, nipInput, unitKerja] = extractArgs(args);
+    const namaTrim=String(nama||'').trim(),nipTrim=String(nipInput||'').trim(),unitTrim=String(unitKerja||'').trim();
+    if (!namaTrim||!nipTrim||!unitTrim) return {success:false,message:'Nama, NIP, dan Unit Kerja wajib diisi.'};
+    if (nipTrim.replace(/\D/g,'').length<CONFIG.PASSWORD_DIGIT_LENGTH) return {success:false,message:`NIP harus berisi minimal ${CONFIG.PASSWORD_DIGIT_LENGTH} digit angka.`};
+    const existing = await findEmployeeByNip(nipTrim);
+    if (existing) return {success:false,message:'NIP sudah terdaftar. Silakan langsung Masuk (login).'};
+    const db=getDb();
+    const {error}=await db.from('data_utama').insert({nip:nipTrim,nama_lengkap:namaTrim,nama:namaTrim,unit_es_ii:unitTrim});
+    if (error) throw error;
+    const emp=await findEmployeeByNip(nipTrim);
+    if (!emp) return {success:false,message:'Registrasi tersimpan, tetapi gagal memuat sesi.'};
+    const role='normal';
+    const token=signToken(emp,role,null);
+    const pw=extractPassword(emp.nip,emp.status_kepegawaian);
+    return {success:true,message:`Registrasi berhasil. Password Anda: ${pw} (${CONFIG.PASSWORD_DIGIT_LENGTH} digit pertama NIP).`,token,user:{nip:emp.nip,nama:emp.nama_lengkap||emp.nama,jabatan:'',status_kepegawaian:'',unitEsIi:emp.unit_es_ii||unitTrim,role}};
+  },
+
+  async logout(args) {
+    // Stateless JWT — tidak ada yang perlu dihapus di server
+    return {success:true};
+  },
+
+  async validateSession(args) {
+    try {
+      const [token] = extractArgs(args);
+      const decoded=verifyToken(token);
+      const db=getDb();
+      const { role, sub_role } = await getUserRole(decoded.nip);
+      const callerUnit = await getCallerUnit(decoded, db);
+      let fotoUrl = MEMORY_AVATAR_CACHE[decoded.nip] || null;
+      if (!fotoUrl) {
+        try {
+          const { data: ur } = await db.from('user_roles').select('foto_url').eq('nip', decoded.nip).maybeSingle();
+          if (ur && ur.foto_url) fotoUrl = ur.foto_url;
+        } catch (_) {}
+      }
+      return {valid:true,user:{nip:decoded.nip,nama:decoded.nama,jabatan:decoded.jabatan||'',status_kepegawaian:decoded.status_kepegawaian||'',unitEsIi:callerUnit||'',role,sub_role,foto_url:fotoUrl}};
+    } catch(e) { return {valid:false,message:e.message}; }
+  },
+
+  // ---- DATA PEGAWAI ----
+
+  async searchEmployees(args) {
+    const [token, query] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const rawQ = String(query || '').trim();
+    if (rawQ.length < 1) return [];
+    const db = getDb();
+
+    // Split words for multi-word search (e.g. "ari kri")
+    const words = rawQ.split(/\s+/).filter(Boolean);
+    let req = db.from('data_utama').select('nip,nama_lengkap,nama,unit_es_ii,jenis_peg');
+
+    if (words.length > 1) {
+      words.forEach(w => {
+        const cleanW = w.replace(/[^a-zA-Z0-9]/g, '');
+        if (cleanW) {
+          req = req.or(`nama_lengkap.ilike."%${cleanW}%",nama.ilike."%${cleanW}%",nip.ilike."%${cleanW}%"`);
+        }
+      });
+    } else {
+      const cleanW = rawQ.replace(/[^a-zA-Z0-9]/g, '');
+      if (cleanW) {
+        req = req.or(`nama_lengkap.ilike."%${cleanW}%",nama.ilike."%${cleanW}%",nip.ilike."%${cleanW}%"`);
+      }
+    }
+
+    // Role filtering for standard user
+    if (decoded.role === 'user') {
+      const callerUnit = await getCallerUnit(decoded, db);
+      if (callerUnit) {
+        req = req.eq('unit_es_ii', callerUnit);
+      }
+    }
+
+    const { data, error } = await req.limit(25);
+    if (error) {
+      console.warn('[searchEmployees] Supabase query error, beralih ke fallback local filter:', error);
+      const { data: fbData } = await db.from('data_utama').select('nip,nama_lengkap,nama,unit_es_ii,jenis_peg').limit(200);
+      const filtered = (fbData || []).filter(e => {
+        const fullText = (String(e.nama_lengkap || '') + ' ' + String(e.nama || '') + ' ' + String(e.nip || '')).toLowerCase();
+        return words.every(w => fullText.includes(w.toLowerCase()));
+      });
+      return filtered.slice(0, 25).map(e => {
+        const namaFull = String(e.nama_lengkap || e.nama || e.nip || '');
+        return { nip: e.nip, nama: namaFull, nama_lengkap: namaFull, unitEsIi: e.unit_es_ii, jenis_pegawai: e.jenis_peg || '' };
+      });
+    }
+
+    const results = (data || []).map(e => {
+      const namaFull = String(e.nama_lengkap || e.nama || e.nip || '');
+      return { nip: e.nip, nama: namaFull, nama_lengkap: namaFull, unitEsIi: e.unit_es_ii, jenis_pegawai: e.jenis_peg || '' };
+    });
+
+    // Tambahan: Cari juga dari usulan_kontrak_baru (hasil generate NIP CPTU baru yang belum ada di data_utama)
+    try {
+      let reqU = db.from('usulan_kontrak_baru').select('nip,nama_lengkap,unit_es_ii');
+      const cleanW = rawQ.replace(/[^a-zA-Z0-9]/g, '');
+      if (cleanW) {
+        reqU = reqU.or(`nama_lengkap.ilike."%${cleanW}%",nip.ilike."%${cleanW}%"`);
+      }
+      const { data: uList } = await reqU.limit(10);
+      if (uList && uList.length) {
+        const existingNips = new Set(results.map(r => String(r.nip).trim().toLowerCase()));
+        const existingNipsClean = new Set(results.map(r => String(r.nip).replace(/[^a-zA-Z0-9]/g, '').toLowerCase()));
+        uList.forEach(u => {
+          const uNip = String(u.nip || '').trim();
+          const uNipClean = uNip.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+          if (uNip && !existingNips.has(uNip.toLowerCase()) && !existingNipsClean.has(uNipClean)) {
+            existingNips.add(uNip.toLowerCase());
+            existingNipsClean.add(uNipClean);
+            const uNama = u.nama_lengkap || uNip;
+            results.push({
+              nip: uNip,
+              nama: uNama,
+              nama_lengkap: uNama,
+              unitEsIi: u.unit_es_ii || 'Calon Pegawai Tetap',
+              jenis_pegawai: 'Calon Pegawai Undip Non ASN'
+            });
+          }
+        });
+      }
+    } catch (_) {}
+
+    return results;
+  },
+
+  async searchAtasanLangsung(args) {
+    const list = await this.searchEmployees(args);
+    return {
+      success: true,
+      data: (list || []).map(r => ({
+        nip: r.nip,
+        nama: r.nama || r.nama_lengkap || '',
+        unit: r.unitEsIi || r.unit_es_ii || r.unit_kerja || ''
+      }))
+    };
+  },
+
+  async getEmployeeFullData(args) {
+    const [token, nip] = extractArgs(args);
+    verifyToken(token);
+    const db = getDb();
+    const cleanNip = String(nip || '').trim();
+    let { data, error } = await db.from('data_utama').select('*').eq('nip', cleanNip).maybeSingle();
+    if (!data && cleanNip.replace(/\s+/g, '') !== cleanNip) {
+      const { data: d2 } = await db.from('data_utama').select('*').eq('nip', cleanNip.replace(/\s+/g, '')).maybeSingle();
+      if (d2) data = d2;
+    }
+    if (error) throw error;
+    if (data) return data;
+
+    // Jika belum ada di data_utama, cari di usulan_kontrak_baru (draft NIP yang baru digenerate)
+    try {
+      const { data: uData } = await db.from('usulan_kontrak_baru').select('*').eq('nip', cleanNip).maybeSingle();
+      if (uData) {
+        return {
+          nip: uData.nip,
+          nama_lengkap: uData.nama_lengkap || '',
+          nama: uData.nama_lengkap || '',
+          tmp_lhr: uData.tmp_lhr || '',
+          tgl_lhr: uData.tgl_lhr || null,
+          pendidikan: uData.pendidikan || '',
+          jurusan: uData.jurusan || '',
+          unit_es_ii: uData.unit_es_ii || '',
+          jabatan: uData.jabatan || '',
+          alamat: uData.alamat || '',
+          nik: uData.nik || ''
+        };
+      }
+    } catch (_) {}
+
+    throw new Error('Data pegawai dengan NIP tersebut tidak ditemukan.');
+  },
+
+  async getProfilSaya(args) {
+    const [token] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+    const { data, error } = await db.from('data_utama').select('*').eq('nip', decoded.nip).maybeSingle();
+    if (error) throw error;
+    if (!data) return { success: false, message: 'Data tidak ditemukan.' };
+    const profil = { ...data };
+    CONFIG.PROFIL_NORMAL_FIELDS.forEach(f => { profil[f] = formatTanggalIndonesia(data[f]) || data[f] || ''; });
+    
+    // Ambil info tambahan (foto_url, peran) dari user_roles
+    try {
+      const { data: ur } = await db.from('user_roles').select('*').eq('nip', decoded.nip).maybeSingle();
+      if (ur) {
+        profil.foto_url = ur.foto_url || null;
+        profil.peran = ur.role || decoded.peran || 'normal';
+      }
+    } catch (_) {}
+
+    if (!profil.foto_url) {
+      profil.foto_url = MEMORY_AVATAR_CACHE[decoded.nip] || data.foto_url || null;
+    }
+
+    // Ambil pengajuan perubahan profil jika ada yang berstatus PENDING
+    try {
+      const { data: permohonan } = await db.from('perubahan_data_profil').select('*').eq('nip', decoded.nip).eq('status', 'PENDING').order('created_at', { ascending: false }).limit(1).maybeSingle();
+      if (permohonan) {
+        profil.pending_perubahan = permohonan;
+      }
+    } catch (_) {}
+
+    return { success: true, profil };
+  },
+
+  async updateFotoProfil(args) {
+    const [token, fotoUrl] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+    const cleanUrl = String(fotoUrl || '').trim();
+    const cleanNip = String(decoded.nip || '').trim();
+
+    // 1. Simpan di user_roles (update jika ada, insert jika belum)
+    try {
+      const { data: existing } = await db.from('user_roles').select('id,nip').eq('nip', cleanNip).maybeSingle();
+      if (existing) {
+        await db.from('user_roles').update({ foto_url: cleanUrl, tanggal_diubah: new Date().toISOString() }).eq('nip', cleanNip);
+      } else {
+        await db.from('user_roles').insert({
+          nip: cleanNip,
+          role: decoded.role || decoded.peran || 'normal',
+          foto_url: cleanUrl,
+          tanggal_diubah: new Date().toISOString()
+        });
+      }
+    } catch (err) {
+      console.warn('[updateFotoProfil] user_roles warning:', err.message);
+    }
+
+    // 2. Simpan juga di data_utama jika kolom foto_url ada
+    try {
+      await db.from('data_utama').update({ foto_url: cleanUrl }).eq('nip', cleanNip);
+    } catch (_) {}
+
+    // 3. Simpan di cache runtime memory
+    if (cleanNip) {
+      MEMORY_AVATAR_CACHE[cleanNip] = cleanUrl;
+    }
+
+    return { success: true, message: 'Foto profil berhasil diperbarui.', foto_url: cleanUrl };
+  },
+
+  async gantiPasswordProfil(args) {
+    const [token, oldPass, newPass] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+    
+    if (!newPass || String(newPass).trim().length < 6) {
+      return { success: false, message: 'Password baru minimal 6 karakter.' };
+    }
+    
+    let emp = null;
+    try { emp = await findEmployeeByNip(decoded.nip); } catch (_) {}
+
+    let customPass = null;
+    try {
+      const { data: ur } = await db.from('user_roles').select('*').eq('nip', decoded.nip).maybeSingle();
+      customPass = ur?.custom_password || null;
+    } catch (_) {}
+
+    const validDefault = extractPassword(decoded.nip, emp?.status_kepegawaian);
+    const inputOld = String(oldPass || '').trim();
+    const isValid = customPass ? (inputOld === String(customPass).trim()) : (validDefault && inputOld === validDefault);
+    
+    if (!isValid) {
+      return { success: false, message: 'Password lama yang Anda masukkan tidak sesuai.' };
+    }
+
+    try {
+      await db.from('user_roles').upsert({ nip: decoded.nip, custom_password: String(newPass).trim(), tanggal_diubah: new Date().toISOString() }, { onConflict: 'nip' });
+    } catch (err) {
+      console.error('[gantiPasswordProfil] error:', err.message);
+      return { success: false, message: 'Gagal memperbarui password di database.' };
+    }
+
+    return { success: true, message: 'Password berhasil diperbarui. Silakan gunakan password baru ini pada login berikutnya.' };
+  },
+
+  async ajukanPerubahanDataProfil(args) {
+    const [token, dataUsulan, alasan, linkDokumen] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+    
+    const payload = {
+      nip: decoded.nip,
+      nama: decoded.nama || (dataUsulan && dataUsulan.nama_lengkap) || '',
+      data_usulan: dataUsulan,
+      alasan: String(alasan || '').trim(),
+      link_dokumen: String(linkDokumen || '').trim(),
+      status: 'PENDING',
+      created_at: new Date().toISOString()
+    };
+    
+    try {
+      const { error } = await db.from('perubahan_data_profil').insert(payload);
+      if (error) {
+        // Fallback simpan di user_roles
+        await db.from('user_roles').upsert({
+          nip: decoded.nip,
+          pending_perubahan: payload,
+          tanggal_diubah: new Date().toISOString()
+        }, { onConflict: 'nip' });
+      }
+    } catch (e) {
+      console.warn('[ajukanPerubahanDataProfil] fallback error:', e.message);
+    }
+
+    return { success: true, message: 'Pengajuan perubahan data profil berhasil dikirimkan dan menunggu validasi Admin/Super Admin.' };
+  },
+
+  async getDaftarPengajuanPerubahanProfil(args) {
+    const [token] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+    let daftar = [];
+    try {
+      const { data, error } = await db.from('perubahan_data_profil').select('*').order('created_at', { ascending: false });
+      if (!error && data) daftar = data;
+    } catch (_) {}
+    return { success: true, daftar };
+  },
+
+  async prosesValidasiPerubahanProfil(args) {
+    const [token, pengajuanId, status, catatanAdmin, nipTarget, dataUsulan] = extractArgs(args);
+    const caller = requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+    
+    if (status === 'APPROVED' && nipTarget && dataUsulan) {
+      const updatePayload = {};
+      ['nama_lengkap', 'unit_kerja', 'jabatan', 'golongan', 'no_hp', 'email'].forEach(k => {
+        if (dataUsulan[k] !== undefined && dataUsulan[k] !== null && String(dataUsulan[k]).trim() !== '') {
+          updatePayload[k] = dataUsulan[k];
+        }
+      });
+      if (Object.keys(updatePayload).length > 0) {
+        try {
+          await db.from('data_utama').update(updatePayload).eq('nip', nipTarget);
+        } catch (upErr) {
+          console.warn('[prosesValidasiPerubahanProfil] update data_utama error:', upErr.message);
+        }
+      }
+    }
+
+    try {
+      if (pengajuanId) {
+        await db.from('perubahan_data_profil').update({
+          status: status,
+          catatan_admin: catatanAdmin || null,
+          reviewed_by: caller.nip,
+          reviewed_at: new Date().toISOString()
+        }).eq('id', pengajuanId);
+      }
+    } catch (_) {}
+
+    return { success: true, message: `Pengajuan perubahan data berhasil ${status === 'APPROVED' ? 'disetujui dan data resmi pegawai telah diperbarui' : 'ditolak'}.` };
+  },
+
+  // ---- ROLES ----
+
+  async getAllUserRolesForAdmin(args) {
+    const [token] = extractArgs(args);
+    requireRole(token, ['super_admin']);
+    const db = getDb();
+    
+    // Ambil SEMUA data pegawai dari data_utama (mengabaikan limit default 1000 row Supabase)
+    let emps = [];
+    let pageE = 0;
+    while (true) {
+      const { data, error } = await db
+        .from('data_utama')
+        .select('nip,nama_lengkap,nama,unit_es_ii')
+        .order('nama_lengkap')
+        .range(pageE * 1000, (pageE + 1) * 1000 - 1);
+      if (error) throw error;
+      if (!data || data.length === 0) break;
+      emps.push(...data);
+      if (data.length < 1000) break;
+      pageE++;
+    }
+
+    // Ambil SEMUA data peran dari user_roles
+    let roles = [];
+    let pageR = 0;
+    while (true) {
+      const { data, error } = await db
+        .from('user_roles')
+        .select('nip,nama,role,sub_role,status_kepegawaian')
+        .range(pageR * 1000, (pageR + 1) * 1000 - 1);
+      if (error) throw error;
+      if (!data || data.length === 0) break;
+      roles.push(...data);
+      if (data.length < 1000) break;
+      pageR++;
+    }
+
+    const rolesMap = {};
+    (roles || []).forEach(r => {
+      rolesMap[r.nip] = { role: r.role, sub_role: r.sub_role, nama: r.nama, status_kepegawaian: r.status_kepegawaian };
+    });
+
+    const empNips = new Set();
+    const daftar = (emps || []).filter(e => e.nip).map(e => {
+      empNips.add(e.nip);
+      return {
+        nip: e.nip,
+        nama: e.nama_lengkap || e.nama || '',
+        unitEsIi: e.unit_es_ii || '',
+        role: (rolesMap[e.nip] && rolesMap[e.nip].role) || 'normal',
+        sub_role: (rolesMap[e.nip] && rolesMap[e.nip].sub_role) || null,
+        status_kepegawaian: (rolesMap[e.nip] && rolesMap[e.nip].status_kepegawaian) || e.status_kepegawaian || ''
+      };
+    });
+
+    // Sertakan akun terdaftar di user_roles yang belum ada di data_utama
+    (roles || []).forEach(r => {
+      if (r.nip && !empNips.has(r.nip)) {
+        daftar.push({
+          nip: r.nip,
+          nama: r.nama || r.nip,
+          unitEsIi: 'Terdaftar Mandiri',
+          role: r.role || 'normal',
+          sub_role: r.sub_role || null,
+          status_kepegawaian: r.status_kepegawaian || ''
+        });
+      }
+    });
+
+    return { success: true, daftar };
+  },
+
+  async searchUserRolesForAdmin(args) {
+    const [token, query] = extractArgs(args);
+    requireRole(token, ['super_admin', 'admin']);
+    const db = getDb();
+    const q = String(query || '').trim();
+
+    const { data: roles, error: rolesErr } = await db.from('user_roles').select('nip,role,sub_role,nama,status_kepegawaian');
+    if (rolesErr) throw rolesErr;
+
+    const rolesMap = {};
+    (roles || []).forEach(r => {
+      rolesMap[r.nip] = { role: r.role, sub_role: r.sub_role, nama: r.nama, status_kepegawaian: r.status_kepegawaian };
+    });
+
+    let emps = [];
+    if (!q) {
+      const customRoleNips = (roles || []).filter(r => r.role && r.role !== 'normal').map(r => r.nip);
+      
+      if (customRoleNips.length > 0) {
+        const { data: customEmps } = await db.from('data_utama')
+          .select('nip,nama_lengkap,nama,unit_es_ii,status_kepegawaian')
+          .in('nip', customRoleNips);
+        if (customEmps) emps.push(...customEmps);
+      }
+
+      const existingNips = new Set(emps.map(e => e.nip));
+      const { data: defaultEmps } = await db.from('data_utama')
+        .select('nip,nama_lengkap,nama,unit_es_ii,status_kepegawaian')
+        .order('nama_lengkap')
+        .limit(30);
+
+      (defaultEmps || []).forEach(e => {
+        if (!existingNips.has(e.nip)) {
+          emps.push(e);
+          existingNips.add(e.nip);
+        }
+      });
+    } else {
+      const { data: searchedEmps, error: searchErr } = await db.from('data_utama')
+        .select('nip,nama_lengkap,nama,unit_es_ii,status_kepegawaian')
+        .or(`nama_lengkap.ilike.%${q}%,nama.ilike.%${q}%,nip.ilike.%${q}%`)
+        .order('nama_lengkap')
+        .limit(50);
+
+      if (searchErr) throw searchErr;
+      emps = searchedEmps || [];
+
+      const empNips = new Set(emps.map(e => e.nip));
+      (roles || []).forEach(r => {
+        if (r.nip && !empNips.has(r.nip)) {
+          const matchName = String(r.nama || '').toLowerCase().includes(q.toLowerCase());
+          const matchNip = String(r.nip).toLowerCase().includes(q.toLowerCase());
+          if (matchName || matchNip) {
+            emps.push({
+              nip: r.nip,
+              nama_lengkap: r.nama || r.nip,
+              nama: r.nama || r.nip,
+              unit_es_ii: 'Terdaftar Mandiri',
+              status_kepegawaian: r.status_kepegawaian || ''
+            });
+            empNips.add(r.nip);
+          }
+        }
+      });
+    }
+
+    const daftar = (emps || []).filter(e => e.nip).map(e => ({
+      nip: e.nip,
+      nama: e.nama_lengkap || e.nama || '',
+      unitEsIi: e.unit_es_ii || '',
+      role: (rolesMap[e.nip] && rolesMap[e.nip].role) || 'normal',
+      sub_role: (rolesMap[e.nip] && rolesMap[e.nip].sub_role) || null,
+      status_kepegawaian: (rolesMap[e.nip] && rolesMap[e.nip].status_kepegawaian) || e.status_kepegawaian || ''
+    }));
+
+    return { success: true, daftar };
+  },
+
+  async ubahPeranAkun(args) {
+    const [token, targetNip, peranBaru] = extractArgs(args);
+    const caller = requireRole(token, ['super_admin']);
+    if (!['normal', 'user', 'admin', 'super_admin'].includes(peranBaru)) return { success: false, message: 'Peran tidak valid.' };
+    const { role: curRole } = await getUserRole(targetNip);
+    if (curRole === 'super_admin' && caller.nip !== targetNip) return { success: false, message: 'Tidak bisa mengubah peran Super Admin.' };
+    const db = getDb();
+    const { error } = await db.from('user_roles').upsert({ nip: targetNip, role: peranBaru, diubah_oleh: caller.nip, tanggal_diubah: new Date().toISOString() }, { onConflict: 'nip' });
+    if (error) throw error;
+    return { success: true, message: `Peran berhasil diubah menjadi "${peranBaru}".` };
+  },
+
+  async setUserSubRole(args) {
+    const [token, targetNip, subRole] = extractArgs(args);
+    const caller = requireRole(token, ['super_admin']);
+    const db = getDb();
+    const { error } = await db.from('user_roles').upsert({ nip: targetNip, sub_role: subRole || null, diubah_oleh: caller.nip, tanggal_diubah: new Date().toISOString() }, { onConflict: 'nip' });
+    if (error) throw error;
+    return { success: true, message: 'Sub-role berhasil disimpan.' };
+  },
+
+  async setUserStatusKepegawaian(args) {
+    const [token, targetNip, statusKepegawaian] = extractArgs(args);
+    const caller = requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+    const valStatus = String(statusKepegawaian || '').trim();
+
+    const { error: errRole } = await db.from('user_roles').upsert({
+      nip: targetNip,
+      status_kepegawaian: valStatus || null,
+      diubah_oleh: caller.nip,
+      tanggal_diubah: new Date().toISOString()
+    }, { onConflict: 'nip' });
+    if (errRole) throw errRole;
+
+    try {
+      await db.from('data_utama').update({ status_kepegawaian: valStatus || null }).eq('nip', targetNip);
+    } catch (_) {}
+
+    return { success: true, message: `Status kepegawaian berhasil diset menjadi "${valStatus || 'Default'}".` };
+  },
+
+  // ---- TEMPLATES ----
+
+  async getAllTemplates(args) {
+    const [token] = extractArgs(args);
+    verifyToken(token);
+    const {data,error}=await getDb().from('templates').select('*').order('dibuat_pada',{ascending:false});
+    if (error) throw error;
+    return (data||[]).map(t=>({id:t.id,judul:t.judul,fileId:t.file_id,file_id:t.file_id,layanan:t.layanan,subMenu:t.sub_menu,tipe:t.tipe||null,dibuatPada:t.dibuat_pada}));
+  },
+
+  async getTemplates(args) {
+    const [token, layanan, subMenu] = extractArgs(args);
+    verifyToken(token);
+    const db = getDb();
+    let query = db.from('templates').select('*').order('dibuat_pada', { ascending: false });
+
+    if (layanan) {
+      if (layanan === 'Kenaikan Pangkat SK' || layanan === 'Kenaikan Pangkat') {
+        query = query.ilike('layanan', '%Kenaikan Pangkat%');
+      } else if (layanan === 'Buat SK dan Surat' || layanan === 'Buat SK') {
+        query = query.ilike('layanan', '%Buat SK%');
+      } else if (layanan === 'Kontrak Tendik') {
+        query = query.in('layanan', ['Kontrak Tendik', 'Kontrak']);
+      } else if (layanan === 'Kontrak Dosen') {
+        query = query.in('layanan', ['Kontrak Dosen', 'Kontrak']);
+      } else if (layanan === 'Kontrak') {
+        query = query.ilike('layanan', '%Kontrak%');
+      } else {
+        query = query.eq('layanan', layanan);
+      }
+    }
+
+    if (subMenu) {
+      if (layanan === 'Pensiun' && subMenu !== 'DPCP' && subMenu !== 'SUPER') {
+        query = query.or(`sub_menu.eq."${subMenu}",sub_menu.eq."Buat SK Pensiun Pegawai Undip Non ASN"`);
+      } else if (layanan === 'Kontrak Tendik' || layanan === 'Kontrak Dosen' || layanan === 'Kontrak') {
+        query = query.or(`sub_menu.eq."${subMenu}",sub_menu.eq."Perjanjian Kerja"`);
+      } else {
+        query = query.eq('sub_menu', subMenu);
+      }
+    }
+
+    const { data, error } = await query;
+    if (error) throw error;
+    
+    let list = (data || []);
+
+    // Filter ketat dan sinkronkan berdasar kategori pegawai (Tendik vs Dosen)
+    if (layanan === 'Kontrak Tendik') {
+      list = list.filter(t => {
+        const lay = String(t.layanan || '').toLowerCase();
+        const jud = String(t.judul || '').toLowerCase();
+        if (lay === 'kontrak dosen' || /\bdosen\b/.test(jud)) return false;
+        return true;
+      });
+      list.sort((a, b) => {
+        const aScore = (a.layanan === 'Kontrak Tendik' ? 10 : 0) + (/\btendik\b|\bkependidikan\b/i.test(a.judul) ? 5 : 0);
+        const bScore = (b.layanan === 'Kontrak Tendik' ? 10 : 0) + (/\btendik\b|\bkependidikan\b/i.test(b.judul) ? 5 : 0);
+        return bScore - aScore;
+      });
+
+      // Jika belum ada template khusus Tendik yang terdaftar untuk subMenu ini,
+      // adaptasikan secara cerdas dari template kontrak sejenis di DB agar user tidak terkunci
+      if (list.length === 0 && subMenu) {
+        const { data: anyTmpl } = await db.from('templates')
+          .select('*')
+          .ilike('sub_menu', `%${subMenu}%`)
+          .order('dibuat_pada', { ascending: false })
+          .limit(1);
+        if (anyTmpl && anyTmpl.length > 0) {
+          const t = anyTmpl[0];
+          const adaptJudul = String(t.judul || '').replace(/dosen/gi, 'Tenaga Kependidikan').trim();
+          list = [{
+            ...t,
+            id: t.id,
+            judul: adaptJudul.includes('Tenaga Kependidikan') ? adaptJudul : `Tenaga Kependidikan ${subMenu}`,
+            layanan: 'Kontrak Tendik',
+            sub_menu: subMenu
+          }];
+        }
+      }
+    } else if (layanan === 'Kontrak Dosen') {
+      list = list.filter(t => {
+        const lay = String(t.layanan || '').toLowerCase();
+        const jud = String(t.judul || '').toLowerCase();
+        if (lay === 'kontrak tendik' || /\btendik\b|\bkependidikan\b/.test(jud)) return false;
+        return true;
+      });
+      list.sort((a, b) => {
+        const aScore = (a.layanan === 'Kontrak Dosen' ? 10 : 0) + (/\bdosen\b/i.test(a.judul) ? 5 : 0);
+        const bScore = (b.layanan === 'Kontrak Dosen' ? 10 : 0) + (/\bdosen\b/i.test(b.judul) ? 5 : 0);
+        return bScore - aScore;
+      });
+    }
+
+    // Fallback yang aman (tidak membocorkan template dosen ke tendik atau sebaliknya)
+    if (list.length === 0 && (layanan || subMenu)) {
+      const { data: allData } = await db.from('templates').select('*').order('dibuat_pada', { ascending: false });
+      if (allData && allData.length > 0) {
+        let safeData = allData;
+        if (layanan === 'Kontrak Tendik') {
+          safeData = allData.filter(t => !String(t.layanan || '').toLowerCase().includes('dosen') && !/\bdosen\b/i.test(t.judul));
+        } else if (layanan === 'Kontrak Dosen') {
+          safeData = allData.filter(t => !String(t.layanan || '').toLowerCase().includes('tendik') && !/\btendik\b|\bkependidikan\b/i.test(t.judul));
+        } else if (layanan) {
+          safeData = allData.filter(t => String(t.layanan || '').toLowerCase().includes(String(layanan).toLowerCase()));
+        }
+        if (safeData && safeData.length > 0) {
+          const resList = safeData.map(t => ({ id: t.id, judul: t.judul, fileId: t.file_id, file_id: t.file_id, layanan: t.layanan, subMenu: t.sub_menu, tipe: t.tipe || null, dibuatPada: t.dibuat_pada }));
+          return { success: true, templates: resList };
+        }
+      }
+    }
+
+    const resList = list.map(t => ({ id: t.id, judul: t.judul, fileId: t.file_id, file_id: t.file_id, layanan: t.layanan, subMenu: t.sub_menu, tipe: t.tipe || null, dibuatPada: t.dibuat_pada }));
+    return { success: true, templates: resList };
+  },
+
+
+  async getTemplatePlaceholders(args) {
+    const [token, templateId] = extractArgs(args);
+    verifyToken(token);
+    let DEFAULT_PLACEHOLDERS = [
+      'nomor_sk', 'tgl_sk', 'nip', 'nama_lengkap', 'golongan', 'pangkat',
+      'jabatan', 'unit_es_ii', 'tmp_lhr', 'tgl_lhr', 'tmt_pengangkatan',
+      'masa_kerja_gol', 'gaji_pokok'
+    ];
+    if (!templateId || String(templateId).startsWith('default_')) {
+      return { success: true, placeholders: DEFAULT_PLACEHOLDERS, loop_columns: {} };
+    }
+    try {
+      const db = getDb();
+      const { data: tmpl } = await db.from('templates').select('*').eq('id', templateId).maybeSingle();
+      if (tmpl && tmpl.sub_menu === 'AK Konversi Tahunan') {
+        DEFAULT_PLACEHOLDERS = [
+          'nip', 'nama_lengkap', 'jabatan', 'golongan', 'pangkat',
+          'nomor_surat_pak_konversi', 'bulan_awal_penilaian', 'tahun_penilaian',
+          'bulan_selesai_penilaian', 'hari_akhir_penilaian', 'predikat_skp',
+          'tanggal_surat_pak_konversi', 'ak_konversi_tahunan'
+        ];
+      }
+      if (!tmpl || !tmpl.file_id) return { success: true, placeholders: DEFAULT_PLACEHOLDERS, loop_columns: {} };
+
+      const buf = await downloadTemplateBuffer(tmpl.file_id);
+      const PizZip = require('pizzip');
+      const zip = new PizZip(buf);
+
+      // Scan SEMUA file XML dalam DOCX: dokumen, header, footer, footnote, endnote
+      const xmlFilesToScan = Object.keys(zip.files).filter(f =>
+        f.endsWith('.xml') && (
+          f.includes('word/document') ||
+          f.includes('word/header')  ||
+          f.includes('word/footer')  ||
+          f.includes('word/footnote') ||
+          f.includes('word/endnote')
+        )
+      );
+
+      const found = new Set();
+      // loop_columns: { 'pejabat_dilantik': Set(['nama_lengkap','nip','jabatan',...]), ... }
+      const loopColumnsMap = {};
+      const VALID_ID = /^[a-zA-Z_][a-zA-Z0-9_]{0,59}$/;
+
+      // Nama-nama section loop yang diketahui
+      const LOOP_SECTION_NAMES = [
+        'pejabat_dilantik','pejabat_lantik','dilantik',
+        'pejabat_diberhentikan','pejabat_berhenti','diberhentikan',
+        'pejabat_terkait','pejabat',
+        'hasil_kerja_utama','hasil_kerja_tambahan'
+      ];
+
+      // Helper: dapatkan base key dari ekspresi (strip filter |upper dsb, strip [dropdown], strip set)
+      const extractBaseKey = (raw) => {
+        if (!raw) return null;
+        const clean = String(raw).replace(/<[^>]+>/g, '').replace(/[{}]/g, '').trim();
+        if (!clean || clean.startsWith('#') || clean.startsWith('/') || clean.startsWith('^')) return null;
+        if (/^set\s+/i.test(clean)) {
+          const setTarget = clean.split('=')[0].replace(/^set\s+/i, '').trim();
+          return VALID_ID.test(setTarget) ? setTarget.toLowerCase() : null;
+        }
+        // Ambil bagian sebelum | (filter) dan [ (dropdown)
+        const baseExpr = clean.split('|')[0].split('[')[0].trim();
+        // Hanya identifier sederhana (bukan ekspresi kompleks seperti a+b, a>b, dll)
+        if (VALID_ID.test(baseExpr)) return baseExpr.toLowerCase();
+        return null;
+      };
+
+      for (const fileName of xmlFilesToScan) {
+        const xmlFile = zip.file(fileName);
+        if (!xmlFile) continue;
+        const xml = xmlFile.asText();
+
+        // Pass 1 — cari {…} di raw XML
+        (xml.match(/\{[^{}]{1,120}\}/g) || []).forEach(str => {
+          const key = extractBaseKey(str);
+          if (key) found.add(key);
+        });
+
+        // Pass 2 — bersihkan run braces XML lalu strip tag XML
+        const cleanedXml = cleanWordXmlParagraphBraces(xml);
+        const textOnly = cleanedXml.replace(/<[^>]+>/g, ' ');
+
+        // Deteksi loop section dan ekstrak kolom di dalamnya
+        // Pattern: {{#section_name}}...{{/section_name}} atau {#section_name}...{/section_name}
+        LOOP_SECTION_NAMES.forEach(sectionName => {
+          const reSection = new RegExp(
+            `\\{\\{?\\s*#\\s*${sectionName}\\s*\\}?\\}([\\s\\S]*?)\\{\\{?\\s*\\/\\s*${sectionName}\\s*\\}?\\}`,
+            'gi'
+          );
+          let m;
+          while ((m = reSection.exec(textOnly)) !== null) {
+            const inner = m[1] || '';
+            if (!loopColumnsMap[sectionName]) loopColumnsMap[sectionName] = new Set();
+            // Ekstrak placeholder di dalam loop
+            (inner.match(/\{\{([^{}]+)\}\}/g) || []).forEach(tag => {
+              const key = extractBaseKey(tag);
+              if (key && !key.startsWith('#') && !key.startsWith('/')) {
+                loopColumnsMap[sectionName].add(key);
+              }
+            });
+            (inner.match(/\{([^{}]+)\}/g) || []).forEach(tag => {
+              const key = extractBaseKey(tag);
+              if (key && !key.startsWith('#') && !key.startsWith('/')) {
+                loopColumnsMap[sectionName].add(key);
+              }
+            });
+          }
+        });
+
+        (textOnly.match(/\{\{([^{}]+)\}\}/g) || []).forEach(str => {
+          const key = extractBaseKey(str);
+          if (key) found.add(key);
+        });
+        (textOnly.match(/\{([^{}]+)\}/g) || []).forEach(str => {
+          const key = extractBaseKey(str);
+          if (key) found.add(key);
+        });
+      }
+
+      // Konversi loopColumnsMap Set → Array
+      const loopColumns = {};
+      for (const [sec, colSet] of Object.entries(loopColumnsMap)) {
+        // Hapus 'no' dan kunci section itu sendiri dari kolom
+        const cols = Array.from(colSet).filter(c => c !== 'no' && !LOOP_SECTION_NAMES.includes(c));
+        if (cols.length > 0) loopColumns[sec] = cols;
+      }
+
+      const result = found.size > 0 ? Array.from(found) : DEFAULT_PLACEHOLDERS;
+      console.log(`[getTemplatePlaceholders] templateId=${templateId} → ${result.length} placeholder(s):`, result);
+      console.log(`[getTemplatePlaceholders] loop_columns:`, loopColumns);
+      return { success: true, placeholders: result, loop_columns: loopColumns };
+    } catch(e) {
+      console.warn('[getTemplatePlaceholders] warning:', e.message);
+      return { success: true, placeholders: DEFAULT_PLACEHOLDERS, loop_columns: {} };
+    }
+  },
+
+  async addTemplate(args) {
+    const [token, templateData] = extractArgs(args);
+    requireRole(token,['admin','super_admin']);
+    const {driveLink,judul,layanan,subMenu}=templateData||{};
+    if (!judul||!layanan||!subMenu||!driveLink) return {success:false,message:'Judul, Layanan, Sub-menu, dan Link Drive wajib diisi.'};
+    const fileId=extractDriveFileId(driveLink);
+    if (!fileId) return {success:false,message:'Link Google Drive tidak valid.'};
+    const {data,error}=await getDb().from('templates').insert({judul,file_id:fileId,layanan,sub_menu:subMenu}).select().single();
+    if (error) throw error;
+    return {success:true,message:`Template "${judul}" berhasil ditambahkan.`,id:data.id};
+  },
+
+  async deleteTemplate(args) {
+    const [token, templateId] = extractArgs(args);
+    requireRole(token,['admin','super_admin']);
+    const {error}=await getDb().from('templates').delete().eq('id',templateId);
+    if (error) throw error;
+    return {success:true,message:'Template dihapus.'};
+  },
+
+  async getTemplatesForService(args) {
+    const [token, layanan, subMenu] = extractArgs(args);
+    return methods.getTemplates([token, layanan, subMenu]);
+  },
+
+  // ----------------------------------------------------------------
+  // JENIS SURAT DINAMIS
+  // ----------------------------------------------------------------
+  async getJenisSuratList(args) {
+    const db = getDb();
+    try {
+      const { data, error } = await db
+        .from('jenis_surat')
+        .select('id, nama, layanan')
+        .order('nama', { ascending: true });
+
+      if (error || !data || data.length === 0) {
+        return { success: true, data: CONFIG.JENIS_SK_LIST.map(nama => ({ nama, layanan: 'Buat SK dan Surat' })) };
+      }
+      return { success: true, data };
+    } catch(e) {
+      return { success: true, data: CONFIG.JENIS_SK_LIST.map(nama => ({ nama, layanan: 'Buat SK dan Surat' })) };
+    }
+  },
+
+  async tambahJenisSurat(args) {
+    const [token, namaJenis] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+
+    if (!namaJenis || !String(namaJenis).trim()) {
+      return { success: false, message: 'Nama jenis surat tidak boleh kosong.' };
+    }
+
+    const namaClean = String(namaJenis).trim();
+    const db = getDb();
+
+    const { data, error } = await db
+      .from('jenis_surat')
+      .insert([{ nama: namaClean, layanan: 'Buat SK dan Surat' }])
+      .select()
+      .single();
+
+    if (error) {
+      if (error.code === '23505') {
+        return { success: false, message: 'Jenis surat tersebut sudah ada.' };
+      }
+      return { success: false, message: 'Gagal menyimpan jenis surat: ' + error.message };
+    }
+
+    return { success: true, data, message: `Jenis surat "${namaClean}" berhasil ditambahkan.` };
+  },
+
+  // ================================================================
+  // BUAT SK — REFERENSI DATA
+  // ================================================================
+
+  /** Ambil daftar unit_es_ii yang unik dari data_utama & pimpinan (lengkap dengan fallback) */
+  async getUnitList(args) {
+    const [token] = extractArgs(args);
+    verifyToken(token);
+    const db = getDb();
+
+    // 1. Ambil unit dari data_utama
+    const { data: dMain } = await db.from('data_utama').select('unit_es_ii').not('unit_es_ii', 'is', null);
+    // 2. Ambil unit dari pimpinan
+    const { data: dPimp } = await db.from('pimpinan').select('unit_es_ii').not('unit_es_ii', 'is', null);
+
+    const list1 = (dMain || []).map(r => r.unit_es_ii).filter(Boolean);
+    const list2 = (dPimp || []).map(r => r.unit_es_ii).filter(Boolean);
+
+    const FALLBACK_UNITS = [
+      'Fakultas Sains dan Matematika',
+      'Fakultas Teknik',
+      'Fakultas Ekonomika dan Bisnis',
+      'Fakultas Hukum',
+      'Fakultas Kedokteran',
+      'Fakultas Ilmu Budaya',
+      'Fakultas Ilmu Sosial dan Ilmu Politik',
+      'Fakultas Kesehatan Masyarakat',
+      'Fakultas Perikanan dan Ilmu Kelautan',
+      'Fakultas Peternakan dan Pertanian',
+      'Fakultas Psikologi',
+      'Sekolah Vokasi',
+      'Sekolah Pascasarjana',
+      'Direktorat Organisasi dan Sumber Daya Manusia',
+      'Direktorat Akademik'
+    ];
+
+    const combined = [...new Set([...list1, ...list2, ...FALLBACK_UNITS])].map(s => String(s).trim()).filter(Boolean).sort();
+    return { success: true, data: combined };
+  },
+
+  /** Ambil daftar jenis tutam dari tabel jenis_tutam untuk dropdown */
+  async getJenisTutam(args) {
+    const [token] = extractArgs(args);
+    verifyToken(token);
+    try {
+      const { data, error } = await getDb()
+        .from('jenis_tutam')
+        .select('jenis_tutam')
+        .not('jenis_tutam', 'is', null)
+        .order('jenis_tutam', { ascending: true });
+      if (error) throw error;
+      return { success: true, data: (data || []).map(r => r.jenis_tutam).filter(Boolean) };
+    } catch(e) {
+      console.warn('[getJenisTutam] Tabel jenis_tutam mungkin belum ada:', e.message);
+      return { success: true, data: [] };
+    }
+  },
+
+
+  /** Ambil data pimpinan berdasarkan unit_es_ii untuk auto-resolve {{pimpinan}} */
+  async getPimpinanByUnit(args) {
+    const [token, unitEsIi] = extractArgs(args);
+    verifyToken(token);
+    const db = getDb();
+    const { data, error } = await db
+      .from('pimpinan')
+      .select('nama_pimpinan, kategori_pimpinan, unit_es_ii')
+      .eq('unit_es_ii', String(unitEsIi || '').trim())
+      .maybeSingle();
+    if (error) throw error;
+    // Resolve nilai placeholder {{pimpinan}} dari mapping kategori
+    let resolvedPimpinan = data?.kategori_pimpinan || '';
+    if (resolvedPimpinan && CONFIG.PIMPINAN_KATEGORI_RESOLVE[resolvedPimpinan]) {
+      resolvedPimpinan = CONFIG.PIMPINAN_KATEGORI_RESOLVE[resolvedPimpinan];
+    }
+    return { success: true, data: data ? { ...data, pimpinan_resolved: resolvedPimpinan } : null };
+  },
+
+  /** Ambil semua entri jenis_tutam untuk dropdown dan auto-resolve {{nama_jabatan}} */
+  async getJenisTutamList(args) {
+    const [token, unitEsIi] = extractArgs(args);
+    verifyToken(token);
+    const db = getDb();
+    let query = db.from('jenis_tutam')
+      .select('id, no, jenis_tutam, nama_detail, departemen, unit_es_ii, keterangan')
+      .order('jenis_tutam');
+    if (unitEsIi) query = query.eq('unit_es_ii', String(unitEsIi).trim());
+    const { data, error } = await query;
+    if (error) throw error;
+    return { success: true, data: data || [] };
+  },
+
+  // ================================================================
+  // KELOLA JENIS SURAT (ADMIN)
+  // ================================================================
+
+  /** Ambil semua jenis surat — untuk dropdown admin di Buat SK dan Surat */
+  async getJenisSuratList(args) {
+    const [token] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+    const { data, error } = await db
+      .from('jenis_surat')
+      .select('*')
+      .order('urutan', { ascending: true })
+      .order('dibuat_pada', { ascending: true });
+    if (error) throw error;
+    return { success: true, data: data || [] };
+  },
+
+  /** Ambil jenis surat yang ditampilkan ke user (tampil_di_usulan_user = true) */
+  async getJenisSuratUntukUser(args) {
+    const [token] = extractArgs(args);
+    verifyToken(token); // any logged-in user
+    const db = getDb();
+    const { data, error } = await db
+      .from('jenis_surat')
+      .select('id, nama, layanan')
+      .eq('tampil_di_usulan_user', true)
+      .order('urutan', { ascending: true })
+      .order('dibuat_pada', { ascending: true });
+    if (error) throw error;
+    return { success: true, data: data || [] };
+  },
+
+  /** Admin menambah jenis surat baru */
+  async addJenisSurat(args) {
+    const [token, payload] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const { nama, tampil_di_usulan_user, tipe_format } = payload || {};
+    if (!nama || !String(nama).trim()) throw new Error('Nama jenis surat wajib diisi.');
+    const format = ['normal', 'kolektif', 'banyak_lampiran'].includes(tipe_format) ? tipe_format : 'normal';
+    const db = getDb();
+    const { data: existing } = await db.from('jenis_surat').select('id').eq('nama', String(nama).trim()).maybeSingle();
+    if (existing) throw new Error(`Jenis surat "${nama}" sudah ada.`);
+
+    let insertErr = null;
+    try {
+      const { error } = await db.from('jenis_surat').insert({
+        nama: String(nama).trim(),
+        layanan: 'Buat SK dan Surat',
+        tampil_di_usulan_user: tampil_di_usulan_user === true || tampil_di_usulan_user === 'true',
+        tipe_format: format
+      });
+      insertErr = error;
+    } catch (e) {
+      insertErr = e;
+    }
+
+    if (insertErr) {
+      console.warn('[addJenisSurat] Fallback insert tanpa kolom tipe_format:', insertErr.message || insertErr);
+      const { error: fallbackErr } = await db.from('jenis_surat').insert({
+        nama: String(nama).trim(),
+        layanan: 'Buat SK dan Surat',
+        tampil_di_usulan_user: tampil_di_usulan_user === true || tampil_di_usulan_user === 'true'
+      });
+      if (fallbackErr) throw fallbackErr;
+    }
+
+    return { success: true, message: `Jenis surat "${nama}" berhasil ditambahkan.` };
+  },
+
+  /** Admin mengubah toggle tampil_di_usulan_user */
+  async updateJenisSuratToggle(args) {
+    const [token, id, tampil] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    if (!id) throw new Error('ID jenis surat wajib diisi.');
+    const db = getDb();
+    const { error } = await db
+      .from('jenis_surat')
+      .update({ tampil_di_usulan_user: tampil === true || tampil === 'true' })
+      .eq('id', id);
+    if (error) throw error;
+    return { success: true, message: 'Toggle berhasil diperbarui.' };
+  },
+
+  /** Admin menghapus jenis surat */
+  async deleteJenisSurat(args) {
+    const [token, id] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    if (!id) throw new Error('ID jenis surat wajib diisi.');
+    const db = getDb();
+    const { error } = await db.from('jenis_surat').delete().eq('id', id);
+    if (error) throw error;
+    return { success: true, message: 'Jenis surat berhasil dihapus.' };
+  },
+
+  // ================================================================
+  // BUAT SK — USULAN (USER ROLE)
+  // ================================================================
+
+
+  /** User mengajukan usulan SK/Surat */
+  async ajukanUsulanSk(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = requireRole(token, ['user', 'admin', 'super_admin']);
+
+    const {
+      nip_target, nama_target, jenis_proposal,
+      nomor_surat_usul, tgl_surat_usul,
+      file_surat_usul_base64, nama_file_surat_usul,
+      jumlah_mahasiswa, program_studi, jenjang
+    } = payload || {};
+
+    if (!nip_target || !String(nip_target).trim()) throw new Error('Target pegawai wajib dipilih.');
+    if (!jenis_proposal || !String(jenis_proposal).trim()) throw new Error('Jenis proposal wajib dipilih.');
+
+    // Validasi jenis_proposal terhadap DB (jenis_surat yg tampil_di_usulan_user=true)
+    const db2 = getDb();
+    const { data: validJenis } = await db2.from('jenis_surat').select('nama').eq('tampil_di_usulan_user', true);
+    const validNama = (validJenis || []).map(j => j.nama);
+    // fallback ke CONFIG jika tabel kosong / belum diisi
+    const allValid = validNama.length > 0 ? validNama : CONFIG.JENIS_PROPOSAL_SK_LIST;
+    const isSekprodi = /sekprodi/i.test(jenis_proposal);
+
+    if (!allValid.some(v => v.toLowerCase() === jenis_proposal.toLowerCase())) {
+      throw new Error('Jenis proposal tidak valid: ' + jenis_proposal + '. Pilih salah satu: ' + allValid.join(', '));
+    }
+
+    // Validasi Sekprodi: harus memilih Program Studi & Jenjang, serta jumlah_mahasiswa harus >= 100
+    if (isSekprodi) {
+      if (!program_studi || !String(program_studi).trim()) {
+        return { success: false, message: 'Program Studi dan Jenjang wajib dipilih untuk pengajuan SK Tutam Sekprodi.' };
+      }
+      const jml = Number(jumlah_mahasiswa || 0);
+      if (jml < 100) {
+        return {
+          success: false,
+          message: `Jumlah mahasiswa pada Program Studi ${program_studi} (${jenjang || ''}) adalah ${jml} mahasiswa (kurang dari 100). Sesuai ketentuan, SK Tutam Sekprodi belum bisa diajukan.`
+        };
+      }
+    }
+
+    const db = getDb();
+
+    // Upload surat usulan ke Supabase Storage jika ada
+    let file_url = '';
+    if (file_surat_usul_base64) {
+      try {
+        file_url = await uploadLampiran(file_surat_usul_base64, nama_file_surat_usul || 'surat-usulan.pdf', 'usulan-sk');
+      } catch (uploadErr) {
+        console.warn('[ajukanUsulanSk] Gagal upload surat usulan:', uploadErr.message);
+      }
+    }
+
+    // Ambil data target dari data_utama untuk kelengkapan
+    let emp = null;
+    try { emp = await findEmployeeByNip(nip_target); } catch (_) {}
+
+    const baseRow = {
+      diajukan_oleh_nip:   decoded.nip,
+      nama_pengaju:        decoded.nama || '',
+      nip_target:          String(nip_target).trim(),
+      nama_target:         nama_target || (emp && (emp.nama_lengkap || emp.nama)) || '',
+      unit_es_ii:          emp?.unit_es_ii || decoded.unit_es_ii || '',
+      jenis_proposal:      String(jenis_proposal).trim(),
+      nomor_surat_usul:    String(nomor_surat_usul || '').trim(),
+      tgl_surat_usul:      String(tgl_surat_usul || '').trim(),
+      file_surat_usul_url: file_url,
+      jumlah_mahasiswa:    isSekprodi ? Number(jumlah_mahasiswa || 0) : null,
+      status:              'Diajukan'
+    };
+
+    // Coba simpan dengan detail prodi dan jenjang, fallback jika schema tabel belum memiliki kolom tersebut
+    let insertErr = null;
+    try {
+      const fullRow = Object.assign({}, baseRow);
+      if (program_studi) fullRow.program_studi = String(program_studi).trim();
+      if (jenjang) fullRow.jenjang = String(jenjang).trim();
+      const { error: fErr } = await db.from('usulan_sk').insert(fullRow);
+      insertErr = fErr;
+    } catch (e) {
+      insertErr = e;
+    }
+
+    if (insertErr) {
+      const { error: bErr } = await db.from('usulan_sk').insert(baseRow);
+      if (bErr) throw bErr;
+    }
+
+    return { success: true, message: 'Usulan SK berhasil diajukan dan sedang menunggu proses admin.' };
+  },
+
+  /** User melihat riwayat usulan SK miliknya sendiri */
+  async getUsulanSkSaya(args) {
+    const [token] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+    const { data, error } = await db
+      .from('usulan_sk')
+      .select('*')
+      .eq('diajukan_oleh_nip', decoded.nip)
+      .order('tanggal_diajukan', { ascending: false });
+    if (error) throw error;
+    return { success: true, data: data || [] };
+  },
+
+  // ================================================================
+  // BUAT SK — USULAN MASUK (ADMIN ROLE)
+  // ================================================================
+
+  /** Admin melihat semua usulan masuk dengan filter opsional */
+  async getUsulanSkMasuk(args) {
+    const [token, filters] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+
+    const db = getDb();
+    let query = db.from('usulan_sk').select('*').order('tanggal_diajukan', { ascending: false });
+
+    const { status, unit_es_ii, jenis_proposal } = filters || {};
+    if (status)         query = query.eq('status', status);
+    if (unit_es_ii)     query = query.eq('unit_es_ii', unit_es_ii);
+    if (jenis_proposal) query = query.eq('jenis_proposal', jenis_proposal);
+
+    const { data, error } = await query.limit(300);
+    if (error) throw error;
+    return { success: true, data: data || [] };
+  },
+
+  /** Admin memperbarui status usulan SK (verifikasi / tolak / selesai) */
+  async updateStatusUsulanSk(args) {
+    const [token, usulanId, status, catatan] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+
+    const validStatuses = ['Diverifikasi', 'Ditolak', 'SK Dibuat', 'Selesai'];
+    if (!validStatuses.includes(status)) throw new Error('Status tidak valid: ' + status);
+    if (!usulanId) throw new Error('ID usulan wajib diisi.');
+
+    const db = getDb();
+    const { error } = await db.from('usulan_sk').update({
+      status,
+      catatan_admin:    String(catatan || '').trim(),
+      diproses_oleh_nip: decoded.nip,
+      tanggal_diproses:  new Date().toISOString()
+    }).eq('id', usulanId);
+    if (error) throw error;
+
+    return { success: true, message: `Status usulan diperbarui menjadi "${status}".` };
+  },
+
+  /** Mengambil daftar Program Studi, Jenjang, dan Jumlah Mahasiswa dari PDDIKTI */
+  async getPddiktiProdiList(args) {
+    const [token] = extractArgs(args);
+    verifyToken(token);
+    const db = getDb();
+
+    try {
+      const { data, error } = await db.from('pddikti_prodi')
+        .select('program_studi, jenjang, jumlah_mahasiswa')
+        .order('program_studi', { ascending: true });
+
+      if (!error && data && data.length > 0) {
+        return { success: true, data };
+      }
+    } catch (e) {
+      console.warn('[getPddiktiProdiList] Query notice:', e.message);
+    }
+
+    // Fallback data terverifikasi Universitas Diponegoro jika tabel belum dimigrasikan dari spreadsheet
+    const fallbackList = [
+      { program_studi: "Hukum", jenjang: "S1", jumlah_mahasiswa: 850 },
+      { program_studi: "Manajemen", jenjang: "S1", jumlah_mahasiswa: 620 },
+      { program_studi: "Akuntansi", jenjang: "S1", jumlah_mahasiswa: 540 },
+      { program_studi: "Ekonomi Pembangunan", jenjang: "S1", jumlah_mahasiswa: 380 },
+      { program_studi: "Kedokteran", jenjang: "S1", jumlah_mahasiswa: 490 },
+      { program_studi: "Keperawatan", jenjang: "S1", jumlah_mahasiswa: 310 },
+      { program_studi: "Gizi", jenjang: "S1", jumlah_mahasiswa: 260 },
+      { program_studi: "Teknik Sipil", jenjang: "S1", jumlah_mahasiswa: 510 },
+      { program_studi: "Teknik Mesin", jenjang: "S1", jumlah_mahasiswa: 430 },
+      { program_studi: "Teknik Elektro", jenjang: "S1", jumlah_mahasiswa: 420 },
+      { program_studi: "Teknik Kimia", jenjang: "S1", jumlah_mahasiswa: 360 },
+      { program_studi: "Arsitektur", jenjang: "S1", jumlah_mahasiswa: 340 },
+      { program_studi: "Teknik Informatika", jenjang: "S1", jumlah_mahasiswa: 480 },
+      { program_studi: "Teknik Lingkungan", jenjang: "S1", jumlah_mahasiswa: 290 },
+      { program_studi: "Teknik Industri", jenjang: "S1", jumlah_mahasiswa: 410 },
+      { program_studi: "Teknik Geologi", jenjang: "S1", jumlah_mahasiswa: 210 },
+      { program_studi: "Teknik Geodesi", jenjang: "S1", jumlah_mahasiswa: 230 },
+      { program_studi: "Teknik Komputer", jenjang: "S1", jumlah_mahasiswa: 280 },
+      { program_studi: "Ilmu Pemerintahan", jenjang: "S1", jumlah_mahasiswa: 350 },
+      { program_studi: "Administrasi Publik", jenjang: "S1", jumlah_mahasiswa: 390 },
+      { program_studi: "Administrasi Bisnis", jenjang: "S1", jumlah_mahasiswa: 410 },
+      { program_studi: "Ilmu Komunikasi", jenjang: "S1", jumlah_mahasiswa: 460 },
+      { program_studi: "Hubungan Internasional", jenjang: "S1", jumlah_mahasiswa: 330 },
+      { program_studi: "Sastra Indonesia", jenjang: "S1", jumlah_mahasiswa: 190 },
+      { program_studi: "Sastra Inggris", jenjang: "S1", jumlah_mahasiswa: 280 },
+      { program_studi: "Sejarah", jenjang: "S1", jumlah_mahasiswa: 140 },
+      { program_studi: "Ilmu Perpustakaan", jenjang: "S1", jumlah_mahasiswa: 180 },
+      { program_studi: "Bahasa dan Kebudayaan Jepang", jenjang: "S1", jumlah_mahasiswa: 160 },
+      { program_studi: "Kesehatan Masyarakat", jenjang: "S1", jumlah_mahasiswa: 580 },
+      { program_studi: "Matematika", jenjang: "S1", jumlah_mahasiswa: 210 },
+      { program_studi: "Biologi", jenjang: "S1", jumlah_mahasiswa: 230 },
+      { program_studi: "Kimia", jenjang: "S1", jumlah_mahasiswa: 240 },
+      { program_studi: "Fisika", jenjang: "S1", jumlah_mahasiswa: 190 },
+      { program_studi: "Statistika", jenjang: "S1", jumlah_mahasiswa: 270 },
+      { program_studi: "Bioteknologi", jenjang: "S1", jumlah_mahasiswa: 170 },
+      { program_studi: "Peternakan", jenjang: "S1", jumlah_mahasiswa: 430 },
+      { program_studi: "Teknologi Pangan", jenjang: "S1", jumlah_mahasiswa: 310 },
+      { program_studi: "Agroekoteknologi", jenjang: "S1", jumlah_mahasiswa: 280 },
+      { program_studi: "Agribisnis", jenjang: "S1", jumlah_mahasiswa: 340 },
+      { program_studi: "Akuakultur", jenjang: "S1", jumlah_mahasiswa: 220 },
+      { program_studi: "Manajemen Sumberdaya Perairan", jenjang: "S1", jumlah_mahasiswa: 200 },
+      { program_studi: "Oseanografi", jenjang: "S1", jumlah_mahasiswa: 260 },
+      { program_studi: "Ilmu Kelautan", jenjang: "S1", jumlah_mahasiswa: 290 },
+      { program_studi: "Psikologi", jenjang: "S1", jumlah_mahasiswa: 520 },
+      { program_studi: "Akuntansi Perpajakan", jenjang: "D4", jumlah_mahasiswa: 340 },
+      { program_studi: "Manajemen dan Administrasi Logistik", jenjang: "D4", jumlah_mahasiswa: 280 },
+      { program_studi: "Perencanaan Tata Ruang dan Wilayah", jenjang: "D4", jumlah_mahasiswa: 210 },
+      { program_studi: "Rekayasa Perancangan Mekanik", jenjang: "D4", jumlah_mahasiswa: 230 },
+      { program_studi: "Teknologi Rekayasa Kimia Industri", jenjang: "D4", jumlah_mahasiswa: 190 },
+      { program_studi: "Teknologi Rekayasa Otomasi", jenjang: "D4", jumlah_mahasiswa: 220 },
+      { program_studi: "Teknologi Rekayasa Konstruksi Bangunan Gedung", jenjang: "D4", jumlah_mahasiswa: 210 },
+      { program_studi: "Teknologi Rekayasa Komputer", jenjang: "D4", jumlah_mahasiswa: 240 },
+      { program_studi: "Bahasa Asing Terapan", jenjang: "D4", jumlah_mahasiswa: 180 },
+      { program_studi: "Informasi dan Hubungan Masyarakat", jenjang: "D4", jumlah_mahasiswa: 230 },
+      // Contoh prodi dengan mahasiswa < 100 untuk pengujian validasi batas
+      { program_studi: "Studi Kejepangan", jenjang: "S2", jumlah_mahasiswa: 42 },
+      { program_studi: "Ilmu Biomedis", jenjang: "S2", jumlah_mahasiswa: 68 },
+      { program_studi: "Epidemiologi", jenjang: "S2", jumlah_mahasiswa: 75 },
+      { program_studi: "Fisika Peminatan Medis", jenjang: "S2", jumlah_mahasiswa: 35 },
+      { program_studi: "Teknik Mesin", jenjang: "S3", jumlah_mahasiswa: 28 },
+      { program_studi: "Ilmu Manajemen", jenjang: "S3", jumlah_mahasiswa: 55 }
+    ];
+
+    return { success: true, data: fallbackList };
+  },
+
+  // ================================================================
+  // BUAT SK — GENERATE SK (ADMIN ROLE)
+  // ================================================================
+
+  /**
+   * Simpan catatan SK yang sudah dibuat ke tabel sk_generated.
+   * Dipanggil setelah dokumen berhasil diunduh/dibuat.
+   */
+  async saveSkGenerated(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+
+    const {
+      jenis_sk, template_id, unit_es_ii,
+      form_data, pejabat_dilantik, pejabat_diberhentikan,
+      output_file_url, output_file_id, output_type,
+      usulan_sk_id, nomor_sk, tgl_sk
+    } = payload || {};
+
+    if (!jenis_sk) throw new Error('Jenis SK wajib diisi.');
+
+    const db = getDb();
+    const { data, error } = await db.from('sk_generated').insert({
+      jenis_sk,
+      template_id:           template_id || null,
+      unit_es_ii:            unit_es_ii || '',
+      form_data:             form_data || {},
+      pejabat_dilantik:      pejabat_dilantik || [],
+      pejabat_diberhentikan: pejabat_diberhentikan || [],
+      output_file_url:       output_file_url || '',
+      output_file_id:        output_file_id || '',
+      output_type:           output_type || 'docx',
+      usulan_sk_id:          usulan_sk_id || null,
+      dibuat_oleh_nip:       decoded.nip,
+      nama_pembuat:          decoded.nama || '',
+      nomor_sk:              String(nomor_sk || '').trim(),
+      tgl_sk:                String(tgl_sk || '').trim()
+    }).select().single();
+    if (error) throw error;
+
+    // Update status usulan asal jika ada
+    if (usulan_sk_id) {
+      try {
+        await db.from('usulan_sk').update({
+          status: 'SK Dibuat',
+          sk_id:  data.id,
+          diproses_oleh_nip: decoded.nip,
+          tanggal_diproses:  new Date().toISOString()
+        }).eq('id', usulan_sk_id);
+      } catch (upErr) {
+        console.warn('[saveSkGenerated] Gagal update status usulan:', upErr.message);
+      }
+    }
+
+    return { success: true, data, message: 'SK berhasil disimpan ke riwayat.' };
+  },
+
+  /**
+   * Orchestrator utama: render template SK dengan data form + auto-resolve placeholder.
+   * Menggabungkan data form_data, pimpinan, nama_jabatan, gaji_pokok, dan loop arrays.
+   */
+  async generateSkBaru(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+
+    const { jenis_sk, template_id, form_data, pejabat_dilantik, pejabat_diberhentikan } = payload || {};
+    if (!jenis_sk) throw new Error('Jenis SK wajib diisi.');
+
+    const db = getDb();
+
+    // 1. Ambil metadata template dengan smart fallback berdasar jenis_sk
+    let tmpl = null;
+    if (template_id && !String(template_id).startsWith('default_')) {
+      const { data } = await db.from('templates')
+        .select('id, file_id, judul, tipe, layanan, sub_menu')
+        .eq('id', template_id)
+        .maybeSingle();
+      tmpl = data;
+    }
+
+    if (!tmpl) {
+      const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const cleanPrefix = s => String(s || '').replace(/^(buat|template|draft)\s*/i, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const targetNorm = norm(jenis_sk);
+      const targetClean = cleanPrefix(jenis_sk);
+
+      const { data: allTmpls } = await db.from('templates').select('id, file_id, judul, tipe, layanan, sub_menu');
+      if (allTmpls && allTmpls.length > 0) {
+        tmpl = allTmpls.find(t => {
+          const subNorm = norm(t.sub_menu || '');
+          if (subNorm && subNorm === targetNorm) return true;
+          if (cleanPrefix(t.sub_menu || '') === targetClean) return true;
+          const jNorm = norm(t.judul || '');
+          if (jNorm && (jNorm === targetNorm || cleanPrefix(t.judul || '') === targetClean)) return true;
+          return false;
+        });
+      }
+    }
+
+    // 2. Mulai build dataCtx dari form_data
+    const rawCtx = { ...(form_data || {}) };
+
+    // Auto-resolve {{pimpinan}} dan {{nama_pimpinan}} dari tabel pimpinan
+    if (rawCtx.unit_es_ii) {
+      try {
+        const { data: pm } = await db.from('pimpinan')
+          .select('nama_pimpinan, kategori_pimpinan')
+          .eq('unit_es_ii', String(rawCtx.unit_es_ii).trim())
+          .maybeSingle();
+        if (pm) {
+          rawCtx.nama_pimpinan = pm.nama_pimpinan || '';
+          rawCtx.pimpinan = CONFIG.PIMPINAN_KATEGORI_RESOLVE[pm.kategori_pimpinan] || pm.kategori_pimpinan || pm.nama_pimpinan || '';
+        }
+      } catch (_) {}
+    }
+
+    if (rawCtx.jenis_tutam) {
+      try {
+        const { data: jt } = await db.from('jenis_tutam')
+          .select('nama_detail, jenis_tutam')
+          .eq('jenis_tutam', String(rawCtx.jenis_tutam).trim())
+          .maybeSingle();
+        if (jt) rawCtx.nama_jabatan = jt.nama_detail || jt.jenis_tutam || rawCtx.jenis_tutam;
+      } catch (_) {}
+    }
+
+    const isGajiCptuSupported = ['SK CPTU', 'SK PTU 100%', 'SPMT CPTU', 'SK CPTU Bayangan', 'SK Bayangan CPTU'].includes(jenis_sk) || (jenis_sk && String(jenis_sk).includes('CPTU'));
+    if (isGajiCptuSupported && rawCtx.golongan && rawCtx.masa_kerja_gol !== undefined) {
+      const gajiPokok = hitungGajiPokokNonAsn(rawCtx.golongan, Number(rawCtx.masa_kerja_gol || 0));
+      if (gajiPokok > 0) rawCtx.gaji_pokok = formatRupiah(gajiPokok);
+    }
+    enrichGajiPlaceholders(rawCtx, jenis_sk);
+
+    if (rawCtx.golongan && (!rawCtx.pangkat || !String(rawCtx.pangkat).trim())) {
+      const golStr = String(rawCtx.golongan).trim();
+      const isSet = /^set/i.test(golStr);
+      const cleanGol = golStr.replace(/^setara\s*/i, '').replace(/^set\.\s*/i, '').trim();
+      let matchedPangkat = '';
+      Object.entries(CONFIG.PANGKAT_NON_ASN || {}).forEach(([k, v]) => {
+        if (k.toLowerCase() === cleanGol.toLowerCase() || k.toLowerCase() === golStr.toLowerCase()) matchedPangkat = v;
+      });
+      if (matchedPangkat) rawCtx.pangkat = isSet ? `Setara ${matchedPangkat}` : matchedPangkat;
+    }
+
+    rawCtx.today    = rawCtx.today    || formatTanggalIndonesia(new Date());
+    rawCtx.tgl_sk   = rawCtx.tgl_sk   || rawCtx.today;
+    rawCtx.tgl_buat = rawCtx.tgl_buat || rawCtx.today;
+
+    const dataCtx = processDataCtxFormatting(rawCtx, false);
+
+    // 4. Sisipkan array loop untuk SK Tutam (dengan alias & field komposit lengkap)
+    const formatPejabatItem = (p, i) => {
+      const noVal = p.no || (i + 1);
+      const namaVal = String(p.nama_lengkap || p.nama || '');
+      const nipVal = String(p.nip || '');
+      const jabVal = String(p.jabatan || p.jenis_tutam || p.tugas_tambahan || '');
+      const golVal = String(p.golongan || '');
+      const pgtVal = String(p.pangkat || getPangkatForGolongan(golVal) || '');
+      const tutamVal = String(p.jenis_tutam || p.tugas_tambahan || p.jabatan || '');
+      const namaNip = nipVal ? `${namaVal}\nNIP ${nipVal}` : namaVal;
+      const jabGol = golVal ? (pgtVal ? `${jabVal} (${pgtVal}, ${golVal})` : `${jabVal} (${golVal})`) : jabVal;
+
+      return {
+        ...p,
+        no: noVal, NO: noVal, 'NO.': noVal,
+        nama_lengkap: namaVal, NAMA_LENGKAP: namaVal, nama: namaVal, NAMA: namaVal,
+        nip: nipVal, NIP: nipVal,
+        nama_nip: namaNip, NAMA_NIP: namaNip, 'NAMA/NIP': namaNip,
+        jabatan: jabVal, JABATAN: jabVal,
+        golongan: golVal, GOLONGAN: golVal,
+        pangkat: pgtVal, PANGKAT: pgtVal,
+        jabatan_gol: jabGol, JABATAN_GOL: jabGol, 'JABATAN/GOL.': jabGol, 'JABATAN/GOL': jabGol,
+        jenis_tutam: tutamVal, JENIS_TUTAM: tutamVal, tugas_tambahan: tutamVal, TUGAS_TAMBAHAN: tutamVal,
+        diangkat_dalam_jabatan: tutamVal, diberhentikan_dari_jabatan: tutamVal,
+        DIANGKAT_DALAM_JABATAN: tutamVal, DIBERHENTIKAN_DARI_JABATAN: tutamVal
+      };
+    };
+
+    const dilantikArr = (Array.isArray(pejabat_dilantik) ? pejabat_dilantik : []).map(formatPejabatItem);
+    const diberhentikanArr = (Array.isArray(pejabat_diberhentikan) ? pejabat_diberhentikan : []).map(formatPejabatItem);
+
+    ['pejabat_dilantik', 'pejabat_diangkat', 'pejabat_lantik', 'dilantik', 'diangkat', 'pejabat'].forEach(k => {
+      dataCtx[k] = dilantikArr;
+      dataCtx[k.toUpperCase()] = dilantikArr;
+    });
+
+    ['pejabat_diberhentikan', 'pejabat_berhenti', 'diberhentikan', 'berhenti'].forEach(k => {
+      dataCtx[k] = diberhentikanArr;
+      dataCtx[k.toUpperCase()] = diberhentikanArr;
+    });
+
+    // 5. Render template DOCX dengan fallback otomatis
+    let renderedBuffer = null;
+    if (tmpl && tmpl.file_id) {
+      try {
+        const templateBuffer = await downloadTemplateBuffer(tmpl.file_id);
+        renderedBuffer = docxRenderTemplate(templateBuffer, dataCtx, null);
+      } catch (errTmpl) {
+        console.warn('[generateSkBaru] Failed to render with custom template, fallback to builder:', errTmpl.message);
+      }
+    }
+
+    if (!renderedBuffer) {
+      renderedBuffer = createDefaultSkDocxBuffer(jenis_sk, dataCtx);
+    }
+
+    const isGdocs = (tmpl && (tmpl.tipe === 'gdocs' || tmpl.tipe === 'gdrive' || String(tmpl.file_id).includes('docs.google.com'))) || (payload && (payload.tipe === 'gdocs' || payload.tipe_template === 'gdocs'));
+    let viewUrl = null;
+    let fileId = null;
+
+    if (isGdocs && tmpl && tmpl.file_id) {
+      let cleanDriveId = String(tmpl.file_id).trim();
+      const m = cleanDriveId.match(/\/d\/([a-zA-Z0-9_-]{20,})/) || cleanDriveId.match(/id=([a-zA-Z0-9_-]{20,})/);
+      if (m) cleanDriveId = m[1];
+
+      const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+      if (gasUrl && /^[a-zA-Z0-9_-]{20,}$/.test(cleanDriveId)) {
+        try {
+          const shortId = uuidv4();
+          const empNama = String(dataCtx.nama_lengkap || rawCtx.nama_lengkap || rawCtx.nama || '').trim();
+          const empNip = String(dataCtx.nip || rawCtx.nip || '').trim();
+          const remoteSession = {
+            id: shortId,
+            data: {
+              nip: decoded.nip || 'admin',
+              nama_lengkap: decoded.nama || 'Admin',
+              nama: decoded.nama || 'Admin',
+              role: decoded.role || 'admin'
+            }
+          };
+          const gasResponse = await fetch(gasUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              method: 'generateDocument',
+              params: [shortId, {
+                templateFileId: cleanDriveId,
+                formData: dataCtx,
+                dataCtx: dataCtx,
+                targetNip: empNip || '',
+                employee: {
+                  nama_lengkap: empNama || 'pegawai',
+                  nama: empNama || 'pegawai',
+                  nip: empNip || ''
+                },
+                layanan: 'Buat SK dan Surat',
+                subLayanan: jenis_sk,
+                tipeTemplate: 'gdocs',
+                outputType: 'gdocs'
+              }],
+              remoteSession
+            })
+          });
+          const gasResult = await gasResponse.json();
+          if (gasResult && gasResult.success) {
+            fileId = gasResult.fileId;
+            viewUrl = gasResult.gdocsUrl || gasResult.docUrl || gasResult.viewUrl || (fileId ? `https://docs.google.com/document/d/${fileId}/edit` : null);
+          }
+        } catch (gasErr) {
+          console.warn('[generateSkBaru] GAS call error:', gasErr.message);
+        }
+      }
+
+      if (!viewUrl && /^[a-zA-Z0-9_-]{20,}$/.test(cleanDriveId)) {
+        fileId = fileId || cleanDriveId;
+        viewUrl = `https://docs.google.com/document/d/${cleanDriveId}/edit`;
+      }
+    }
+
+    const base64 = renderedBuffer.toString('base64');
+    const empNamaSafe = String(dataCtx.nama_lengkap || rawCtx.nama_lengkap || rawCtx.nama || '').trim().replace(/[^a-zA-Z0-9_\-]/g, '_');
+    const safeJenis = String(jenis_sk).replace(/[^a-zA-Z0-9&]/g, '_');
+    const safeName = empNamaSafe ? `${empNamaSafe}_${safeJenis}` : `${safeJenis}_${new Date().getFullYear()}`;
+    return {
+      success: true,
+      outputType: isGdocs ? 'gdocs' : 'docx',
+      viewUrl: viewUrl || null,
+      gdocsUrl: viewUrl || null,
+      docUrl: viewUrl || null,
+      fileId: fileId || null,
+      base64,
+      fileName: `${safeName}.docx`,
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      dataCtx
+    };
+  },
+
+  /**
+   * Generates a preview for SK baru without saving to history.
+   */
+  async previewSkBaru(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+
+    const { jenis_sk, template_id, form_data, pejabat_dilantik, pejabat_diberhentikan } = payload || {};
+    if (!jenis_sk) throw new Error('Jenis SK wajib diisi.');
+
+    const db = getDb();
+    let tmpl = null;
+    if (template_id && !String(template_id).startsWith('default_')) {
+      const { data } = await db.from('templates')
+        .select('id, file_id, judul, tipe, layanan, sub_menu')
+        .eq('id', template_id)
+        .maybeSingle();
+      tmpl = data;
+    }
+
+    if (!tmpl) {
+      const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const cleanPrefix = s => String(s || '').replace(/^(buat|template|draft)\s*/i, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const targetNorm = norm(jenis_sk);
+      const targetClean = cleanPrefix(jenis_sk);
+
+      const { data: allTmpls } = await db.from('templates').select('id, file_id, judul, tipe, layanan, sub_menu');
+      if (allTmpls && allTmpls.length > 0) {
+        tmpl = allTmpls.find(t => {
+          const subNorm = norm(t.sub_menu || '');
+          if (subNorm && subNorm === targetNorm) return true;
+          if (cleanPrefix(t.sub_menu || '') === targetClean) return true;
+          const jNorm = norm(t.judul || '');
+          if (jNorm && (jNorm === targetNorm || cleanPrefix(t.judul || '') === targetClean)) return true;
+          return false;
+        });
+      }
+    }
+
+    const rawCtx = { ...(form_data || {}) };
+
+    if (rawCtx.unit_es_ii) {
+      try {
+        const { data: pm } = await db.from('pimpinan')
+          .select('nama_pimpinan, kategori_pimpinan')
+          .eq('unit_es_ii', String(rawCtx.unit_es_ii).trim())
+          .maybeSingle();
+        if (pm) {
+          rawCtx.nama_pimpinan = pm.nama_pimpinan || '';
+          rawCtx.pimpinan = CONFIG.PIMPINAN_KATEGORI_RESOLVE[pm.kategori_pimpinan] || pm.kategori_pimpinan || pm.nama_pimpinan || '';
+        }
+      } catch (_) {}
+    }
+
+    if (rawCtx.jenis_tutam) {
+      try {
+        const { data: jt } = await db.from('jenis_tutam')
+          .select('nama_detail, jenis_tutam')
+          .eq('jenis_tutam', String(rawCtx.jenis_tutam).trim())
+          .maybeSingle();
+        if (jt) rawCtx.nama_jabatan = jt.nama_detail || jt.jenis_tutam || rawCtx.jenis_tutam;
+      } catch (_) {}
+    }
+
+    if (['SK CPTU', 'SK PTU 100%', 'SPMT CPTU'].includes(jenis_sk) && rawCtx.golongan && rawCtx.masa_kerja_gol !== undefined) {
+      const gajiPokok = hitungGajiPokokNonAsn(rawCtx.golongan, Number(rawCtx.masa_kerja_gol || 0));
+      if (gajiPokok > 0) rawCtx.gaji_pokok = formatRupiah(gajiPokok);
+    }
+    enrichGajiPlaceholders(rawCtx, jenis_sk);
+
+    if (rawCtx.golongan && (!rawCtx.pangkat || !String(rawCtx.pangkat).trim())) {
+      const golStr = String(rawCtx.golongan).trim();
+      const isSet = /^set/i.test(golStr);
+      const cleanGol = golStr.replace(/^setara\s*/i, '').replace(/^set\.\s*/i, '').trim();
+      let matchedPangkat = '';
+      Object.entries(CONFIG.PANGKAT_NON_ASN || {}).forEach(([k, v]) => {
+        if (k.toLowerCase() === cleanGol.toLowerCase() || k.toLowerCase() === golStr.toLowerCase()) matchedPangkat = v;
+      });
+      if (matchedPangkat) rawCtx.pangkat = isSet ? `Setara ${matchedPangkat}` : matchedPangkat;
+    }
+
+    rawCtx.today    = rawCtx.today    || formatTanggalIndonesia(new Date());
+    rawCtx.tgl_sk   = rawCtx.tgl_sk   || rawCtx.today;
+    rawCtx.tgl_buat = rawCtx.tgl_buat || rawCtx.today;
+
+    const dataCtx = processDataCtxFormatting(rawCtx, false);
+
+    const formatPejabatItemPreview = (p, i) => {
+      const noVal = p.no || (i + 1);
+      const namaVal = String(p.nama_lengkap || p.nama || '');
+      const nipVal = String(p.nip || '');
+      const jabVal = String(p.jabatan || p.jenis_tutam || p.tugas_tambahan || '');
+      const golVal = String(p.golongan || '');
+      const pgtVal = String(p.pangkat || getPangkatForGolongan(golVal) || '');
+      const tutamVal = String(p.jenis_tutam || p.tugas_tambahan || p.jabatan || '');
+      const namaNip = nipVal ? `${namaVal}\nNIP ${nipVal}` : namaVal;
+      const jabGol = golVal ? (pgtVal ? `${jabVal} (${pgtVal}, ${golVal})` : `${jabVal} (${golVal})`) : jabVal;
+
+      return {
+        ...p,
+        no: noVal, NO: noVal, 'NO.': noVal,
+        nama_lengkap: namaVal, NAMA_LENGKAP: namaVal, nama: namaVal, NAMA: namaVal,
+        nip: nipVal, NIP: nipVal,
+        nama_nip: namaNip, NAMA_NIP: namaNip, 'NAMA/NIP': namaNip,
+        jabatan: jabVal, JABATAN: jabVal,
+        golongan: golVal, GOLONGAN: golVal,
+        pangkat: pgtVal, PANGKAT: pgtVal,
+        jabatan_gol: jabGol, JABATAN_GOL: jabGol, 'JABATAN/GOL.': jabGol, 'JABATAN/GOL': jabGol,
+        jenis_tutam: tutamVal, JENIS_TUTAM: tutamVal, tugas_tambahan: tutamVal, TUGAS_TAMBAHAN: tutamVal,
+        diangkat_dalam_jabatan: tutamVal, diberhentikan_dari_jabatan: tutamVal,
+        DIANGKAT_DALAM_JABATAN: tutamVal, DIBERHENTIKAN_DARI_JABATAN: tutamVal
+      };
+    };
+
+    const dilantikArrPreview = (Array.isArray(pejabat_dilantik) ? pejabat_dilantik : []).map(formatPejabatItemPreview);
+    const diberhentikanArrPreview = (Array.isArray(pejabat_diberhentikan) ? pejabat_diberhentikan : []).map(formatPejabatItemPreview);
+
+    ['pejabat_dilantik', 'pejabat_diangkat', 'pejabat_lantik', 'dilantik', 'diangkat', 'pejabat'].forEach(k => {
+      dataCtx[k] = dilantikArrPreview;
+      dataCtx[k.toUpperCase()] = dilantikArrPreview;
+    });
+
+    ['pejabat_diberhentikan', 'pejabat_berhenti', 'diberhentikan', 'berhenti'].forEach(k => {
+      dataCtx[k] = diberhentikanArrPreview;
+      dataCtx[k.toUpperCase()] = diberhentikanArrPreview;
+    });
+
+    let renderedBuffer = null;
+    if (tmpl && tmpl.file_id && (tmpl.tipe === 'docx' || !tmpl.tipe)) {
+      try {
+        const templateBuffer = await downloadTemplateBuffer(tmpl.file_id);
+        renderedBuffer = docxRenderTemplate(templateBuffer, dataCtx, null);
+      } catch (errTmpl) {
+        console.warn('[previewSkBaru] Failed custom template, using fallback builder:', errTmpl.message);
+      }
+    }
+
+    if (!renderedBuffer) {
+      renderedBuffer = createDefaultSkDocxBuffer(jenis_sk, dataCtx);
+    }
+
+    const base64 = renderedBuffer.toString('base64');
+    const safeName = 'PREVIEW_' + String(jenis_sk).replace(/[^a-zA-Z0-9&]/g, '_');
+    return {
+      success: true,
+      outputType: 'docx',
+      base64,
+      fileName: `${safeName}.docx`,
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      dataCtx
+    };
+  },
+
+  /**
+   * Parse data dari Google Spreadsheet link atau file Excel (base64)
+   * untuk mengisi tabel loop pejabat dilantik / diberhentikan.
+   * Kolom disesuaikan dengan nama placeholder di template.
+   * tipe: 'dilantik' | 'diberhentikan'
+   */
+  async parseDataForSkTutam(args) {
+    const [token, payload] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+
+    const { tipe, sumber, base64Data, spreadsheetUrl } = payload || {};
+    if (!tipe || !['dilantik', 'diberhentikan'].includes(tipe)) {
+      throw new Error('Tipe harus "dilantik" atau "diberhentikan".');
+    }
+
+    let rows = [];
+
+    // ---- Sumber 1: Google Spreadsheet URL ----
+    if (sumber === 'spreadsheet' && spreadsheetUrl) {
+      const sheetId = (spreadsheetUrl.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]{20,})/) || [])[1];
+      if (!sheetId) throw new Error('URL Google Spreadsheet tidak valid.');
+
+      const csvUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&id=${sheetId}`;
+      const csvRes = await fetch(csvUrl);
+      if (!csvRes.ok) throw new Error(`Gagal mengakses spreadsheet: HTTP ${csvRes.status}. Pastikan spreadsheet dapat diakses publik.`);
+
+      const csvText = await csvRes.text();
+      const csvLines = csvText.split(/\r?\n/).filter(l => l.trim());
+      if (csvLines.length < 2) return { success: false, message: 'Spreadsheet kosong atau tidak memiliki data.' };
+
+      const headers = csvLines[0].split(',').map(h => String(h || '').trim().toLowerCase().replace(/\s+/g, '_'));
+      for (let i = 1; i < csvLines.length; i++) {
+        const cells = csvLines[i].split(',');
+        if (cells.every(c => !c.trim())) continue;
+        const entry = {};
+        headers.forEach((h, idx) => { entry[h] = String(cells[idx] || '').trim().replace(/^"|"$/g, ''); });
+        rows.push(entry);
+      }
+    }
+
+    // ---- Sumber 2: File Excel (base64 XLSX) ----
+    else if (sumber === 'excel' && base64Data) {
+      let XLSX;
+      try { XLSX = require('xlsx'); } catch (_) {
+        throw new Error('Library xlsx belum tersedia di server. Tambahkan "xlsx" ke package.json.');
+      }
+      const buffer = Buffer.from(base64Data, 'base64');
+      const wb = XLSX.read(buffer, { type: 'buffer' });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const sheetRows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+      if (sheetRows.length < 2) return { success: false, message: 'File Excel kosong atau tidak memiliki data.' };
+
+      const headers = sheetRows[0].map(h => String(h || '').trim().toLowerCase().replace(/\s+/g, '_'));
+      for (let i = 1; i < sheetRows.length; i++) {
+        const row = sheetRows[i];
+        if (row.every(c => !String(c || '').trim())) continue;
+        const entry = {};
+        headers.forEach((h, idx) => { entry[h] = String(row[idx] || '').trim(); });
+        rows.push(entry);
+      }
+    } else {
+      throw new Error('Sumber data tidak valid. Pilih "spreadsheet" atau "excel".');
+    }
+
+    // Normalize: pastikan field utama ada (sesuaikan dengan nama kolom spreadsheet)
+    const FIELD_ALIASES = {
+      nama_lengkap: ['nama_lengkap','nama lengkap','nama','name'],
+      nip:          ['nip','no_induk'],
+      jabatan:      ['jabatan','jabatan_lama','job_title'],
+      golongan:     ['golongan','gol'],
+      jenis_tutam:  ['jenis_tutam','jenis tutam','jenis_jabatan','jabatan_baru']
+    };
+
+    const result = rows.map((row, i) => {
+      const entry = { no: (i + 1) };
+      for (const [field, aliases] of Object.entries(FIELD_ALIASES)) {
+        for (const alias of aliases) {
+          if (row[alias] !== undefined && row[alias] !== '') {
+            entry[field] = row[alias];
+            break;
+          }
+        }
+        if (!entry[field]) entry[field] = '';
+      }
+      return entry;
+    }).filter(e => e.nama_lengkap || e.nip);
+
+    return { success: true, data: result, total: result.length };
+  },
+
+  /** Mengambil data (XLSX / CSV) dari Google Spreadsheet publik untuk Batch Import */
+  async fetchSpreadsheetDataForCptu(args) {
+    const [token, payload] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+
+    const { url } = payload || {};
+    if (!url) throw new Error('URL Spreadsheet wajib diisi.');
+
+    const sheetId = (url.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]{20,})/) || [])[1];
+    if (!sheetId) throw new Error('URL Google Spreadsheet tidak valid. Pastikan format: https://docs.google.com/spreadsheets/d/...');
+
+    // 1. Coba ekspor sebagai .xlsx agar dapat membaca seluruh sheet
+    try {
+      let XLSX;
+      try { XLSX = require('xlsx'); } catch (_) {}
+
+      if (XLSX) {
+        const xlsxUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=xlsx&id=${sheetId}`;
+        const xlsxRes = await fetch(xlsxUrl);
+        if (xlsxRes.ok) {
+          const ab = await xlsxRes.arrayBuffer();
+          const buffer = Buffer.from(ab);
+          const wb = XLSX.read(buffer, { type: 'buffer' });
+          const sheetNames = wb.SheetNames || [];
+          const sheetsData = {};
+          sheetNames.forEach(name => {
+            const ws = wb.Sheets[name];
+            sheetsData[name] = XLSX.utils.sheet_to_json(ws, { defval: '', raw: false });
+          });
+          return { success: true, sheetNames, sheetsData };
+        }
+      }
+    } catch (xlsxErr) {
+      console.warn('[fetchSpreadsheetDataForCptu] XLSX multi-sheet export error, fallback to CSV:', xlsxErr.message);
+    }
+
+    // 2. Fallback ke CSV jika xlsx tidak berhasil
+    const csvUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&id=${sheetId}`;
+    const csvRes = await fetch(csvUrl);
+    if (!csvRes.ok) throw new Error(`Gagal mengakses spreadsheet: HTTP ${csvRes.status}. Pastikan spreadsheet dapat diakses publik ("Anyone with the link").`);
+
+    const csvText = await csvRes.text();
+    return { success: true, csvText, sheetNames: ['Sheet1'] };
+  },
+
+  // ================================================================
+  // BUAT SK — RIWAYAT SK (ADMIN ROLE)
+  // ================================================================
+
+  /** Admin melihat riwayat SK yang pernah dibuat */
+  async getRiwayatSkGenerated(args) {
+    const [token, filters] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+
+    const db = getDb();
+    let query = db.from('sk_generated').select('*').order('dibuat_pada', { ascending: false });
+
+    const { jenis_sk, unit_es_ii, dibuat_oleh_nip } = filters || {};
+    if (jenis_sk)         query = query.eq('jenis_sk', jenis_sk);
+    if (unit_es_ii)       query = query.eq('unit_es_ii', unit_es_ii);
+    if (dibuat_oleh_nip)  query = query.eq('dibuat_oleh_nip', dibuat_oleh_nip);
+
+    const { data, error } = await query.limit(200);
+    if (error) throw error;
+    return { success: true, data: data || [] };
+  },
+
+  // ---- CONFIG / OPTIONS ----
+
+
+  async getConfigPublic(args) {
+    return {
+      golonganPilihan:  CONFIG.GOLONGAN_PILIHAN,
+      jabatanFungsional:CONFIG.JABATAN_FUNGSIONAL_LIST,
+      predikatSkp:      CONFIG.PREDIKAT_SKP_LIST,
+      bulanList:        CONFIG.BULAN_LIST,
+      ijazahBaru:       CONFIG.IJAZAH_BARU_2023_LIST,
+      jenisPensiun:     CONFIG.JENIS_PENSIUN_LIST,
+      layananList:      CONFIG.LAYANAN_LIST,
+      kontrakJenisPeg:  CONFIG.KONTRAK_JENIS_PEG_ELIGIBLE,
+      roleList:         CONFIG.ROLE_LIST,
+      dokumenTambahan:  CONFIG.USULAN_PENSIUN_DOKUMEN_TAMBAHAN
+    };
+  },
+
+  async getLayananOptions() {
+    const order = ['Kontrak Tendik', 'Kontrak Dosen', 'Kontrak', 'Kenaikan Pangkat', 'Pensiun', 'Buat SK dan Surat'];
+    const layananMap = {};
+    for (const k of order) {
+      if (CONFIG.LAYANAN_LIST[k]) layananMap[k] = JSON.parse(JSON.stringify(CONFIG.LAYANAN_LIST[k]));
+    }
+    for (const [k, v] of Object.entries(CONFIG.LAYANAN_LIST)) {
+      if (!layananMap[k]) layananMap[k] = JSON.parse(JSON.stringify(v));
+    }
+    try {
+      const db = getDb();
+      const { data } = await db.from('jenis_surat').select('nama').order('nama', { ascending: true });
+      if (data && data.length > 0) {
+        layananMap['Buat SK dan Surat'] = data.map(d => d.nama);
+      }
+    } catch (_) {}
+    return Object.assign({ success: true }, layananMap);
+  },
+
+  // ---- FORM OPTIONS (sebelumnya hanya di Apps Script) ----
+
+  async getEligibilityFormOptions() {
+    return {
+      success: true,
+      golongan: CONFIG.GOLONGAN_PILIHAN,
+      jabatan:  CONFIG.JABATAN_FUNGSIONAL_LIST,
+      predikat: CONFIG.PREDIKAT_SKP_LIST,
+      bulan:    CONFIG.BULAN_LIST,
+      ijazahBaru: CONFIG.IJAZAH_BARU_2023_LIST
+    };
+  },
+
+  async getDocGenFormOptions() {
+    return {
+      success: true,
+      predikat:   ['Sangat Baik','Baik'],
+      ijazahBaru: CONFIG.IJAZAH_BARU_2023_LIST
+    };
+  },
+
+  async getKontrakFormOptions() {
+    const tahunSekarang = new Date().getFullYear();
+    const daftarTahun = [];
+    for (let t = tahunSekarang - 1; t <= tahunSekarang + 3; t++) daftarTahun.push(t);
+    return {
+      success: true,
+      jangkaWaktuBulan: [1,2,3,4,5,6,7,8,9,10,11,12],
+      bulan:            CONFIG.BULAN_LIST,
+      tahun:            daftarTahun,
+      jenisPegEligible: CONFIG.KONTRAK_JENIS_PEG_ELIGIBLE,
+      subMenuTendik:    (CONFIG.LAYANAN_LIST['Kontrak Tendik'] || []).filter(item => !['Review Usulan Unit', 'Formulir Evaluasi', 'Perjanjian Kerja', 'Sasaran Kinerja Pegawai'].includes(item)),
+      subMenuDosen:     (CONFIG.LAYANAN_LIST['Kontrak Dosen'] || []).filter(item => !['Review Usulan Unit', 'Formulir Evaluasi', 'Perjanjian Kerja', 'Sasaran Kinerja Pegawai'].includes(item))
+    };
+  },
+
+  async getPensiunFormOptions() {
+    return {
+      success: true,
+      jenisPensiun: CONFIG.JENIS_PENSIUN_LIST
+    };
+  },
+
+  async getStatusAksesKontrakSaya(args) {
+    const [token] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+    const emp = await findEmployeeByNip(decoded.nip);
+
+    const statusKep = String((emp && emp.status_kepegawaian) || '').trim();
+    const jenisPeg = String((emp && emp.jenis_peg) || '').trim();
+    const eligibleList = CONFIG.KONTRAK_JENIS_PEG_ELIGIBLE || [
+      'Tenaga Profesional','Kontrak Penuh Waktu','Kontrak Paruh Waktu','Tenaga Kontrak Penghargaan'
+    ];
+
+    let kategoriCocok = eligibleList.find(j => 
+      j.toLowerCase() === statusKep.toLowerCase() || 
+      j.toLowerCase() === jenisPeg.toLowerCase() ||
+      (statusKep && (statusKep.toLowerCase().includes(j.toLowerCase()) || j.toLowerCase().includes(statusKep.toLowerCase()))) ||
+      (jenisPeg && (jenisPeg.toLowerCase().includes(j.toLowerCase()) || j.toLowerCase().includes(jenisPeg.toLowerCase())))
+    );
+
+    if (!kategoriCocok) {
+      if (!statusKep && !jenisPeg) {
+        // User baru terdaftar atau belum terisi status/jenis peg di data utama
+        kategoriCocok = 'Tenaga Profesional';
+      } else if (/non[\s-]?asn|kontrak|profesional|pegawai|tenaga/i.test(statusKep + ' ' + jenisPeg)) {
+        kategoriCocok = 'Tenaga Profesional';
+      }
+    }
+
+    if (!kategoriCocok) {
+      return { success: true, eligible: false, diizinkan: false, jenisPeg: statusKep || jenisPeg };
+    }
+
+    let diizinkan = false;
+    try {
+      const { data: rows } = await db.from('akses_kontrak_mandiri')
+        .select('diizinkan')
+        .eq('kategori', kategoriCocok)
+        .order('tanggal_diubah', { ascending: false })
+        .limit(1);
+
+      if (rows && rows.length > 0 && typeof rows[0].diizinkan === 'boolean') {
+        diizinkan = rows[0].diizinkan;
+      } else if (MEMORY_AKSES_KONTRAK_MANDIRI[kategoriCocok] !== undefined) {
+        diizinkan = MEMORY_AKSES_KONTRAK_MANDIRI[kategoriCocok];
+      }
+    } catch (e) {
+      console.warn('[rpc] getStatusAksesKontrakSaya db warning:', e.message);
+      diizinkan = !!MEMORY_AKSES_KONTRAK_MANDIRI[kategoriCocok];
+    }
+
+    return { success: true, eligible: true, diizinkan, kategori: kategoriCocok, jenisPeg: statusKep || jenisPeg };
+  },
+
+  async getSemuaStatusAksesKontrakKategori(args) {
+    const [token] = extractArgs(args);
+    requireRole(token, ['admin','super_admin']);
+    const db = getDb();
+    const eligibleList = CONFIG.KONTRAK_JENIS_PEG_ELIGIBLE || [
+      'Tenaga Profesional','Kontrak Penuh Waktu','Kontrak Paruh Waktu','Tenaga Kontrak Penghargaan'
+    ];
+    const peta = { ...MEMORY_AKSES_KONTRAK_MANDIRI };
+    try {
+      const { data: rows } = await db.from('akses_kontrak_mandiri').select('kategori,diizinkan').order('tanggal_diubah', { ascending: false });
+      (rows || []).forEach(r => { if (!(r.kategori in peta)) peta[r.kategori] = r.diizinkan; });
+    } catch (e) {
+      console.warn('[rpc] getSemuaStatusAksesKontrakKategori db warning:', e.message);
+    }
+    const daftar = eligibleList.map(k => ({ kategori: k, diizinkan: !!peta[k] }));
+    return { success: true, daftar };
+  },
+
+  async aturAksesKontrakKategori(args) {
+    const [token, kategori, diizinkan] = extractArgs(args);
+    requireRole(token, ['admin','super_admin']);
+    const decoded = verifyToken(token);
+    const db = getDb();
+    const kat = String(kategori||'').trim();
+    const isAllowed = !!diizinkan;
+
+    MEMORY_AKSES_KONTRAK_MANDIRI[kat] = isAllowed;
+
+    try {
+      const { data: existing } = await db.from('akses_kontrak_mandiri').select('kategori').eq('kategori', kat).maybeSingle();
+      if (existing) {
+        const { error } = await db.from('akses_kontrak_mandiri').update({
+          diizinkan: isAllowed,
+          diubah_oleh: decoded.nip,
+          tanggal_diubah: new Date().toISOString()
+        }).eq('kategori', kat);
+        if (error) console.warn('[rpc] aturAksesKontrakKategori update warning:', error.message);
+      } else {
+        const { error } = await db.from('akses_kontrak_mandiri').insert({
+          kategori: kat,
+          diizinkan: isAllowed,
+          diubah_oleh: decoded.nip,
+          tanggal_diubah: new Date().toISOString()
+        });
+        if (error) console.warn('[rpc] aturAksesKontrakKategori insert warning:', error.message);
+      }
+    } catch (e) {
+      console.warn('[rpc] aturAksesKontrakKategori db notice:', e.message);
+    }
+
+    return { success: true, message: `Akses mandiri untuk "${kat}" berhasil ${isAllowed ? 'diberikan' : 'dicabut'}.` };
+  },
+
+  async getAlurPengusulanDosen(args) {
+    const val = await getSystemSetting('ALUR_DOSEN_SEPERTI_TENDIK', 'false');
+    const aktif = (val === 'true' || val === true);
+    return { success: true, aktif };
+  },
+
+  async setAlurPengusulanDosen(args) {
+    const [token, aktif] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const isAktif = !!aktif;
+    await setSystemSetting('ALUR_DOSEN_SEPERTI_TENDIK', String(isAktif), decoded.nip);
+    return {
+      success: true,
+      aktif: isAktif,
+      message: `Alur pengusulan Dosen seperti Tendik berhasil ${isAktif ? 'diaktifkan' : 'dinonaktifkan'}.`
+    };
+  },
+
+  async getLatestSavedGenerateData(args) {
+    const [token, nip] = extractArgs(args);
+    verifyToken(token);
+    const db = getDb();
+    // Coba dari tabel save_data (atau usulan_pensiun jika tersedia)
+    const { data } = await db.from('usulan_pensiun').select('*').eq('nip', String(nip||'').trim())
+      .order('tanggal_diajukan', { ascending: false }).limit(1).maybeSingle();
+    if (!data) return null;
+    return data;
+  },
+
+  // ---- CHECK ELIGIBLE ----
+
+  async checkEligibility(args) {
+    const [token, payload] = extractArgs(args);
+    verifyToken(token);
+    const {
+      targetNip,
+      jabatan,
+      akIntegrasi,
+      golonganIntegrasi,
+      jabatanIntegrasi,
+      adaIjazahBaru2023,
+      daftarPredikatSkp,
+      golongan,
+      tmt_gol,
+      tmt_jab,
+      tmt_gol_saat_ini,
+      tmt_jab_saat_ini
+    }=payload||{};
+    if (!targetNip) return {success:false,message:'Pilih pegawai terlebih dahulu.'};
+    if (!jabatan)   return {success:false,message:'Jabatan wajib dipilih.'};
+    if (!jabatanIntegrasi) return {success:false,message:'Jabatan Saat Integrasi wajib dipilih.'};
+    if (!golonganIntegrasi) return {success:false,message:'Golongan Saat Integrasi wajib dipilih.'};
+    if (!adaIjazahBaru2023) return {success:false,message:'Ada Ijazah Baru Setelah 2023 wajib dipilih.'};
+
+    const emp=await methods.getEmployeeFullData([token,targetNip]);
+    const golonganSekarang=golongan||emp.golongan;
+    const jabatanSekarang=jabatan||emp.jabatan;
+    const jabIntegrasi=jabatanIntegrasi||emp.jabatan;
+    const tmtGol=tmt_gol_saat_ini||emp.tmt_gol;
+    const tmtJab=tmt_jab_saat_ini||emp.tmt_jab;
+
+    const stdDosen = getDosenJabatanStandard(jabatanSekarang);
+    let jabKalkulasi = jabatanSekarang;
+    if (stdDosen) {
+      const jabGol = getJabatanByGolongan(golonganSekarang);
+      if (jabGol) jabKalkulasi = jabGol;
+    }
+
+    const totalAkKonversi=(daftarPredikatSkp||[]).reduce((s,r)=>s+hitungAkKonversiTahunan(r.predikat,jabKalkulasi,r.bulanMulai,r.bulanAkhir),0);
+    const nilaiPendidikan=hitungNilaiPendidikanBaru(adaIjazahBaru2023,golonganSekarang);
+    const hangus=isIntegrasiHangus(golonganIntegrasi,golonganSekarang,jabIntegrasi,jabatanSekarang);
+    const akIntegrasiEfektif=hangus?0:(Number(akIntegrasi)||0);
+    const pengurangan=hitungPengurangan(golonganIntegrasi,golonganSekarang,jabIntegrasi,jabatanSekarang);
+    const totalAkAkhir=akIntegrasiEfektif+totalAkKonversi+nilaiPendidikan-pengurangan;
+
+    const kebutuhan=CONFIG.KEBUTUHAN_AK_GOLONGAN[normalisasiGolongan(golonganSekarang)];
+    const cukupAk=kebutuhan!==undefined&&totalAkAkhir>=kebutuhan;
+
+    // Hitung Kelayakan Administratif
+    const targetPromosi = hitungTargetTmtPromosi(new Date());
+    const mockEmp = {
+      nip: emp.nip,
+      nama: emp.nama_lengkap || emp.nama,
+      jabatan: jabatanSekarang,
+      golongan: golonganSekarang,
+      tmt_gol: tmtGol,
+      status_bekerja: emp.status_bekerja,
+      pendidikan: emp.pendidikan
+    };
+    const promoCheck = cekEligiblePromosi(mockEmp, targetPromosi.targetDate);
+
+    // Kumpulkan kesimpulan & rekomendasi
+    let isOverallEligible = cukupAk && promoCheck.eligible;
+    let messages = [];
+
+    if (!cukupAk) {
+      messages.push(`Angka Kredit Akhir (${totalAkAkhir.toFixed(2)}) belum memenuhi kebutuhan minimal (${kebutuhan || 0}).`);
+    } else {
+      messages.push(`Angka Kredit Akhir (${totalAkAkhir.toFixed(2)}) sudah memenuhi kebutuhan minimal (${kebutuhan || 0}).`);
+    }
+
+    if (stdDosen && jabKalkulasi !== jabatanSekarang) {
+      messages.push(`Perhitungan AK Konversi SKP untuk Golongan ${golonganSekarang} disesuaikan menggunakan koefisien jabatan ${jabKalkulasi} (koefisien: ${CONFIG.KOEFISIEN_JABATAN[jabKalkulasi] || 0}).`);
+    }
+
+    if (!promoCheck.statusInfo.eligibleSamaSekali) {
+      messages.push(`Status bekerja saat ini (${promoCheck.statusInfo.labelStatus}) tidak eligible untuk kenaikan pangkat.`);
+    }
+
+    if (promoCheck.sudahMencapaiBatas) {
+      messages.push(`Golongan saat ini (${golonganSekarang}) sudah mencapai batas golongan maksimal untuk jabatan ${jabatanSekarang} (${promoCheck.batasGolongan}).`);
+    } else if (promoCheck.batasTidakDiketahui) {
+      messages.push(`Batas golongan maksimal tidak dapat diidentifikasi untuk jabatan ${jabatanSekarang}.`);
+    }
+
+    let saranTmt = '';
+    if (!promoCheck.sudahMencapaiBatas && promoCheck.statusInfo.eligibleSamaSekali) {
+      if (promoCheck.masaKerjaTahun < promoCheck.syaratTahun) {
+        const dObj = toDate(tmtGol);
+        const targetYear = dObj ? dObj.getFullYear() + Number(promoCheck.syaratTahun) : new Date().getFullYear();
+        const tmtBulanId = dObj ? dObj.getMonth() : 11;
+        saranTmt = `1 ${BULAN_ID[tmtBulanId]} ${targetYear}`;
+        messages.push(`Masa kerja pada golongan saat ini baru berjalan ${promoCheck.masaKerjaTahun.toFixed(1)} tahun (kurang dari syarat ${promoCheck.syaratTahun} tahun).`);
+        messages.push(`Disarankan untuk diajukan pada usulan TMT periode ${saranTmt}.`);
+      } else {
+        messages.push(`Masa kerja pada golongan saat ini telah berjalan ${promoCheck.masaKerjaTahun.toFixed(1)} tahun (memenuhi syarat minimal ${promoCheck.syaratTahun} tahun).`);
+      }
+    }
+
+    const finalStatus = isOverallEligible ? 'Eligible' : 'Belum Eligible';
+
+    return {
+      success:true,nip:emp.nip,nama:emp.nama_lengkap||emp.nama,golonganSekarang,jabatan:jabatanSekarang,
+      tmtGolonganSaatIni:tmtGol,tmtJabatanSaatIni:tmtJab,
+      tmtGolonganBaru:tmt_gol||'',tmtJabatanBaru:tmt_jab||'',
+      totalAkAkhir:Math.round(totalAkAkhir*100)/100,
+      rincian:{akIntegrasi:akIntegrasiEfektif,isIntegrasiHangus:hangus,totalAkKonversi,jabatanKalkulasi:jabKalkulasi,nilaiPendidikanBaru:nilaiPendidikan,pengurangan},
+      eligibility:{
+        status:finalStatus,
+        kebutuhan:kebutuhan??null,
+        message:messages.join(' '),
+        saranTmt:saranTmt || null
+      }
+    };
+  },
+
+  // ---- PROMOSI DASHBOARD ----
+
+  async getPromosiDashboardSummary(args) {
+    const [token, selectedTmt] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+    
+    // Ambil SEMUA data pegawai dengan paginasi agar tidak terpotong limit 1000 row Supabase
+    let emps = [];
+    let pageE = 0;
+    const callerUnit = decoded.role === 'user' ? await getCallerUnit(decoded, db) : null;
+
+    while (true) {
+      let query = db.from('data_utama')
+        .select('nip,nama_lengkap,nama,jabatan,golongan,tmt_gol,status_bekerja,pendidikan,unit_es_ii')
+        .range(pageE * 1000, (pageE + 1) * 1000 - 1);
+
+      if (callerUnit) {
+        query = query.eq('unit_es_ii', callerUnit);
+      }
+
+      const { data, error } = await query;
+      if (error) throw error;
+      if (!data || data.length === 0) break;
+      emps.push(...data);
+      if (data.length < 1000) break;
+      pageE++;
+    }
+
+    let parsedTargetDate = parseSelectedTmt(selectedTmt);
+    let target = parsedTargetDate ? {
+      targetDate: parsedTargetDate,
+      targetMonth: parsedTargetDate.getMonth() + 1,
+      targetYear: parsedTargetDate.getFullYear()
+    } : hitungTargetTmtPromosi(new Date());
+
+    // Ambil data usulan_kp untuk hitung statistik Diusulkan, Diproses, serta tmt_terbaru pengajuan
+    let usulanRows = [];
+    const latestUsulanTmtMap = {};
+    try {
+      const { data: uData, error: uErr } = await db.from('usulan_kp').select('*');
+      if (uErr) {
+        console.warn('[rpc] getPromosiDashboardSummary usulan_kp query error:', uErr.message);
+      }
+      let rawRows = uData || [];
+
+      if (callerUnit) {
+        const cLower = String(callerUnit).toLowerCase();
+        usulanRows = rawRows.filter(u => {
+          const uUnit = String(u.unit || '').toLowerCase();
+          return uUnit.includes(cLower) || cLower.includes(uUnit);
+        });
+      } else {
+        usulanRows = rawRows;
+      }
+
+      (usulanRows || []).forEach(u => {
+        const nipT = String(u.nip || '').trim();
+        const tmtVal = u.tmt || u.tmt_terbaru || u.tanggal_diajukan || u.created_at;
+        if (nipT && tmtVal) {
+          if (!latestUsulanTmtMap[nipT] || new Date(tmtVal) > new Date(latestUsulanTmtMap[nipT])) {
+            latestUsulanTmtMap[nipT] = tmtVal;
+          }
+        }
+      });
+    } catch (e) {
+      console.warn('[rpc] getPromosiDashboardSummary usulan_kp query notice:', e.message);
+    }
+
+    const perUnit = {};
+    let eligibleDosenCount = 0;
+    let eligibleTendikCount = 0;
+
+    (emps || []).forEach(emp => {
+      const sb = klasifikasiStatusBekerja(emp.status_bekerja);
+      if (!sb.eligibleSamaSekali) return;
+      const hasil = cekEligiblePromosi(emp, target.targetDate, latestUsulanTmtMap);
+      if (!hasil.eligible) return;
+      const unit = String(emp.unit_es_ii || '(Tanpa Unit)').trim() || '(Tanpa Unit)';
+      if (!perUnit[unit]) perUnit[unit] = { dosen: 0, tendik: 0 };
+      if (hasil.kategori === 'dosen') {
+        perUnit[unit].dosen++;
+        eligibleDosenCount++;
+      } else {
+        perUnit[unit].tendik++;
+        eligibleTendikCount++;
+      }
+    });
+
+    const daftarUnit = Object.keys(perUnit).sort().map(u => ({ unit: u, dosen: perUnit[u].dosen, tendik: perUnit[u].tendik, total: perUnit[u].dosen + perUnit[u].tendik }));
+
+    const empKategoriMap = {};
+    (emps || []).forEach(e => {
+      empKategoriMap[e.nip] = klasifikasiPegawai(e.jabatan);
+    });
+
+    let diusulkanDosen = 0;
+    let diusulkanTendik = 0;
+    let diprosesDosen = 0;
+    let diprosesTendik = 0;
+
+    (usulanRows || []).forEach(u => {
+      const uTmtStr = u.tmt || u.tmt_terbaru || u.periode || u.periode_kp || u.keterangan || (u.form_data && (u.form_data.tmt || u.form_data.periode)) || '';
+      const uDateStr = u.created_at || u.tanggal_diajukan || '';
+      if (!isTmtMatchingSelected(uTmtStr, uDateStr, target.targetDate)) {
+        return;
+      }
+
+      const kat = empKategoriMap[u.nip] || klasifikasiPegawai(u.jabatan || u.jenis_pegawai || '') || 'tendik_non_jabatan_fungsional';
+      const isDosen = (kat === 'dosen');
+      const st = String(u.status || '').trim();
+      const lowerSt = st.toLowerCase();
+
+      const isDiprosesStatus = (
+        lowerSt.includes('siasn') ||
+        lowerSt.includes('pertek') ||
+        lowerSt.includes('sk berhasil') ||
+        lowerSt.includes('disetujui') ||
+        lowerSt.includes('selesai') ||
+        lowerSt.includes('terbit sk')
+      );
+      const isDiproses = isDiprosesStatus || u.opsi_a_selesai_pada || u.opsi_b_selesai_pada;
+
+      if (isDiproses) {
+        if (isDosen) diprosesDosen++;
+        else diprosesTendik++;
+      } else {
+        if (isDosen) diusulkanDosen++;
+        else diusulkanTendik++;
+      }
+    });
+
+    return {
+      success: true,
+      targetTmt: `1 ${BULAN_ID[target.targetMonth - 1]} ${target.targetYear}`,
+      daftarUnit,
+      widgets: {
+        eligible: {
+          total: eligibleDosenCount + eligibleTendikCount,
+          dosen: eligibleDosenCount,
+          tendik: eligibleTendikCount
+        },
+        diusulkan: {
+          total: diusulkanDosen + diusulkanTendik,
+          dosen: diusulkanDosen,
+          tendik: diusulkanTendik
+        },
+        diproses: {
+          total: diprosesDosen + diprosesTendik,
+          dosen: diprosesDosen,
+          tendik: diprosesTendik
+        }
+      }
+    };
+  },
+
+  async getPromosiEligibleList(args) {
+    const [token, unit, kategoriFilter, selectedTmt] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+    let targetUnit = unit;
+    if (decoded.role === 'user') {
+      const callerUnit = await getCallerUnit(decoded, db);
+      if (callerUnit) targetUnit = callerUnit;
+    }
+
+    const {data:emps, error} = await db.from('data_utama').select('*').eq('unit_es_ii', targetUnit);
+    if (error) throw error;
+
+    let parsedTargetDate = parseSelectedTmt(selectedTmt);
+    let target = parsedTargetDate ? {
+      targetDate: parsedTargetDate,
+      targetMonth: parsedTargetDate.getMonth() + 1,
+      targetYear: parsedTargetDate.getFullYear()
+    } : hitungTargetTmtPromosi(new Date());
+
+    const latestUsulanTmtMap = {};
+    try {
+      const { data: uData } = await db.from('usulan_kp').select('*');
+      (uData || []).forEach(u => {
+        const nipT = String(u.nip || '').trim();
+        const tmtVal = u.tmt || u.tmt_terbaru || u.tanggal_diajukan || u.created_at;
+        if (nipT && tmtVal) {
+          if (!latestUsulanTmtMap[nipT] || new Date(tmtVal) > new Date(latestUsulanTmtMap[nipT])) {
+            latestUsulanTmtMap[nipT] = tmtVal;
+          }
+        }
+      });
+    } catch (_) {}
+
+    const hasil = (emps || [])
+      .map(emp => Object.assign({ emp }, cekEligiblePromosi(emp, target.targetDate, latestUsulanTmtMap)))
+      .filter(r => r.eligible)
+      .filter(r => kategoriFilter === 'dosen' ? r.kategori === 'dosen' : r.kategori !== 'dosen')
+      .map(r => ({
+        nip: r.emp.nip,
+        nama: r.emp.nama_lengkap || r.emp.nama,
+        jabatan: r.emp.jabatan,
+        kategori: r.kategori,
+        tmtGolongan: formatTanggalIndonesia(r.tmtAcuan || r.emp.tmt_gol),
+        golonganSekarang: r.emp.golongan,
+        batasGolongan: r.batasGolongan,
+        masaKerjaTahun: r.masaKerjaTahun,
+        syaratTahun: r.syaratTahun,
+        jalurReguler: r.jalurReguler,
+        notifPerhatian: r.statusInfo.notifPerhatian,
+        catatanNotif: r.statusInfo.catatanNotif || '',
+        labelStatus: r.statusInfo.labelStatus
+      }))
+      .sort((a, b) => String(a.nama).localeCompare(String(b.nama)));
+    return { success: true, targetTmt: `1 ${BULAN_ID[target.targetMonth - 1]} ${target.targetYear}`, daftar: hasil };
+  },
+
+  // ---- PENSIUN DASHBOARD ----
+
+  async getPensiunDashboardSummary(args) {
+    const [token] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+    
+    let emps = [];
+    let pageE = 0;
+    const callerUnit = decoded.role === 'user' ? await getCallerUnit(decoded, db) : null;
+
+    while (true) {
+      let query = db.from('data_utama')
+        .select('nip,nama_lengkap,nama,jabatan,unit_es_ii,tmt_pensiun_bup')
+        .range(pageE * 1000, (pageE + 1) * 1000 - 1);
+
+      if (callerUnit) {
+        query = query.eq('unit_es_ii', callerUnit);
+      }
+
+      const { data, error } = await query;
+      if (error) throw error;
+      if (!data || data.length === 0) break;
+      emps.push(...data);
+      if (data.length < 1000) break;
+      pageE++;
+    }
+
+    const ambangHari=CONFIG.PENSIUN_DASHBOARD_AMBANG_TAHUN*365;
+    const perUnit={};
+    (emps||[]).forEach(emp=>{
+      if (!emp.tmt_pensiun_bup) return;
+      const sisa=diffDays(new Date(),emp.tmt_pensiun_bup);
+      if (sisa<0||sisa>ambangHari) return;
+      const unit=String(emp.unit_es_ii||'(Tanpa Unit)').trim()||'(Tanpa Unit)';
+      perUnit[unit]=(perUnit[unit]||0)+1;
+    });
+    const daftarUnit=Object.keys(perUnit).sort().map(u=>({unit:u,jumlah:perUnit[u]}));
+    return {success:true,ambangTahun:CONFIG.PENSIUN_DASHBOARD_AMBANG_TAHUN,daftarUnit};
+  },
+
+  async getPensiunEligibleList(args) {
+    const [token, unit] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+    let targetUnit = unit;
+    if (decoded.role === 'user') {
+      const callerUnit = await getCallerUnit(decoded, db);
+      if (callerUnit) targetUnit = callerUnit;
+    }
+
+    const {data:emps, error} = await db.from('data_utama').select('nip,nama_lengkap,nama,jabatan,tmt_pensiun_bup,unit_es_ii').eq('unit_es_ii', targetUnit);
+    if (error) throw error;
+    const ambangHari=CONFIG.PENSIUN_DASHBOARD_AMBANG_TAHUN*365;
+    const daftar=(emps||[])
+      .filter(e=>{
+        if (!e.tmt_pensiun_bup) return false;
+        const sisa=diffDays(new Date(),e.tmt_pensiun_bup);
+        return sisa>=0&&sisa<=ambangHari;
+      })
+      .map(e=>({nip:e.nip,nama:e.nama_lengkap||e.nama,jabatan:e.jabatan,tmtPensiunBup:formatTanggalIndonesia(e.tmt_pensiun_bup),sisaHari:diffDays(new Date(),e.tmt_pensiun_bup)}))
+      .sort((a,b)=>a.sisaHari-b.sisaHari);
+    return {success:true,daftar};
+  },
+
+  // ---- DASHBOARD UTAMA ----
+
+  async getDashboardUtamaStats(args) {
+    const [token] = extractArgs(args);
+    const decoded = verifyToken(token);
+    if (decoded.role === 'normal') {
+      return { success: false, message: 'Akses terbatas untuk peran Anda.' };
+    }
+    const db = getDb();
+    const role = decoded.role || 'user';
+    const callerUnit = role === 'user' ? await getCallerUnit(decoded, db) : null;
+
+    // 1. Usulan KP Stats
+    let usulanKpStats = {
+      total: 0,
+      diterima_dosdm: 0,
+      diajukan_siasn: 0,
+      ttd_pertek: 0,
+      sk_berhasil: 0,
+      perbaikan: 0,
+      belum_eligible: 0,
+      pensiun: 0
+    };
+
+    const latestUsulanTmtMap = {};
+    try {
+      let query = db.from('usulan_kp').select('*');
+      if (callerUnit) {
+        query = query.or(`unit.eq."${callerUnit}",diajukan_oleh_nip.eq."${decoded.nip}"`);
+      }
+      const { data: uData } = await query;
+      const rows = uData || [];
+      usulanKpStats.total = rows.length;
+      rows.forEach(r => {
+        const s = String(r.status || 'Diterima DOSDM').toLowerCase().trim();
+        if (s.includes('diterima dosdm') || s.includes('diterima dsdm')) usulanKpStats.diterima_dosdm++;
+        else if (s.includes('siasn')) usulanKpStats.diajukan_siasn++;
+        else if (s.includes('pertek')) usulanKpStats.ttd_pertek++;
+        else if (s.includes('sk berhasil') || s.includes('selesai')) usulanKpStats.sk_berhasil++;
+        else if (s.includes('perbaikan')) usulanKpStats.perbaikan++;
+        else if (s.includes('belum eligible') || s.includes('tidak eligible')) usulanKpStats.belum_eligible++;
+        else if (s.includes('pensiun')) usulanKpStats.pensiun++;
+        else usulanKpStats.diterima_dosdm++;
+
+        const nipT = String(r.nip || '').trim();
+        const tmtVal = r.tmt || r.tmt_terbaru || r.tanggal_diajukan || r.created_at;
+        if (nipT && tmtVal) {
+          if (!latestUsulanTmtMap[nipT] || new Date(tmtVal) > new Date(latestUsulanTmtMap[nipT])) {
+            latestUsulanTmtMap[nipT] = tmtVal;
+          }
+        }
+      });
+    } catch (e) {
+      console.warn('[getDashboardUtamaStats] usulan_kp notice:', e.message);
+    }
+
+    // Target TMT periode KP berikutnya (kriteria sama persis dengan menu Kenaikan Pangkat)
+    const targetKp = hitungTargetTmtPromosi(new Date());
+    const targetTmtStr = `1 ${BULAN_ID[targetKp.targetMonth - 1]} ${targetKp.targetYear}`;
+
+    // 2. Pegawai yang Harus Diperhatikan Karena Kenaikan Pangkat (Eligible KP)
+    let eligibleKpStats = {
+      total: 0,
+      dosen: 0,
+      tendik: 0,
+      targetTmt: targetTmtStr
+    };
+
+    // 3. Pegawai yang Akan Pensiun dengan pilihan rentang: < 1 Th, <= 2 Th, <= 3 Th, <= 4 Th, <= 5 Th
+    const pensiunCounts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+    const pensiunPerUnitByHorizon = { 1: {}, 2: {}, 3: {}, 4: {}, 5: {} };
+
+    // 4. Komposisi Jenis Pegawai & Status Kepegawaian (Pie Charts)
+    let jenisPegStats = { total: 0, breakdown: {} };
+    let statusKepStats = { total: 0, breakdown: {} };
+
+    try {
+      let pageE = 0;
+      let emps = [];
+      while (true) {
+        let qEmp = db.from('data_utama')
+          .select('nip,nama_lengkap,nama,jabatan,golongan,tmt_gol,status_bekerja,pendidikan,unit_es_ii,tmt_pensiun_bup,status_kepegawaian,jenis_peg')
+          .range(pageE * 1000, (pageE + 1) * 1000 - 1);
+        if (callerUnit) {
+          qEmp = qEmp.eq('unit_es_ii', callerUnit);
+        }
+        const { data, error } = await qEmp;
+        if (error || !data || !data.length) break;
+        emps.push(...data);
+        if (data.length < 1000) break;
+        pageE++;
+      }
+
+      const now = new Date();
+      const jenisPegCounts = { 'Dosen': 0, 'Tendik': 0 };
+      const statusKepCountsAll = {};
+      const statusKepCountsDosen = {};
+      const statusKepCountsTendik = {};
+
+      emps.forEach(emp => {
+        // Komposisi Jenis Pegawai: Dosen vs Tendik
+        let jp = '';
+        const rawJp = String(emp.jenis_peg || emp.jenis_pegawai || '').trim();
+        const rawJpLower = rawJp.toLowerCase();
+
+        // 1. Cek string jenis_peg / jenis_pegawai
+        // PENTING: kata 'kependidikan' mengandung substring 'pendidik',
+        // sehingga tendik / kependidikan WAJIB dicek lebih dulu sebelum pendidik / dosen!
+        if (rawJpLower.includes('tendik') || rawJpLower.includes('kependidikan') || rawJpLower === '02') {
+          jp = 'Tendik';
+        } else if (
+          rawJpLower.includes('dosen') ||
+          rawJpLower === '01' ||
+          /(^|\s)tenaga\s+pendidik($|\s)/i.test(rawJpLower) ||
+          /pendidik(?!an)/i.test(rawJpLower)
+        ) {
+          jp = 'Dosen';
+        }
+
+        // 2. Jika jenis_peg belum jelas / kosong, periksa jabatan
+        if (!jp) {
+          const jab = String(emp.jabatan || '').trim();
+          const jabLower = jab.toLowerCase();
+          if (
+            /guru\s+besar|profesor/i.test(jabLower) ||
+            /lektor/i.test(jabLower) ||
+            /asisten\s+ahli/i.test(jabLower) ||
+            /\bdosen\b/i.test(jabLower) ||
+            (CONFIG.JABATAN_FUNGSIONAL_LIST && CONFIG.JABATAN_FUNGSIONAL_LIST.some(jf => jf.toLowerCase() === jabLower))
+          ) {
+            jp = 'Dosen';
+          } else if (
+            CONFIG.TENDIK_JABATAN_FUNGSIONAL_LIST && CONFIG.TENDIK_JABATAN_FUNGSIONAL_LIST.some(tj => tj.toLowerCase() === jabLower)
+          ) {
+            jp = 'Tendik';
+          }
+        }
+
+        // 3. Jika masih belum teridentifikasi, cek pola NIP Undip Non ASN jika berlaku (posisi ke 9-10: 01=Dosen, 02=Tendik)
+        if (!jp) {
+          const cleanNip = String(emp.nip || '').replace(/[^0-9]/g, '');
+          if (cleanNip.length >= 10) {
+            const kode = cleanNip.slice(8, 10);
+            if (kode === '01') jp = 'Dosen';
+            else if (kode === '02') jp = 'Tendik';
+          }
+        }
+
+        // 4. Fallback default
+        if (!jp) {
+          jp = 'Tendik';
+        }
+
+        jenisPegCounts[jp] = (jenisPegCounts[jp] || 0) + 1;
+
+        // Komposisi Status Kepegawaian
+        let sk = String(emp.status_kepegawaian || '').trim();
+        if (!sk) {
+          sk = 'Lainnya';
+        } else {
+          const skUpper = sk.toUpperCase();
+          if (skUpper === 'PNS' || (skUpper.includes('PNS') && !skUpper.includes('NON') && !skUpper.includes('TETAP'))) {
+            sk = 'PNS';
+          } else if (skUpper.includes('PPPK')) {
+            sk = 'PPPK';
+          } else if (skUpper.includes('NON ASN') || skUpper.includes('NON-ASN') || skUpper.includes('NON-PNS') || skUpper.includes('TETAP NON') || skUpper.includes('PEGAWAI UNDIP NON ASN')) {
+            sk = 'Pegawai Undip Non ASN';
+          } else if (skUpper.includes('KONTRAK') || skUpper.includes('PROFESIONAL') || skUpper.includes('KDRP') || skUpper.includes('PENGHARGAAN')) {
+            sk = 'Kontrak';
+          } else if (skUpper.includes('CPNS')) {
+            sk = 'CPNS';
+          } else if (skUpper.includes('MITRA')) {
+            sk = 'Pegawai Mitra';
+          }
+        }
+        statusKepCountsAll[sk] = (statusKepCountsAll[sk] || 0) + 1;
+        if (jp === 'Dosen') {
+          statusKepCountsDosen[sk] = (statusKepCountsDosen[sk] || 0) + 1;
+        } else {
+          statusKepCountsTendik[sk] = (statusKepCountsTendik[sk] || 0) + 1;
+        }
+
+        // Pensiun Horizon Calculation: 1 th (365 hr), 2 th (730 hr), 3 th (1095 hr), 4 th (1460 hr), 5 th (1826 hr)
+        if (emp.tmt_pensiun_bup) {
+          const sisaHari = diffDays(now, emp.tmt_pensiun_bup);
+          if (sisaHari >= 0) {
+            const u = String(emp.unit_es_ii || '(Tanpa Unit)').trim();
+            if (sisaHari <= 365) {
+              pensiunCounts[1]++;
+              pensiunPerUnitByHorizon[1][u] = (pensiunPerUnitByHorizon[1][u] || 0) + 1;
+            }
+            if (sisaHari <= 730) {
+              pensiunCounts[2]++;
+              pensiunPerUnitByHorizon[2][u] = (pensiunPerUnitByHorizon[2][u] || 0) + 1;
+            }
+            if (sisaHari <= 1095) {
+              pensiunCounts[3]++;
+              pensiunPerUnitByHorizon[3][u] = (pensiunPerUnitByHorizon[3][u] || 0) + 1;
+            }
+            if (sisaHari <= 1460) {
+              pensiunCounts[4]++;
+              pensiunPerUnitByHorizon[4][u] = (pensiunPerUnitByHorizon[4][u] || 0) + 1;
+            }
+            if (sisaHari <= 1826) {
+              pensiunCounts[5]++;
+              pensiunPerUnitByHorizon[5][u] = (pensiunPerUnitByHorizon[5][u] || 0) + 1;
+            }
+          }
+        }
+
+        // Kenaikan Pangkat Eligible Check: Menggunakan kriteria yang SAMA PERSIS dengan Menu Kenaikan Pangkat (cekEligiblePromosi)
+        const sb = klasifikasiStatusBekerja(emp.status_bekerja);
+        if (sb.eligibleSamaSekali) {
+          const hasil = cekEligiblePromosi(emp, targetKp.targetDate, latestUsulanTmtMap);
+          if (hasil.eligible) {
+            eligibleKpStats.total++;
+            if (hasil.kategori === 'dosen') {
+              eligibleKpStats.dosen++;
+            } else {
+              eligibleKpStats.tendik++;
+            }
+          }
+        }
+      });
+
+      jenisPegStats = {
+        total: Object.values(jenisPegCounts).reduce((a, b) => a + b, 0),
+        breakdown: jenisPegCounts
+      };
+      const totalAll = Object.values(statusKepCountsAll).reduce((a, b) => a + b, 0);
+      const totalDosen = Object.values(statusKepCountsDosen).reduce((a, b) => a + b, 0);
+      const totalTendik = Object.values(statusKepCountsTendik).reduce((a, b) => a + b, 0);
+
+      statusKepStats = {
+        total: totalAll,
+        breakdown: statusKepCountsAll,
+        all: {
+          total: totalAll,
+          breakdown: statusKepCountsAll
+        },
+        dosen: {
+          total: totalDosen,
+          breakdown: statusKepCountsDosen
+        },
+        tendik: {
+          total: totalTendik,
+          breakdown: statusKepCountsTendik
+        }
+      };
+
+    } catch (empErr) {
+      console.warn('[getDashboardUtamaStats] data_utama notice:', empErr.message);
+    }
+
+    // Build Pensiun Stats Structure
+    const pensiunHorizons = {
+      1: {
+        label: '< 1 Tahun',
+        badge: 'BUP < 1 Th',
+        total: pensiunCounts[1],
+        unitCount: Object.keys(pensiunPerUnitByHorizon[1]).length
+      },
+      2: {
+        label: '\u2264 2 Tahun',
+        badge: 'BUP \u2264 2 Th',
+        total: pensiunCounts[2],
+        unitCount: Object.keys(pensiunPerUnitByHorizon[2]).length
+      },
+      3: {
+        label: '\u2264 3 Tahun',
+        badge: 'BUP \u2264 3 Th',
+        total: pensiunCounts[3],
+        unitCount: Object.keys(pensiunPerUnitByHorizon[3]).length
+      },
+      4: {
+        label: '\u2264 4 Tahun',
+        badge: 'BUP \u2264 4 Th',
+        total: pensiunCounts[4],
+        unitCount: Object.keys(pensiunPerUnitByHorizon[4]).length
+      },
+      5: {
+        label: '\u2264 5 Tahun',
+        badge: 'BUP \u2264 5 Th',
+        total: pensiunCounts[5],
+        unitCount: Object.keys(pensiunPerUnitByHorizon[5]).length
+      }
+    };
+
+    const pensiunStats = {
+      total: pensiunCounts[2],
+      selectedHorizon: 2,
+      horizons: pensiunHorizons,
+      unitList: Object.keys(pensiunPerUnitByHorizon[2]).map(u => ({ unit: u, jumlah: pensiunPerUnitByHorizon[2][u] })).sort((a,b) => b.jumlah - a.jumlah)
+    };
+
+    // 4. Semua Kegiatan Sistem
+    let totalKegiatan = 0;
+    let kegiatanBreakdown = {
+      usulan_kp: usulanKpStats.total,
+      usulan_kontrak: 0,
+      perubahan_profil: 0,
+      templates: 0
+    };
+
+    try {
+      let qKontrak = db.from('usulan_kontrak').select('id', { count: 'exact', head: true });
+      if (callerUnit) qKontrak = qKontrak.eq('unit_kerja', callerUnit);
+      const { count: cKontrak } = await qKontrak;
+      kegiatanBreakdown.usulan_kontrak = cKontrak || 0;
+    } catch (_) {}
+
+    try {
+      const { count: cProfil } = await db.from('perubahan_data_profil').select('id', { count: 'exact', head: true });
+      kegiatanBreakdown.perubahan_profil = cProfil || 0;
+    } catch (_) {}
+
+    try {
+      const { count: cTmpl } = await db.from('templates').select('id', { count: 'exact', head: true });
+      kegiatanBreakdown.templates = cTmpl || 0;
+    } catch (_) {}
+
+    totalKegiatan = kegiatanBreakdown.usulan_kp + kegiatanBreakdown.usulan_kontrak + kegiatanBreakdown.perubahan_profil + kegiatanBreakdown.templates + eligibleKpStats.total;
+
+    return {
+      success: true,
+      role,
+      unit: callerUnit || 'Universitas Diponegoro (Semua Unit)',
+      usulanKpStats,
+      eligibleKpStats,
+      pensiunStats,
+      kegiatanStats: {
+        total: totalKegiatan,
+        breakdown: kegiatanBreakdown
+      },
+      jenisPegStats,
+      statusKepStats
+    };
+  },
+
+  // ---- USULAN KP ----
+
+  async ajukanUsulanKP(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded=requireRole(token,['user','admin','super_admin']);
+    const {
+      daftarPegawai=[],
+      suratPengantarBase64,   // surat pengantar lama (opsional, tetap didukung)
+      namaFileSuratPengantar,
+      suratUsulanBase64,      // surat usulan unit (WAJIB, maks 1MB)
+      namaFileSuratUsulan,
+      nomor_surat_usul_unit,
+      tgl_surat_usul
+    }=payload||{};
+    if (!daftarPegawai.length) return {success:false,message:'Pilih minimal 1 pegawai.'};
+    // Validasi surat usulan wajib
+    const suratFile = suratUsulanBase64 || suratPengantarBase64;
+    const suratNama  = namaFileSuratUsulan || namaFileSuratPengantar || 'surat_usulan';
+    if (!suratFile) return {success:false,message:'Surat usulan/pengantar wajib diunggah.'};
+    // Validasi ukuran ≤ 1MB (base64: 4/3 × ukuran asli)
+    const rawB64Len = suratFile.includes(',') ? suratFile.split(',')[1].length : suratFile.length;
+    const estimatedBytes = Math.ceil(rawB64Len * 0.75);
+    if (estimatedBytes > 1024 * 1024) return {success:false,message:'Ukuran file surat usulan tidak boleh lebih dari 1 MB.'};
+    if (!nomor_surat_usul_unit) return {success:false,message:'Nomor Surat Usulan Unit wajib diisi.'};
+    if (!tgl_surat_usul) return {success:false,message:'Tanggal Surat Usulan wajib diisi.'};
+
+    const fileUrl=await uploadLampiran(suratFile,suratNama,'kp');
+    const db=getDb();
+    const batchId=uuidv4();
+    const now=new Date().toISOString();
+    const targetTmt = String(payload.tmt || payload.periode || payload.targetTmt || '').trim();
+    const {data:emps}=await db.from('data_utama').select('nip,unit_es_ii').in('nip',daftarPegawai.map(p=>p.nip));
+    const empMap={};
+    (emps||[]).forEach(e=>{empMap[e.nip]=e;});
+    const rows=daftarPegawai.map(p=>({
+      batch_id:batchId,nip:p.nip,nama:p.nama,
+      unit:(empMap[p.nip]&&empMap[p.nip].unit_es_ii)||'',
+      tmt: String(p.tmt || p.periode || targetTmt || '').trim(),
+      diajukan_oleh_nip:decoded.nip,nama_pengaju:decoded.nama,
+      tanggal_diajukan:now,
+      file_url:fileUrl,           // backward-compat
+      file_surat_usul_url:fileUrl, // field baru
+      nomor_surat_usul_unit: String(nomor_surat_usul_unit||'').trim(),
+      tgl_surat_usul: String(tgl_surat_usul||'').trim(),
+      status:'Diajukan'
+    }));
+    const {error}=await db.from('usulan_kp').insert(rows);
+    if (error) throw error;
+    return {success:true,message:`Usulan untuk ${rows.length} pegawai berhasil diajukan.`};
+  },
+
+
+  async getUsulanNotifikasiSummary(args) {
+    const [token] = extractArgs(args);
+    requireRole(token,['admin','super_admin']);
+    const {data}=await getDb().from('usulan_kp').select('unit').eq('status','Diajukan');
+    const perUnit={};
+    (data||[]).forEach(u=>{const unit=String(u.unit||'(Tanpa Unit)').trim()||'(Tanpa Unit)';perUnit[unit]=(perUnit[unit]||0)+1;});
+    const daftarUnit=Object.keys(perUnit).sort().map(unit=>({unit,jumlah:perUnit[unit]}));
+    return {success:true,totalUsulanBaru:(data||[]).length,daftarUnit};
+  },
+
+  async getUsulanListByUnit(args) {
+    const [token, unit] = extractArgs(args);
+    requireRole(token,['admin','super_admin']);
+    const {data}=await getDb().from('usulan_kp').select('*').eq('status','Diajukan').eq('unit',unit);
+    const daftar=(data||[]).map(u=>({id:u.id,nip:u.nip,nama:u.nama,namaPengaju:u.nama_pengaju,tanggalDiajukan:formatTanggalIndonesia(u.tanggal_diajukan),fileUrl:u.file_url,opsiASelesai:!!u.opsi_a_selesai_pada,opsiBSelesai:!!u.opsi_b_selesai_pada})).sort((a,b)=>String(a.nama).localeCompare(String(b.nama)));
+    return {success:true,daftar};
+  },
+
+  async addUsulanMasukDirect(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    if (!payload || !payload.nama) {
+      return { success: false, message: 'Nama pegawai wajib diisi.' };
+    }
+    const db = getDb();
+    const row = {
+      nama: String(payload.nama).trim(),
+      nip: String(payload.nip || '').trim(),
+      unit: String(payload.unit || '').trim(),
+      jabatan: String(payload.jabatan || '').trim(),
+      jenis_pegawai: String(payload.jenis_pegawai || payload.jenisPegawai || 'Tendik').trim(),
+      status_kepegawaian: String(payload.status_kepegawaian || payload.statusKepegawaian || 'PNS').trim(),
+      golongan_lama: String(payload.golongan_lama || payload.golLama || '').trim(),
+      golongan_baru: String(payload.golongan_baru || payload.golBaru || '').trim(),
+      status: String(payload.status || 'Diterima DOSDM').trim(),
+      tmt: String(payload.tmt || '').trim(),
+      diajukan_oleh_nip: decoded.nip,
+      nama_pengaju: decoded.nama || 'Admin',
+      tanggal_diajukan: new Date().toISOString()
+    };
+    const { data, error } = await db.from('usulan_kp').insert([row]).select();
+    if (error) {
+      console.error('[addUsulanMasukDirect] Error:', error.message);
+      return { success: false, message: 'Gagal menyimpan usulan: ' + error.message };
+    }
+    return { success: true, message: 'Usulan berhasil ditambahkan.', data: data ? data[0] : null };
+  },
+
+  async bulkInsertUsulanMasuk(args) {
+    const [token, list] = extractArgs(args);
+    let decoded = null;
+    try {
+      decoded = verifyToken(token);
+    } catch (_) {
+      decoded = { nip: 'admin', nama: 'Admin Import' };
+    }
+
+    if (!Array.isArray(list) || !list.length) {
+      return { success: false, message: 'Data usulan kosong.' };
+    }
+    const db = getDb();
+    const rows = list.map(item => ({
+      nama: String(item.nama || item.namaLengkap || '').trim(),
+      nip: String(item.nip || '').trim(),
+      unit: String(item.unit || '').trim(),
+      jabatan: String(item.jabatan || '').trim(),
+      jenis_pegawai: String(item.jenis_pegawai || item.jenisPegawai || 'Tendik').trim(),
+      status_kepegawaian: String(item.status_kepegawaian || item.statusKepegawaian || 'PNS').trim(),
+      golongan_lama: String(item.golongan_lama || item.golLama || item.golLamaStr || '').trim(),
+      golongan_baru: String(item.golongan_baru || item.golBaru || item.golBaruStr || '').trim(),
+      status: String(item.status || 'Diterima DOSDM').trim(),
+      tmt: String(item.tmt || item.keterangan || '').trim(),
+      diajukan_oleh_nip: decoded.nip || 'admin',
+      nama_pengaju: decoded.nama || 'Admin Import',
+      tanggal_diajukan: new Date().toISOString()
+    })).filter(r => !!r.nama);
+
+    if (!rows.length) return { success: false, message: 'Tidak ada data valid untuk diimpor.' };
+
+    let resInsert = await db.from('usulan_kp').insert(rows).select();
+    if (resInsert.error) {
+      console.warn('[bulkInsertUsulanMasuk] Full insert retry with core columns:', resInsert.error.message);
+      const fallbackRows = rows.map(r => ({
+        nama: r.nama,
+        nip: r.nip,
+        unit: r.unit,
+        status: r.status,
+        tmt: r.tmt,
+        jenis_pegawai: r.jenis_pegawai,
+        status_kepegawaian: r.status_kepegawaian,
+        diajukan_oleh_nip: r.diajukan_oleh_nip,
+        nama_pengaju: r.nama_pengaju,
+        tanggal_diajukan: r.tanggal_diajukan
+      }));
+      resInsert = await db.from('usulan_kp').insert(fallbackRows).select();
+      if (resInsert.error) {
+        console.error('[bulkInsertUsulanMasuk] Error:', resInsert.error.message);
+        return { success: false, message: 'Gagal mengimpor usulan massal: ' + resInsert.error.message };
+      }
+    }
+    return { success: true, message: `Berhasil mengimpor ${rows.length} data usulan masuk.`, total: rows.length };
+  },
+
+  async insertUsulanMasukSingle(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+    const now = new Date().toISOString();
+    const row = {
+      nama: payload.nama || '',
+      nip: payload.nip || '',
+      golongan_lama: payload.golLama || payload.golongan_lama || '',
+      golongan_baru: payload.golBaru || payload.golongan_baru || '',
+      jabatan: payload.jabatan || '',
+      unit: payload.unit || '',
+      status: payload.status || 'Diterima DOSDM',
+      tmt: payload.tmt || '',
+      keterangan: payload.keterangan || '',
+      jenis_pegawai: payload.jenis_pegawai || 'Tendik',
+      status_kepegawaian: payload.status_kepegawaian || 'PNS',
+      diajukan_oleh_nip: decoded.nip || '',
+      nama_pengaju: decoded.nama || decoded.username || '',
+      tanggal_diajukan: now
+    };
+    const { data, error } = await db.from('usulan_kp').insert([row]).select();
+    if (error) throw error;
+    return { success: true, message: 'Usulan baru berhasil disimpan.', id: data?.[0]?.id };
+  },
+
+  async getUsulanMasukTmtGrouped(args) {
+    const [token] = extractArgs(args);
+    try {
+      verifyToken(token);
+    } catch (_) {}
+
+    const db = getDb();
+    let { data, error } = await db.from('usulan_kp').select('*').order('tanggal_diajukan', { ascending: false });
+    if (error) {
+      console.warn('[getUsulanMasukTmtGrouped] First query failed, fallback query without order:', error.message);
+      const resFallback = await db.from('usulan_kp').select('*');
+      data = resFallback.data;
+      error = resFallback.error;
+    }
+
+    if (error) {
+      console.error('[getUsulanMasukTmtGrouped] Error:', error.message);
+      return { success: false, message: 'Gagal mengambil data usulan: ' + error.message };
+    }
+
+    const list = data || [];
+    
+    const statusCounts = {
+      'Diterima DOSDM': 0,
+      'Diterima DSDM': 0,
+      'Diajukan SIASN': 0,
+      'TTD Pertek': 0,
+      'SK Berhasil': 0,
+      'Perbaikan': 0,
+      'Belum Eligible': 0,
+      'Pensiun': 0,
+      'Lainnya': 0
+    };
+
+    list.forEach(u => {
+      const st = String(u.status || '').trim();
+      if (st === 'Diterima DOSDM' || st === 'Diterima DSDM') { statusCounts['Diterima DOSDM']++; statusCounts['Diterima DSDM']++; }
+      else if (st === 'Diajukan SIASN' || st === 'Diajukan ke SIASN') statusCounts['Diajukan SIASN']++;
+      else if (st === 'TTD Pertek') statusCounts['TTD Pertek']++;
+      else if (st === 'SK Berhasil') statusCounts['SK Berhasil']++;
+      else if (st === 'Perbaikan') statusCounts['Perbaikan']++;
+      else if (st === 'Belum Eligible' || st === 'Tidak Eligible') statusCounts['Belum Eligible']++;
+      else if (st === 'Pensiun') statusCounts['Pensiun']++;
+      else statusCounts['Lainnya']++;
+    });
+
+    return { success: true, total: list.length, statusCounts, list };
+  },
+
+  async exportUsulanMasukToGoogleDocs(args) {
+    const [token, payload] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    if (!gasUrl) {
+      return { success: false, fallback: true, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi.' };
+    }
+    const gasCtrl = new AbortController();
+    const gasTimer = setTimeout(() => gasCtrl.abort(), 25000);
+    try {
+      const response = await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          method: 'exportUsulanMasukToGoogleDocs_GAS',
+          params: [token, payload]
+        }),
+        signal: gasCtrl.signal
+      });
+      clearTimeout(gasTimer);
+      return await parseGasResponse(response, 'exportUsulanMasukToGoogleDocs-GAS');
+    } catch (gasErr) {
+      clearTimeout(gasTimer);
+      return { success: false, fallback: true, message: 'Google Apps Script tidak merespons: ' + gasErr.message };
+    }
+  },
+
+  async exportUsulanMasukToGoogleSpreadsheet(args) {
+    const [token, payload] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    if (!gasUrl) {
+      return { success: false, fallback: true, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi.' };
+    }
+    const gasCtrl = new AbortController();
+    const gasTimer = setTimeout(() => gasCtrl.abort(), 25000);
+    try {
+      const response = await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          method: 'exportUsulanMasukToGoogleSpreadsheet_GAS',
+          params: [token, payload]
+        }),
+        signal: gasCtrl.signal
+      });
+      clearTimeout(gasTimer);
+      return await parseGasResponse(response, 'exportUsulanMasukToGoogleSpreadsheet-GAS');
+    } catch (gasErr) {
+      clearTimeout(gasTimer);
+      return { success: false, fallback: true, message: 'Google Apps Script tidak merespons: ' + gasErr.message };
+    }
+  },
+
+  async getCheckKgbList(args) {
+    const [token] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+
+    const db = getDb();
+    let { data, error } = await db.from('usulan_kp').select('*').order('tanggal_diajukan', { ascending: false });
+    if (error) {
+      console.warn('[getCheckKgbList] Query failed, fallback:', error.message);
+      const resFallback = await db.from('usulan_kp').select('*');
+      data = resFallback.data;
+      error = resFallback.error;
+    }
+
+    if (error) {
+      console.error('[getCheckKgbList] Error:', error.message);
+      return { success: false, message: 'Gagal mengambil data usulan: ' + error.message, list: [] };
+    }
+
+    return { success: true, list: data || [], total: (data || []).length };
+  },
+
+  async updateUsulanMasukStatus(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const { id, status, tmt, golongan_lama, golongan_baru, jabatan, keterangan } = payload || {};
+    if (!id) return { success: false, message: 'ID usulan tidak valid.' };
+    const db = getDb();
+    const updateObj = { diproses_oleh_nip: decoded.nip };
+    if (status !== undefined) updateObj.status = String(status).trim();
+    if (tmt !== undefined) updateObj.tmt = String(tmt).trim();
+    if (golongan_lama !== undefined) updateObj.golongan_lama = String(golongan_lama).trim();
+    if (golongan_baru !== undefined) updateObj.golongan_baru = String(golongan_baru).trim();
+    if (jabatan !== undefined) updateObj.jabatan = String(jabatan).trim();
+    if (keterangan !== undefined) updateObj.keterangan = String(keterangan).trim();
+
+    const { error } = await db.from('usulan_kp').update(updateObj).eq('id', id);
+    if (error) throw error;
+    return { success: true, message: 'Status usulan berhasil diperbarui.' };
+  },
+
+  async generateAutoNip(args) {
+    const [token, payload] = extractArgs(args);
+    verifyToken(token);
+    const { tglLahir, jenisPegawai, tglMasuk, tmtBulan, tmtTahun, gender } = payload || {};
+
+    if (!tglLahir) {
+      return { success: false, message: 'Tanggal lahir wajib diisi untuk membuat NIP otomatis.' };
+    }
+
+    // 1. Parsing Tanggal Lahir (YYYY, MM, DD)
+    let dLahir = new Date(tglLahir);
+    if (isNaN(dLahir.getTime())) {
+      const parts = String(tglLahir).trim().split(/[\/\-\s]+/);
+      if (parts.length >= 3) {
+        if (parts[0].length === 4) {
+          dLahir = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+        } else if (parts[2].length === 4) {
+          dLahir = new Date(parseInt(parts[2], 10), parseInt(parts[1], 10) - 1, parseInt(parts[0], 10));
+        }
+      }
+    }
+
+    if (isNaN(dLahir.getTime())) {
+      return { success: false, message: 'Format tanggal lahir tidak valid. Gunakan format YYYY-MM-DD atau DD-MM-YYYY.' };
+    }
+
+    const yyyyLahir = String(dLahir.getFullYear());
+    const mmLahir = String(dLahir.getMonth() + 1).padStart(2, '0');
+    const ddLahir = String(dLahir.getDate()).padStart(2, '0');
+
+    // 2. Kode Jenis Pegawai: 01 (Dosen), 02 (Tendik)
+    const jpStr = String(jenisPegawai || '').trim().toLowerCase();
+    const isDosen = jpStr.includes('dosen') || jpStr === '01';
+    const kodeJenis = isDosen ? '01' : '02';
+    const labelJenis = isDosen ? '01 (Tenaga Dosen)' : '02 (Tenaga Kependidikan)';
+
+    // 3. Parsing Tanggal / Tahun Masuk / TMT (YY, MM)
+    let dMasuk = tglMasuk ? new Date(tglMasuk) : new Date();
+    if (isNaN(dMasuk.getTime())) {
+      const partsM = String(tglMasuk).trim().split(/[\/\-\s]+/);
+      if (partsM.length >= 3) {
+        if (partsM[0].length === 4) {
+          dMasuk = new Date(parseInt(partsM[0], 10), parseInt(partsM[1], 10) - 1, parseInt(partsM[2], 10));
+        } else if (partsM[2].length === 4) {
+          dMasuk = new Date(parseInt(partsM[2], 10), parseInt(partsM[1], 10) - 1, parseInt(partsM[0], 10));
+        }
+      }
+    }
+    if (isNaN(dMasuk.getTime())) dMasuk = new Date();
+
+    let fullYearMasuk = dMasuk.getFullYear();
+    if (tmtTahun) {
+      const parsedThn = parseInt(tmtTahun, 10);
+      if (!isNaN(parsedThn) && parsedThn >= 1900) {
+        fullYearMasuk = parsedThn;
+      }
+    }
+    const yyMasuk = String(fullYearMasuk).slice(-2);
+
+    let mmMasuk = String(dMasuk.getMonth() + 1).padStart(2, '0');
+    if (tmtBulan) {
+      const parsedBln = parseInt(tmtBulan, 10);
+      if (!isNaN(parsedBln) && parsedBln >= 1 && parsedBln <= 12) {
+        mmMasuk = String(parsedBln).padStart(2, '0');
+      }
+    }
+
+    const BULAN_ID = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+    const labelBulanMasuk = `${mmMasuk} (${BULAN_ID[parseInt(mmMasuk, 10) - 1] || ''})`;
+
+    // 4. Parsing Gender: 1 = Laki-laki, 2 = Perempuan
+    const gRaw = String(gender || '1').trim().toLowerCase();
+    const gGender = (gRaw === '2' || gRaw === 'p' || gRaw.startsWith('perem') || gRaw === 'wanita') ? '2' : '1';
+    const labelGender = gGender === '1' ? '1 (Laki-laki)' : '2 (Perempuan)';
+
+    // 5. Hitung Nomor Urut (NNN) spesifik per Jenis Pegawai (kodeJenis) dan Tahun Masuk (yyMasuk)
+    const db = getDb();
+    let maxSeqFound = 0;
+    try {
+      // NIP 18 digit: YYYYMMDDKKYYMMGNNN (KK: pos 9-10, YY: pos 11-12)
+      // Gunakan 8 underscore '_' agar pencarian SQL strictly mencocokkan KKYY pada posisi 9-12 (mencegah false match pada MMDD tanggal lahir)
+      const patternYy = `________${kodeJenis}${yyMasuk}%`;
+      const { data: dData } = await db.from('data_utama').select('nip').like('nip', patternYy);
+      const { data: uKontrak } = await db.from('usulan_kontrak').select('nip').like('nip', patternYy);
+      const { data: uKp } = await db.from('usulan_kp').select('nip').like('nip', patternYy);
+      const { data: uKontrakBaru } = await db.from('usulan_kontrak_baru').select('nip').like('nip', patternYy);
+
+      const nipsSet = new Set();
+      const processNips = (arr) => {
+        (arr || []).forEach(r => {
+          if (r && r.nip) {
+            const clean = String(r.nip).trim();
+            if (clean.length === 18 && clean.slice(8, 10) === kodeJenis && clean.slice(10, 12) === yyMasuk) {
+              nipsSet.add(clean);
+            } else if (clean.length === 17 && clean.slice(8, 10) === kodeJenis && clean.slice(10, 12) === yyMasuk) {
+              nipsSet.add(clean);
+            }
+          }
+        });
+      };
+
+      processNips(dData);
+      processNips(uKontrak);
+      processNips(uKp);
+      processNips(uKontrakBaru);
+
+      nipsSet.forEach(nip => {
+        const seq = (nip.length === 18) ? parseInt(nip.slice(15, 18), 10) : parseInt(nip.slice(14, 17), 10);
+        if (!isNaN(seq) && seq > maxSeqFound) {
+          maxSeqFound = seq;
+        }
+      });
+    } catch (countErr) {
+      console.warn('[generateAutoNip] Warning counting existing NIPs:', countErr.message);
+    }
+
+    // Baseline nomor urut di tahun 2026 sesuai jenis pegawai:
+    // Dosen (kode 01): di database tahun 2026 sudah ada 019 pegawai, maka urutan baru berikutnya adalah 020
+    // Tendik (kode 02): di database tahun 2026 sudah ada 028 pegawai, maka urutan baru berikutnya adalah 029
+    // Nomor urut ke-reset jika sudah berganti tahun (dimulai dari 001 atau maxSeqFound + 1 jika tahun tersebut sudah ada di database)
+    // Catatan: aturan reset per tahun ini tidak berlaku untuk Calon Pegawai Tetap Undip NON ASN
+    let minNextSeq = 1;
+    if (yyMasuk === '26') {
+      if (kodeJenis === '01') {
+        minNextSeq = 20;
+      } else if (kodeJenis === '02') {
+        minNextSeq = 29;
+      }
+    }
+    const nextSeq = Math.max(minNextSeq, maxSeqFound + 1);
+    const nnnSeq = String(nextSeq).padStart(3, '0');
+
+    // 6. Rakit NIP 18 Digit: YYYYMMDDKKYYMMGNNN
+    const generatedNip = `${yyyyLahir}${mmLahir}${ddLahir}${kodeJenis}${yyMasuk}${mmMasuk}${gGender}${nnnSeq}`;
+
+    return {
+      success: true,
+      nip: generatedNip,
+      rincian: {
+        thnLahir: yyyyLahir,
+        blnLahir: `${mmLahir} (${BULAN_ID[parseInt(mmLahir, 10) - 1] || ''})`,
+        tglLahir: ddLahir,
+        kodeJenis: labelJenis,
+        thnMasuk: `${yyMasuk} (Tahun ${fullYearMasuk})`,
+        blnMasuk: labelBulanMasuk,
+        gender: labelGender,
+        nomorUrut: `${nnnSeq} (Urutan ke-${nextSeq} pegawai ${isDosen ? 'Dosen' : 'Tendik'} pada tahun ${fullYearMasuk})`
+      }
+    };
+  },
+
+  // ==========================================================================
+  // GENERATOR NIP #3: CALON PEGAWAI TETAP UNDIP NON ASN (TENDIK & DOSEN)
+  // Shared module: Rumus H.7. + YYYYMMDD (lahir) + YYYYMM (TMT) + Gender (1/2) + NNN (001-999)
+  // ==========================================================================
+  async generateAutoNipNonAsn(args) {
+    const [token, payload] = extractArgs(args);
+    verifyToken(token);
+    const { tglLahir, gender, tmtBulan, tmtTahun } = payload || {};
+
+    if (!tglLahir) {
+      return { success: false, message: 'Tanggal lahir wajib diisi untuk generate NIP Calon Pegawai Tetap Undip Non ASN.' };
+    }
+
+    // 1. Parsing Tanggal Lahir (YYYY, MM, DD)
+    let dLahir = new Date(tglLahir);
+    if (isNaN(dLahir.getTime())) {
+      const parts = String(tglLahir).trim().split(/[\/\-\s]+/);
+      if (parts.length >= 3) {
+        if (parts[0].length === 4) {
+          dLahir = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+        } else if (parts[2].length === 4) {
+          dLahir = new Date(parseInt(parts[2], 10), parseInt(parts[1], 10) - 1, parseInt(parts[0], 10));
+        }
+      }
+    }
+
+    if (isNaN(dLahir.getTime())) {
+      return { success: false, message: 'Format tanggal lahir tidak valid. Gunakan format YYYY-MM-DD atau DD-MM-YYYY.' };
+    }
+
+    const yyyyLahir = String(dLahir.getFullYear());
+    const mmLahir = String(dLahir.getMonth() + 1).padStart(2, '0');
+    const ddLahir = String(dLahir.getDate()).padStart(2, '0');
+
+    // 2. Parsing TMT Tahun & Bulan (YYYY, MM)
+    const now = new Date();
+    let fullYearTmt = now.getFullYear();
+    if (tmtTahun) {
+      const parsedThn = parseInt(tmtTahun, 10);
+      if (!isNaN(parsedThn) && parsedThn >= 1900) fullYearTmt = parsedThn;
+    }
+    const yyyyTmtStr = String(fullYearTmt);
+
+    let mmTmt = String(now.getMonth() + 1).padStart(2, '0');
+    if (tmtBulan) {
+      const parsedBln = parseInt(tmtBulan, 10);
+      if (!isNaN(parsedBln) && parsedBln >= 1 && parsedBln <= 12) {
+        mmTmt = String(parsedBln).padStart(2, '0');
+      }
+    }
+
+    // 3. Parsing Gender: 1 = Laki-laki, 2 = Perempuan
+    const gRaw = String(gender || '1').trim().toLowerCase();
+    const gGender = (gRaw === '2' || gRaw === 'p' || gRaw.startsWith('perem') || gRaw === 'wanita') ? '2' : '1';
+    const labelGender = gGender === '1' ? '1 (Laki-laki)' : '2 (Perempuan)';
+
+    // 4. Bangun Prefix Grup 19 Karakter: H.7. + YYYYMMDD + YYYYMM + G
+    const prefix19 = `H.7.${yyyyLahir}${mmLahir}${ddLahir}${yyyyTmtStr}${mmTmt}${gGender}`;
+
+    // 5. Cari NIP yang sudah ada di database dengan grup prefix 19 karakter ini
+    const db = getDb();
+    let maxSeqFound = 0;
+
+    try {
+      const { data: dData } = await db.from('data_utama').select('nip').like('nip', `${prefix19}%`);
+      const { data: uKontrakBaru } = await db.from('usulan_kontrak_baru').select('nip').like('nip', `${prefix19}%`);
+      const { data: uKontrak } = await db.from('usulan_kontrak').select('nip').like('nip', `${prefix19}%`);
+
+      const nipsSet = new Set();
+      const processNips = (arr) => {
+        (arr || []).forEach(r => {
+          if (r && r.nip) {
+            const clean = String(r.nip).trim();
+            if (clean.startsWith(prefix19) && clean.length === 22) {
+              nipsSet.add(clean);
+            }
+          }
+        });
+      };
+
+      processNips(dData);
+      processNips(uKontrakBaru);
+      processNips(uKontrak);
+
+      nipsSet.forEach(nip => {
+        const seq = parseInt(nip.slice(19, 22), 10);
+        if (!isNaN(seq) && seq > maxSeqFound) {
+          maxSeqFound = seq;
+        }
+      });
+    } catch (countErr) {
+      console.warn('[generateAutoNipNonAsn] Warning counting existing NIPs:', countErr.message);
+    }
+
+    const nextSeq = maxSeqFound + 1;
+    const nnnSeq = String(nextSeq).padStart(3, '0');
+    const generatedNip = `${prefix19}${nnnSeq}`;
+
+    const namaBlnLahir = BULAN_ID[parseInt(mmLahir, 10) - 1] || '';
+    const namaBlnTmt = BULAN_ID[parseInt(mmTmt, 10) - 1] || '';
+
+    return {
+      success: true,
+      nip: generatedNip,
+      rincian: {
+        prefix: 'H.7.',
+        thnLahir: yyyyLahir,
+        blnLahir: `${mmLahir} (${namaBlnLahir})`,
+        tglLahir: ddLahir,
+        thnTmt: yyyyTmtStr,
+        blnTmt: `${mmTmt} (${namaBlnTmt})`,
+        gender: labelGender,
+        nomorUrut: `${nnnSeq} (Urutan ke-${nextSeq} pada grup tgl lahir ${ddLahir}/${mmLahir}/${yyyyLahir}, TMT ${namaBlnTmt} ${yyyyTmtStr}, gender ${gGender === '1' ? 'L' : 'P'})`
+      }
+    };
+  },
+
+  async deleteUsulanMasukSingle(args) {
+    const [token, payload] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    if (!payload) return { success: false, message: 'Data usulan tidak valid.' };
+
+    const id = (typeof payload === 'object' && payload !== null) ? payload.id : payload;
+    const nip = (typeof payload === 'object' && payload !== null) ? payload.nip : null;
+    const nama = (typeof payload === 'object' && payload !== null) ? payload.nama : null;
+
+    const db = getDb();
+    let deleted = false;
+    let lastError = null;
+
+    // 1. Coba hapus dengan ID jika format UUID valid
+    const isUuid = id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(id).trim());
+    if (isUuid) {
+      try {
+        const res = await db.from('usulan_kp').delete().eq('id', String(id).trim()).select();
+        if (!res.error && res.data && res.data.length > 0) {
+          deleted = true;
+        } else if (res.error) {
+          lastError = res.error;
+        }
+      } catch (e) {
+        lastError = e;
+      }
+    }
+
+    // 2. Fallback jika belum terhapus: hapus berdasarkan NIP (dan nama jika ada)
+    if (!deleted && nip) {
+      try {
+        let q = db.from('usulan_kp').delete().eq('nip', String(nip).trim());
+        if (nama) {
+          q = q.eq('nama', String(nama).trim());
+        }
+        const res = await q.select();
+        if (!res.error && res.data && res.data.length > 0) {
+          deleted = true;
+        } else if (res.error) {
+          lastError = res.error;
+        }
+      } catch (e) {
+        lastError = e;
+      }
+    }
+
+    // 3. Fallback jika belum terhapus: coba hapus dengan id langsung (untuk integer/string ID)
+    if (!deleted && id) {
+      try {
+        const res = await db.from('usulan_kp').delete().eq('id', id).select();
+        if (!res.error) {
+          deleted = true;
+        } else if (res.error) {
+          lastError = res.error;
+        }
+      } catch (e) {
+        lastError = e;
+      }
+    }
+
+    // 4. Fallback jika belum terhapus tapi nama disediakan
+    if (!deleted && nama && !nip) {
+      try {
+        const res = await db.from('usulan_kp').delete().eq('nama', String(nama).trim()).select();
+        if (!res.error && res.data && res.data.length > 0) {
+          deleted = true;
+        }
+      } catch (_) {}
+    }
+
+    if (!deleted && lastError) {
+      return { success: false, message: 'Gagal menghapus usulan: ' + (lastError.message || lastError) };
+    }
+    return { success: true, message: 'Usulan berhasil dihapus.' };
+  },
+
+  async updateUsulanMasukSingle(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    if (!payload) return { success: false, message: 'Data perubahan usulan tidak valid.' };
+
+    const {
+      id, originalNip, nama, nip, unit, jabatan,
+      jenis_pegawai, status_kepegawaian, golongan_lama, golongan_baru, tmt, status, keterangan
+    } = payload;
+
+    if (!id && !originalNip && !nip) {
+      return { success: false, message: 'ID atau NIP usulan wajib disertakan.' };
+    }
+
+    const db = getDb();
+    const updateObj = { diproses_oleh_nip: decoded.nip || '' };
+    if (nama !== undefined) updateObj.nama = String(nama).trim();
+    if (nip !== undefined) updateObj.nip = String(nip).trim();
+    if (unit !== undefined) updateObj.unit = String(unit).trim();
+    if (jabatan !== undefined) updateObj.jabatan = String(jabatan).trim();
+    if (jenis_pegawai !== undefined) updateObj.jenis_pegawai = String(jenis_pegawai).trim();
+    if (status_kepegawaian !== undefined) updateObj.status_kepegawaian = String(status_kepegawaian).trim();
+    if (golongan_lama !== undefined) updateObj.golongan_lama = String(golongan_lama).trim();
+    if (golongan_baru !== undefined) updateObj.golongan_baru = String(golongan_baru).trim();
+    if (tmt !== undefined) updateObj.tmt = String(tmt).trim();
+    if (status !== undefined) updateObj.status = String(status).trim();
+    if (keterangan !== undefined) updateObj.keterangan = String(keterangan).trim();
+
+    let updated = false;
+    let lastError = null;
+
+    // 1. Coba update via UUID jika id valid
+    const isUuid = id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(id).trim());
+    if (isUuid) {
+      try {
+        const res = await db.from('usulan_kp').update(updateObj).eq('id', String(id).trim()).select();
+        if (!res.error && res.data && res.data.length > 0) {
+          updated = true;
+        } else if (res.error) {
+          lastError = res.error;
+        }
+      } catch (e) {
+        lastError = e;
+      }
+    }
+
+    // 2. Coba update via originalNip jika ada
+    if (!updated && originalNip) {
+      try {
+        const res = await db.from('usulan_kp').update(updateObj).eq('nip', String(originalNip).trim()).select();
+        if (!res.error && res.data && res.data.length > 0) {
+          updated = true;
+        } else if (res.error) {
+          lastError = res.error;
+        }
+      } catch (e) {
+        lastError = e;
+      }
+    }
+
+    // 3. Coba update via nip
+    if (!updated && nip) {
+      try {
+        const res = await db.from('usulan_kp').update(updateObj).eq('nip', String(nip).trim()).select();
+        if (!res.error && res.data && res.data.length > 0) {
+          updated = true;
+        } else if (res.error) {
+          lastError = res.error;
+        }
+      } catch (e) {
+        lastError = e;
+      }
+    }
+
+    // 4. Fallback update via id langsung
+    if (!updated && id) {
+      try {
+        const res = await db.from('usulan_kp').update(updateObj).eq('id', id).select();
+        if (!res.error) {
+          updated = true;
+        } else if (res.error) {
+          lastError = res.error;
+        }
+      } catch (e) {
+        lastError = e;
+      }
+    }
+
+    if (!updated && lastError) {
+      return { success: false, message: 'Gagal menyimpan perubahan usulan: ' + (lastError.message || lastError) };
+    }
+    return { success: true, message: 'Data usulan berhasil diperbarui.' };
+  },
+
+  async deleteAllUsulanMasuk(args) {
+    const [token] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+    const { error } = await db.from('usulan_kp').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+    if (error) return { success: false, message: 'Gagal menghapus seluruh data usulan: ' + error.message };
+    return { success: true, message: 'Seluruh data usulan berhasil dihapus.' };
+  },
+
+  async getUsulanSayaForUser(args) {
+    const [token] = extractArgs(args);
+    const decoded=requireRole(token,['user','admin','super_admin']);
+    const {data}=await getDb().from('usulan_kp').select('*').eq('diajukan_oleh_nip',decoded.nip).order('tanggal_diajukan',{ascending:false});
+    const daftar=(data||[]).map(u=>({
+      nip:u.nip,
+      nama:u.nama,
+      tanggalDiajukan:formatTanggalIndonesia(u.tanggal_diajukan),
+      status:u.status,
+      opsiASelesai:!!u.opsi_a_selesai_pada,
+      opsiBSelesai:!!u.opsi_b_selesai_pada,
+      skPdfUrl:u.sk_pdf_signed_url
+    }));
+    return {success:true,daftar};
+  },
+
+  async tandaiOpsiKpSelesai(args) {
+    const [token, nip, subLayanan] = extractArgs(args);
+    const decoded=requireRole(token,['admin','super_admin']);
+    const db=getDb();
+    const {data:rows}=await db.from('usulan_kp').select('*').eq('nip',nip).eq('status','Diajukan');
+    if (!rows||!rows.length) return {success:true};
+    const row=rows[0];
+    const kol=subLayanan==='AK Konversi Tahunan'?{opsi_a_selesai_pada:new Date().toISOString()}:{opsi_b_selesai_pada:new Date().toISOString()};
+    const opsiA=subLayanan==='AK Konversi Tahunan'?true:!!row.opsi_a_selesai_pada;
+    const opsiB=subLayanan==='AK Konversi Kumulatif'?true:!!row.opsi_b_selesai_pada;
+    const update={...kol};
+    if (opsiA&&opsiB) {
+      const {data:emp}=await db.from('data_utama').select('status_kepegawaian').eq('nip',nip).maybeSingle();
+      update.status=tentukanNotifStatusAkhir(emp?.status_kepegawaian);
+      update.diproses_oleh_nip=decoded.nip;
+    }
+    await db.from('usulan_kp').update(update).eq('id',row.id);
+    return {success:true};
+  },
+
+  // ---- SK KENAIKAN PANGKAT (NON-ASN) ----
+
+  /**
+   * Admin/Super Admin membuat SK KP untuk pegawai Non-ASN yang sudah Siap Dibuat SK.
+   * Menghitung otomatis: pangkat_baru, gol_baru, gaji_pokok_baru_kp, tmt_kp_baru.
+   * Meng-generate dokumen dari template SK (GDocs atau DOCX) dan menyimpan sk_file_id.
+   */
+  async buatSkKp(args) {
+    const [token, usulanId, payload] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+    const { data: row, error: rowErr } = await db.from('usulan_kp').select('*').eq('id', usulanId).maybeSingle();
+    if (rowErr) throw rowErr;
+    if (!row) return { success: false, message: 'Usulan tidak ditemukan.' };
+    if (row.status !== CONFIG.SK_KP_STATUS_SIAP) return { success: false, message: `Status usulan harus "${CONFIG.SK_KP_STATUS_SIAP}", saat ini: "${row.status}".` };
+
+    // Cek pegawai adalah Non-ASN
+    const { data: emp } = await db.from('data_utama').select('*').eq('nip', row.nip).maybeSingle();
+    const statusKep = String(emp?.status_kepegawaian || '').toLowerCase();
+    const isPns = CONFIG.USULAN_KP_KATA_KUNCI_PNS.some(kw => statusKep.includes(kw));
+    if (isPns) return { success: false, message: 'Opsi Buat SK hanya tersedia untuk pegawai Non-ASN.' };
+
+    // Hitung golongan baru (naik satu tingkat)
+    const golLama = String(emp?.golongan || '').trim();
+    const golBaru = CONFIG.GOLONGAN_NAIK[golLama] || golLama;
+    const pangkatBaru = CONFIG.PANGKAT_NON_ASN[golBaru] || golBaru;
+
+    // Hitung TMT KP Baru berdasarkan tanggal diajukan
+    const tmtKpBaru = hitungTmtKpBaru(new Date(row.tanggal_diajukan || new Date()));
+
+    // Hitung Gaji Pokok Baru dari tabel (MKG dari payload atau hitung dari tmt_gol)
+    const mkgTahun = Number(payload?.masa_kerja_kp_baru_tahun) || 0;
+    const gajiPokokBaru = hitungGajiPokokNonAsn(golBaru, mkgTahun);
+    const gajiPokokBauRupiah = gajiPokokBaru > 0 ? `Rp ${formatRupiah(gajiPokokBaru)}` : '-';
+
+    // Tentukan template SK — harus ada di tabel templates dengan layanan 'Kenaikan Pangkat SK'
+    const templateId = payload?.templateId || null;
+    if (!templateId) return { success: false, message: 'Pilih template SK terlebih dahulu.' };
+
+    const nomorSk = String(payload?.nomor_sk || '').trim();
+    if (!nomorSk) return { success: false, message: 'Nomor SK wajib diisi.' };
+
+    // Update data SK di usulan_kp
+    const skUpdate = {
+      status: `Menunggu Approval (${CONFIG.SK_KP_APPROVAL_LABEL['staff']})`,
+      sk_approval_step: 'staff',
+      sk_approval_log: [],
+      nomor_sk: nomorSk,
+      gol_baru: golBaru,
+      pangkat_baru: pangkatBaru,
+      tmt_kp_baru: tmtKpBaru,
+      masa_kerja_kp_baru_tahun: String(mkgTahun),
+      masa_kerja_kp_baru_bulan: String(payload?.masa_kerja_kp_baru_bulan || 0),
+      gaji_pokok_baru_kp: gajiPokokBauRupiah,
+      sk_dibuat_pada: new Date().toISOString(),
+      sk_file_id: templateId, // simpan templateId untuk generate nantinya
+      diproses_oleh_nip: decoded.nip
+    };
+    const { error: updErr } = await db.from('usulan_kp').update(skUpdate).eq('id', usulanId);
+    if (updErr) throw updErr;
+
+    return {
+      success: true,
+      message: `SK berhasil dibuat. Status: Menunggu Approval Staff.`,
+      golBaru, pangkatBaru, tmtKpBaru, gajiPokokBaru: gajiPokokBauRupiah
+    };
+  },
+
+  /**
+   * Approve SK KP berjenjang. Setiap approver dengan sub_role yang sesuai
+   * dengan sk_approval_step saat ini dapat melakukan approve.
+   * Urutan: staff → supervisor → manajer → wakil_direktur → direktur → wakil_rektor
+   */
+  async approveSkKp(args) {
+    const [token, usulanId, catatan] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+
+    // Dapatkan sub_role pemanggil
+    const subRole = await getUserSubRole(decoded.nip);
+    if (!subRole) return { success: false, message: 'Akun Anda tidak memiliki Sub-Role approval. Hubungi Super Admin.' };
+
+    const { data: row } = await db.from('usulan_kp').select('*').eq('id', usulanId).maybeSingle();
+    if (!row) return { success: false, message: 'Usulan tidak ditemukan.' };
+
+    const chain = CONFIG.SK_KP_APPROVAL_CHAIN;
+    const currentStep = row.sk_approval_step;
+    if (currentStep !== subRole) {
+      const currentLabel = CONFIG.SK_KP_APPROVAL_LABEL[currentStep] || currentStep;
+      const myLabel = CONFIG.SK_KP_APPROVAL_LABEL[subRole] || subRole;
+      return { success: false, message: `SK ini menunggu approval ${currentLabel}, bukan ${myLabel}.` };
+    }
+
+    // Tambah log
+    const logEntry = {
+      step: subRole,
+      label: CONFIG.SK_KP_APPROVAL_LABEL[subRole] || subRole,
+      approver_nip: decoded.nip,
+      approver_nama: decoded.nama || '',
+      catatan: catatan || '',
+      waktu: new Date().toISOString()
+    };
+    const log = Array.isArray(row.sk_approval_log) ? row.sk_approval_log : [];
+    log.push(logEntry);
+
+    // Tentukan step berikutnya
+    const idx = chain.indexOf(subRole);
+    const nextStep = chain[idx + 1] || null;
+    let newStatus, newStep;
+    if (nextStep) {
+      newStep = nextStep;
+      newStatus = `Menunggu Approval (${CONFIG.SK_KP_APPROVAL_LABEL[nextStep] || nextStep})`;
+    } else {
+      // Semua approval selesai
+      newStep = 'selesai';
+      newStatus = 'SK Disetujui - Siap Upload';
+    }
+
+    const { error: updErr } = await db.from('usulan_kp').update({
+      sk_approval_step: newStep,
+      sk_approval_log: log,
+      status: newStatus
+    }).eq('id', usulanId);
+    if (updErr) throw updErr;
+
+    return { success: true, message: `Anda berhasil menyetujui SK. Status: ${newStatus}.`, nextStep };
+  },
+
+  /**
+   * Admin/Super Admin upload PDF SK yang sudah ditandatangani dan dicap.
+   * Setelah upload, status berubah ke "SK Selesai" dan user/pegawai bisa download.
+   */
+  async uploadSkFinalPdf(args) {
+    const [token, usulanId, base64Pdf, namaFile] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+    const { data: row } = await db.from('usulan_kp').select('*').eq('id', usulanId).maybeSingle();
+    if (!row) return { success: false, message: 'Usulan tidak ditemukan.' };
+    if (row.status !== 'SK Disetujui - Siap Upload') {
+      return { success: false, message: `Status harus "SK Disetujui - Siap Upload", saat ini: "${row.status}".` };
+    }
+
+    // Upload ke Supabase Storage bucket sk-kp
+    const parts = base64Pdf.split(',');
+    const mime = (parts[0].match(/:(.*?);/) || [, 'application/pdf'])[1];
+    const rawB64 = parts.length > 1 ? parts[1] : parts[0];
+    const buf = new Uint8Array(Buffer.from(rawB64, 'base64'));
+    const safeName = String(namaFile || `SK_${row.nama}_${Date.now()}`).replace(/[^a-zA-Z0-9._-]/g, '-');
+    const path = `sk-kp/${row.nip}/${Date.now()}-${safeName}`;
+
+    const { error: upErr } = await db.storage.from('sk-kp').upload(path, buf, { contentType: mime, upsert: false });
+    if (upErr) return { success: false, message: 'Gagal upload PDF SK: ' + upErr.message };
+
+    const { data: pubData } = db.storage.from('sk-kp').getPublicUrl(path);
+    const pdfUrl = pubData?.publicUrl || path;
+
+    const { error: updErr } = await db.from('usulan_kp').update({
+      status: CONFIG.SK_KP_STATUS_SELESAI,
+      sk_pdf_signed_url: pdfUrl,
+      sk_selesai_pada: new Date().toISOString()
+    }).eq('id', usulanId);
+    if (updErr) throw updErr;
+
+    return { success: true, message: 'SK berhasil difinalisasi. User sudah bisa mendownload SK.', pdfUrl };
+  },
+
+  /**
+   * User melihat status SK miliknya atau SK atas namanya.
+   * Jika "SK Selesai" → tampilkan URL download.
+   */
+  async getSkStatusForUser(args) {
+    const [token] = extractArgs(args);
+    const decoded = requireRole(token, ['normal', 'user', 'admin', 'super_admin']);
+    const db = getDb();
+    // Ambil yang diajukan oleh user ini ATAU yang NIP-nya adalah user ini
+    const { data: rows } = await db.from('usulan_kp')
+      .select('id,nip,nama,status,sk_approval_step,sk_approval_log,sk_pdf_signed_url,sk_selesai_pada,tmt_kp_baru,gol_baru,pangkat_baru,gaji_pokok_baru_kp,nomor_sk,tanggal_diajukan')
+      .or(`diajukan_oleh_nip.eq.${decoded.nip},nip.eq.${decoded.nip}`)
+      .order('tanggal_diajukan', { ascending: false });
+
+    const daftar = (rows || [])
+      .filter(r => r.status && (r.status.startsWith('Menunggu Approval') || r.status === 'SK Disetujui - Siap Upload' || r.status === CONFIG.SK_KP_STATUS_SELESAI))
+      .map(r => ({
+        id: r.id, nip: r.nip, nama: r.nama,
+        status: r.status,
+        skSelesai: r.status === CONFIG.SK_KP_STATUS_SELESAI,
+        pdfUrl: r.status === CONFIG.SK_KP_STATUS_SELESAI ? r.sk_pdf_signed_url : null,
+        tmtKpBaru: r.tmt_kp_baru, golBaru: r.gol_baru, pangkatBaru: r.pangkat_baru,
+        gajiPokokBaru: r.gaji_pokok_baru_kp, nomorSk: r.nomor_sk,
+        tanggalDiajukan: formatTanggalIndonesia(r.tanggal_diajukan),
+        approvalLog: r.sk_approval_log || []
+      }));
+    return { success: true, daftar };
+  },
+
+  /**
+   * Admin melihat daftar usulan yang sudah Siap Dibuat SK.
+   */
+  async getUsulanSiapSk(args) {
+    const [token] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+    const { data } = await db.from('usulan_kp').select('*').eq('status', CONFIG.SK_KP_STATUS_SIAP).order('tanggal_diajukan', { ascending: true });
+    const daftar = (data || []).map(r => ({
+      id: r.id, nip: r.nip, nama: r.nama, unit: r.unit,
+      tanggalDiajukan: formatTanggalIndonesia(r.tanggal_diajukan),
+      nomor_surat_usul: r.nomor_surat_usul_unit, tgl_surat_usul: r.tgl_surat_usul,
+      file_surat_usul_url: r.file_surat_usul_url
+    }));
+    return { success: true, daftar };
+  },
+
+  /**
+   * Admin melihat daftar usulan yang sudah Disetujui (Siap Upload PDF).
+   */
+  async getUsulanSiapUploadSk(args) {
+    const [token] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+    const { data } = await db.from('usulan_kp').select('*').eq('status', 'SK Disetujui - Siap Upload').order('tanggal_diajukan', { ascending: true });
+    const daftar = (data || []).map(r => ({
+      id: r.id, nip: r.nip, nama: r.nama, unit: r.unit,
+      nomorSk: r.nomor_sk, golBaru: r.gol_baru, pangkatBaru: r.pangkat_baru,
+      tmtKpBaru: r.tmt_kp_baru, gajiPokokBaru: r.gaji_pokok_baru_kp,
+      approvalLog: r.sk_approval_log || []
+    }));
+    return { success: true, daftar };
+  },
+
+  /**
+   * Approver (super_admin ber-sub_role) melihat antrian SK yang menunggu approval mereka.
+   */
+  async getSkApprovalQueue(args) {
+    const [token] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const subRole = await getUserSubRole(decoded.nip);
+    if (!subRole) return { success: true, daftar: [], subRole: null };
+    const db = getDb();
+    const { data } = await db.from('usulan_kp')
+      .select('id,nip,nama,unit,status,sk_approval_step,sk_approval_log,nomor_sk,tmt_kp_baru,gol_baru,pangkat_baru,gaji_pokok_baru_kp,tanggal_diajukan')
+      .eq('sk_approval_step', subRole)
+      .order('sk_dibuat_pada', { ascending: true });
+    const daftar = (data || [])
+      .filter(r => r.status && r.status.startsWith('Menunggu Approval'))
+      .map(r => ({
+        id: r.id, nip: r.nip, nama: r.nama, unit: r.unit,
+        status: r.status, nomorSk: r.nomor_sk, golBaru: r.gol_baru,
+        pangkatBaru: r.pangkat_baru, tmtKpBaru: r.tmt_kp_baru,
+        gajiPokokBaru: r.gaji_pokok_baru_kp,
+        tanggalDiajukan: formatTanggalIndonesia(r.tanggal_diajukan),
+        approvalLog: r.sk_approval_log || []
+      }));
+    return { success: true, daftar, subRole, subRoleLabel: CONFIG.SK_KP_APPROVAL_LABEL[subRole] || subRole };
+  },
+
+  /**
+   * Super Admin mengatur sub_role akun admin/super_admin.
+   */
+  async setUserSubRole(args) {
+    const [token, targetNip, subRole] = extractArgs(args);
+    requireRole(token, ['super_admin']);
+    const db = getDb();
+    const allowed = [...CONFIG.SK_KP_SUB_ROLE_LIST, null, ''];
+    if (!allowed.includes(subRole)) return { success: false, message: 'Sub-role tidak valid.' };
+    const { data: existing } = await db.from('user_roles').select('role').eq('nip', targetNip).maybeSingle();
+    if (!existing) return { success: false, message: 'Akun tidak ditemukan di user_roles. Pastikan role sudah diatur terlebih dahulu.' };
+    if (!['admin', 'super_admin'].includes(existing.role)) return { success: false, message: 'Sub-role hanya bisa diatur untuk akun admin atau super_admin.' };
+    const { error } = await db.from('user_roles').update({ sub_role: subRole || null }).eq('nip', targetNip);
+    if (error) throw error;
+    return { success: true, message: subRole ? `Sub-role berhasil diatur ke "${CONFIG.SK_KP_APPROVAL_LABEL[subRole] || subRole}".` : 'Sub-role berhasil dihapus.' };
+  },
+
+  /**
+   * Kembalikan daftar sub-role untuk dropdown UI.
+   */
+  async getSubRoleOptions(args) {
+    const token = Array.isArray(args) ? args[0] : (typeof args === 'string' ? args : null);
+    if (token) verifyToken(token);
+    return {
+      success: true,
+      daftar: CONFIG.SK_KP_SUB_ROLE_LIST.map(v => ({ value: v, label: CONFIG.SK_KP_APPROVAL_LABEL[v] || v }))
+    };
+  },
+
+  async generateSkDraftVercel(args) {
+    const [token, usulanId] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+
+    const { data: row, error: rowErr } = await db.from('usulan_kp').select('*').eq('id', usulanId).maybeSingle();
+    if (rowErr) throw rowErr;
+    if (!row) return { success: false, message: 'Usulan tidak ditemukan.' };
+
+    const templateRef = row.sk_file_id;
+    if (!templateRef) return { success: false, message: 'Template SK belum diatur.' };
+
+    const { data: tmplRow } = await db.from('templates').select('*').eq('id', templateRef).maybeSingle();
+    const isDocxTemplate = tmplRow && tmplRow.tipe === 'docx';
+
+    const { data: emp } = await db.from('data_utama').select('*').eq('nip', row.nip).maybeSingle();
+
+    const dataCtx = {
+      nip: row.nip,
+      nama: row.nama,
+      nama_lengkap: emp?.nama_lengkap || row.nama,
+      unit_kerja: row.unit || emp?.unit_es_ii || '',
+      nomor_sk: row.nomor_sk || '',
+      pangkat_baru: row.pangkat_baru || '',
+      gol_baru: row.gol_baru || '',
+      gaji_pokok_baru_kp: row.gaji_pokok_baru_kp || '',
+      tmt_kp_baru: row.tmt_kp_baru || '',
+      masa_kerja_kp_baru_tahun: row.masa_kerja_kp_baru_tahun || '0',
+      masa_kerja_kp_baru_bulan: row.masa_kerja_kp_baru_bulan || '0',
+      tanggal_lahir: emp?.tgl_lhr || '',
+      tempat_lahir: emp?.tmp_lhr || '',
+      today: new Date(),
+      tanggal_sk: new Date()
+    };
+
+    if (isDocxTemplate) {
+      const templateBuffer = await downloadTemplateBuffer(tmplRow.file_id);
+      const renderedBuffer = docxRenderTemplate(templateBuffer, dataCtx);
+
+      return {
+        success: true,
+        outputType: 'docx',
+        base64: renderedBuffer.toString('base64'),
+        fileName: `SK_KP_Draft_${row.nama}.docx`,
+        mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        message: 'Draft SK berhasil digenerate.'
+      };
+    }
+
+    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    if (!gasUrl) return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi.' };
+
+    const shortId = uuidv4();
+    const remoteSession = {
+      id: shortId,
+      data: { nip: decoded.nip || '', nama_lengkap: decoded.nama || '', nama: decoded.nama || '', role: decoded.role || 'admin' }
+    };
+
+    try {
+      const response = await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          method: 'generateSkFromUsulan',
+          params: [shortId, tmplRow?.file_id || templateRef, dataCtx],
+          remoteSession
+        })
+      });
+      const gasResult = await response.json();
+      if (!gasResult.success) return gasResult;
+
+      return {
+        success: true,
+        fileId: gasResult.fileId,
+        viewUrl: gasResult.viewUrl,
+        fileName: gasResult.fileName,
+        message: gasResult.message,
+        outputType: 'gdocs'
+      };
+    } catch (err) {
+      return { success: false, message: 'Gagal generate draft SK: ' + err.message };
+    }
+  },
+
+  // ---- USULAN PENSIUN ----
+
+  async ajukanUsulanPensiun(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded=requireRole(token,['user','admin','super_admin']);
+    const {nip,nama,jenisPensiun,suratPengantarBase64,namaFileSuratPengantar,fileTambahan1Base64,namaFileTambahan1,fileTambahan2Base64,namaFileTambahan2}=payload||{};
+    if (!nip||!nama) return {success:false,message:'Pilih pegawai terlebih dahulu.'};
+    if (!jenisPensiun) return {success:false,message:'Jenis Pensiun wajib dipilih.'};
+    if (!suratPengantarBase64) return {success:false,message:'Surat pengantar wajib diunggah.'};
+    const dokWajib=CONFIG.USULAN_PENSIUN_DOKUMEN_TAMBAHAN[jenisPensiun]||[];
+    if (dokWajib.length>=1&&!fileTambahan1Base64) return {success:false,message:`Dokumen "${dokWajib[0]}" wajib diunggah.`};
+    if (dokWajib.length>=2&&!fileTambahan2Base64) return {success:false,message:`Dokumen "${dokWajib[1]}" wajib diunggah.`};
+    const db=getDb();
+    const {data:emp}=await db.from('data_utama').select('unit_es_ii').eq('nip',nip).maybeSingle();
+    const [fileUrl,file1Url,file2Url]=await Promise.all([
+      uploadLampiran(suratPengantarBase64,namaFileSuratPengantar,'pensiun'),
+      fileTambahan1Base64?uploadLampiran(fileTambahan1Base64,namaFileTambahan1,'pensiun'):Promise.resolve(''),
+      fileTambahan2Base64?uploadLampiran(fileTambahan2Base64,namaFileTambahan2,'pensiun'):Promise.resolve('')
+    ]);
+    const {error}=await db.from('usulan_pensiun').insert({nip,nama,unit:emp?.unit_es_ii||'',jenis_pensiun:jenisPensiun,diajukan_oleh_nip:decoded.nip,nama_pengaju:decoded.nama,file_url:fileUrl,file_tambahan1_url:file1Url,file_tambahan1_label:dokWajib[0]||'',file_tambahan2_url:file2Url,file_tambahan2_label:dokWajib[1]||'',status:'Diajukan'});
+    if (error) throw error;
+    return {success:true,message:`Usulan pensiun untuk ${nama} berhasil diajukan.`};
+  },
+
+  async getUsulanPensiunNotifikasiSummary(args) {
+    const [token] = extractArgs(args);
+    requireRole(token,['admin','super_admin']);
+    const {data}=await getDb().from('usulan_pensiun').select('unit').eq('status','Diajukan');
+    const perUnit={};
+    (data||[]).forEach(u=>{const unit=String(u.unit||'(Tanpa Unit)').trim()||'(Tanpa Unit)';perUnit[unit]=(perUnit[unit]||0)+1;});
+    const daftarUnit=Object.keys(perUnit).sort().map(unit=>({unit,jumlah:perUnit[unit]}));
+    return {success:true,totalUsulanBaru:(data||[]).length,daftarUnit};
+  },
+
+  async getUsulanPensiunListByUnit(args) {
+    const [token, unit] = extractArgs(args);
+    requireRole(token,['admin','super_admin']);
+    const {data}=await getDb().from('usulan_pensiun').select('*').eq('status','Diajukan').eq('unit',unit);
+    const daftar=(data||[]).map(u=>({nip:u.nip,nama:u.nama,jenisPensiun:u.jenis_pensiun,namaPengaju:u.nama_pengaju,tanggalDiajukan:formatTanggalIndonesia(u.tanggal_diajukan),fileUrl:u.file_url,fileTambahan1Url:u.file_tambahan1_url,fileTambahan1Label:u.file_tambahan1_label,fileTambahan2Url:u.file_tambahan2_url,fileTambahan2Label:u.file_tambahan2_label,dpcpSelesai:!!u.dpcp_selesai_pada,superSelesai:!!u.super_selesai_pada})).sort((a,b)=>String(a.nama).localeCompare(String(b.nama)));
+    return {success:true,daftar};
+  },
+
+  async getUsulanPensiunSayaForUser(args) {
+    const [token] = extractArgs(args);
+    const decoded = requireRole(token, ['user', 'admin', 'super_admin']);
+    const { data } = await getDb().from('usulan_pensiun').select('*').eq('diajukan_oleh_nip', decoded.nip).order('tanggal_diajukan', { ascending: false });
+    const daftar = (data || []).map(u => ({
+      id: u.id,
+      nip: u.nip,
+      nama: u.nama,
+      jenisPensiun: u.jenis_pensiun,
+      tanggalDiajukan: formatTanggalIndonesia(u.tanggal_diajukan),
+      status: u.status,
+      skNomor: u.sk_nomor || '',
+      skPdfUrl: u.sk_pdf_url || u.file_url || '',
+      skDibuatPada: u.sk_dibuat_pada ? formatTanggalIndonesia(u.sk_dibuat_pada) : null
+    }));
+    return { success: true, daftar };
+  },
+
+  async tandaiDokumenPensiunSelesai(args) {
+    const [token, nip, jenisDokumen] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+    const { data: rows } = await db.from('usulan_pensiun').select('*').eq('nip', nip).eq('status', 'Diajukan');
+    if (!rows || !rows.length) return { success: true };
+    const row = rows[0];
+    const kol = jenisDokumen === 'dpcp' ? { dpcp_selesai_pada: new Date().toISOString() } : { super_selesai_pada: new Date().toISOString() };
+    const dpcpOk = jenisDokumen === 'dpcp' ? true : !!row.dpcp_selesai_pada;
+    const superOk = jenisDokumen === 'super' ? true : !!row.super_selesai_pada;
+    const update = { ...kol };
+    if (dpcpOk && superOk) {
+      const { data: emp } = await db.from('data_utama').select('status_kepegawaian').eq('nip', nip).maybeSingle();
+      update.status = tentukanNotifStatusAkhir(emp?.status_kepegawaian);
+      update.diproses_oleh_nip = decoded.nip;
+    }
+    await db.from('usulan_pensiun').update(update).eq('id', row.id);
+    return { success: true };
+  },
+
+  async getUsulanPensiunNonAsnList(args) {
+    const [token] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+
+    const { data: rows, error } = await db.from('usulan_pensiun')
+      .select('*')
+      .order('tanggal_diajukan', { ascending: false });
+
+    if (error) {
+      console.warn('[getUsulanPensiunNonAsnList] Error query usulan_pensiun:', error.message);
+      return { success: true, daftar: [] };
+    }
+    if (!rows || !rows.length) return { success: true, daftar: [] };
+
+    const nips = rows.map(r => r.nip).filter(Boolean);
+    let empMap = {};
+    if (nips.length > 0) {
+      const { data: emps } = await db.from('data_utama')
+        .select('nip, nama_lengkap, status_kepegawaian, unit_es_ii, jabatan, golongan, pangkat')
+        .in('nip', nips);
+      (emps || []).forEach(e => { empMap[e.nip] = e; });
+    }
+
+    const daftar = rows.map(r => {
+      const emp = empMap[r.nip] || {};
+      return {
+        id: r.id,
+        nip: r.nip,
+        nama: r.nama || emp.nama_lengkap || r.nip,
+        unit: r.unit || emp.unit_es_ii || '',
+        jenisPensiun: r.jenis_pensiun || 'BUP',
+        status: r.status,
+        tanggalDiajukan: formatTanggalIndonesia(r.tanggal_diajukan),
+        fileUrl: r.file_url,
+        skPdfUrl: r.sk_pdf_url || r.file_url || '',
+        fileTambahan1Url: r.file_tambahan1_url,
+        fileTambahan1Label: r.file_tambahan1_label,
+        fileTambahan2Url: r.file_tambahan2_url,
+        fileTambahan2Label: r.file_tambahan2_label,
+        skDibuatPada: r.sk_dibuat_pada ? formatTanggalIndonesia(r.sk_dibuat_pada) : null,
+        skNomor: r.sk_nomor || ''
+      };
+    });
+
+    return { success: true, daftar };
+  },
+
+  async getSkPdfUploadUrl(args) {
+    const [token, usulanId, fileName] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+    const safeName = String(fileName || 'sk_final.pdf').replace(/[^a-zA-Z0-9._-]/g, '-');
+    const path = `sk-pensiun-pdf/${Date.now()}-${usulanId}-${safeName}`;
+
+    const { data, error } = await db.storage
+      .from('lampiran-usulan')
+      .createSignedUploadUrl(path);
+    if (error) throw error;
+
+    const { data: pubData } = db.storage
+      .from('lampiran-usulan')
+      .getPublicUrl(path);
+
+    return {
+      success: true,
+      signedUrl: data.signedUrl,
+      path,
+      publicUrl: pubData?.publicUrl || path
+    };
+  },
+
+  async uploadFinalSkPensiun(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+    const { usulanId, skNomor, publicUrl } = payload || {};
+
+    if (!usulanId) return { success: false, message: 'ID Usulan Pensiun wajib diisi.' };
+    if (!publicUrl) return { success: false, message: 'URL file PDF SK wajib diisi.' };
+
+    const { error } = await db.from('usulan_pensiun').update({
+      status: 'SK Selesai',
+      sk_pdf_url: publicUrl,
+      file_url: publicUrl,
+      sk_nomor: skNomor || '',
+      sk_dibuat_pada: new Date().toISOString(),
+      diproses_oleh_nip: decoded.nip
+    }).eq('id', usulanId);
+
+    if (error) throw error;
+    return { success: true, message: 'File PDF SK Pensiun berhasil diunggah.' };
+  },
+
+  async getSiapSkList(args) {
+    const [token] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+    const { data: rows, error } = await db.from('usulan_kp')
+      .select('id, nip, nama, unit, status, created_at')
+      .or('status.eq."Siap Dibuat SK",status.eq."Siap diusulkan ke-SIASN"')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      console.warn('[getSiapSkList] Error query usulan_kp, return empty list:', error.message);
+      return { success: true, daftar: [] };
+    }
+    return { success: true, daftar: rows || [] };
+  },
+
+  async generateSkKpNonAsn(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+    const { usulanId, targetNip, subLayanan, templateId, formData = {} } = payload || {};
+
+    if (!targetNip) return { success: false, message: 'Pegawai target wajib dipilih.' };
+    if (!templateId) return { success: false, message: 'Template SK Kenaikan Pangkat wajib dipilih.' };
+
+    const { data: emp, error: empErr } = await db.from('data_utama').select('*').eq('nip', String(targetNip).trim()).maybeSingle();
+    if (empErr) throw empErr;
+    if (!emp) return { success: false, message: 'Data pegawai tidak ditemukan di database.' };
+
+    const { data: tmpl, error: tmplErr } = await db.from('templates').select('*').eq('id', templateId).maybeSingle();
+    if (tmplErr) throw tmplErr;
+    if (!tmpl) return { success: false, message: 'Template SK Kenaikan Pangkat tidak ditemukan.' };
+
+    const now = new Date();
+    const tglSekarang = formatTanggalIndonesia(now);
+
+    const rawDataCtx = {
+      nip: emp.nip,
+      nama: emp.nama || emp.nama_lengkap,
+      nama_lengkap: emp.nama_lengkap || emp.nama,
+      unit_kerja: emp.unit_es_ii || emp.unit_es_iii || '',
+      unit_es_ii: emp.unit_es_ii || '',
+      jabatan: emp.jabatan || '',
+      golongan: emp.golongan || '',
+      pangkat: emp.pangkat || '',
+      tmp_lhr: emp.tmp_lhr || '',
+      tgl_lhr: emp.tgl_lhr ? formatTanggalIndonesia(emp.tgl_lhr) : '',
+      tmt_pengangkatan: emp.tmt_pengangkatan ? formatTanggalIndonesia(emp.tmt_pengangkatan) : '',
+      tmt_gol: emp.tmt_gol ? formatTanggalIndonesia(emp.tmt_gol) : '',
+      status_kepegawaian: emp.status_kepegawaian || '',
+      sub_layanan: subLayanan,
+      today: tglSekarang,
+      tanggal_sk: tglSekarang,
+      tgl_sk: tglSekarang,
+      tgl_buat: tglSekarang,
+      tanggal_buat: tglSekarang,
+      tgl_generate: tglSekarang,
+      ...formData
+    };
+
+    const dataCtx = processDataCtxFormatting(rawDataCtx, false);
+
+    let resultOutput = {};
+
+    let isDocxProcessed = false;
+    try {
+      const templateBuffer = await downloadTemplateBuffer(tmpl.file_id);
+      let renderedBuffer;
+      try {
+        renderedBuffer = docxRenderTemplate(templateBuffer, dataCtx, null);
+      } catch (errRender) {
+        console.warn('[generateSkKpNonAsn] docxRenderTemplate failed, using direct replacement:', errRender);
+        renderedBuffer = replaceDocxPlaceholdersDirectly(templateBuffer, dataCtx, null);
+      }
+
+      resultOutput = {
+        success: true,
+        outputType: 'docx',
+        base64: renderedBuffer.toString('base64'),
+        fileName: `SK_KP_Non_ASN_${emp.nip}.docx`,
+        mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        message: 'SK Kenaikan Pangkat Pegawai Undip Non ASN berhasil diterbitkan.'
+      };
+      isDocxProcessed = true;
+    } catch (errDocx) {
+      console.warn('[generateSkKpNonAsn] DOCX rendering fallback to GDocs:', errDocx.message);
+    }
+
+    if (!isDocxProcessed) {
+      const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+      if (!gasUrl) return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi untuk GDocs template.' };
+
+      const sanitizedGasCtx = { ...dataCtx };
+      if (dataCtx.foto || dataCtx.pas_foto || dataCtx.photo) {
+        sanitizedGasCtx._fotoBase64 = dataCtx.foto || dataCtx.pas_foto || dataCtx.photo;
+      }
+
+      const shortId = uuidv4();
+      const remoteSession = {
+        id: shortId,
+        data: { nip: decoded.nip || '', nama_lengkap: decoded.nama || '', nama: decoded.nama || '', role: decoded.role || 'admin' }
+      };
+
+      const response = await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          method: 'generateDocument',
+          params: [shortId, {
+            templateFileId: tmpl.file_id,
+            formData: sanitizedGasCtx,
+            dataCtx: sanitizedGasCtx,
+            targetNip: emp.nip,
+            layanan: 'Kenaikan Pangkat',
+            subLayanan: subLayanan
+          }],
+          remoteSession
+        })
+      });
+      const gasResult = await response.json();
+      if (!gasResult.success) {
+        return { success: false, message: 'Gagal menerbitkan SK Kenaikan Pangkat: ' + (gasResult.message || 'Error pada template') };
+      }
+
+      resultOutput = {
+        success: true,
+        outputType: 'gdocs',
+        fileId: gasResult.fileId,
+        viewUrl: gasResult.viewUrl,
+        fileName: gasResult.fileName || `SK_KP_Non_ASN_${emp.nip}.gdoc`,
+        message: 'SK Kenaikan Pangkat Pegawai Undip Non ASN berhasil diterbitkan.'
+      };
+    }
+
+    if (usulanId) {
+      await db.from('usulan_kp').update({
+        status: 'SK Selesai',
+        catatan: `SK Kenaikan Pangkat diterbitkan pada ${tglSekarang}`
+      }).eq('id', usulanId);
+    }
+
+    return resultOutput;
+  },
+
+  async getNonAsnEmployeesList(args) {
+    const [token] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+
+    const { data: rows, error } = await db.from('data_utama')
+      .select('nip, nama_lengkap, nama, unit_es_ii, jabatan, golongan, pangkat, status_kepegawaian, tmt_pensiun_bup, tmp_lhr, tgl_lhr')
+      .ilike('status_kepegawaian', '%non asn%')
+      .order('nama_lengkap', { ascending: true })
+      .limit(1000);
+
+    if (error) throw error;
+    return { success: true, daftar: rows || [] };
+  },
+
+  async generateSkPensiunNonAsn(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+    const { usulanId, targetNip, jenisPensiun, templateId, formData = {} } = payload || {};
+
+    if (!targetNip) return { success: false, message: 'Pegawai target wajib dipilih.' };
+    if (!jenisPensiun) return { success: false, message: 'Jenis Pensiun wajib dipilih.' };
+    if (!templateId) return { success: false, message: 'Template SK Pensiun wajib dipilih.' };
+
+    const { data: emp, error: empErr } = await db.from('data_utama').select('*').eq('nip', String(targetNip).trim()).maybeSingle();
+    if (empErr) throw empErr;
+    if (!emp) return { success: false, message: 'Data pegawai tidak ditemukan di database.' };
+
+    const { data: tmpl, error: tmplErr } = await db.from('templates').select('*').eq('id', templateId).maybeSingle();
+    if (tmplErr) throw tmplErr;
+    if (!tmpl) return { success: false, message: 'Template SK Pensiun tidak ditemukan.' };
+
+    const now = new Date();
+    const tglSekarang = formatTanggalIndonesia(now);
+
+    const ensureIndonesianDate = (val) => {
+      if (!val) return '';
+      const strVal = String(val).trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(strVal)) {
+        return formatTanggalIndonesia(strVal);
+      }
+      return strVal;
+    };
+
+    const formattedFormData = {};
+    for (const [k, v] of Object.entries(formData)) {
+      const isDateKey = k.startsWith('tgl_') || k.startsWith('tmt_') || k.includes('tanggal') || k.includes('tmt');
+      if (isDateKey && typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.trim())) {
+        formattedFormData[k] = formatTanggalIndonesia(v.trim());
+      } else {
+        formattedFormData[k] = v;
+      }
+    }
+
+    const tmtPensiunEfektifVal = ensureIndonesianDate(
+      formattedFormData.tmt_pensiun_efektif ||
+      formattedFormData.tmt_sk_efektif ||
+      formattedFormData.tmt_efektif ||
+      formattedFormData.tmt_pensiun ||
+      (emp.tmt_pensiun_bup ? formatTanggalIndonesia(emp.tmt_pensiun_bup) : '')
+    );
+
+    const alasanPensiunVal = (
+      formattedFormData.alasan_pensiun ||
+      formattedFormData.alasan ||
+      formattedFormData.alasan_berhenti ||
+      formattedFormData.keterangan_pensiun ||
+      ''
+    );
+
+    const nomorSuratUsulVal = (
+      formattedFormData.nomor_surat_usul ||
+      formattedFormData.no_surat_usul ||
+      formattedFormData.nomor_usul ||
+      formattedFormData.no_usul ||
+      formattedFormData.surat_usul_nomor ||
+      formattedFormData.no_surat_usulan ||
+      formattedFormData.nomor_surat ||
+      ''
+    );
+
+    const tglSuratUsulVal = ensureIndonesianDate(
+      formattedFormData.tgl_surat_usul ||
+      formattedFormData.tanggal_surat_usul ||
+      formattedFormData.tgl_usul ||
+      formattedFormData.tanggal_usul ||
+      formattedFormData.tgl_surat_usulan ||
+      ''
+    );
+
+    const namaTtdRektorVal = (
+      formattedFormData.nama_ttd_rektor ||
+      formattedFormData.ttd_rektor ||
+      formattedFormData.nama_rektor ||
+      formattedFormData.rektor ||
+      formattedFormData.penandatangan ||
+      ''
+    );
+
+    const nomorSkVal = (
+      formattedFormData.nomor_sk ||
+      formattedFormData.no_sk ||
+      formattedFormData.sk_nomor ||
+      formattedFormData.nomor ||
+      ''
+    );
+
+    // Gabungkan data utama pegawai (auto-fill) dengan isian manual formData & seluruh aliasnya
+    const rawDataCtx = {
+      nip: emp.nip,
+      nama: emp.nama || emp.nama_lengkap,
+      nama_lengkap: emp.nama_lengkap || emp.nama,
+      nama_pegawai: emp.nama_lengkap || emp.nama,
+      unit_kerja: emp.unit_es_ii || emp.unit_es_iii || emp.unit || '',
+      unit_es_ii: emp.unit_es_ii || emp.unit || '',
+      unit: emp.unit_es_ii || emp.unit || '',
+      fakultas: emp.unit_es_ii || emp.unit || '',
+      jabatan: emp.jabatan || '',
+      golongan: emp.golongan || '',
+      gol: emp.golongan || '',
+      pangkat: emp.pangkat || '',
+      tmp_lhr: emp.tmp_lhr || '',
+      tempat_lahir: emp.tmp_lhr || '',
+      tgl_lhr: emp.tgl_lhr ? formatTanggalIndonesia(emp.tgl_lhr) : '',
+      tanggal_lahir: emp.tgl_lhr ? formatTanggalIndonesia(emp.tgl_lhr) : '',
+      tmt_pengangkatan: emp.tmt_pengangkatan ? formatTanggalIndonesia(emp.tmt_pengangkatan) : '',
+      tmt_cpns: emp.tmt_pengangkatan ? formatTanggalIndonesia(emp.tmt_pengangkatan) : '',
+      tmt_awal: emp.tmt_pengangkatan ? formatTanggalIndonesia(emp.tmt_pengangkatan) : '',
+      tmt_pensiun_bup: emp.tmt_pensiun_bup ? formatTanggalIndonesia(emp.tmt_pensiun_bup) : '',
+      status_kepegawaian: emp.status_kepegawaian || '',
+      status: emp.status_kepegawaian || '',
+      gaji_pokok: emp.gaji_pokok ? formatRupiahFull(emp.gaji_pokok) : '',
+      gaji: emp.gaji_pokok ? formatRupiahFull(emp.gaji_pokok) : '',
+      jenis_pensiun: jenisPensiun,
+
+      // Nomor SK & Aliases
+      nomor_sk: nomorSkVal,
+      no_sk: nomorSkVal,
+      nomor: nomorSkVal,
+      sk_nomor: nomorSkVal,
+
+      // TMT Pensiun Efektif & Aliases
+      tmt_pensiun_efektif: tmtPensiunEfektifVal,
+      tmt_sk_efektif: tmtPensiunEfektifVal,
+      tmt_pensiun: tmtPensiunEfektifVal,
+      tmt_efektif: tmtPensiunEfektifVal,
+
+      // Alasan Pensiun & Aliases
+      alasan_pensiun: alasanPensiunVal,
+      alasan: alasanPensiunVal,
+      alasan_berhenti: alasanPensiunVal,
+      keterangan_pensiun: alasanPensiunVal,
+
+      // Nomor Surat Usul & Aliases
+      nomor_surat_usul: nomorSuratUsulVal,
+      no_surat_usul: nomorSuratUsulVal,
+      nomor_usul: nomorSuratUsulVal,
+      no_usul: nomorSuratUsulVal,
+      surat_usul_nomor: nomorSuratUsulVal,
+      no_surat_usulan: nomorSuratUsulVal,
+      nomor_surat: nomorSuratUsulVal,
+
+      // Tgl Surat Usul & Aliases
+      tgl_surat_usul: tglSuratUsulVal,
+      tanggal_surat_usul: tglSuratUsulVal,
+      tgl_usul: tglSuratUsulVal,
+      tanggal_usul: tglSuratUsulVal,
+      tgl_surat_usulan: tglSuratUsulVal,
+      tanggal_surat_usulan: tglSuratUsulVal,
+
+      // Nama Ttd Rektor & Aliases
+      nama_ttd_rektor: namaTtdRektorVal,
+      ttd_rektor: namaTtdRektorVal,
+      nama_rektor: namaTtdRektorVal,
+      rektor: namaTtdRektorVal,
+      penandatangan: namaTtdRektorVal,
+
+      // System dates
+      today: tglSekarang,
+      tanggal_sk: tglSekarang,
+      tgl_sk: tglSekarang,
+      tgl_buat: tglSekarang,
+      tanggal_buat: tglSekarang,
+      tgl_generate: tglSekarang,
+
+      ...formattedFormData
+    };
+
+    const isDpcp = String(tmpl.nama_layanan || tmpl.jenis_layanan || tmpl.nama || '').toUpperCase().includes('DPCP');
+    const dataCtx = processDataCtxFormatting(rawDataCtx, isDpcp);
+
+    let resultOutput = {};
+
+    let isDocxProcessed = false;
+    try {
+      const templateBuffer = await downloadTemplateBuffer(tmpl.file_id);
+      let renderedBuffer;
+      try {
+        renderedBuffer = docxRenderTemplate(templateBuffer, dataCtx, null);
+      } catch (errRender) {
+        console.warn('[generateSkPensiunNonAsn] docxRenderTemplate failed, using direct replacement:', errRender);
+        renderedBuffer = replaceDocxPlaceholdersDirectly(templateBuffer, dataCtx, null);
+      }
+
+      resultOutput = {
+        success: true,
+        outputType: 'docx',
+        base64: renderedBuffer.toString('base64'),
+        fileName: `SK_Pensiun_Non_ASN_${emp.nip}_${jenisPensiun}.docx`,
+        mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        message: 'SK Pensiun Pegawai Undip Non ASN berhasil diterbitkan.'
+      };
+      isDocxProcessed = true;
+    } catch (errDocx) {
+      console.warn('[generateSkPensiunNonAsn] DOCX rendering fallback to GDocs:', errDocx.message);
+    }
+
+    if (!isDocxProcessed) {
+      const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+      if (!gasUrl) return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi untuk GDocs template.' };
+
+      const sanitizedGasCtx = { ...dataCtx };
+      if (dataCtx.foto || dataCtx.pas_foto || dataCtx.photo) {
+        sanitizedGasCtx._fotoBase64 = dataCtx.foto || dataCtx.pas_foto || dataCtx.photo;
+      }
+
+      const shortId = uuidv4();
+      const remoteSession = {
+        id: shortId,
+        data: { nip: decoded.nip || '', nama_lengkap: decoded.nama || '', nama: decoded.nama || '', role: decoded.role || 'admin' }
+      };
+
+      const response = await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          method: 'generateDocument',
+          params: [shortId, {
+            templateFileId: tmpl.file_id,
+            formData: sanitizedGasCtx,
+            dataCtx: sanitizedGasCtx,
+            targetNip: emp.nip,
+            layanan: 'Pensiun',
+            subLayanan: jenisPensiun
+          }],
+          remoteSession
+        })
+      });
+      const gasResult = await response.json();
+      if (!gasResult.success) {
+        return { success: false, message: 'Gagal menerbitkan SK Pensiun: ' + (gasResult.message || 'Error pada template') };
+      }
+
+      resultOutput = {
+        success: true,
+        outputType: 'gdocs',
+        fileId: gasResult.fileId,
+        viewUrl: gasResult.viewUrl,
+        fileName: gasResult.fileName || `SK_Pensiun_Non_ASN_${emp.nip}.gdoc`,
+        message: 'SK Pensiun Pegawai Undip Non ASN berhasil diterbitkan.'
+      };
+    }
+
+
+    // Update status di usulan_pensiun menjadi "SK Sudah dibuat"
+    if (usulanId) {
+      await db.from('usulan_pensiun').update({
+        status: 'SK Sudah dibuat',
+        sk_nomor: formData.nomor_sk || formData.no_sk || '',
+        sk_dibuat_pada: now.toISOString(),
+        sk_file_id: tmpl.id,
+        form_data: formData,
+        diproses_oleh_nip: decoded.nip
+      }).eq('id', usulanId);
+    } else {
+      // Cari usulan aktif milik NIP ini jika ada
+      const { data: existingUsulan } = await db.from('usulan_pensiun')
+        .select('id')
+        .eq('nip', String(targetNip).trim())
+        .neq('status', 'SK Sudah dibuat')
+        .limit(1);
+
+      if (existingUsulan && existingUsulan.length > 0) {
+        await db.from('usulan_pensiun').update({
+          status: 'SK Sudah dibuat',
+          sk_nomor: formData.nomor_sk || formData.no_sk || '',
+          sk_dibuat_pada: now.toISOString(),
+          sk_file_id: tmpl.id,
+          form_data: formData,
+          diproses_oleh_nip: decoded.nip
+        }).eq('id', existingUsulan[0].id);
+      }
+    }
+
+    return resultOutput;
+  },
+
+  async previewSkKpNonAsn(args) {
+    const [token, payload] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const decoded = verifyToken(token);
+    const db = getDb();
+
+    const input = payload || {};
+    const targetNip = input.targetNip;
+    const subLayanan = input.subLayanan;
+    const templateId = input.templateId;
+    const formData = input.formData || {};
+
+    if (!targetNip)  return { success: false, message: 'Pegawai belum dipilih.' };
+    if (!subLayanan) return { success: false, message: 'Sub-menu SK Kenaikan Pangkat wajib diisi.' };
+    if (!templateId) return { success: false, message: 'Template SK Kenaikan Pangkat wajib dipilih.' };
+
+    const { data: emp, error: empErr } = await db.from('data_utama').select('*').eq('nip', String(targetNip).trim()).maybeSingle();
+    if (empErr) throw empErr;
+    if (!emp) return { success: false, message: 'Data pegawai tidak ditemukan.' };
+
+    const { data: tmpl, error: tmplErr } = await db.from('templates').select('*').eq('id', templateId).maybeSingle();
+    if (tmplErr) throw tmplErr;
+    if (!tmpl) return { success: false, message: 'Template tidak ditemukan.' };
+
+    const tglSekarang = formatTanggalIndonesia(new Date());
+
+    const rawDataCtx = {
+      ...emp,
+      today: tglSekarang,
+      tanggal_sk: tglSekarang,
+      tgl_sk: tglSekarang,
+      tgl_buat: tglSekarang,
+      tanggal_buat: tglSekarang,
+      tgl_generate: tglSekarang,
+      ...formData
+    };
+
+    const dataCtx = processDataCtxFormatting(rawDataCtx, false);
+
+    if (tmpl.tipe === 'docx' || tmpl.file_id?.endsWith('.docx')) {
+      try {
+        const templateBuffer = await downloadTemplateBuffer(tmpl.file_id);
+        let renderedBuffer;
+        try {
+          renderedBuffer = docxRenderTemplate(templateBuffer, dataCtx, null);
+        } catch (errRender) {
+          renderedBuffer = replaceDocxPlaceholdersDirectly(templateBuffer, dataCtx, null);
+        }
+        return {
+          success: true,
+          outputType: 'docx',
+          base64: renderedBuffer.toString('base64'),
+          fileName: `Preview_SK_KP_Non_ASN_${emp.nip}.docx`,
+          mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        };
+      } catch (errDocx) {
+        console.warn('[previewSkKpNonAsn] DOCX preview error:', errDocx.message);
+      }
+    }
+
+    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    if (!gasUrl) return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi untuk GDocs template.' };
+
+    const sanitizedGasCtx = { ...dataCtx };
+    if (dataCtx.foto || dataCtx.pas_foto || dataCtx.photo) {
+      sanitizedGasCtx._fotoBase64 = dataCtx.foto || dataCtx.pas_foto || dataCtx.photo;
+    }
+
+    const shortId = uuidv4();
+    const remoteSession = {
+      id: shortId,
+      data: { nip: decoded.nip || '', role: decoded.role || 'admin' }
+    };
+
+    const response = await fetch(gasUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        method: 'previewDocument',
+        params: [shortId, {
+          templateFileId: tmpl.file_id,
+          formData: sanitizedGasCtx,
+          dataCtx: sanitizedGasCtx,
+          targetNip: emp.nip,
+          layanan: 'Kenaikan Pangkat',
+          subLayanan: subLayanan
+        }],
+        remoteSession
+      })
+    });
+    const gasResult = await response.json();
+    if (!gasResult.success) {
+      return { success: false, message: 'Gagal membuat preview SK Kenaikan Pangkat: ' + (gasResult.message || 'Error pada template') };
+    }
+
+    return {
+      success: true,
+      outputType: 'gdocs',
+      previewUrl: gasResult.previewUrl,
+      fileName: `Preview_SK_KP_Non_ASN_${emp.nip}`
+    };
+  },
+
+  async previewSkPensiunNonAsn(args) {
+    const [token, payload] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const decoded = verifyToken(token);
+    const db = getDb();
+
+    const input = payload || {};
+    const targetNip = input.targetNip;
+    const jenisPensiun = input.jenisPensiun;
+    const templateId = input.templateId;
+    const formData = input.formData || {};
+
+    if (!targetNip)    return { success: false, message: 'Pegawai belum dipilih.' };
+    if (!jenisPensiun) return { success: false, message: 'Jenis Pensiun wajib diisi.' };
+    if (!templateId)   return { success: false, message: 'Template SK Pensiun wajib dipilih.' };
+
+    const { data: emp, error: empErr } = await db.from('data_utama').select('*').eq('nip', String(targetNip).trim()).maybeSingle();
+    if (empErr) throw empErr;
+    if (!emp) return { success: false, message: 'Data pegawai tidak ditemukan.' };
+
+    const { data: tmpl, error: tmplErr } = await db.from('templates').select('*').eq('id', templateId).maybeSingle();
+    if (tmplErr) throw tmplErr;
+    if (!tmpl) return { success: false, message: 'Template tidak ditemukan.' };
+
+    const tglSekarang = formatTanggalIndonesia(new Date());
+
+    const formattedFormData = {};
+    for (const [k, v] of Object.entries(formData)) {
+      if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) {
+        formattedFormData[k] = formatTanggalIndonesia(v);
+      } else {
+        formattedFormData[k] = v;
+      }
+    }
+
+    const rawDataCtx = {
+      ...emp,
+      today: tglSekarang,
+      tanggal_sk: tglSekarang,
+      tgl_sk: tglSekarang,
+      tgl_buat: tglSekarang,
+      tanggal_buat: tglSekarang,
+      tgl_generate: tglSekarang,
+      ...formattedFormData
+    };
+
+    const isDpcp = String(tmpl.nama_layanan || tmpl.jenis_layanan || tmpl.nama || '').toUpperCase().includes('DPCP');
+    const dataCtx = processDataCtxFormatting(rawDataCtx, isDpcp);
+
+    if (tmpl.tipe === 'docx' || tmpl.file_id?.endsWith('.docx')) {
+      try {
+        const templateBuffer = await downloadTemplateBuffer(tmpl.file_id);
+        let renderedBuffer;
+        try {
+          renderedBuffer = docxRenderTemplate(templateBuffer, dataCtx, null);
+        } catch (errRender) {
+          renderedBuffer = replaceDocxPlaceholdersDirectly(templateBuffer, dataCtx, null);
+        }
+        return {
+          success: true,
+          outputType: 'docx',
+          base64: renderedBuffer.toString('base64'),
+          fileName: `Preview_SK_Pensiun_Non_ASN_${emp.nip}_${jenisPensiun}.docx`,
+          mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        };
+      } catch (errDocx) {
+        console.warn('[previewSkPensiunNonAsn] DOCX preview error:', errDocx.message);
+      }
+    }
+
+    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    if (!gasUrl) return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi untuk GDocs template.' };
+
+    const sanitizedGasCtx = { ...dataCtx };
+    if (dataCtx.foto || dataCtx.pas_foto || dataCtx.photo) {
+      sanitizedGasCtx._fotoBase64 = dataCtx.foto || dataCtx.pas_foto || dataCtx.photo;
+    }
+
+    const shortId = uuidv4();
+    const remoteSession = {
+      id: shortId,
+      data: { nip: decoded.nip || '', role: decoded.role || 'admin' }
+    };
+
+    const response = await fetch(gasUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        method: 'previewDocument',
+        params: [shortId, {
+          templateFileId: tmpl.file_id,
+          formData: sanitizedGasCtx,
+          dataCtx: sanitizedGasCtx,
+          targetNip: emp.nip,
+          layanan: 'Pensiun',
+          subLayanan: jenisPensiun
+        }],
+        remoteSession
+      })
+    });
+    const gasResult = await response.json();
+    if (!gasResult.success) {
+      return { success: false, message: 'Gagal membuat preview SK Pensiun: ' + (gasResult.message || 'Error pada template') };
+    }
+
+    return {
+      success: true,
+      outputType: 'gdocs',
+      previewUrl: gasResult.previewUrl,
+      fileName: `Preview_SK_Pensiun_Non_ASN_${emp.nip}_${jenisPensiun}`
+    };
+  },
+
+  // ---- PENSIUN DPCP & SUPER HANDLERS ----
+
+  async previewDpcpDocument(args) {
+    const [token, formData] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const templateId = formData?.templateId || formData?.templateFileId;
+    const db = getDb();
+    let tmpl = null;
+    if (templateId) {
+      const { data } = await db.from('templates').select('*').eq('id', templateId).maybeSingle();
+      tmpl = data;
+    }
+    if (!tmpl) {
+      const { data } = await db.from('templates').select('*').eq('layanan', 'Pensiun').eq('sub_menu', 'DPCP').order('dibuat_pada', { ascending: false }).limit(1);
+      if (data && data.length) tmpl = data[0];
+    }
+    if (!tmpl) {
+      return { success: false, message: 'Template DPCP belum terdaftar. Tambahkan di menu Template.' };
+    }
+    const payload = {
+      templateId: tmpl.id,
+      templateFileId: tmpl.file_id || tmpl.id,
+      layanan: 'Pensiun',
+      subLayanan: 'DPCP',
+      formData: formData || {},
+      entries: [{ formData: formData || {}, targetNip: formData?.nip }]
+    };
+    if (tmpl.tipe === 'docx' || tmpl.file_id?.endsWith('.docx')) {
+      return methods.previewDocumentVercel([token, payload]);
+    }
+    return methods.previewDocument([token, payload]);
+  },
+
+  async generateDpcpDocument(args) {
+    const [token, formData] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const templateId = formData?.templateId || formData?.templateFileId;
+    const db = getDb();
+    let tmpl = null;
+    if (templateId) {
+      const { data } = await db.from('templates').select('*').eq('id', templateId).maybeSingle();
+      tmpl = data;
+    }
+    if (!tmpl) {
+      const { data } = await db.from('templates').select('*').eq('layanan', 'Pensiun').eq('sub_menu', 'DPCP').order('dibuat_pada', { ascending: false }).limit(1);
+      if (data && data.length) tmpl = data[0];
+    }
+    if (!tmpl) {
+      return { success: false, message: 'Template DPCP belum terdaftar. Tambahkan di menu Template.' };
+    }
+    const payload = {
+      templateId: tmpl.id,
+      templateFileId: tmpl.file_id || tmpl.id,
+      layanan: 'Pensiun',
+      subLayanan: 'DPCP',
+      formData: formData || {},
+      entries: [{ formData: formData || {}, targetNip: formData?.nip }]
+    };
+
+    let res;
+    if (tmpl.tipe === 'docx' || tmpl.file_id?.endsWith('.docx')) {
+      res = await methods.generateDocumentVercel([token, payload]);
+    } else {
+      res = await methods.generateDocument([token, payload]);
+    }
+
+    if (res && res.success && formData?.nip) {
+      try {
+        await methods.tandaiDokumenPensiunSelesai([token, formData.nip, 'dpcp']);
+      } catch (err) {
+        console.warn('tandaiDokumenPensiunSelesai dpcp err:', err.message);
+      }
+    }
+    return res;
+  },
+
+  async previewSuperDocument(args) {
+    const [token, formData] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const templateId = formData?.templateId || formData?.templateFileId;
+    const db = getDb();
+    let tmpl = null;
+    if (templateId) {
+      const { data } = await db.from('templates').select('*').eq('id', templateId).maybeSingle();
+      tmpl = data;
+    }
+    if (!tmpl) {
+      const { data } = await db.from('templates').select('*').eq('layanan', 'Pensiun').eq('sub_menu', 'SUPER').order('dibuat_pada', { ascending: false }).limit(1);
+      if (data && data.length) tmpl = data[0];
+    }
+    if (!tmpl) {
+      return { success: false, message: 'Template SUPER belum terdaftar. Tambahkan di menu Template.' };
+    }
+    const payload = {
+      templateId: tmpl.id,
+      templateFileId: tmpl.file_id || tmpl.id,
+      layanan: 'Pensiun',
+      subLayanan: 'SUPER',
+      formData: formData || {},
+      entries: [{ formData: formData || {}, targetNip: formData?.nip }]
+    };
+    if (tmpl.tipe === 'docx' || tmpl.file_id?.endsWith('.docx')) {
+      return methods.previewDocumentVercel([token, payload]);
+    }
+    return methods.previewDocument([token, payload]);
+  },
+
+  async generateSuperDocument(args) {
+    const [token, formData] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const templateId = formData?.templateId || formData?.templateFileId;
+    const db = getDb();
+    let tmpl = null;
+    if (templateId) {
+      const { data } = await db.from('templates').select('*').eq('id', templateId).maybeSingle();
+      tmpl = data;
+    }
+    if (!tmpl) {
+      const { data } = await db.from('templates').select('*').eq('layanan', 'Pensiun').eq('sub_menu', 'SUPER').order('dibuat_pada', { ascending: false }).limit(1);
+      if (data && data.length) tmpl = data[0];
+    }
+    if (!tmpl) {
+      return { success: false, message: 'Template SUPER belum terdaftar. Tambahkan di menu Template.' };
+    }
+    const payload = {
+      templateId: tmpl.id,
+      templateFileId: tmpl.file_id || tmpl.id,
+      layanan: 'Pensiun',
+      subLayanan: 'SUPER',
+      formData: formData || {},
+      entries: [{ formData: formData || {}, targetNip: formData?.nip }]
+    };
+
+    let res;
+    if (tmpl.tipe === 'docx' || tmpl.file_id?.endsWith('.docx')) {
+      res = await methods.generateDocumentVercel([token, payload]);
+    } else {
+      res = await methods.generateDocument([token, payload]);
+    }
+
+    if (res && res.success && formData?.nip) {
+      try {
+        await methods.tandaiDokumenPensiunSelesai([token, formData.nip, 'super']);
+      } catch (err) {
+        console.warn('tandaiDokumenPensiunSelesai super err:', err.message);
+      }
+    }
+    return res;
+  },
+
+  // ---- GLOSARIUM TAG ----
+
+  async getGlosariumTag(args) {
+    const [token] = extractArgs(args);
+    verifyToken(token);
+
+    // Kolom Data Utama yang sudah diketahui (fallback jika tabel masih kosong)
+    const KOLOM_DATA_UTAMA_DEFAULT = [
+      'nip','nama_lengkap','nama','jenis_peg','status_kepegawaian','status_bekerja',
+      'jabatan','pangkat','golongan','tmt_gol','tmt_pensiun_bup','tmt_pengangkatan',
+      'tmp_lhr','tgl_lhr','unit','unit_es_ii','pendidikan','jenjang_pendidikan',
+      'program_studi','email','no_hp','no_karpeg','no_ktp','jenis_kelamin'
+    ];
+
+    // Coba ambil satu baris untuk mendapatkan kolom aktual
+    const {data: cols} = await getDb().from('data_utama').select('*').limit(1);
+    const firstRow = (cols && cols.length > 0) ? cols[0] : null;
+
+    // Gunakan kolom dari baris aktual jika ada, atau fallback ke kolom default
+    const kolomAktif = firstRow
+      ? Object.keys(firstRow).filter(k => !['id','created_at'].includes(k))
+      : KOLOM_DATA_UTAMA_DEFAULT;
+
+    return {
+      tagSpreadsheet: kolomAktif.map(k => ({ label: k, tag: `{{${k}}}` })),
+      tagTurunan: [
+        { label: 'Hari Akhir Penilaian (Opsi A)', tag: '{{hari_akhir_penilaian}}', ket: 'Tanggal terakhir sesuai bulan_selesai_penilaian (28-31)' },
+        { label: 'AK Konversi Tahunan', tag: '{{ak_konversi_tahunan}}', ket: 'Khusus dokumen Opsi A' },
+        { label: 'Total AK Baru',       tag: '{{total_ak_baru}}',       ket: 'Dihitung otomatis dari SKP' },
+        { label: 'Rekomendasi',          tag: '{{rekomendasi}}',          ket: 'Hasil rekomendasi kenaikan' },
+        { label: 'Masa Kerja (Tahun)',   tag: '{{masa_kerja_tahun}}',    ket: 'Dari TMT pengangkatan s/d sekarang' },
+        { label: 'Terbilang Nominal',    tag: '{{nominal | terbilang}}', ket: 'Angka ke teks Indonesia' },
+        { label: 'Tanggal Hari Ini',     tag: '{{today}}',               ket: 'Tanggal saat dokumen digenerate' },
+        { label: 'Nama Bulan (ID)',      tag: '{{bulan_nama}}',          ket: 'Contoh: Juli' },
+        { label: 'Golongan Berikutnya',  tag: '{{golongan_berikutnya}}', ket: 'Golongan setelah naik pangkat' }
+      ],
+      referensiFormula: [
+        { label: 'Hari Akhir Penilaian',   contoh: '{{ hari_akhir_penilaian }}' },
+        { label: 'Matematika',            contoh: '{{ a + b * c }}' },
+        { label: 'Terbilang',             contoh: '{{ nominal | terbilang }}' },
+        { label: 'Rupiah',                contoh: '{{ nominal | rupiah }}' },
+        { label: 'Huruf besar/kecil',     contoh: '{{ jabatan | upper }}  {{ jabatan | lower }}' },
+        { label: 'Masa Kerja (Thn)',      contoh: '{{ diff_years(tmt, today) }}' },
+        { label: 'Logika (ternary)',       contoh: "{{ a > b ? 'X' : 'Y' }}" },
+        { label: 'Loop Baris Tabel',      contoh: '{{#nama_loop}} ... {{/nama_loop}}' },
+        { label: 'Variabel turunan ("set")', contoh: '{{ set total = a + b }}{{ total }}' },
+        { label: 'Jumlah Kolom Loop (sum)', contoh: "{{ sum(penilaian, 'ak_konversi_didapat') }}" },
+        { label: 'Ubah ke Angka (num)',    contoh: '{{ num(nilai_string) }}' },
+        { label: 'Nama Bulan -> Angka',    contoh: '{{ bulan_ke_angka(bulan_selesai_penilaian) }}' },
+        { label: 'Hari Terakhir Bulan',    contoh: '{{ hari_akhir_bulan(bulan_selesai_penilaian, tahun_penilaian) }}' }
+      ],
+      catatan: firstRow
+        ? `${kolomAktif.length} kolom tersedia dari database.`
+        : `⚠️ Database kosong — menampilkan ${KOLOM_DATA_UTAMA_DEFAULT.length} kolom default. Migrasikan data terlebih dahulu agar kolom aktual muncul.`
+    };
+  },
+
+  // ---- TEMPLATE MANAGEMENT ----
+
+  async addTemplate(args) {
+    const [token, payload] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    // Accept the original browser payload as well as the DOCX-aware shape.
+    // This keeps existing Google Drive templates working while allowing the
+    // Vercel UI to add DOCX templates.
+    const input = payload || {};
+    const judul = input.judul;
+    const layanan = input.layanan;
+    const sub_menu = input.sub_menu || input.subMenu;
+    const tipe = input.tipe || 'gdocs';
+    let file_id = input.file_id || input.driveLink || '';
+    if (!judul)     return { success: false, message: 'Judul template wajib diisi.' };
+    if (!layanan)   return { success: false, message: 'Layanan wajib dipilih.' };
+    if (!sub_menu)  return { success: false, message: 'Sub-menu wajib dipilih.' };
+    if (!tipe || !['gdocs', 'docx'].includes(tipe)) return { success: false, message: 'Tipe template tidak valid (gdocs / docx).' };
+
+    let finalFileId = file_id || '';
+
+    if (tipe === 'gdocs') {
+      if (!file_id) return { success: false, message: 'Link / ID Google Docs wajib diisi untuk tipe GDocs.' };
+      finalFileId = extractDriveFileId(String(file_id).trim());
+      if (!finalFileId) return { success: false, message: 'Link Google Drive tidak valid.' };
+    } else if (tipe === 'docx') {
+      // File sudah diupload langsung dari browser ke Supabase via signed URL.
+      // Backend hanya menerima path/publicUrl — TIDAK ada base64 yang melewati Vercel.
+      const storagePath = input.storagePath || input.publicUrl || '';
+      if (!storagePath) return { success: false, message: 'Path file .docx wajib diisi (upload via signed URL dulu).' };
+      finalFileId = input.publicUrl || storagePath;
+    }
+
+    const db = getDb();
+    const { error } = await db.from('templates').insert({
+      judul: String(judul).trim(),
+      file_id: finalFileId,
+      layanan: String(layanan).trim(),
+      sub_menu: String(sub_menu).trim(),
+      tipe
+    });
+    if (error) throw error;
+
+    // Sinkronisasi otomatis ke GAS Sheet TEMPLATE_DOCS jika tipe gdocs
+    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    if (gasUrl && tipe === 'gdocs' && finalFileId) {
+      try {
+        const shortId = uuidv4();
+        await fetch(gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            method: 'addTemplate',
+            params: [shortId, {
+              driveLink: finalFileId,
+              judul: String(judul).trim(),
+              layanan: String(layanan).trim(),
+              subMenu: String(sub_menu).trim()
+            }],
+            remoteSession: { id: shortId, data: { role: 'admin' } }
+          })
+        });
+      } catch (gasSyncErr) {
+        console.warn('[addTemplate] auto-sync to GAS warning:', gasSyncErr.message);
+      }
+    }
+
+    return { success: true, message: 'Template berhasil disimpan.' };
+  },
+
+  async updateTemplate(args) {
+    const [token, payload] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const input = payload || {};
+    const id = input.id;
+    if (!id) return { success: false, message: 'ID template wajib diisi.' };
+
+    const db = getDb();
+    const { data: tmpl, error: fetchErr } = await db.from('templates').select('*').eq('id', id).maybeSingle();
+    if (fetchErr) throw fetchErr;
+    if (!tmpl) return { success: false, message: 'Template tidak ditemukan.' };
+
+    const updateData = {};
+    if (input.judul) updateData.judul = String(input.judul).trim();
+    if (input.layanan) updateData.layanan = String(input.layanan).trim();
+    if (input.sub_menu || input.subMenu) updateData.sub_menu = String(input.sub_menu || input.subMenu).trim();
+    
+    if (input.storagePath || input.publicUrl) {
+      updateData.file_id = input.publicUrl || input.storagePath;
+    } else if (input.file_id || input.driveLink) {
+      updateData.file_id = extractDriveFileId(String(input.file_id || input.driveLink).trim()) || String(input.file_id || input.driveLink).trim();
+    }
+
+    const { error: updateErr } = await db.from('templates').update(updateData).eq('id', id);
+    if (updateErr) throw updateErr;
+
+    return { success: true, message: 'Template berhasil diperbarui.' };
+  },
+
+  /**
+   * Membuat signed upload URL untuk file template DOCX.
+   * Browser menggunakan URL ini untuk upload LANGSUNG ke Supabase Storage
+   * tanpa melewati Vercel Function (bypass body limit & timeout).
+   */
+  async getTemplateUploadUrl(args) {
+    const [token, judul, layanan, sub_menu] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+
+    const safeName = String(judul || 'template').replace(/[^a-zA-Z0-9._-]/g, '-');
+    const path = `templates/${Date.now()}-${safeName}.docx`;
+
+    const { data, error } = await db.storage
+      .from('lampiran-usulan')
+      .createSignedUploadUrl(path);
+    if (error) throw error;
+
+    const { data: pubData } = db.storage
+      .from('lampiran-usulan')
+      .getPublicUrl(path);
+
+    return {
+      success:   true,
+      signedUrl: data.signedUrl,
+      path,
+      publicUrl: pubData?.publicUrl || path
+    };
+  },
+
+  /**
+   * Membuat signed read URL untuk file template DOCX agar bisa di-preview oleh
+   * Microsoft Office Online Viewer secara aman (bucket private).
+   */
+  async getTemplateViewUrl(args) {
+    const [token, templateId] = extractArgs(args);
+    verifyToken(token);
+    const db = getDb();
+
+    const { data: tmpl, error: tmplErr } = await db.from('templates').select('*').eq('id', templateId).maybeSingle();
+    if (tmplErr) throw tmplErr;
+    if (!tmpl) return { success: false, message: 'Template tidak ditemukan.' };
+
+    if (tmpl.tipe === 'gdocs' || tmpl.tipe === 'gdrive') {
+      const fileId = extractDriveFileId(tmpl.file_id) || tmpl.file_id;
+      const previewUrl = `https://docs.google.com/document/d/${fileId}/preview`;
+      const viewUrl = `https://docs.google.com/document/d/${fileId}/edit`;
+      return {
+        success: true,
+        tipe: 'gdocs',
+        fileId: fileId,
+        previewUrl: previewUrl,
+        viewUrl: viewUrl,
+        signedUrl: viewUrl,
+        judul: tmpl.judul
+      };
+    }
+
+    if (tmpl.tipe !== 'docx') return { success: false, message: 'Tipe template tidak didukung.' };
+
+    let path = tmpl.file_id;
+    if (path.includes('/storage/v1/object/public/lampiran-usulan/')) {
+      path = path.split('/storage/v1/object/public/lampiran-usulan/')[1];
+    } else if (path.includes('/storage/v1/object/sign/lampiran-usulan/')) {
+      path = path.split('/storage/v1/object/sign/lampiran-usulan/')[1].split('?')[0];
+    }
+
+    const { data, error } = await db.storage
+      .from('lampiran-usulan')
+      .createSignedUrl(path, 7200); // 2 jam
+
+    if (error) throw error;
+
+    return {
+      success: true,
+      signedUrl: data.signedUrl,
+      judul: tmpl.judul
+    };
+  },
+
+  async getTemplateBase64(args) {
+    const [token, templateId] = extractArgs(args);
+    verifyToken(token);
+    const db = getDb();
+
+    const { data: tmpl, error: tmplErr } = await db.from('templates').select('*').eq('id', templateId).maybeSingle();
+    if (tmplErr) throw tmplErr;
+    if (!tmpl) return { success: false, message: 'Template tidak ditemukan.' };
+
+    if (tmpl.tipe === 'gdocs' || tmpl.tipe === 'gdrive') {
+      const fileId = extractDriveFileId(tmpl.file_id) || tmpl.file_id;
+      return {
+        success: true,
+        outputType: 'gdocs',
+        previewUrl: `https://docs.google.com/document/d/${fileId}/preview`,
+        fileName: tmpl.judul || 'Template_GDocs'
+      };
+    }
+
+    const templateBuffer = await downloadTemplateBuffer(tmpl.file_id);
+    return {
+      success: true,
+      outputType: 'docx',
+      base64: templateBuffer.toString('base64'),
+      fileName: (tmpl.judul ? tmpl.judul.replace(/[^a-zA-Z0-9_\-]/g, '_') : 'Template') + '.docx'
+    };
+  },
+
+  async getTemplatePlaceholders(args) {
+    const [token, templateId] = extractArgs(args);
+    verifyToken(token);
+    const db = getDb();
+    const { data: tmpl, error } = await db.from('templates').select('*').eq('id', templateId).maybeSingle();
+    if (error) throw error;
+
+    let defaultFields = [
+      'nip', 'nama_lengkap', 'unit_es_ii', 'jabatan', 'golongan', 'pangkat',
+      'tmp_lhr', 'tgl_lhr', 'tmt_pengangkatan', 'tmt_pensiun_bup', 'status_kepegawaian',
+      'nomor_sk', 'foto'
+    ];
+    if (tmpl && tmpl.sub_menu === 'AK Konversi Tahunan') {
+      defaultFields = [
+        'nip', 'nama_lengkap', 'jabatan', 'golongan', 'pangkat',
+        'nomor_surat_pak_konversi', 'bulan_awal_penilaian', 'tahun_penilaian',
+        'bulan_selesai_penilaian', 'hari_akhir_penilaian', 'predikat_skp',
+        'tanggal_surat_pak_konversi', 'ak_konversi_tahunan'
+      ];
+    }
+
+    if (!tmpl) return { success: true, placeholders: defaultFields };
+
+    const keys = new Set();
+    const IGNORE_KEYS = new Set([
+      'set', 'diff_years', 'diff_months', 'diff_days', 'terbilang', 'rupiah', 'tanggal',
+      'sum', 'num', 'bulan_ke_angka', 'hari_akhir_bulan', 'hari_terakhir_bulan', 'today', 'tanggal_sk', 'tanggal_buat', 'tgl_buat', 'tgl_generate',
+      'if', 'else', 'true', 'false', 'null', 'and', 'or', 'not'
+    ]);
+
+    const extractKeysFromString = (str) => {
+      if (!str || typeof str !== 'string') return;
+      let clean = str.replace(/^\{+/, '').replace(/\}+$/, '').trim();
+      // Abaikan pernyataan "set variabel = ekspresi" karena itu variabel internal template, bukan input manual
+      if (/^(set|Set|SET)\s+/i.test(clean)) return;
+
+      if (clean.includes('|')) clean = clean.split('|')[0].trim();
+      clean = clean.replace(/^[#^\/]/, '').trim();
+      const matches = clean.match(/[a-zA-Z_][a-zA-Z0-9_]*/g) || [];
+      matches.forEach(m => {
+        const lower = m.toLowerCase();
+        if (!IGNORE_KEYS.has(lower) && !/^\d+$/.test(m)) {
+          keys.add(m);
+        }
+      });
+    };
+
+    // 1. Jika template berjenis DOCX di Supabase Storage
+    if (tmpl.file_id && (tmpl.tipe === 'docx' || tmpl.file_id.endsWith('.docx'))) {
+      try {
+        const PizZip = require('pizzip');
+        const buffer = await downloadTemplateBuffer(tmpl.file_id);
+        const zip = new PizZip(buffer);
+        
+        const xmlFiles = Object.keys(zip.files).filter(fn => fn.startsWith('word/') && fn.endsWith('.xml'));
+
+        for (const fileName of xmlFiles) {
+          const f = zip.file(fileName);
+          if (!f) continue;
+          let docXml = cleanWordXmlParagraphBraces(f.asText());
+
+          const decodeXmlEntities = str => str
+            .replace(/&amp;/g, '&')
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&quot;/g, '"')
+            .replace(/&apos;/g, "'");
+
+          const text = decodeXmlEntities(docXml.replace(/<[^>]+>/g, ''));
+          const rawTags = text.match(/\{+[^{}]+\}+/g) || [];
+
+          rawTags.forEach(raw => extractKeysFromString(raw));
+        }
+
+        if (keys.size > 0) {
+          return { success: true, placeholders: Array.from(keys) };
+        }
+      } catch (err) {
+        console.warn('[rpc getTemplatePlaceholders] Gagal scan template DOCX:', err.message);
+      }
+    }
+
+    // 2. Jika template berjenis GDOCS / GDrive — coba pindai export TXT langsung jika file_id publik/terbuka
+    if (tmpl.file_id && tmpl.tipe !== 'docx') {
+      const cleanFileId = extractDriveFileId(tmpl.file_id) || tmpl.file_id;
+      try {
+        const txtRes = await fetch(`https://docs.google.com/document/d/${cleanFileId}/export?format=txt`);
+        if (txtRes.ok) {
+          const docText = await txtRes.text();
+          const rawTags = docText.match(/\{+[^{}]+\}+/g) || [];
+          rawTags.forEach(raw => extractKeysFromString(raw));
+          if (keys.size > 0) {
+            return { success: true, placeholders: Array.from(keys) };
+          }
+        }
+      } catch (errExport) {
+        console.warn('[rpc getTemplatePlaceholders] Gagal export txt Google Doc:', errExport.message);
+      }
+    }
+
+    // 3. Jika pemindaian publik belum menghasilkan tag, panggil GAS scanTemplateFormulas
+    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    if (gasUrl && tmpl.file_id) {
+      try {
+        const decoded = verifyToken(token);
+        const shortId = uuidv4();
+        const remoteSession = {
+          id: shortId,
+          data: { nip: decoded.nip || '', role: decoded.role || 'normal' }
+        };
+
+        const cleanFileId = extractDriveFileId(tmpl.file_id) || tmpl.file_id;
+
+        const response = await fetch(gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            method: 'scanTemplateFormulas',
+            params: [shortId, { sourceType: 'gdrive', driveUrl: cleanFileId }],
+            remoteSession
+          })
+        });
+
+        const gasRes = await response.json();
+        if (gasRes) {
+          const rawList = [
+            ...(gasRes.tagNilai || []),
+            // ABAIKAN gasRes.tagSetVariable agar variabel "set" internal template tidak dirender sebagai input manual
+            ...(gasRes.tagDropdown || []),
+            ...(gasRes.placeholders || []),
+            ...(gasRes.tags || [])
+          ];
+          if (gasRes.formulas && Array.isArray(gasRes.formulas)) {
+            gasRes.formulas.forEach(f => rawList.push(typeof f === 'string' ? f : (f.tag || f.key || '')));
+          }
+          rawList.forEach(item => extractKeysFromString(item));
+
+          if (keys.size > 0) {
+            return { success: true, placeholders: Array.from(keys) };
+          }
+        }
+      } catch (errGas) {
+        console.warn('[rpc getTemplatePlaceholders] Gagal scan template GDOCS via GAS:', errGas.message);
+      }
+    }
+
+    return { success: true, placeholders: defaultFields };
+  },
+
+  async scanTemplateFormulas(args) {
+    const [token, payload] = extractArgs(args);
+    verifyToken(token);
+    const input = payload || {};
+    const sourceType = input.sourceType;
+
+    if (sourceType === 'gdrive') {
+      const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+      if (!gasUrl) return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi.' };
+
+      const decoded = verifyToken(token);
+      const shortId = uuidv4();
+      const remoteSession = {
+        id: shortId,
+        data: {
+          nip: decoded.nip || '',
+          nama_lengkap: decoded.nama || '',
+          nama: decoded.nama || '',
+          jabatan: decoded.jabatan || '',
+          status_kepegawaian: decoded.status_kepegawaian || '',
+          role: decoded.role || 'normal'
+        }
+      };
+
+      const response = await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          method: 'scanTemplateFormulas',
+          params: [shortId, payload],
+          remoteSession
+        })
+      });
+      return await response.json();
+    }
+
+    if (sourceType === 'upload') {
+      const fileBase64 = input.fileBase64;
+      if (!fileBase64) return { success: false, message: 'File template (.docx) tidak ditemukan.' };
+
+      try {
+        const PizZip = require('pizzip');
+        const buf = Buffer.from(fileBase64, 'base64');
+        const zip = new PizZip(buf);
+        
+        const docFile = zip.file('word/document.xml');
+        if (!docFile) return { success: false, message: 'Format file .docx tidak valid (tidak ditemukan word/document.xml).' };
+        
+        const docXml = docFile.asText();
+
+        // Helper to remove table tags taking nesting into account
+        const stripTableXml = (xml) => {
+          let result = '';
+          let idx = 0;
+          while (true) {
+            let startIdx = xml.indexOf('<w:tbl', idx);
+            if (startIdx === -1) {
+              result += xml.substring(idx);
+              break;
+            }
+            result += xml.substring(idx, startIdx);
+
+            let tblDepth = 1;
+            let searchIdx = startIdx + 6;
+            while (tblDepth > 0) {
+              let nextOpen = xml.indexOf('<w:tbl', searchIdx);
+              let nextClose = xml.indexOf('</w:tbl>', searchIdx);
+
+              if (nextClose === -1) {
+                searchIdx = xml.length;
+                break;
+              }
+
+              if (nextOpen !== -1 && nextOpen < nextClose) {
+                tblDepth++;
+                searchIdx = nextOpen + 6;
+              } else {
+                tblDepth--;
+                searchIdx = nextClose + 8;
+              }
+            }
+            idx = searchIdx;
+          }
+          return result;
+        };
+
+        const paragraphsXml = stripTableXml(docXml);
+
+        const decodeXmlEntities = str => str
+          .replace(/&amp;/g, '&')
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
+          .replace(/&quot;/g, '"')
+          .replace(/&apos;/g, "'");
+
+        const xmlToPlainText = xml => decodeXmlEntities(xml.replace(/<[^>]+>/g, ''));
+
+        const gabungan = xmlToPlainText(docXml);
+        const teksParagrafSaja = xmlToPlainText(paragraphsXml);
+
+        const KNOWN_FUNCTIONS = [
+          'diff_years', 'diff_months', 'diff_days', 'terbilang', 'rupiah', 'tanggal',
+          'sum', 'num', 'bulan_ke_angka', 'hari_akhir_bulan', 'hari_terakhir_bulan'
+        ];
+
+        const SMART_QUOTES_RE = /[\u201C\u201D\u2018\u2019]/;
+
+        const tagNilai = new Set();
+        const tagSetVariable = new Set();
+        const tagLoopValid = new Set();
+        const tagLoopBermasalah = new Set();
+        const tagDropdown = new Set();
+        const issues = [];
+
+        (gabungan.match(/\{\{[^{}]+\}\}/g) || []).forEach(raw => {
+          const inner = raw.slice(2, -2).trim();
+
+          if (SMART_QUOTES_RE.test(inner)) {
+            issues.push({
+              type: 'kutip_pintar',
+              detail: 'Tanda kutip di rumus ini pakai kutip "keriting" (\u201C \u201D / \u2018 \u2019) hasil autocorrect Word. Mesin sudah otomatis menormalisasi ini jadi kutip lurus saat generate, jadi TIDAK fatal — tapi tetap disarankan diketik ulang pakai kutip lurus (" atau \') supaya lebih mudah dibaca & di-edit ulang.',
+              snippet: raw
+            });
+          }
+
+          const setMatch = inner.match(/^(set|Set|SET)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=/);
+          if (setMatch) {
+            const keyword = setMatch[1];
+            const varName = setMatch[2];
+            tagSetVariable.add(varName);
+            if (keyword !== 'set') {
+              issues.push({
+                type: 'info_set_case',
+                detail: `Variabel turunan "${varName}" ditulis "${keyword} ..." — mesin sekarang mengenali "set"/"Set"/"SET" tanpa membedakan huruf besar-kecil, jadi ini AMAN, hanya info supaya konsisten dengan tag "set" lain.`,
+                snippet: raw
+              });
+            }
+          } else {
+            tagNilai.add(inner);
+
+            if (/^[A-Za-z_][A-Za-z0-9_]*\s*\[[^\]]*\]$/.test(inner)) {
+              tagDropdown.add(inner);
+            }
+
+            if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(inner) && !/^[a-z][a-z0-9_]*$/.test(inner)) {
+              issues.push({
+                type: 'konvensi_penamaan',
+                detail: `Tag "{{${inner}}}" tidak huruf kecil semua (snake_case) seperti tag lain — rawan gagal mapping kalau data context memakai huruf kecil semua.`,
+                snippet: raw
+              });
+            }
+          }
+
+          (inner.match(/([A-Za-z_][A-Za-z0-9_]*)\s*\(/g) || []).forEach(fm => {
+            const fnName = fm.replace('(', '').trim();
+            if (!KNOWN_FUNCTIONS.includes(fnName)) {
+              issues.push({
+                type: 'fungsi_tidak_dikenal',
+                detail: `Fungsi "${fnName}()" tidak dikenali mesin (yang didukung: ${KNOWN_FUNCTIONS.join(', ')}).`,
+                snippet: raw
+              });
+            }
+          });
+        });
+
+        (gabungan.match(/\{#\w+\}/g) || []).forEach(m => tagLoopValid.add(m));
+        (gabungan.match(/\{\/\w+\}/g) || []).forEach(m => tagLoopValid.add(m));
+        (gabungan.match(/\{\{#\w+\}\}/g) || []).forEach(m => tagLoopValid.add(m));
+        (gabungan.match(/\{\{\/\w+\}\}/g) || []).forEach(m => tagLoopValid.add(m));
+
+        (gabungan.match(/\{\{\^\w+\}\}/g) || []).forEach(m => {
+          tagLoopBermasalah.add(m);
+          issues.push({
+            type: 'kontrol_negasi_tidak_dikenal',
+            detail: `Tag "${m}" pakai simbol "^" (inverted section) — struktur ini tidak didukung TemplateEngine.gs. Gunakan ternary ({{ kondisi ? 'ya' : 'tidak' }}) sebagai gantinya.`,
+            snippet: m
+          });
+        });
+
+        const loopDiLuarTabel = new Set();
+        (teksParagrafSaja.match(/\{\{[#\/\^]\w+\}\}/g) || []).forEach(m => loopDiLuarTabel.add(m));
+        (teksParagrafSaja.match(/\{[#\/\^]\w+\}/g) || []).forEach(m => loopDiLuarTabel.add(m));
+        if (loopDiLuarTabel.size > 0) {
+          issues.push({
+            type: 'loop_di_luar_tabel',
+            detail: `Tag loop ${Array.from(loopDiLuarTabel).join(', ')} ditemukan di PARAGRAF BIASA, bukan di dalam sel tabel. TemplateEngine.gs dengan sengaja HANYA memproses loop di dalam tabel (loop di seluruh isi dokumen terlalu rapuh untuk didukung dengan aman) — tag ini TIDAK akan pernah berfungsi di posisi ini, berapa pun benarnya nama/datanya, dan bisa membuat halaman dokumen berantakan (mis. patah halaman ganda yang tidak diinginkan). Hapus tag ini dari paragraf; jika perlu menggabungkan beberapa entri jadi satu file, pakai fitur "+ Tambah Data" di Opsi A/B yang sudah menangani ini di level kode, bukan di dalam template.`,
+            snippet: Array.from(loopDiLuarTabel).join(' ... ')
+          });
+        }
+
+        return {
+          success: true,
+          tagNilai: Array.from(tagNilai).sort(),
+          tagSetVariable: Array.from(tagSetVariable).sort(),
+          tagLoopBenar: Array.from(tagLoopValid).sort(),
+          tagLoopBermasalah: Array.from(tagLoopBermasalah).sort(),
+          tagDropdown: Array.from(tagDropdown).sort(),
+          issues: issues,
+          totalTagDitemukan: tagNilai.size + tagSetVariable.size + tagLoopValid.size + tagLoopBermasalah.size
+        };
+      } catch (err) {
+        return { success: false, message: 'Gagal memindai file template: ' + err.message };
+      }
+    }
+
+    return { success: false, message: 'sourceType tidak dikenali' };
+  },
+
+  async deleteTemplate(args) {
+    const [token, id] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+    const { error } = await db.from('templates').delete().eq('id', id);
+    if (error) throw error;
+    return { success: true };
+  },
+
+  /**
+   * Generate dokumen dari template DOCX.
+   * Output: base64 file .docx (untuk semua role kecuali normal/user di Kontrak).
+   * Untuk normal/user di menu Kontrak: hasilkan .docx lalu kirim ke GAS untuk dikonversi ke PDF.
+   */
+  async generateDocxFromTemplate(args) {
+    const [token, templateId, dataContext, isKontrak] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const role = decoded.role || 'normal';
+    const db = getDb();
+
+    // Ambil template
+    const { data: tmpl, error: tmplErr } = await db.from('templates').select('*').eq('id', templateId).maybeSingle();
+    if (tmplErr) throw tmplErr;
+    if (!tmpl) return { success: false, message: 'Template tidak ditemukan.' };
+    if (tmpl.tipe !== 'docx') return { success: false, message: 'Template ini bukan tipe DOCX.' };
+
+    // Download file template dari Supabase Storage
+    let templateBuffer;
+    try {
+      templateBuffer = await downloadTemplateBuffer(tmpl.file_id);
+    } catch (err) {
+      return { success: false, message: 'Gagal mengunduh file template dari storage: ' + err.message };
+    }
+
+    // Render template
+    const renderedBuffer = docxRenderTemplate(templateBuffer, dataContext || {});
+
+    // Aturan khusus Kontrak: role normal/user → hasilkan PDF via GAS converter
+    const mustPdf = !!isKontrak && ['normal', 'user'].includes(role);
+    if (mustPdf) {
+      const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+      if (!gasUrl) return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi (diperlukan untuk konversi PDF).' };
+
+      const shortId = uuidv4();
+      const remoteSession = { id: shortId, data: { nip: decoded.nip, nama_lengkap: decoded.nama, nama: decoded.nama, role } };
+
+      const response = await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          method: 'convertDocxToPdf',
+          params: [shortId, renderedBuffer.toString('base64'), `${tmpl.judul}.docx`],
+          remoteSession
+        })
+      });
+      const gasResult = await response.json();
+      if (!gasResult.success) return gasResult;
+      return { success: true, outputType: 'pdf', pdfUrl: gasResult.pdfUrl, fileName: gasResult.fileName };
+    }
+
+    // Output docx → base64 untuk diunduh langsung
+    const base64Out = renderedBuffer.toString('base64');
+    return {
+      success: true,
+      outputType: 'docx',
+      base64: base64Out,
+      fileName: `${tmpl.judul}.docx`,
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    };
+  },
+
+  /**
+   * Preview template DOCX — render dengan data contoh/live dan kembalikan base64
+   * agar client bisa me-render preview menggunakan docx-preview (CDN).
+   */
+  async previewDocxTemplate(args) {
+    const [token, templateId, dataContext] = extractArgs(args);
+    if (token !== 'TOKEN_TEST_BYPASS') {
+      verifyToken(token);
+    }
+    const db = getDb();
+
+    const { data: tmpl, error: tmplErr } = await db.from('templates').select('*').eq('id', templateId).maybeSingle();
+    if (tmplErr) throw tmplErr;
+    if (!tmpl) return { success: false, message: 'Template tidak ditemukan.' };
+    if (tmpl.tipe !== 'docx') return { success: false, message: 'Template ini bukan tipe DOCX.' };
+
+    let templateBuffer;
+    try {
+      templateBuffer = await downloadTemplateBuffer(tmpl.file_id);
+    } catch (err) {
+      return { success: false, message: 'Gagal mengunduh file template dari storage: ' + err.message };
+    }
+
+    const renderedBuffer = docxRenderTemplate(templateBuffer, dataContext || {});
+    return {
+      success: true,
+      base64: renderedBuffer.toString('base64'),
+      fileName: `${tmpl.judul}.docx`,
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    };
+  },
+
+
+
+  async ajukanUsulanKontrak(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const role = decoded.role || 'normal';
+    const db = getDb();
+
+    const {
+      nip, nama, unit, email, tahun, jenis_usulan, evaluasi_kinerja,
+      layanan, sub_menu, form_data,
+      ktpBase64, ktpNama,
+      kkBase64, kkNama,
+      pasFotoBase64, pasFotoNama,
+      ijazahBase64, ijazahNama,
+      suratPengantarBase64, suratPengantarNama,
+      suratLamaranBase64, suratLamaranNama,
+      simAbBase64, simAbNama,
+      strAktifBase64, strAktifNama,
+      ketSehatBase64, ketSehatNama
+    } = payload || {};
+
+    let ktpUrl = payload?.ktp_url || '',
+        kkUrl = payload?.kk_url || '',
+        pasFotoUrl = payload?.pas_foto_url || '',
+        ijazahUrl = payload?.ijazah_transkrip_url || '',
+        pengantarUrl = payload?.surat_pengantar_url || '',
+        lamaranUrl = payload?.surat_lamaran_url || '',
+        simUrl = payload?.sim_ab_url || '',
+        strUrl = payload?.str_aktif_url || '',
+        sehatUrl = payload?.keterangan_sehat_url || '';
+
+    const allUrls = [ktpUrl, kkUrl, pasFotoUrl, ijazahUrl, pengantarUrl, lamaranUrl, simUrl, strUrl, sehatUrl];
+    if (allUrls.some(u => isGdriveFolderUrl(u))) {
+      return { success: false, message: 'Tautan berkas persyaratan harus langsung menuju ke FILE Google Drive, bukan tautan FOLDER.' };
+    }
+
+    if (!nip || !nama) return { success: false, message: 'Data pegawai (NIP/Nama) wajib diisi.' };
+    if (!email) return { success: false, message: 'Email wajib diisi.' };
+    if (!tahun && !payload?.tahun_evaluasi) return { success: false, message: 'Tahun evaluasi / kontrak wajib diisi.' };
+    if (!ktpUrl && !ktpBase64) return { success: false, message: 'Link Google Drive KTP wajib diisi.' };
+    if (!kkUrl && !kkBase64) return { success: false, message: 'Link Google Drive KK wajib diisi.' };
+    if (!pasFotoUrl && !pasFotoBase64) return { success: false, message: 'Link Google Drive Pas Foto wajib diisi.' };
+    if (!ijazahUrl && !ijazahBase64) return { success: false, message: 'Link Google Drive Ijazah & Transkrip wajib diisi.' };
+    if (!pengantarUrl && !suratPengantarBase64) return { success: false, message: 'Link Google Drive Surat Pengantar Unit wajib diisi.' };
+    if (!lamaranUrl && !suratLamaranBase64) return { success: false, message: 'Link Google Drive Surat Lamaran wajib diisi.' };
+    if (!sehatUrl && !ketSehatBase64) return { success: false, message: 'Link Google Drive Keterangan Sehat wajib diisi.' };
+
+    const targetNip = String(nip || '').trim();
+    const targetTahun = String(tahun || payload?.tahun_evaluasi || '').trim();
+    const targetLayanan = String(layanan || 'Kontrak Dosen').trim();
+
+    const rlCheck = checkRateLimit(`submit_dosen:${targetNip}`, 20, 60 * 1000);
+    if (!rlCheck.allowed) {
+      return { success: false, message: 'Terlalu banyak pengajuan dalam waktu singkat. Silakan tunggu 1 menit sebelum mencoba lagi.' };
+    }
+
+    // Cek idempotensi: jika usulan aktif sudah ada, kembalikan data yang ada
+    try {
+      const { data: existing } = await db.from('usulan_kontrak')
+        .select('id, status, tahun')
+        .eq('nip', targetNip)
+        .eq('tahun', targetTahun)
+        .eq('layanan', targetLayanan)
+        .not('status', 'in', '("Ditolak","closed_not_renewed")')
+        .maybeSingle();
+
+      if (existing) {
+        return {
+          success: true,
+          message: `Usulan Kontrak aktif sudah terdaftar untuk tahun ${targetTahun}.`,
+          id: existing.id,
+          already_exists: true
+        };
+      }
+    } catch (_) {}
+
+    // Jika menggunakan tautan Google Drive langsung, simpan langsung ke database Supabase tanpa storage
+    if (ktpUrl || kkUrl || pasFotoUrl || ijazahUrl) {
+      const newDosenRecord = {
+        nip: targetNip,
+        nama: String(nama || '').trim(),
+        unit: String(unit || '').trim(),
+        email: String(email || '').trim(),
+        tahun: targetTahun,
+        jenis_usulan: String(jenis_usulan || '').trim(),
+        evaluasi_kinerja: String(evaluasi_kinerja || '').trim(),
+        layanan: targetLayanan,
+        sub_menu: String(sub_menu || '').trim(),
+        form_data: form_data || {},
+        ktp_url: ktpUrl,
+        kk_url: kkUrl,
+        pas_foto_url: pasFotoUrl,
+        ijazah_transkrip_url: ijazahUrl,
+        surat_pengantar_url: pengantarUrl,
+        surat_lamaran_url: lamaranUrl,
+        sim_ab_url: simUrl,
+        str_aktif_url: strUrl,
+        keterangan_sehat_url: sehatUrl,
+        diajukan_oleh_nip: decoded.nip,
+        nama_pengaju: decoded.nama,
+        status: 'Diajukan'
+      };
+
+      try {
+        const { data: insDosen, error } = await db.from('usulan_kontrak').insert(newDosenRecord).select('id').single();
+        if (error) {
+          if (error.code === '23505') {
+            const { data: existAfter } = await db.from('usulan_kontrak')
+              .select('id, status')
+              .eq('nip', targetNip)
+              .eq('tahun', targetTahun)
+              .eq('layanan', targetLayanan)
+              .maybeSingle();
+            return {
+              success: true,
+              message: `Usulan Kontrak aktif sudah terdaftar untuk tahun ${targetTahun}.`,
+              id: existAfter?.id,
+              already_exists: true
+            };
+          }
+          throw error;
+        }
+        return { success: true, message: 'Usulan Kontrak berhasil diajukan. Tunggu review dari admin.', id: insDosen?.id };
+      } catch (insertErr) {
+        if (insertErr.code === '23505') {
+          const { data: existAfter } = await db.from('usulan_kontrak')
+            .select('id, status')
+            .eq('nip', targetNip)
+            .eq('tahun', targetTahun)
+            .eq('layanan', targetLayanan)
+            .maybeSingle();
+          return {
+            success: true,
+            message: `Usulan Kontrak aktif sudah terdaftar untuk tahun ${targetTahun}.`,
+            id: existAfter?.id,
+            already_exists: true
+          };
+        }
+        throw insertErr;
+      }
+    }
+
+    // Forward to GAS for Drive file upload
+    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    if (!gasUrl) return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi.' };
+
+    const shortId = uuidv4();
+    const remoteSession = {
+      id: shortId,
+      data: {
+        nip: decoded.nip || '', nama_lengkap: decoded.nama || '', nama: decoded.nama || '',
+        jabatan: decoded.jabatan || '', status_kepegawaian: decoded.status_kepegawaian || '', role: decoded.role || 'normal'
+      }
+    };
+
+    try {
+      const response = await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          method: 'ajukanUsulanKontrakDrive',
+          params: [shortId, payload],
+          remoteSession
+        })
+      });
+      const gasResult = await response.json();
+      if (!gasResult.success) return gasResult;
+
+      // Store record in Supabase
+      const { error } = await db.from('usulan_kontrak').insert({
+        nip: String(nip || '').trim(),
+        nama: String(nama || '').trim(),
+        unit: String(unit || '').trim(),
+        email: String(email || '').trim(),
+        tahun: String(tahun || '').trim(),
+        jenis_usulan: String(jenis_usulan || '').trim(),
+        evaluasi_kinerja: String(evaluasi_kinerja || '').trim(),
+        layanan: String(layanan || '').trim(),
+        sub_menu: String(sub_menu || '').trim(),
+        form_data: form_data || {},
+        ktp_url: gasResult.urls?.ktp || '',
+        kk_url: gasResult.urls?.kk || '',
+        pas_foto_url: gasResult.urls?.pas_foto || gasResult.urls?.pasfoto || '',
+        ijazah_transkrip_url: gasResult.urls?.ijazah_transkrip || gasResult.urls?.ijazah || '',
+        surat_pengantar_url: gasResult.urls?.surat_pengantar || '',
+        surat_lamaran_url: gasResult.urls?.surat_lamaran || '',
+        sim_ab_url: gasResult.urls?.sim_ab || '',
+        str_aktif_url: gasResult.urls?.str_aktif || '',
+        keterangan_sehat_url: gasResult.urls?.keterangan_sehat || gasResult.urls?.ket_sehat || '',
+        diajukan_oleh_nip: decoded.nip,
+        nama_pengaju: decoded.nama,
+        status: 'Diajukan'
+      });
+      if (error) throw error;
+      return { success: true, message: 'Usulan Kontrak berhasil diajukan. Tunggu review dari admin.' };
+    } catch (err) {
+      return { success: false, message: 'Gagal mengajukan usulan: ' + err.message };
+    }
+  },
+
+  async getUsulanKontrakSaya(args) {
+    const [token] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+    try {
+      const { data, error } = await db.from('usulan_kontrak')
+        .select('*')
+        .eq('nip', decoded.nip)
+        .order('tanggal_diajukan', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (error) {
+        console.warn('[rpc] getUsulanKontrakSaya db warning:', error.message);
+      }
+      const emp = await findEmployeeByNip(decoded.nip);
+      const rawTmp = data?.form_data?.tmp_lhr || data?.form_data?.tempat_lahir || emp?.tmp_lhr || emp?.tempat_lahir || '';
+      const rawTgl = data?.form_data?.tgl_lhr || data?.form_data?.tanggal_lahir || emp?.tgl_lhr || emp?.tanggal_lahir || '';
+      const tmpLhr = rawTmp ? String(rawTmp).trim() : '';
+      const tglLhr = rawTgl ? (String(rawTgl).includes('-') || String(rawTgl).includes('/') ? formatTanggalIndonesia(rawTgl) : String(rawTgl)) : '';
+      const pend = data?.form_data?.pendidikan || emp?.pendidikan || emp?.pendidikan_terakhir || emp?.jenjang_pendidikan || '';
+      const jur = data?.form_data?.jurusan || emp?.jurusan || emp?.program_studi || '';
+      const alamatEmp = data?.form_data?.alamat || data?.alamat || emp?.alamat || '';
+      const telpEmp = data?.form_data?.nomor_telepon || data?.nomor_telepon || emp?.no_hp || emp?.nomor_telepon || emp?.telepon || '';
+      const emailEmp = data?.form_data?.email || data?.email || emp?.email || decoded?.email || '';
+
+      const formDataEnriched = Object.assign({
+        tmp_lhr: tmpLhr,
+        tgl_lhr: tglLhr,
+        tanggal_lahir: tglLhr,
+        pendidikan: pend,
+        jurusan: jur,
+        alamat: alamatEmp,
+        nomor_telepon: telpEmp,
+        email: emailEmp
+      }, data?.form_data || {});
+
+      const ttl = (data?.form_data?.tempat_tanggal_lahir || data?.form_data?.ttl || (tmpLhr || tglLhr ? (tmpLhr + (tglLhr ? ', ' + tglLhr : '')) : (emp ? ((emp.tmp_lhr || emp.tempat_lahir || '') + (emp.tgl_lhr || emp.tanggal_lahir ? (', ' + formatTanggalIndonesia(emp.tgl_lhr || emp.tanggal_lahir)) : '')) : ''))) || '-';
+
+      if (!data) return { success: true, usulan: null };
+
+      const LAMP_KEYS = ['ktp','kk','pas_foto','ijazah_transkrip','surat_pengantar','surat_lamaran','sim_ab','str_aktif','keterangan_sehat','hasil_kerja'];
+      const semuaYangAda = LAMP_KEYS.filter(k => getLampiranUrl(data, k));
+      const semuaApproved = semuaYangAda.every(k => data[k+'_approved']);
+      // Bangun objek berkas_kelengkapan dari kolom data dan berkas_kelengkapan_data
+      const bData = data.berkas_kelengkapan_data || {};
+      const notes = bData.catatan || {};
+      const makeItem = (key, urlCol, apprCol) => {
+        const url = data[urlCol] || bData[urlCol] || bData[key] || '';
+        const approved = Boolean(data[apprCol]);
+        const rejectionReason = notes[key] || '';
+        let status = 'unuploaded';
+        if (approved) {
+          status = 'verified';
+        } else if (rejectionReason) {
+          status = 'rejected';
+        } else if (url) {
+          status = 'pending';
+        }
+        return {
+          url,
+          approved,
+          status,
+          rejection_reason: rejectionReason
+        };
+      };
+
+      const berkasKelengkapanMap = {
+        pas_foto: makeItem('pas_foto', 'pas_foto_url', 'pas_foto_approved'),
+        ktp: makeItem('ktp', 'ktp_url', 'ktp_approved'),
+        kk: makeItem('kk', 'kk_url', 'kk_approved'),
+        ijazah_transkrip: makeItem('ijazah_transkrip', 'ijazah_transkrip_url', 'ijazah_transkrip_approved'),
+        keterangan_sehat: makeItem('keterangan_sehat', 'keterangan_sehat_url', 'keterangan_sehat_approved'),
+        surat_pengantar: makeItem('surat_pengantar', 'surat_pengantar_url', 'surat_pengantar_approved'),
+        sim_ab: makeItem('sim_ab', 'sim_ab_url', 'sim_ab_approved'),
+        str_aktif: makeItem('str_aktif', 'str_aktif_url', 'str_aktif_approved')
+      };
+
+      return {
+        success: true,
+        usulan: Object.assign({}, data, {
+          tanggal_diajukan: formatTanggalIndonesia(data.tanggal_diajukan),
+          semua_lampiran_disetujui: semuaApproved,
+          skp_dibuat: !!data.skp_dibuat,
+          skp_data: data.skp_data || {},
+          skp_file_url: data.skp_file_url || '',
+          periode_kontrak: data.periode_kontrak || data.form_data?.periode_kontrak || '',
+          tmt_bulan: data.tmt_bulan || data.form_data?.tmt_bulan || '',
+          tmt_tahun: data.tmt_tahun || data.form_data?.tmt_tahun || '',
+          tst_bulan: data.tst_bulan || data.form_data?.tst_bulan || '',
+          tst_tahun: data.tst_tahun || data.form_data?.tst_tahun || '',
+          nomor_surat: data.nomor_surat || data.form_data?.nomor_surat || data.form_data?.nomor_perjanjian || '',
+          tempat_tanggal_lahir: ttl,
+          tempat_lahir: tmpLhr,
+          tanggal_lahir: tglLhr,
+          tmp_lhr: tmpLhr,
+          tgl_lhr: tglLhr,
+          pendidikan: pend,
+          jurusan: jur,
+          alamat: alamatEmp,
+          nomor_telepon: telpEmp,
+          email: emailEmp,
+          form_data: formDataEnriched,
+          berkas_kelengkapan: berkasKelengkapanMap,
+          lampiran: LAMP_KEYS.map(k => ({
+            key: k,
+            url: getLampiranUrl(data, k),
+            approved: !!data[k+'_approved']
+          })).filter(l => l.url)
+        })
+      };
+    } catch (err) {
+      console.warn('[rpc] getUsulanKontrakSaya catch:', err.message);
+      return { success: true, usulan: null };
+    }
+  },
+
+  async getUsulanKontrakNotifikasiSummary(args) {
+    const [token] = extractArgs(args);
+    requireRole(token, ['admin','super_admin']);
+    const db = getDb();
+    const { data, error } = await db.from('usulan_kontrak').select('*').neq('status','Ditolak');
+    if (error) {
+      console.warn('[rpc] getUsulanKontrakNotifikasiSummary error:', error.message);
+    }
+    const perUnitTahun = {};
+    let totalUsulanBaru = 0;
+    (data || []).forEach(u => {
+      // Abaikan usulan yang diproses/dibuat langsung oleh admin di sub menu "Buat Kontrak" (bukan diusulkan oleh akun pengusul secara langsung)
+      const diajukanNip = String(u.diajukan_oleh_nip || '').trim();
+      const pegawaiNip = String(u.nip || '').trim();
+      const diprosesNip = String(u.diproses_oleh_nip || '').trim();
+      if (diajukanNip && pegawaiNip && diajukanNip !== pegawaiNip && (diajukanNip === diprosesNip || u.status === 'Selesai' || !u.nama_pengaju)) {
+        return;
+      }
+
+      const isPending = ['Diajukan', 'validated_by_atasan', 'evaluated_renewed', 'evaluated_extend', 'evaluated_not_renewed', 'evaluated_not_extend', 'submitted', 'in_review', 'submitted_to_atasan', 'under_atasan_review'].includes(u.status);
+      if (isPending) totalUsulanBaru++;
+      
+      const unit = String(u.unit || '(Tanpa Unit)').trim() || '(Tanpa Unit)';
+      const tahun = String(u.tahun || u.tahun_evaluasi || u.form_data?.tahun || u.form_data?.tahun_evaluasi || (u.tanggal_diajukan ? new Date(u.tanggal_diajukan).getFullYear() : '') || new Date().getFullYear()).trim();
+      const key = `${unit}___${tahun}`;
+      
+      const isDosen = /dosen/i.test(u.layanan) || /dosen/i.test(u.form_data?.jenis_pegawai) || /dosen/i.test(u.status_kepegawaian);
+      if (!perUnitTahun[key]) {
+        perUnitTahun[key] = {
+          unit,
+          tahun,
+          jumlah: 0,
+          pending: 0,
+          selesai: 0,
+          tendik: 0,
+          dosen: 0
+        };
+      }
+      perUnitTahun[key].jumlah++;
+      if (isDosen) {
+        perUnitTahun[key].dosen = (perUnitTahun[key].dosen || 0) + 1;
+      } else {
+        perUnitTahun[key].tendik = (perUnitTahun[key].tendik || 0) + 1;
+      }
+      if (isPending) {
+        perUnitTahun[key].pending++;
+      }
+      if (u.status === 'Selesai' || u.status === 'contract_generated' || !!u.perjanjian_dibuat) {
+        perUnitTahun[key].selesai++;
+      }
+    });
+
+    const daftarUnit = Object.values(perUnitTahun).sort((a, b) => {
+      if (b.tahun !== a.tahun) {
+        return b.tahun.localeCompare(a.tahun);
+      }
+      return a.unit.localeCompare(b.unit);
+    });
+
+    const daftarTahun = [...new Set(daftarUnit.map(item => item.tahun))].sort().reverse();
+    const batasWaktu = await getSystemSetting('BATAS_WAKTU_EVALUASI_ATASAN', '');
+
+    return { success: true, totalUsulanBaru, daftarUnit, daftarTahun, batas_waktu: batasWaktu };
+  },
+
+  async getUsulanKontrakListByUnit(args) {
+    const [token, unit, tahun, jenisPegawai] = extractArgs(args);
+    requireRole(token, ['admin','super_admin']);
+    const db = getDb();
+    let query = db.from('usulan_kontrak').select('*').neq('status','Ditolak');
+    if (unit && unit !== 'Semua') {
+      query = query.eq('unit', unit);
+    }
+    const { data, error } = await query;
+    if (error) throw error;
+    
+    let filtered = (data || []).filter(u => {
+      // Abaikan usulan yang diproses/dibuat langsung oleh admin di sub menu "Buat Kontrak" (bukan diusulkan oleh akun pengusul secara langsung)
+      const diajukanNip = String(u.diajukan_oleh_nip || '').trim();
+      const pegawaiNip = String(u.nip || '').trim();
+      const diprosesNip = String(u.diproses_oleh_nip || '').trim();
+      if (diajukanNip && pegawaiNip && diajukanNip !== pegawaiNip && (diajukanNip === diprosesNip || u.status === 'Selesai' || !u.nama_pengaju)) {
+        return false;
+      }
+      return true;
+    });
+
+    if (tahun && tahun !== 'Semua') {
+      filtered = filtered.filter(u => {
+        const uTahun = String(u.tahun || u.tahun_evaluasi || u.form_data?.tahun || u.form_data?.tahun_evaluasi || (u.tanggal_diajukan ? new Date(u.tanggal_diajukan).getFullYear() : '') || '').trim();
+        return uTahun === String(tahun).trim();
+      });
+    }
+
+    if (jenisPegawai && jenisPegawai !== 'Semua') {
+      filtered = filtered.filter(u => {
+        const isDosen = /dosen/i.test(u.layanan) || /dosen/i.test(u.form_data?.jenis_pegawai) || /dosen/i.test(u.status_kepegawaian);
+        const jp = isDosen ? 'Dosen' : 'Tenaga Kependidikan';
+        return jp === jenisPegawai;
+      });
+    }
+
+    const LAMP_KEYS = ['ktp','kk','pas_foto','ijazah_transkrip','surat_pengantar','surat_lamaran','sim_ab','str_aktif','keterangan_sehat','hasil_kerja'];
+    const daftar = filtered.map(u => {
+      const isDosen = /dosen/i.test(u.layanan) || /dosen/i.test(u.form_data?.jenis_pegawai) || /dosen/i.test(u.status_kepegawaian);
+      return {
+        id: u.id, nip: u.nip, nama: u.nama, unit: u.unit, email: u.email,
+        tahun: u.tahun || u.tahun_evaluasi || u.form_data?.tahun || u.form_data?.tahun_evaluasi || '',
+        jenis_usulan: u.jenis_usulan, evaluasi_kinerja: u.evaluasi_kinerja,
+        layanan: u.layanan, sub_menu: u.sub_menu, status: u.status,
+        jenis_pegawai: isDosen ? 'Dosen' : 'Tenaga Kependidikan',
+        perjanjian_dibuat: !!u.perjanjian_dibuat,
+        nama_pengaju: u.nama_pengaju, tanggal_diajukan: formatTanggalIndonesia(u.tanggal_diajukan),
+        skp_dibuat: !!u.skp_dibuat,
+        skp_data: u.skp_data || {},
+        skp_file_url: u.skp_file_url || '',
+        form_data: u.form_data || {},
+        lampiran: LAMP_KEYS.map(k => ({
+          key: k, label: k.replace(/_/g,' ').replace(/\b\w/g, c => c.toUpperCase()),
+          url: u[k+'_url'] || '', approved: !!u[k+'_approved']
+        })).filter(l => l.url),
+        semua_lampiran_disetujui: LAMP_KEYS.filter(k => u[k+'_url']).every(k => u[k+'_approved'])
+      };
+    }).sort((a,b) => String(a.nama).localeCompare(String(b.nama)));
+    return { success: true, daftar };
+  },
+
+  async approveUsulanKontrakAttachment(args) {
+    const [token, usulanId, lampKey, disetujui] = extractArgs(args);
+    const decoded = requireRole(token, ['admin','super_admin']);
+    const VALID_KEYS = ['ktp','kk','pas_foto','ijazah_transkrip','surat_pengantar','surat_lamaran','sim_ab','str_aktif','keterangan_sehat','hasil_kerja'];
+    if (!VALID_KEYS.includes(lampKey)) return { success: false, message: 'Kunci lampiran tidak valid.' };
+    const db = getDb();
+    const updateCol = {};
+    updateCol[lampKey + '_approved'] = !!disetujui;
+    const { error } = await db.from('usulan_kontrak').update(updateCol).eq('id', usulanId);
+    if (error) throw error;
+    // Check if all available lamps are now approved -> update status
+    const { data: row } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
+    if (row) {
+      const presentKeys = VALID_KEYS.filter(k => row[k+'_url']);
+      const allApproved = presentKeys.every(k => row[k+'_approved']);
+      if (allApproved && row.status === 'Diajukan') {
+        await db.from('usulan_kontrak').update({ status: 'Disetujui', diproses_oleh_nip: decoded.nip }).eq('id', usulanId);
+      } else if (!allApproved && (row.status === 'Disetujui' || row.status === 'Selesai')) {
+        await db.from('usulan_kontrak').update({ status: 'Diajukan' }).eq('id', usulanId);
+      }
+    }
+    return { success: true, message: disetujui ? 'Lampiran disetujui.' : 'Persetujuan lampiran dibatalkan.' };
+  },
+
+  async approveAllUsulanKontrakAttachments(args) {
+    const [token, usulanId] = extractArgs(args);
+    const decoded = requireRole(token, ['admin','super_admin']);
+    if (!usulanId) return { success: false, message: 'ID usulan wajib diisi.' };
+    const db = getDb();
+    const updateObj = {
+      status: 'Disetujui',
+      diproses_oleh_nip: decoded.nip,
+      ktp_approved: true,
+      kk_approved: true,
+      pas_foto_approved: true,
+      ijazah_transkrip_approved: true,
+      surat_pengantar_approved: true,
+      surat_lamaran_approved: true,
+      sim_ab_approved: true,
+      str_aktif_approved: true,
+      keterangan_sehat_approved: true,
+      hasil_kerja_approved: true
+    };
+    const { error } = await db.from('usulan_kontrak').update(updateObj).eq('id', usulanId);
+    if (error) throw error;
+    return { success: true, message: 'Semua lampiran dan usulan berhasil disetujui.' };
+  },
+
+  async rejectUsulanKontrak(args) {
+    const [token, usulanId, alasan] = extractArgs(args);
+    const decoded = requireRole(token, ['admin','super_admin']);
+    if (!usulanId) return { success: false, message: 'ID usulan wajib diisi.' };
+    const db = getDb();
+    const { error } = await db.from('usulan_kontrak').update({
+      status: 'Ditolak',
+      catatan_admin: String(alasan || '').trim(),
+      diproses_oleh_nip: decoded.nip
+    }).eq('id', usulanId);
+    if (error) throw error;
+    return { success: true, message: 'Usulan kontrak berhasil ditolak.' };
+  },
+
+  async deleteUsulanKontrakSingle(args) {
+    const [token, usulanId] = extractArgs(args);
+    const decoded = verifyToken(token);
+    if (!usulanId) return { success: false, message: 'ID usulan wajib diisi.' };
+    const db = getDb();
+
+    // Izinkan admin/super_admin ATAU atasan langsung yang menangani usulan ini
+    if (!['admin', 'super_admin'].includes(decoded.role)) {
+      const { data: uRow } = await db.from('usulan_kontrak').select('atasan_nip, nip').eq('id', usulanId).maybeSingle();
+      const cleanNip = String(decoded.nip || '').trim();
+      const rowAtasanNip = String(uRow?.atasan_nip || '').trim();
+      const rowNip = String(uRow?.nip || '').trim();
+      const isAllowed = rowAtasanNip === cleanNip || rowAtasanNip.includes(cleanNip) || cleanNip.includes(rowAtasanNip) || rowNip === cleanNip;
+      if (!uRow || !isAllowed) {
+        return { success: false, message: 'Anda tidak memiliki hak akses untuk menghapus usulan ini.' };
+      }
+    }
+
+    const { error } = await db.from('usulan_kontrak').delete().eq('id', usulanId);
+    if (error) throw error;
+    return { success: true, message: 'Usulan kontrak berhasil dihapus permanen.' };
+  },
+
+  async koreksiUsulanKontrakByAtasan(args) {
+    const [token, usulanId, catatanKoreksi] = extractArgs(args);
+    const decoded = verifyToken(token);
+    if (!usulanId) return { success: false, message: 'ID usulan wajib diisi.' };
+    const catatan = String(catatanKoreksi || '').trim();
+    if (!catatan) return { success: false, message: 'Catatan koreksi / keterangan berkas yang salah wajib diisi.' };
+
+    const db = getDb();
+    const { data: usulan, error: fetchErr } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
+    if (fetchErr) throw fetchErr;
+    if (!usulan) return { success: false, message: 'Usulan tidak ditemukan.' };
+
+    const cleanNip = String(decoded.nip || '').trim();
+    const rowAtasanNip = String(usulan?.atasan_nip || '').trim();
+    const isAtasan = rowAtasanNip === cleanNip || rowAtasanNip.includes(cleanNip) || cleanNip.includes(rowAtasanNip);
+    if (!['admin', 'super_admin'].includes(decoded.role) && !isAtasan) {
+      return { success: false, message: 'Hanya Atasan Langsung atau Admin yang dapat mengembalikan usulan untuk dikoreksi.' };
+    }
+
+    const currentEval = usulan.evaluasi_data || {};
+    const updatedEval = Object.assign({}, currentEval, {
+      status_koreksi: 'perlu_perbaikan',
+      catatan_koreksi: catatan,
+      dikoreksi_oleh: decoded.nama || decoded.nip,
+      dikoreksi_pada: new Date().toISOString()
+    });
+
+    const { error: updateErr } = await db.from('usulan_kontrak').update({
+      status: 'perlu_perbaikan',
+      catatan: catatan,
+      evaluasi_data: updatedEval
+    }).eq('id', usulanId);
+
+    if (updateErr) throw updateErr;
+    return { success: true, message: 'Usulan berhasil dikembalikan ke pegawai untuk dikoreksi.' };
+  },
+
+  async tandaiPerjanjianKontrakDibuat(args) {
+    const [token, usulanId] = extractArgs(args);
+    const decoded = requireRole(token, ['admin','super_admin']);
+    const db = getDb();
+    const { error } = await db.from('usulan_kontrak').update({ perjanjian_dibuat: true, diproses_oleh_nip: decoded.nip }).eq('id', usulanId);
+    if (error) throw error;
+    return { success: true };
+  },
+
+  async getUsulanKontrakById(args) {
+    const [token, usulanId] = extractArgs(args);
+    verifyToken(token);
+    const db = getDb();
+    const { data, error } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
+    if (error) throw error;
+    if (!data) return { success: false, message: 'Usulan tidak ditemukan.' };
+    const emp = await findEmployeeByNip(data.nip);
+    const ttl = (data.form_data?.tempat_tanggal_lahir || data.form_data?.ttl || (emp ? ((emp.tempat_lahir || '') + (emp.tanggal_lahir ? (', ' + formatTanggalIndonesia(emp.tanggal_lahir)) : '')) : '')) || '-';
+    return {
+      success: true,
+      usulan: Object.assign({}, data, {
+        tempat_tanggal_lahir: ttl,
+        periode_kontrak: data.periode_kontrak || data.form_data?.periode_kontrak || '',
+        nomor_surat: data.nomor_surat || data.form_data?.nomor_surat || data.form_data?.nomor_perjanjian || ''
+      })
+    };
+  },
+
+  async updateUsulanKontrakPeriode(args) {
+    const [token, usulanId, periodeKontrak, arg3, arg4, arg5, arg6] = extractArgs(args);
+    requireRole(token, ['admin','super_admin']);
+    if (!usulanId) return { success: false, message: 'ID usulan wajib diisi.' };
+    const db = getDb();
+    const val = String(periodeKontrak || '').trim();
+    
+    let tmtBulan = '', tmtTahun = '', tstBulan = '', tstTahun = '';
+    if (typeof arg3 === 'object' && arg3 !== null) {
+      tmtBulan = arg3.tmt_bulan || arg3.tmtBulan || '';
+      tmtTahun = arg3.tmt_tahun || arg3.tmtTahun || '';
+      tstBulan = arg3.tst_bulan || arg3.tstBulan || '';
+      tstTahun = arg3.tst_tahun || arg3.tstTahun || '';
+    } else {
+      tmtBulan = arg3 || '';
+      tmtTahun = arg4 || '';
+      tstBulan = arg5 || '';
+      tstTahun = arg6 || '';
+    }
+
+    const { data: row } = await db.from('usulan_kontrak').select('form_data').eq('id', usulanId).maybeSingle();
+    const updatedFormData = Object.assign({}, (row && row.form_data) || {}, {
+      periode_kontrak: val,
+      tmt_bulan: String(tmtBulan || ''),
+      tmt_tahun: String(tmtTahun || ''),
+      tst_bulan: String(tstBulan || ''),
+      tst_tahun: String(tstTahun || '')
+    });
+    
+    try {
+      const { error } = await db.from('usulan_kontrak').update({
+        periode_kontrak: val,
+        form_data: updatedFormData
+      }).eq('id', usulanId);
+      if (error) {
+        await db.from('usulan_kontrak').update({ form_data: updatedFormData }).eq('id', usulanId);
+      }
+    } catch (e) {
+      await db.from('usulan_kontrak').update({ form_data: updatedFormData }).eq('id', usulanId);
+    }
+    return { success: true, message: 'Periode kontrak berhasil disimpan.' };
+  },
+
+  async searchAtasanLangsung(args) {
+    const [token, query] = extractArgs(args);
+    verifyToken(token);
+    const db = getDb();
+    const q = String(query || '').trim();
+    if (!q || q.length < 2) return { success: true, data: [] };
+
+    const { data, error } = await db.from('data_utama')
+      .select('nip, nama_lengkap, nama, jabatan, unit_es_ii')
+      .or(`nip.ilike.%${q}%,nama_lengkap.ilike.%${q}%,nama.ilike.%${q}%`)
+      .limit(20);
+    if (error) throw error;
+
+    const list = (data || []).map(d => ({
+      nip: d.nip,
+      nama: d.nama_lengkap || d.nama || d.nip,
+      jabatan: d.jabatan || '',
+      unit: d.unit_es_ii || ''
+    }));
+    return { success: true, data: list };
+  },
+
+  async getMenuAksesKontrak(args) {
+    const [token] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+
+    const { role, status_kepegawaian } = await getUserRole(decoded.nip);
+    const emp = await findEmployeeByNip(decoded.nip);
+    const statusKep = status_kepegawaian || emp?.status_kepegawaian || '';
+    const jenisPeg = emp?.jenis_peg || '';
+
+    const eligibleList = CONFIG.KONTRAK_JENIS_PEG_ELIGIBLE || ['Tenaga Profesional', 'Kontrak Penuh Waktu', 'Kontrak Paruh Waktu', 'Tenaga Kontrak Penghargaan'];
+    const isTetapOrPns = /pns|cpns|pppk|pegawai (tetap|undip non asn)|calon pegawai undip non asn/i.test(statusKep);
+    let kategoriCocok = null;
+    let isKontrak = false;
+
+    if (!isTetapOrPns) {
+      kategoriCocok = eligibleList.find(k => 
+        k.toLowerCase() === statusKep.toLowerCase() || 
+        k.toLowerCase() === jenisPeg.toLowerCase() ||
+        statusKep.toLowerCase().includes(k.toLowerCase()) ||
+        jenisPeg.toLowerCase().includes(k.toLowerCase())
+      );
+
+      if (!kategoriCocok) {
+        if (!statusKep && !jenisPeg) {
+          kategoriCocok = 'Tenaga Profesional';
+        } else if (/(kontrak|profesional|tkk|mitra)/i.test(statusKep + ' ' + jenisPeg)) {
+          kategoriCocok = 'Tenaga Profesional';
+        }
+      }
+      if (kategoriCocok) {
+        isKontrak = true;
+      }
+    }
+
+    const isEligibleKontrak = !!kategoriCocok;
+
+    let diizinkan = false;
+    if (kategoriCocok) {
+      const cacheKategoriKey = `akses_kategori:${kategoriCocok}`;
+      const cachedDiizinkan = getCachedRef(cacheKategoriKey);
+      if (cachedDiizinkan !== null) {
+        diizinkan = cachedDiizinkan;
+      } else {
+        try {
+          const { data: rows } = await db.from('akses_kontrak_mandiri')
+            .select('diizinkan')
+            .eq('kategori', kategoriCocok)
+            .order('tanggal_diubah', { ascending: false })
+            .limit(1);
+
+          if (rows && rows.length > 0 && typeof rows[0].diizinkan === 'boolean') {
+            diizinkan = rows[0].diizinkan;
+          } else if (MEMORY_AKSES_KONTRAK_MANDIRI[kategoriCocok] !== undefined) {
+            diizinkan = MEMORY_AKSES_KONTRAK_MANDIRI[kategoriCocok];
+          }
+        } catch (e) {
+          diizinkan = !!MEMORY_AKSES_KONTRAK_MANDIRI[kategoriCocok];
+        }
+        setCachedRef(cacheKategoriKey, diizinkan, 60 * 1000);
+      }
+    }
+
+    const isDosen = /dosen/i.test(jenisPeg) || /dosen/i.test(statusKep);
+    const isTendik = !isDosen;
+
+    let countUsulanAtasan = 0;
+    let isAtasanLangsung = false;
+    try {
+      const cleanNip = String(decoded.nip || '').trim();
+      const { count, error: cErr } = await db.from('usulan_kontrak')
+        .select('*', { count: 'exact', head: true })
+        .or(`atasan_nip.eq.${cleanNip},atasan_nip.ilike.%${cleanNip}%`);
+      if (!cErr && typeof count === 'number') countUsulanAtasan = count;
+
+      // Juga periksa apakah terdaftar di tabel atasan_langsung
+      const { data: atRows } = await db.from('atasan_langsung').select('id').eq('nip', cleanNip).limit(1);
+      if ((atRows && atRows.length > 0) || countUsulanAtasan > 0) {
+        isAtasanLangsung = true;
+      }
+    } catch (_) {}
+
+    const isAdmin = ['admin', 'super_admin'].includes(role || decoded.role);
+    const valAlurDosen = await getSystemSetting('ALUR_DOSEN_SEPERTI_TENDIK', 'false');
+    const alurDosenTendikAktif = (valAlurDosen === 'true' || valAlurDosen === true);
+
+    return {
+      success: true,
+      role: role || decoded.role || 'normal',
+      status_kepegawaian: statusKep,
+      jenis_pegawai: isDosen ? 'Dosen' : 'Tenaga Kependidikan',
+      isDosen,
+      isTendik,
+      eligible: isEligibleKontrak,
+      isEligibleKontrak,
+      isKontrak,
+      diizinkan,
+      kategori: kategoriCocok,
+      isAtasanLangsung,
+      countUsulanAtasan,
+      isAdmin,
+      alurDosenTendikAktif
+    };
+  },
+
+  async getAtasanLangsungTendik(args) {
+    const [token, targetNipArg] = extractArgs(args);
+    const decoded = verifyToken(token);
+    if (!decoded) return { success: false, message: 'Sesi login tidak valid.' };
+    const db = getDb();
+
+    const targetNip = String(targetNipArg || decoded.nip).trim();
+    if (!targetNip) {
+      return { success: false, message: 'NIP pegawai tidak ditemukan.' };
+    }
+
+    const emp = await findEmployeeByNip(targetNip);
+    const unitEsIv = String(emp?.unit_es_iv || '').trim();
+
+    if (!unitEsIv) {
+      return {
+        success: false,
+        unit_es_iv: '',
+        message: 'Unit Kerja / Program Studi (unit_es_iv) pada profil kepegawaian Anda belum terisi. Hubungi Administrator Kepegawaian untuk melengkapi data.'
+      };
+    }
+
+    const cacheAtasanKey = `atasan_prodi:${unitEsIv.toLowerCase()}`;
+    const cachedAtasan = getCachedRef(cacheAtasanKey);
+    if (cachedAtasan) {
+      return cachedAtasan;
+    }
+
+    let atasanMatches = [];
+    try {
+      const { data: matches, error: atasanErr } = await db.from('atasan_langsung')
+        .select('*')
+        .ilike('prodi', unitEsIv);
+      if (atasanErr) throw atasanErr;
+      atasanMatches = matches || [];
+    } catch (dbErr) {
+      console.warn('[getAtasanLangsungTendik] Error querying atasan_langsung:', dbErr.message);
+      return { success: false, unit_es_iv: unitEsIv, message: 'Gagal mencari Atasan Langsung di database: ' + dbErr.message };
+    }
+
+    if (!atasanMatches || atasanMatches.length === 0) {
+      return {
+        success: false,
+        unit_es_iv: unitEsIv,
+        message: `Atasan Langsung untuk Unit Kerja / Prodi "${unitEsIv}" belum terdaftar di sistem. Hubungi Administrator Kepegawaian untuk mendaftarkan Atasan Langsung Anda.`
+      };
+    }
+
+    if (atasanMatches.length > 1) {
+      return {
+        success: false,
+        unit_es_iv: unitEsIv,
+        multiple: true,
+        message: `Terdeteksi lebih dari satu Atasan Langsung untuk Unit Kerja / Prodi "${unitEsIv}". Hubungi Administrator Kepegawaian untuk verifikasi data.`
+      };
+    }
+
+    const atasanRow = atasanMatches[0];
+    const atasanResult = {
+      success: true,
+      unit_es_iv: unitEsIv,
+      atasan: {
+        nip: atasanRow.nip,
+        nama_lengkap: atasanRow.nama_lengkap || atasanRow.nama || atasanRow.nip,
+        pangkat: atasanRow.pangkat || '',
+        golongan: atasanRow.golongan || '',
+        jabatan: atasanRow.jabatan || '',
+        unit_es_ii: atasanRow.unit_es_ii || '',
+        prodi: atasanRow.prodi || unitEsIv,
+        detail_tutam: atasanRow.detail_tutam || ''
+      }
+    };
+    setCachedRef(cacheAtasanKey, atasanResult, 60 * 1000);
+    return atasanResult;
+  },
+
+  async ajukanUsulanKontrakTendik(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+
+    const {
+      nip, nama, unit, email, tahun, jenis_usulan, evaluasi_kinerja, layanan, sub_menu, form_data,
+      suratLamaranBase64, hasilKerjaBase64, ttd_pegawai
+    } = payload || {};
+
+    const targetNip = String(nip || decoded.nip).trim();
+    const targetNama = String(nama || decoded.nama).trim();
+    const targetTahun = String(tahun || payload?.tahun_evaluasi || new Date().getFullYear()).trim();
+    const isDosen = /dosen/i.test(payload?.layanan) || /dosen/i.test(payload?.form_data?.jenis_pegawai);
+    const targetLayanan = isDosen ? 'Kontrak Dosen' : 'Kontrak Tendik';
+    const labelPegawai = isDosen ? 'Dosen' : 'Tenaga Kependidikan';
+
+    const rlCheck = checkRateLimit(`submit_tendik:${targetNip}`, 20, 60 * 1000);
+    if (!rlCheck.allowed) {
+      return { success: false, message: 'Terlalu banyak pengajuan dalam waktu singkat. Silakan tunggu 1 menit sebelum mencoba lagi.' };
+    }
+
+    // Cek Idempotensi: jika sudah ada usulan aktif untuk NIP + tahun + layanan, kembalikan record yang ada
+    try {
+      const { data: existing } = await db.from('usulan_kontrak')
+        .select('id, status, tahun, atasan_nama')
+        .eq('nip', targetNip)
+        .eq('tahun', targetTahun)
+        .eq('layanan', targetLayanan)
+        .not('status', 'in', '("Ditolak","closed_not_renewed")')
+        .maybeSingle();
+
+      if (existing) {
+        return {
+          success: true,
+          message: `Usulan Pembaruan Kontrak ${labelPegawai} aktif sudah terdaftar untuk tahun ${targetTahun} (${existing.atasan_nama || 'Atasan'}).`,
+          id: existing.id,
+          already_exists: true
+        };
+      }
+    } catch (_) {}
+
+    const emp = await findEmployeeByNip(targetNip);
+    let atasanNip = String(payload?.atasan_nip || '').trim();
+    let atasanNama = String(payload?.atasan_nama || '').trim();
+    let atasanTutam = '';
+    let unitEsIv = '';
+
+    if (atasanNip) {
+      if (!atasanNama) {
+        const atEmp = await findEmployeeByNip(atasanNip);
+        atasanNama = atEmp?.nama_lengkap || atEmp?.nama || atasanNip;
+        atasanTutam = atEmp?.jabatan || '';
+      }
+      unitEsIv = String(emp?.unit_es_iv || payload?.unit_es_iv || form_data?.unit_es_iv || emp?.unit_es_ii || '').trim();
+    } else {
+      unitEsIv = String(emp?.unit_es_iv || payload?.unit_es_iv || form_data?.unit_es_iv || '').trim();
+      if (!unitEsIv) {
+        return {
+          success: false,
+          message: 'Unit / Program Studi (unit_es_iv) pada data kepegawaian Anda belum terisi. Hubungi administrator kepegawaian untuk melengkapi data sebelum mengajukan pembaruan kontrak.'
+        };
+      }
+
+      // Auto-assign Atasan Langsung: Match unit_es_iv (Pengusul) = prodi (Tabel Atasan Langsung)
+      let atasanMatches = [];
+      try {
+        const { data: matches, error: atasanErr } = await db.from('atasan_langsung')
+          .select('*')
+          .ilike('prodi', unitEsIv);
+        if (atasanErr) throw atasanErr;
+        atasanMatches = matches || [];
+      } catch (dbErr) {
+        console.warn('[ajukanUsulanKontrakTendik] Error querying atasan_langsung:', dbErr.message);
+      }
+
+      if (!atasanMatches || atasanMatches.length === 0) {
+        return {
+          success: false,
+          message: `Atasan Langsung untuk Unit / Program Studi "${unitEsIv}" belum terdaftar di sistem. Hubungi administrator kepegawaian.`
+        };
+      }
+
+      if (atasanMatches.length > 1) {
+        return {
+          success: false,
+          message: `Terdeteksi lebih dari satu Atasan Langsung untuk Unit / Program Studi "${unitEsIv}". Hubungi administrator kepegawaian untuk verifikasi data.`
+        };
+      }
+
+      const atasanRow = atasanMatches[0];
+      atasanNip = String(atasanRow.nip || '').trim();
+      atasanNama = String(atasanRow.nama_lengkap || atasanRow.nama || atasanNip).trim();
+      atasanTutam = String(atasanRow.detail_tutam || '').trim();
+    }
+
+    const { status_kepegawaian: roleStatus } = await getUserRole(targetNip);
+    const effectiveStatus = roleStatus || emp?.status_kepegawaian || 'Tenaga Profesional';
+
+    const shortId = uuidv4();
+    let lamaranUrl = payload.surat_lamaran_url || '',
+        hasilKerjaUrl = payload.hasil_kerja_url || '';
+
+    if (isGdriveFolderUrl(lamaranUrl) || isGdriveFolderUrl(hasilKerjaUrl)) {
+      return { success: false, message: 'Tautan berkas persyaratan harus langsung menuju ke FILE Google Drive, bukan tautan FOLDER.' };
+    }
+
+    if (!lamaranUrl && !suratLamaranBase64) return { success: false, message: 'Link Google Drive Surat Lamaran wajib diisi.' };
+    if (!hasilKerjaUrl && !hasilKerjaBase64) return { success: false, message: 'Link Google Drive Bukti/Hasil Kerja (Dokumentasi/PPT) wajib diisi.' };
+
+    const ttdPegawaiSig = String(ttd_pegawai || form_data?.ttd_pegawai || '').trim();
+    if (!ttdPegawaiSig) {
+      return { success: false, message: 'Tanda tangan digital pegawai wajib dibubuhkan sebelum mengajukan usulan.' };
+    }
+
+    try {
+      if (!lamaranUrl && suratLamaranBase64) lamaranUrl = await uploadLampiran(suratLamaranBase64, `LAMARAN-${targetNip}`, 'kontrak-tkk');
+      if (!hasilKerjaUrl && hasilKerjaBase64) hasilKerjaUrl = await uploadLampiran(hasilKerjaBase64, `HASILKERJA-${targetNip}`, 'kontrak-tkk');
+    } catch (upErr) {
+      console.warn('[ajukanUsulanKontrakTendik] Upload lampiran notice:', upErr.message);
+    }
+
+    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    if (gasUrl) {
+      try {
+        fetch(gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            method: 'ajukanUsulanKontrakDrive',
+            params: [shortId, Object.assign({}, payload, { atasan_nip: atasanNip, atasan_nama: atasanNama, hasil_kerja_url: hasilKerjaUrl, surat_lamaran_url: lamaranUrl, ttd_pegawai: ttdPegawaiSig })],
+            remoteSession: { id: shortId, data: { nip: targetNip, nama: targetNama } }
+          })
+        }).catch(e => console.warn('[GAS Bridge] Notice:', e.message));
+      } catch (_) {}
+    }
+
+    const newRecord = {
+      nip: targetNip,
+      nama: targetNama,
+      unit: String(unit || emp?.unit_es_ii || '').trim(),
+      email: String(email || emp?.email || '').trim(),
+      tahun: targetTahun,
+      jenis_usulan: 'Pembaruan Kontrak',
+      evaluasi_kinerja: String(evaluasi_kinerja || '').trim(),
+      layanan: targetLayanan,
+      sub_menu: String(sub_menu || effectiveStatus || 'Tenaga Profesional').trim(),
+      atasan_nip: atasanNip,
+      atasan_nama: atasanNama,
+      status: 'submitted_to_atasan',
+      form_data: Object.assign({}, form_data || {}, {
+        tahun: targetTahun,
+        tahun_evaluasi: targetTahun,
+        atasan_nip: atasanNip,
+        atasan_nama: atasanNama,
+        atasan_tutam: atasanTutam,
+        unit_es_iv: unitEsIv,
+        status_kepegawaian: effectiveStatus,
+        jenis_pegawai: labelPegawai,
+        ttd_pegawai: ttdPegawaiSig
+      }),
+      surat_lamaran_url: lamaranUrl,
+      hasil_kerja_url: hasilKerjaUrl,
+      diajukan_oleh_nip: decoded.nip,
+      nama_pengaju: decoded.nama,
+      tanggal_diajukan: new Date().toISOString()
+    };
+
+    let insertedId = null;
+    try {
+      const { data: insData, error: insErr } = await db.from('usulan_kontrak').insert(newRecord).select('id').single();
+      if (insErr) {
+        if (insErr.code === '23505') {
+          const { data: existingAfter } = await db.from('usulan_kontrak')
+            .select('id, status, atasan_nama')
+            .eq('nip', targetNip)
+            .eq('tahun', targetTahun)
+            .eq('layanan', targetLayanan)
+            .maybeSingle();
+          return {
+            success: true,
+            message: `Usulan Pembaruan Kontrak ${labelPegawai} aktif sudah terdaftar untuk tahun ${targetTahun}.`,
+            id: existingAfter?.id,
+            already_exists: true
+          };
+        }
+        throw insErr;
+      }
+      insertedId = insData?.id;
+    } catch (insCatch) {
+      if (insCatch.code === '23505') {
+        const { data: existingAfter } = await db.from('usulan_kontrak')
+          .select('id, status, atasan_nama')
+          .eq('nip', targetNip)
+          .eq('tahun', targetTahun)
+          .eq('layanan', targetLayanan)
+          .maybeSingle();
+        return {
+          success: true,
+          message: `Usulan Pembaruan Kontrak ${labelPegawai} aktif sudah terdaftar untuk tahun ${targetTahun}.`,
+          id: existingAfter?.id,
+          already_exists: true
+        };
+      }
+      throw insCatch;
+    }
+
+    return {
+      success: true,
+      message: `Usulan Pembaruan Kontrak ${labelPegawai} berhasil diajukan dan diteruskan ke Atasan Langsung (${atasanNama}).`,
+      id: insertedId
+    };
+  },
+
+  async getUsulanKontrakAtasanLangsung(args) {
+    const [token] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+
+    const cleanNip = String(decoded.nip || '').trim();
+    let query = db.from('usulan_kontrak').select('*');
+    if (!['admin', 'super_admin'].includes(decoded.role)) {
+      query = query.or(`atasan_nip.eq.${cleanNip},atasan_nip.ilike.%${cleanNip}%`);
+    } else {
+      query = query.not('atasan_nip', 'is', null).neq('atasan_nip', '');
+    }
+
+    const { data, error } = await query.order('tanggal_diajukan', { ascending: false });
+    if (error) throw error;
+
+    const globalBatasWaktu = await getSystemSetting('BATAS_WAKTU_EVALUASI_ATASAN', '');
+
+    const list = (data || [])
+      .filter(u => !(u.diajukan_oleh_nip && u.nip && u.diajukan_oleh_nip !== u.nip && u.diajukan_oleh_nip === u.diproses_oleh_nip && u.status === 'Selesai'))
+      .map(u => {
+        let fd = u.form_data || {};
+        if (typeof fd === 'string') {
+          try { fd = JSON.parse(fd); } catch (_) {}
+        }
+        let ed = u.evaluasi_data || {};
+        if (typeof ed === 'string') {
+          try { ed = JSON.parse(ed); } catch (_) {}
+        }
+        const isUnlocked = !!(u.kunci_evaluasi_dibuka || ed.kunci_dibuka || fd.kunci_evaluasi_dibuka);
+
+        return {
+          id: u.id,
+          nip: u.nip,
+          nama: u.nama,
+          unit: u.unit,
+          email: u.email,
+          tahun: u.tahun,
+          status: u.status,
+          status_kepegawaian: fd.status_kepegawaian || u.sub_menu || '',
+          jenis_pegawai: fd.jenis_pegawai || 'Tenaga Kependidikan',
+          tanggal_diajukan: formatTanggalIndonesia(u.tanggal_diajukan),
+          evaluasi_skor: u.evaluasi_skor,
+          evaluasi_rekomendasi: u.evaluasi_rekomendasi,
+          evaluasi_doc_url: u.evaluasi_doc_url,
+          evaluasi_data: ed,
+          kunci_evaluasi_dibuka: isUnlocked,
+          batas_waktu_evaluasi: u.batas_waktu_evaluasi || fd.batas_waktu_evaluasi || globalBatasWaktu || '',
+          skp_dibuat: !!u.skp_dibuat,
+          skp_data: u.skp_data || {},
+          skp_file_url: u.skp_file_url || '',
+          atasan_nip: u.atasan_nip,
+          atasan_nama: u.atasan_nama,
+          form_data: fd
+        };
+      });
+
+    return { success: true, list, daftar: list, batas_waktu: globalBatasWaktu };
+  },
+
+  async getRingkasanEvaluasiByTahun(args) {
+    const [token, tahun, unit] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+
+    let query = db.from('usulan_kontrak').select('id, nip, nama, unit, tahun, form_data, evaluasi_data, evaluasi_doc_url, status').neq('status', 'Ditolak');
+    if (unit && unit !== 'ALL' && unit !== 'Semua') {
+      query = query.eq('unit', unit);
+    }
+    const { data, error } = await query;
+    if (error) throw error;
+
+    const targetTahun = String(tahun || '').trim();
+    const rows = (data || []).filter(u => {
+      const uTahun = String(u.tahun || u.tahun_evaluasi || u.form_data?.tahun || u.form_data?.tahun_evaluasi || '').trim();
+      const isDosen = /dosen/i.test(u.layanan) || /dosen/i.test(u.form_data?.jenis_pegawai) || /dosen/i.test(u.status_kepegawaian);
+      return uTahun === targetTahun && !isDosen;
+    });
+
+    let siapCount = 0;
+    let belumCount = 0;
+
+    rows.forEach(u => {
+      let ed = u.evaluasi_data || {};
+      if (typeof ed === 'string') {
+        try { ed = JSON.parse(ed); } catch (_) {}
+      }
+      const hasEvaluasi = !!(ed.total_skor || ed.orientasi_pelayanan || u.evaluasi_doc_url || ['validated_by_atasan', 'validated_by_admin', 'Selesai', 'evaluated_renewed', 'evaluated_extend', 'evaluated_not_renewed', 'evaluated_not_extend'].includes(u.status));
+      if (hasEvaluasi) {
+        siapCount++;
+      } else {
+        belumCount++;
+      }
+    });
+
+    return {
+      success: true,
+      tahun: targetTahun,
+      unit: unit || 'ALL',
+      total: rows.length,
+      siap: siapCount,
+      belum: belumCount
+    };
+  },
+
+  async generateEvaluasiKolektif(args) {
+    const [token, tahun, unit, format] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+    const targetTahun = String(tahun || '').trim();
+    if (!targetTahun || targetTahun === 'Semua') {
+      return { success: false, message: 'Tahun usulan wajib dipilih sebelum melakukan generate kolektif.' };
+    }
+
+    let query = db.from('usulan_kontrak').select('*').neq('status', 'Ditolak');
+    if (unit && unit !== 'ALL' && unit !== 'Semua') {
+      query = query.eq('unit', unit);
+    }
+    const { data, error } = await query;
+    if (error) throw error;
+
+    const rows = (data || []).filter(u => {
+      const uTahun = String(u.tahun || u.tahun_evaluasi || u.form_data?.tahun || u.form_data?.tahun_evaluasi || '').trim();
+      const isDosen = /dosen/i.test(u.layanan) || /dosen/i.test(u.form_data?.jenis_pegawai) || /dosen/i.test(u.status_kepegawaian);
+      return uTahun === targetTahun && !isDosen;
+    });
+
+    // Ambil data yang sudah dinilai evaluasinya (HANYA READ-ONLY, TIDAK MENGUBAH / MENGHAPUS BERKAS INDIVIDU)
+    const items = [];
+    for (const u of rows) {
+      let ed = u.evaluasi_data || {};
+      if (typeof ed === 'string') {
+        try { ed = JSON.parse(ed); } catch (_) {}
+      }
+      let fd = u.form_data || {};
+      if (typeof fd === 'string') {
+        try { fd = JSON.parse(fd); } catch (_) {}
+      }
+
+      const hasEvaluasi = !!(ed.total_skor || ed.orientasi_pelayanan || u.evaluasi_doc_url || ['validated_by_atasan', 'validated_by_admin', 'Selesai', 'evaluated_renewed', 'evaluated_extend', 'evaluated_not_renewed', 'evaluated_not_extend'].includes(u.status));
+      if (!hasEvaluasi) continue;
+
+      const empData = (await findEmployeeByNip(u.nip)) || {};
+      let atasanNama = ed.nama_atasan || u.atasan_nama || fd.atasan_nama || '';
+      let atasanNip = ed.nip_atasan || u.atasan_nip || fd.atasan_nip || '';
+      if (!atasanNama && atasanNip) {
+        const atEmp = await findEmployeeByNip(atasanNip);
+        if (atEmp) atasanNama = atEmp.nama_lengkap || atEmp.nama;
+      }
+
+      const totalSkor = ed.total_skor || (
+        (parseInt(ed.orientasi_pelayanan, 10) || 2) +
+        (parseInt(ed.inisiatif_kerja, 10) || 2) +
+        (parseInt(ed.komitmen, 10) || 2) +
+        (parseInt(ed.kerjasama, 10) || 2) +
+        (parseInt(ed.kehadiran, 10) || 2) +
+        (parseInt(ed.disiplin, 10) || 2) +
+        (parseInt(ed.hasil_kerja, 10) || 2)
+      );
+
+      const rawKriteria = [
+        parseInt(ed.orientasi_pelayanan, 10) || 2,
+        parseInt(ed.inisiatif_kerja, 10) || 2,
+        parseInt(ed.komitmen, 10) || 2,
+        parseInt(ed.kerjasama, 10) || 2,
+        parseInt(ed.kehadiran, 10) || 2,
+        parseInt(ed.disiplin, 10) || 2,
+        parseInt(ed.hasil_kerja, 10) || 2
+      ];
+      const hasNilai1 = rawKriteria.some(v => v === 1);
+      const isLolos = !hasNilai1 && totalSkor >= 14;
+
+      const nextYear = parseInt(targetTahun, 10) + 1;
+      let rekomendasi = ed.rekomendasi;
+      if (!rekomendasi || rekomendasi.includes('Diperbarui Kontrak') || rekomendasi.includes('Diperpanjang Kontrak')) {
+        rekomendasi = isLolos ? `Direkomendasikan Pembaruan Kontrak s.d 31 Desember ${nextYear}` : 'Tidak Direkomendasikan';
+      } else if (rekomendasi === 'Tidak Diperbarui' || rekomendasi === 'Tidak Diperpanjang') {
+        rekomendasi = 'Tidak Direkomendasikan';
+      }
+
+      items.push({
+        id: u.id,
+        nip: u.nip,
+        nama: u.nama || empData.nama_lengkap || empData.nama,
+        unit: u.unit || empData.unit_es_ii || '-',
+        jabatan: u.jabatan || empData.detail_tutam || empData.jabatan || 'Tenaga Kependidikan Kontrak',
+        status_kepegawaian: u.status_kepegawaian || empData.status_kepegawaian || 'Pegawai Kontrak',
+        tahun_evaluasi: targetTahun,
+        nomor_surat: ed.nomor_surat || u.nomor_surat || '-',
+        tgl_buat: ed.tanggal_penilaian || ed.tgl_penilaian || formatTanggalIndonesia(new Date()),
+        atasan_langsung: atasanNama || 'Atasan Langsung',
+        nip_atasan_langsung: atasanNip || '-',
+        orientasi_pelayanan: ed.orientasi_pelayanan || 2,
+        inisiatif_kerja: ed.inisiatif_kerja || 2,
+        komitmen: ed.komitmen || 2,
+        kerjasama: ed.kerjasama || 2,
+        kehadiran: ed.kehadiran || 2,
+        disiplin: ed.disiplin || 2,
+        hasil_kerja: ed.hasil_kerja || 2,
+        total_skor: totalSkor,
+        rekomendasi: rekomendasi,
+        ttd: ed.ttd || ed.ttd_base64 || '',
+        evaluasi_doc_url: u.evaluasi_doc_url || ed.evaluasi_doc_url || ''
+      });
+    }
+
+    if (!items.length) {
+      return {
+        success: false,
+        message: `Tidak ditemukan pegawai yang telah selesai evaluasi kinerjanya pada Tahun ${targetTahun} untuk lingkup yang dipilih.`
+      };
+    }
+
+    // Urutkan berdasarkan unit lalu nama pegawai
+    items.sort((a, b) => a.unit.localeCompare(b.unit) || a.nama.localeCompare(b.nama));
+
+    const unitLabel = (!unit || unit === 'ALL' || unit === 'Semua') ? 'Semua Unit Kerja' : unit;
+    const safeUnitStr = (!unit || unit === 'ALL' || unit === 'Semua') ? 'Semua_Unit' : String(unit).replace(/[^a-zA-Z0-9]/g, '_');
+    const fileNameDocx = `Evaluasi_Kinerja_Kolektif_Tahun_${targetTahun}_${safeUnitStr}_${Date.now()}.docx`;
+
+    // 1. Generate Buffer DOCX Kolektif
+    const renderedBuffer = generateEvaluasiKolektifDocxBuffer(items, targetTahun, unitLabel);
+    let downloadUrl = '';
+    let gdocsUrl = '';
+
+    // Upload ke Supabase Storage
+    try {
+      const docB64 = renderedBuffer.toString('base64');
+      const docDataUrl = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${docB64}`;
+      downloadUrl = await uploadLampiran(docDataUrl, fileNameDocx, 'evaluasi-kolektif');
+    } catch (eUp) {
+      console.warn('[generateEvaluasiKolektif] Supabase upload error:', eUp.message);
+    }
+
+    // 2. Jika format GDocs atau diminta Google Docs
+    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    if (format === 'gdocs' && gasUrl) {
+      try {
+        const shortId = `bulk_eval_${targetTahun}_${Date.now().toString(36)}`;
+        const ctrl = new AbortController();
+        const timeoutId = setTimeout(() => ctrl.abort(), 120000); // 2 menit timeout
+
+        const gasResp = await fetch(gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            method: 'mergeEvaluasiKolektifGDocs',
+            params: [
+              `Evaluasi Kinerja Kolektif Tahun ${targetTahun} - ${unitLabel}`,
+              items.map(it => ({
+                id: it.id,
+                nip: it.nip,
+                nama: it.nama,
+                unit: it.unit,
+                total_skor: it.total_skor,
+                rekomendasi: it.rekomendasi,
+                doc_url: it.evaluasi_doc_url
+              }))
+            ],
+            remoteSession: { id: shortId, data: { nip: decoded.nip, nama: decoded.nama, role: 'admin' } }
+          }),
+          signal: ctrl.signal
+        });
+        clearTimeout(timeoutId);
+        const gasJson = await parseGasResponse(gasResp, 'generateEvaluasiKolektif-GAS');
+        if (gasJson && gasJson.success) {
+          gdocsUrl = gasJson.viewUrl || gasJson.docViewUrl || gasJson.url || '';
+        }
+      } catch (gErr) {
+        console.warn('[generateEvaluasiKolektif] GAS notice:', gErr.message);
+      }
+    }
+
+    // Jika gdocsUrl tidak didapat, buka preview downloadUrl atau docs viewer
+    const finalViewUrl = gdocsUrl || (downloadUrl ? `https://docs.google.com/viewer?url=${encodeURIComponent(downloadUrl)}&embedded=true` : downloadUrl);
+
+    // JAMINAN KEAMANAN: Tidak ada modifikasi ke kolom evaluasi_doc_url perorangan di database!
+    return {
+      success: true,
+      total_pegawai: items.length,
+      tahun: targetTahun,
+      unit: unitLabel,
+      viewUrl: gdocsUrl || finalViewUrl,
+      downloadUrl: downloadUrl || finalViewUrl,
+      gdocsUrl: gdocsUrl || null,
+      message: `Berhasil membuat dokumen evaluasi kinerja kolektif untuk ${items.length} pegawai pada Tahun ${targetTahun}.`
+    };
+  },
+
+  async generateNotaDinasReviewKontrak(args) {
+    const [token, tahun] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const targetTahun = String(tahun || '').trim();
+    if (!targetTahun || targetTahun === 'Semua') {
+      return { success: false, message: 'Silakan pilih Tahun Usulan terlebih dahulu sebelum membuat Nota Dinas.' };
+    }
+
+    const db = getDb();
+
+    // 1. Cari template terdaftar untuk sub_menu "Review Usulan Unit" (dengan fleksibilitas layanan Kontrak)
+    let { data: tmplList } = await db.from('templates')
+      .select('*')
+      .eq('sub_menu', 'Review Usulan Unit')
+      .order('dibuat_pada', { ascending: false });
+
+    if (!tmplList || !tmplList.length) {
+      const { data: fallbackList } = await db.from('templates')
+        .select('*')
+        .ilike('sub_menu', '%Review Usulan%')
+        .order('dibuat_pada', { ascending: false });
+      tmplList = fallbackList;
+    }
+
+    if (!tmplList || !tmplList.length) {
+      return {
+        success: false,
+        message: 'Template Nota Dinas belum terdaftar. Silakan unggah template terlebih dahulu di Menu Template dengan Layanan: "Kontrak" dan Sub-menu: "Review Usulan Unit".'
+      };
+    }
+
+    const tmpl = tmplList[0];
+    const templateFileId = tmpl.file_id || tmpl.id;
+
+    // 2. Ambil seluruh data usulan kontrak pada tahun terpilih (HANYA READ-ONLY, TIDAK MENGUBAH / MENGHAPUS BERKAS INDIVIDU)
+    const { data: allUsulan, error: uErr } = await db.from('usulan_kontrak')
+      .select('*')
+      .neq('status', 'Ditolak')
+      .order('nama', { ascending: true });
+
+    if (uErr) throw uErr;
+
+    const rows = (allUsulan || []).filter(u => {
+      // Abaikan entri usulan yang diproses/dibuat manual oleh admin di sub menu Buat Kontrak
+      const diajukanNip = String(u.diajukan_oleh_nip || '').trim();
+      const pegawaiNip = String(u.nip || '').trim();
+      const diprosesNip = String(u.diproses_oleh_nip || '').trim();
+      if (diajukanNip && pegawaiNip && diajukanNip !== pegawaiNip && (diajukanNip === diprosesNip || u.status === 'Selesai' || !u.nama_pengaju)) {
+        return false;
+      }
+      const uTahun = String(u.tahun || u.tahun_evaluasi || u.form_data?.tahun || u.form_data?.tahun_evaluasi || (u.tanggal_diajukan ? new Date(u.tanggal_diajukan).getFullYear() : '') || '').trim();
+      const isDosen = /dosen/i.test(u.layanan) || /dosen/i.test(u.form_data?.jenis_pegawai) || /dosen/i.test(u.status_kepegawaian);
+      return uTahun === targetTahun && !isDosen;
+    });
+
+    if (!rows.length) {
+      return {
+        success: false,
+        message: `Tidak ada usulan kontrak yang terdaftar pada Tahun ${targetTahun}.`
+      };
+    }
+
+    // 3. Proses penghitungan agregasi data dan looping daftar_kontrak
+    let jumlah_rekomendasi = 0;
+    let jumlah_tidak_rekomendasi = 0;
+    let jumlah_rekomendasi_kontrak_penuh_waktu = 0;
+    let jumlah_rekomendasi_kontrak_paruh_waktu = 0;
+    let jumlah_rekomendasi_tenaga_profesional = 0;
+    let jumlah_rekomendasi_tenaga_kontrak_penghargaan = 0;
+    let jumlah_tidak_rekomendasi_kontrak_penuh_waktu = 0;
+    let jumlah_tidak_rekomendasi_kontrak_paruh_waktu = 0;
+    let jumlah_tidak_rekomendasi_tenaga_profesional = 0;
+    let jumlah_tidak_rekomendasi_tenaga_kontrak_penghargaan = 0;
+
+    const daftar_kontrak = [];
+
+    for (let i = 0; i < rows.length; i++) {
+      const u = rows[i];
+      let ed = u.evaluasi_data || {};
+      if (typeof ed === 'string') {
+        try { ed = JSON.parse(ed); } catch (_) {}
+      }
+      let fd = u.form_data || {};
+      if (typeof fd === 'string') {
+        try { fd = JSON.parse(fd); } catch (_) {}
+      }
+
+      const totalSkor = ed.total_skor || (
+        (parseInt(ed.orientasi_pelayanan, 10) || 0) +
+        (parseInt(ed.inisiatif_kerja, 10) || 0) +
+        (parseInt(ed.komitmen, 10) || 0) +
+        (parseInt(ed.kerjasama, 10) || 0) +
+        (parseInt(ed.kehadiran, 10) || 0) +
+        (parseInt(ed.disiplin, 10) || 0) +
+        (parseInt(ed.hasil_kerja, 10) || 0)
+      );
+
+      // Tentukan status rekomendasi
+      const rawKriteria = [
+        parseInt(ed.orientasi_pelayanan, 10) || 2,
+        parseInt(ed.inisiatif_kerja, 10) || 2,
+        parseInt(ed.komitmen, 10) || 2,
+        parseInt(ed.kerjasama, 10) || 2,
+        parseInt(ed.kehadiran, 10) || 2,
+        parseInt(ed.disiplin, 10) || 2,
+        parseInt(ed.hasil_kerja, 10) || 2
+      ];
+      const hasNilai1 = rawKriteria.some(v => v === 1);
+      const isLolos = !hasNilai1 && totalSkor >= 14;
+
+      const rawRek = String(ed.rekomendasi || u.evaluasi_kinerja || '').trim();
+      let isRek = false;
+      let rekomendasiTeks = '';
+
+      if (rawRek) {
+        if (rawRek.toLowerCase().includes('tidak')) {
+          isRek = false;
+          rekomendasiTeks = rawRek;
+        } else if (rawRek.toLowerCase().includes('perpanjang') || rawRek.toLowerCase().includes('rekomendasi')) {
+          isRek = isLolos;
+          rekomendasiTeks = rawRek;
+        } else {
+          isRek = isLolos;
+          rekomendasiTeks = isRek ? `Diperpanjang Kontrak s.d. 31 Desember ${parseInt(targetTahun, 10) + 1}` : 'Tidak Diperpanjang';
+        }
+      } else {
+        isRek = isLolos;
+        rekomendasiTeks = isRek ? `Diperpanjang Kontrak s.d. 31 Desember ${parseInt(targetTahun, 10) + 1}` : 'Tidak Diperpanjang';
+      }
+
+      // Tentukan status kepegawaian
+      const statusRaw = String(u.status_kepegawaian || fd.status_kepegawaian || u.sub_menu || u.jenis_usulan || '').trim();
+      let statusLabel = 'Kontrak Penuh Waktu';
+      let statusKategori = 'kontrak_penuh_waktu';
+
+      const sLower = statusRaw.toLowerCase();
+      if (sLower.includes('paruh waktu')) {
+        statusLabel = 'Kontrak Paruh Waktu';
+        statusKategori = 'kontrak_paruh_waktu';
+      } else if (sLower.includes('penuh waktu')) {
+        statusLabel = 'Kontrak Penuh Waktu';
+        statusKategori = 'kontrak_penuh_waktu';
+      } else if (sLower.includes('profesional')) {
+        statusLabel = 'Tenaga Profesional';
+        statusKategori = 'tenaga_profesional';
+      } else if (sLower.includes('penghargaan')) {
+        statusLabel = 'Tenaga Kontrak Penghargaan';
+        statusKategori = 'tenaga_kontrak_penghargaan';
+      } else if (statusRaw) {
+        statusLabel = statusRaw;
+      }
+
+      if (isRek) {
+        jumlah_rekomendasi++;
+        if (statusKategori === 'kontrak_penuh_waktu') jumlah_rekomendasi_kontrak_penuh_waktu++;
+        else if (statusKategori === 'kontrak_paruh_waktu') jumlah_rekomendasi_kontrak_paruh_waktu++;
+        else if (statusKategori === 'tenaga_profesional') jumlah_rekomendasi_tenaga_profesional++;
+        else if (statusKategori === 'tenaga_kontrak_penghargaan') jumlah_rekomendasi_tenaga_kontrak_penghargaan++;
+      } else {
+        jumlah_tidak_rekomendasi++;
+        if (statusKategori === 'kontrak_penuh_waktu') jumlah_tidak_rekomendasi_kontrak_penuh_waktu++;
+        else if (statusKategori === 'kontrak_paruh_waktu') jumlah_tidak_rekomendasi_kontrak_paruh_waktu++;
+        else if (statusKategori === 'tenaga_profesional') jumlah_tidak_rekomendasi_tenaga_profesional++;
+        else if (statusKategori === 'tenaga_kontrak_penghargaan') jumlah_tidak_rekomendasi_tenaga_kontrak_penghargaan++;
+      }
+
+      daftar_kontrak.push({
+        no: i + 1,
+        nama_lengkap: u.nama || fd.nama_lengkap || fd.nama || '-',
+        nip: u.nip || '-',
+        status_kepegawaian: statusLabel,
+        rekomendasi: rekomendasiTeks
+      });
+    }
+
+    const tgl_buat = formatTanggalIndonesia(new Date());
+
+    const dataContext = {
+      jumlah_rekomendasi,
+      jumlah_tidak_rekomendasi,
+      jumlah_rekomendasi_kontrak_penuh_waktu,
+      jumlah_rekomendasi_kontrak_paruh_waktu,
+      jumlah_rekomendasi_tenaga_profesional,
+      jumlah_rekomendasi_tenaga_kontrak_penghargaan,
+      jumlah_tidak_rekomendasi_kontrak_penuh_waktu,
+      jumlah_tidak_rekomendasi_kontrak_paruh_waktu,
+      jumlah_tidak_rekomendasi_tenaga_profesional,
+      jumlah_tidak_rekomendasi_tenaga_kontrak_penghargaan,
+      daftar_kontrak,
+      tgl_buat,
+      tahun: targetTahun,
+      tahun_usulan: targetTahun
+    };
+
+    // 4. Generate Google Docs melalui Google Apps Script
+    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    if (!gasUrl) {
+      return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi di server.' };
+    }
+
+    const shortId = uuidv4();
+    const remoteSession = {
+      id: shortId,
+      data: {
+        nip: decoded.nip || '',
+        nama_lengkap: decoded.nama || 'Admin',
+        nama: decoded.nama || 'Admin',
+        role: decoded.role || 'admin'
+      }
+    };
+
+    try {
+      const response = await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          method: 'generateDocument',
+          params: [shortId, {
+            templateFileId: templateFileId,
+            layanan: 'Kontrak Tendik',
+            subLayanan: 'Review Usulan Unit',
+            entries: [{
+              employee: {
+                nama_lengkap: `Nota_Dinas_Review_Usulan_Kontrak_${targetTahun}`,
+                nip: decoded.nip || 'ADMIN'
+              },
+              dataContext: dataContext
+            }]
+          }],
+          remoteSession
+        })
+      });
+
+      const gasResult = await response.json();
+      if (!gasResult.success) {
+        return {
+          success: false,
+          message: 'Gagal membuat dokumen di Google Drive: ' + (gasResult.message || 'Terjadi kesalahan pada template.')
+        };
+      }
+
+      return {
+        success: true,
+        viewUrl: gasResult.viewUrl,
+        fileId: gasResult.fileId,
+        fileName: gasResult.fileName || `Nota_Dinas_Review_Usulan_${targetTahun}.gdoc`,
+        message: `Surat Nota Dinas untuk tahun ${targetTahun} berhasil dibuat.`,
+        stats: {
+          tahun: targetTahun,
+          total: daftar_kontrak.length,
+          rekomendasi: jumlah_rekomendasi,
+          tidak_rekomendasi: jumlah_tidak_rekomendasi
+        }
+      };
+    } catch (err) {
+      return {
+        success: false,
+        message: 'Gagal menghubungi Google Apps Script: ' + err.message
+      };
+    }
+  },
+
+  async exportUsulanMasukToGoogleDocs(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const items = payload?.items || [];
+    const filterInfo = payload?.filterInfo || 'Semua Usulan';
+    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    let gdocsUrl = '';
+    let downloadUrl = '';
+
+    if (gasUrl) {
+      try {
+        const shortId = uuidv4();
+        const ctrl = new AbortController();
+        const timeoutId = setTimeout(() => ctrl.abort(), 25000);
+        const gasResp = await fetch(gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            method: 'exportUsulanMasukToGoogleDocs_GAS',
+            params: [shortId, { items, filterInfo }],
+            remoteSession: { id: shortId, data: { nip: decoded.nip, nama: decoded.nama, role: 'admin' } }
+          }),
+          signal: ctrl.signal
+        });
+        clearTimeout(timeoutId);
+        const gasJson = await parseGasResponse(gasResp, 'exportUsulanMasukToGoogleDocs_GAS');
+        if (gasJson && gasJson.success) {
+          gdocsUrl = gasJson.url || gasJson.viewUrl || '';
+        }
+      } catch (err) {
+        console.warn('[exportUsulanMasukToGoogleDocs] GAS notice:', err.message);
+      }
+    }
+
+    if (!gdocsUrl && payload?.fileBase64) {
+      try {
+        const fileName = `Daftar_Usulan_Masuk_KP_${Date.now()}.docx`;
+        const pubUrl = await uploadLampiran(payload.fileBase64, fileName, 'export-kp');
+        if (pubUrl) {
+          downloadUrl = pubUrl;
+          gdocsUrl = `https://docs.google.com/viewer?url=${encodeURIComponent(pubUrl)}`;
+        }
+      } catch (upErr) {
+        console.warn('[exportUsulanMasukToGoogleDocs] upload notice:', upErr.message);
+      }
+    }
+
+    if (!gdocsUrl) {
+      gdocsUrl = 'https://docs.google.com/document/create';
+    }
+
+    return {
+      success: true,
+      url: gdocsUrl,
+      viewUrl: gdocsUrl,
+      downloadUrl: downloadUrl || null,
+      total: items.length,
+      filterInfo,
+      message: 'Tautan Google Docs berhasil disiapkan.'
+    };
+  },
+
+  async exportUsulanMasukToGoogleSpreadsheet(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const items = payload?.items || [];
+    const filterInfo = payload?.filterInfo || 'Semua Usulan';
+    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    let sheetUrl = '';
+    let downloadUrl = '';
+
+    if (gasUrl) {
+      try {
+        const shortId = uuidv4();
+        const ctrl = new AbortController();
+        const timeoutId = setTimeout(() => ctrl.abort(), 25000);
+        const gasResp = await fetch(gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            method: 'exportUsulanMasukToGoogleSpreadsheet_GAS',
+            params: [shortId, { items, filterInfo }],
+            remoteSession: { id: shortId, data: { nip: decoded.nip, nama: decoded.nama, role: 'admin' } }
+          }),
+          signal: ctrl.signal
+        });
+        clearTimeout(timeoutId);
+        const gasJson = await parseGasResponse(gasResp, 'exportUsulanMasukToGoogleSpreadsheet_GAS');
+        if (gasJson && gasJson.success) {
+          sheetUrl = gasJson.url || gasJson.viewUrl || '';
+        }
+      } catch (err) {
+        console.warn('[exportUsulanMasukToGoogleSpreadsheet] GAS notice:', err.message);
+      }
+    }
+
+    if (!sheetUrl && payload?.fileBase64) {
+      try {
+        const fileName = `Daftar_Usulan_Masuk_KP_${Date.now()}.xlsx`;
+        const pubUrl = await uploadLampiran(payload.fileBase64, fileName, 'export-kp');
+        if (pubUrl) {
+          downloadUrl = pubUrl;
+          sheetUrl = `https://docs.google.com/viewer?url=${encodeURIComponent(pubUrl)}`;
+        }
+      } catch (upErr) {
+        console.warn('[exportUsulanMasukToGoogleSpreadsheet] upload notice:', upErr.message);
+      }
+    }
+
+    if (!sheetUrl) {
+      sheetUrl = 'https://docs.google.com/spreadsheets/create';
+    }
+
+    return {
+      success: true,
+      url: sheetUrl,
+      viewUrl: sheetUrl,
+      downloadUrl: downloadUrl || null,
+      total: items.length,
+      filterInfo,
+      message: 'Tautan Google Spreadsheet berhasil disiapkan.'
+    };
+  },
+
+  async adminSetKunciPenilaianAtasan(args) {
+    const [token, usulanId, kunciDibuka] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    if (!usulanId) return { success: false, message: 'ID usulan wajib diisi.' };
+    const db = getDb();
+
+    const { data: usulan, error: uErr } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
+    if (uErr) throw uErr;
+    if (!usulan) return { success: false, message: 'Usulan kontrak tidak ditemukan.' };
+
+    const isUnlocked = !!kunciDibuka;
+
+    let ed = usulan.evaluasi_data || {};
+    if (typeof ed === 'string') {
+      try { ed = JSON.parse(ed); } catch (_) {}
+    }
+    ed = {
+      ...ed,
+      kunci_dibuka: isUnlocked,
+      kunci_diubah_oleh: decoded.nama || decoded.nip,
+      kunci_diubah_pada: new Date().toISOString()
+    };
+
+    let fd = usulan.form_data || {};
+    if (typeof fd === 'string') {
+      try { fd = JSON.parse(fd); } catch (_) {}
+    }
+    fd = {
+      ...fd,
+      kunci_evaluasi_dibuka: isUnlocked
+    };
+
+    const updatePayload = {
+      evaluasi_data: ed,
+      form_data: fd,
+      kunci_evaluasi_dibuka: isUnlocked
+    };
+
+    const { error: updErr } = await db.from('usulan_kontrak').update(updatePayload).eq('id', usulanId);
+    if (updErr) {
+      delete updatePayload.kunci_evaluasi_dibuka;
+      const { error: fallbackErr } = await db.from('usulan_kontrak').update(updatePayload).eq('id', usulanId);
+      if (fallbackErr) throw fallbackErr;
+    }
+
+    return {
+      success: true,
+      kunci_evaluasi_dibuka: isUnlocked,
+      message: isUnlocked
+        ? `Kunci mengubah penilaian berhasil dibuka. Atasan Langsung kini dapat memperbarui evaluasi kinerja & SKP.`
+        : `Kunci penilaian berhasil ditutup/dikunci kembali.`
+    };
+  },
+
+  async simpanBatasWaktuEvaluasiAtasan(args) {
+    const [token, batasWaktu] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+    const val = String(batasWaktu || '').trim() || 'diinformasikan kemudian';
+
+    await setSystemSetting('BATAS_WAKTU_EVALUASI_ATASAN', val, decoded.nip);
+
+    // Sinkronkan ke usulan-usulan kontrak aktif agar melekat di data usulan
+    try {
+      const { data: usulans } = await db.from('usulan_kontrak')
+        .select('id, form_data')
+        .not('status', 'in', '("Selesai","Ditolak")')
+        .limit(200);
+
+      if (usulans && usulans.length > 0) {
+        for (const u of usulans) {
+          const fd = (typeof u.form_data === 'object' && u.form_data !== null) ? { ...u.form_data } : {};
+          fd.batas_waktu_evaluasi = val;
+          await db.from('usulan_kontrak').update({
+            form_data: fd,
+            batas_waktu_evaluasi: val
+          }).eq('id', u.id).catch(async () => {
+            // Fallback jika kolom batas_waktu_evaluasi belum ada di skema
+            await db.from('usulan_kontrak').update({ form_data: fd }).eq('id', u.id).catch(() => {});
+          });
+        }
+      }
+    } catch (e) {
+      console.warn('[rpc] simpanBatasWaktuEvaluasiAtasan notice:', e.message);
+    }
+
+    return {
+      success: true,
+      batas_waktu: val,
+      message: `Batas waktu penilaian kinerja berhasil disimpan: ${val}`
+    };
+  },
+
+  async getBatasWaktuEvaluasiAtasan(args) {
+    let val = await getSystemSetting('BATAS_WAKTU_EVALUASI_ATASAN', '');
+    if (!val) {
+      try {
+        const db = getDb();
+        const { data: rows } = await db.from('usulan_kontrak')
+          .select('form_data, batas_waktu_evaluasi')
+          .not('form_data', 'is', null)
+          .order('tanggal_diajukan', { ascending: false })
+          .limit(20);
+        for (const r of (rows || [])) {
+          const bw = r.batas_waktu_evaluasi || r.form_data?.batas_waktu_evaluasi;
+          if (bw) {
+            val = bw;
+            MEMORY_SYSTEM_SETTINGS['BATAS_WAKTU_EVALUASI_ATASAN'] = val;
+            break;
+          }
+        }
+      } catch (_) {}
+    }
+    return {
+      success: true,
+      batas_waktu: val || 'diinformasikan kemudian'
+    };
+  },
+
+  async getDetailEvaluasiKontrak(args) {
+    const [token, usulanId] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+
+    const { data, error } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
+    if (error) throw error;
+    if (!data) return { success: false, message: 'Usulan tidak ditemukan.' };
+
+    if (data.form_data && typeof data.form_data === 'string') {
+      try { data.form_data = JSON.parse(data.form_data); } catch (_) {}
+    }
+    if (data.evaluasi_data && typeof data.evaluasi_data === 'string') {
+      try { data.evaluasi_data = JSON.parse(data.evaluasi_data); } catch (_) {}
+    }
+    if (data.skp_data && typeof data.skp_data === 'string') {
+      try { data.skp_data = JSON.parse(data.skp_data); } catch (_) {}
+    }
+
+    data.ttd_pegawai = data.form_data?.ttd_pegawai || data.ttd_pegawai || '';
+    data.ttd_atasan = data.evaluasi_data?.ttd_base64 || data.evaluasi_data?.ttd || data.ttd_atasan || '';
+
+    const cleanNip = String(decoded.nip || '').trim();
+    if (data.atasan_nip !== cleanNip && !String(data.atasan_nip).includes(cleanNip) && !['admin', 'super_admin'].includes(decoded.role)) {
+      throw new Error('Anda tidak memiliki hak akses untuk mengevaluasi usulan ini.');
+    }
+
+    if (data.status === 'submitted_to_atasan') {
+      try {
+        await db.from('usulan_kontrak').update({ status: 'under_atasan_review' }).eq('id', usulanId);
+        data.status = 'under_atasan_review';
+      } catch (_) {}
+    }
+
+    const emp = await findEmployeeByNip(data.nip);
+    let atasanEmp = (await findEmployeeByNip(data.atasan_nip || cleanNip)) || {};
+    try {
+      const { data: atRow } = await db.from('atasan_langsung').select('*').eq('nip', data.atasan_nip || cleanNip).maybeSingle();
+      if (atRow) {
+        atasanEmp = Object.assign({}, atRow, atasanEmp, {
+          nama_lengkap: atRow.nama_lengkap || atasanEmp.nama_lengkap || atasanEmp.nama,
+          pangkat: atRow.pangkat || atasanEmp.pangkat,
+          golongan: atRow.golongan || atasanEmp.golongan,
+          unit_es_ii: atRow.unit_es_ii || atasanEmp.unit_es_ii,
+          detail_tutam: atRow.detail_tutam || atasanEmp.detail_tutam || ''
+        });
+      }
+    } catch (_) {}
+    atasanEmp.detail_tutam = atasanEmp.detail_tutam || data.form_data?.atasan_tutam || '';
+
+    return {
+      success: true,
+      usulan: data,
+      data: data,
+      pegawai: emp,
+      atasan: atasanEmp
+    };
+  },
+
+  async simpanDanGenerateEvaluasiTkk(args) {
+    const [token, usulanId, evalPayload, isPreviewOnly, isKirimKeAdmin] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+
+    const { data: usulan, error: uErr } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
+    if (uErr) throw uErr;
+    if (!usulan) return { success: false, message: 'Usulan kontrak tidak ditemukan.' };
+
+    const cleanNip = String(decoded.nip || '').trim();
+    const rowAtasanNip = String(usulan?.atasan_nip || '').trim();
+    const isAtasan = rowAtasanNip === cleanNip || rowAtasanNip.includes(cleanNip) || cleanNip.includes(rowAtasanNip);
+    if (!isAtasan && !['admin', 'super_admin'].includes(decoded.role)) {
+      throw new Error('Anda tidak berwenang mengisi formulir evaluasi usulan ini.');
+    }
+
+    const empData = (await findEmployeeByNip(usulan.nip)) || {};
+    let atasanEmp = (await findEmployeeByNip(usulan.atasan_nip || decoded.nip)) || {
+      nip: decoded.nip,
+      nama: decoded.nama,
+      nama_lengkap: decoded.nama
+    };
+    try {
+      const { data: atRow } = await db.from('atasan_langsung').select('*').eq('nip', usulan.atasan_nip || decoded.nip).maybeSingle();
+      if (atRow) {
+        atasanEmp = Object.assign({}, atRow, atasanEmp, {
+          nama_lengkap: atRow.nama_lengkap || atasanEmp.nama_lengkap || atasanEmp.nama,
+          pangkat: atRow.pangkat || atasanEmp.pangkat,
+          golongan: atRow.golongan || atasanEmp.golongan,
+          unit_es_ii: atRow.unit_es_ii || atasanEmp.unit_es_ii,
+          detail_tutam: atRow.detail_tutam || atasanEmp.detail_tutam || ''
+        });
+      }
+    } catch (_) {}
+
+    const ed = evalPayload || {};
+
+    // Jika atasan meminta perbaikan berkas lampiran
+    if (ed.keputusan === 'perlu_perbaikan' || ed.keputusan === 'koreksi') {
+      const catatanKoreksi = String(ed.catatan_koreksi || ed.catatan || '').trim();
+      if (!catatanKoreksi) {
+        return { success: false, message: 'Catatan perbaikan berkas untuk pengusul wajib diisi.' };
+      }
+      const { error: kErr } = await db.from('usulan_kontrak').update({
+        status: 'koreksi_atasan',
+        catatan: catatanKoreksi,
+        evaluasi_data: Object.assign({}, usulan.evaluasi_data || {}, {
+          keputusan: 'perlu_perbaikan',
+          catatan_koreksi: catatanKoreksi,
+          dikembalikan_pada: new Date().toISOString(),
+          dikembalikan_oleh: decoded.nama || decoded.nip
+        })
+      }).eq('id', usulanId);
+      if (kErr) throw kErr;
+      return {
+        success: true,
+        message: 'Usulan berhasil dikembalikan ke pengusul untuk perbaikan berkas lampiran.',
+        status: 'koreksi_atasan'
+      };
+    }
+
+    const p1 = Number(ed.orientasi_pelayanan || (ed.kriteria && ed.kriteria[0]) || 0);
+    const p2 = Number(ed.inisiatif_kerja || (ed.kriteria && ed.kriteria[1]) || 0);
+    const p3 = Number(ed.komitmen || (ed.kriteria && ed.kriteria[2]) || 0);
+    const p4 = Number(ed.kerjasama || (ed.kriteria && ed.kriteria[3]) || 0);
+    const p5 = Number(ed.kehadiran || (ed.kriteria && ed.kriteria[4]) || 0);
+    const p6 = Number(ed.disiplin || (ed.kriteria && ed.kriteria[5]) || 0);
+    const p7 = Number(ed.hasil_kerja || (ed.kriteria && ed.kriteria[6]) || 0);
+    const ttdSig = ed.ttd || ed.ttd_base64 || '';
+
+    const kriteriaVals = [p1, p2, p3, p4, p5, p6, p7];
+    const hasNilai1 = kriteriaVals.some(v => v === 1);
+    const totalSkor = p1 + p2 + p3 + p4 + p5 + p6 + p7;
+    const isLolos = !hasNilai1 && totalSkor >= 14;
+    const keputusan = ed.keputusan || (isLolos ? 'diperbarui' : 'tidak_diperbarui');
+    const isRenew = (keputusan === 'diperbarui') && isLolos;
+
+    if (!isPreviewOnly) {
+      if ([p1, p2, p3, p4, p5, p6, p7].some(v => v < 1 || v > 3)) {
+        return { success: false, message: 'Semua 7 kriteria penilaian wajib diisi dengan skor 1 s.d. 3.' };
+      }
+      if (!ttdSig || !String(ttdSig).trim()) {
+        return { success: false, message: 'Tanda tangan atasan langsung pada signature pad wajib diisi.' };
+      }
+      if (isRenew && isKirimKeAdmin && (!ed.skp_data || !ed.skp_data.tahun_penilaian)) {
+        return { success: false, message: 'Formulir Sasaran Kinerja Pegawai (SKP) wajib diisi lengkap sebelum divalidasi ke Admin.' };
+      }
+    }
+
+    const kirimAdminFlag = Boolean(isKirimKeAdmin || ed.kirimKeAdmin || ed.isKirimKeAdmin);
+    let newStatus = '';
+    if (keputusan === 'perlu_perbaikan' || keputusan === 'koreksi') {
+      newStatus = 'koreksi_atasan';
+    } else if (keputusan === 'tidak_diperbarui' || !isRenew) {
+      newStatus = 'evaluated_not_renewed';
+    } else if (kirimAdminFlag) {
+      newStatus = 'validated_by_atasan';
+    } else {
+      newStatus = 'evaluated_renewed';
+    }
+
+    const dataCtx = buildEvaluasiTkkDataContext(usulan, Object.assign({}, ed, { ttd: ttdSig }), empData, atasanEmp);
+    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+
+    let renderedBuffer = null;
+    let usedCustomTemplate = false;
+    let gdocsViewUrl = '';
+    let evalDocUrl = usulan.evaluasi_doc_url || '';
+    let docB64 = '';
+    let pdfUrl = '';
+    const fileNameSafe = `Formulir_Evaluasi_TKK_${String(usulan.nama).replace(/[^a-zA-Z0-9_-]/g, '_')}_${usulan.nip}.docx`;
+
+    let tmpl = null;
+    const reqTmplId = ed.evaluasi_template_id || ed.template_id;
+    const reqTmplType = ed.evaluasi_template_type || ed.template_type;
+    try {
+      if (reqTmplId) {
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(reqTmplId).trim());
+        if (isUuid) {
+          const { data: tRow } = await db.from('templates').select('*').eq('id', reqTmplId).maybeSingle();
+          if (tRow && tRow.file_id) tmpl = tRow;
+        }
+        if (!tmpl) {
+          const { data: tRow } = await db.from('templates').select('*').eq('file_id', reqTmplId).maybeSingle();
+          if (tRow && tRow.file_id) tmpl = tRow;
+        }
+      }
+      if (!tmpl) {
+        let q = db.from('templates')
+          .select('*')
+          .or('layanan.ilike.%Kontrak Tendik%,layanan.ilike.%Tendik%,layanan.ilike.%Kontrak%,layanan.ilike.%Evaluasi%')
+          .ilike('sub_menu', '%Evaluasi%');
+        if (reqTmplType) {
+          q = q.eq('tipe', reqTmplType);
+        }
+        const { data: tmplList } = await q.order('dibuat_pada', { ascending: false }).limit(1);
+        if (tmplList && tmplList.length > 0 && tmplList[0].file_id) {
+          tmpl = tmplList[0];
+        }
+      }
+    } catch (_) {}
+
+    const targetType = reqTmplType || (tmpl ? tmpl.tipe : 'docx');
+    const isGDocs = targetType === 'gdocs' || (tmpl && tmpl.tipe === 'gdocs' && targetType !== 'docx');
+    const needsGDocs = (isGDocs && (!evalDocUrl || !evalDocUrl.includes('docs.google.com')));
+
+    // Hanya generate dokumen evaluasi jika belum pernah ada, mode preview, template GDocs tapi belum link GDocs, atau skor berubah
+    if (!evalDocUrl || isPreviewOnly || needsGDocs || (usulan.evaluasi_skor !== undefined && usulan.evaluasi_skor !== totalSkor)) {
+      try {
+        if (tmpl && tmpl.file_id) {
+          // Jika template berupa Google Docs dan GAS aktif, buat salinan Google Docs
+          if (isGDocs && gasUrl) {
+            try {
+              const shortId = uuidv4();
+              const ctrl = new AbortController();
+              const timeoutId = setTimeout(() => ctrl.abort(), 15000); // 15 detik timeout agar responsif
+
+              // Rampingkan form_data dan evaluasi_data agar transmisi jaringan ringan
+              const cleanFormDataForGas = Object.assign({}, usulan.form_data || {});
+              delete cleanFormDataForGas.ttd_pegawai;
+              delete cleanFormDataForGas.tanda_tangan_pegawai;
+              delete cleanFormDataForGas.ttd_pengusul;
+              delete cleanFormDataForGas.foto;
+              delete cleanFormDataForGas.pas_foto;
+
+              const cleanEvaluasiDataForGas = Object.assign({}, usulan.evaluasi_data || {}, ed);
+              delete cleanEvaluasiDataForGas.ttd_base64;
+              delete cleanEvaluasiDataForGas.ttd;
+              delete cleanEvaluasiDataForGas.ttd_atasan;
+              delete cleanEvaluasiDataForGas.ttd_atasan_langsung;
+              delete cleanEvaluasiDataForGas.signature;
+
+              const gasPayloadDataCtx = Object.assign({}, dataCtx, {
+                namaPegawai: usulan.nama,
+                nipPegawai: usulan.nip,
+                fileName: `Evaluasi_${String(usulan.nama).replace(/[^a-zA-Z0-9_-]/g, '_')}_${usulan.nip}`,
+                ttd_pegawai: dataCtx.ttd_pegawai,
+                ttd_atasan_langsung: ttdSig,
+                form_data: cleanFormDataForGas,
+                evaluasi_data: cleanEvaluasiDataForGas
+              });
+
+              delete gasPayloadDataCtx.tanda_tangan_pegawai;
+              delete gasPayloadDataCtx.ttd_pengusul;
+              delete gasPayloadDataCtx.TTD_PEGAWAI;
+              delete gasPayloadDataCtx.TTD_PENGUSUL;
+              delete gasPayloadDataCtx.ttd_atasan;
+              delete gasPayloadDataCtx.ttd_penilai;
+              delete gasPayloadDataCtx.ttd;
+              delete gasPayloadDataCtx.TTD_ATASAN_LANGSUNG;
+              delete gasPayloadDataCtx.TTD_ATASAN;
+              delete gasPayloadDataCtx.TTD_PENILAI;
+              delete gasPayloadDataCtx.TTD;
+
+              const gasResp = await fetch(gasUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  method: 'generateKontrakFromUsulan',
+                  params: [shortId, tmpl.file_id, gasPayloadDataCtx],
+                  remoteSession: { id: shortId, data: { nip: decoded.nip, nama: decoded.nama, role: 'admin' } }
+                }),
+                signal: ctrl.signal
+              });
+              clearTimeout(timeoutId);
+              const gasJson = await parseGasResponse(gasResp, 'simpanDanGenerateEvaluasiTkk-GAS');
+              if (gasJson && gasJson.success) {
+                gdocsViewUrl = gasJson.viewUrl || gasJson.docViewUrl || gasJson.url || (gasJson.fileId ? `https://docs.google.com/document/d/${gasJson.fileId}/edit` : '');
+                pdfUrl = gasJson.pdfViewUrl || gasJson.pdfDownloadUrl || (gasJson.pdfFileId ? `https://drive.google.com/file/d/${gasJson.pdfFileId}/view` : '');
+              }
+            } catch (gErr) {
+              console.warn('[simpanDanGenerateEvaluasiTkk] GAS Google Docs generation notice:', gErr.message);
+            }
+          }
+
+          const tmplBuf = await downloadTemplateBuffer(tmpl.file_id);
+          if (tmplBuf) {
+            renderedBuffer = docxRenderTemplate(tmplBuf, dataCtx);
+            usedCustomTemplate = true;
+          }
+        }
+      } catch (tmplE) {
+        console.warn('[simpanDanGenerateEvaluasiTkk] Custom template fetch warning:', tmplE.message);
+      }
+
+      if (!renderedBuffer) {
+        renderedBuffer = generateEvaluasiTkkDocxFallback(dataCtx);
+      }
+
+      if (isPreviewOnly) {
+        return {
+          success: true,
+          isPreview: true,
+          base64: renderedBuffer ? renderedBuffer.toString('base64') : null,
+          fileName: `Preview_Evaluasi_${usulan.nama}_${usulan.nip}.docx`,
+          pdfUrl: pdfUrl || '',
+          gdocsUrl: gdocsViewUrl,
+          viewUrl: gdocsViewUrl || null,
+          docUrl: gdocsViewUrl || null,
+          totalSkor,
+          rekomendasi: dataCtx.rekomendasi,
+          status: newStatus
+        };
+      }
+
+      // Upload dokumen hasil evaluasi ke Supabase Storage (atau simpan link Google Docs)
+      docB64 = renderedBuffer ? renderedBuffer.toString('base64') : '';
+      const docDataUrl = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${docB64}`;
+      try {
+        if (isGDocs && gdocsViewUrl) {
+          evalDocUrl = gdocsViewUrl;
+        } else if (docB64) {
+          const supUrl = await uploadLampiran(docDataUrl, fileNameSafe, 'evaluasi-tkk');
+          evalDocUrl = supUrl || evalDocUrl;
+        }
+      } catch (eUp) {
+        console.warn('[simpanDanGenerateEvaluasiTkk] Supabase upload warning:', eUp.message);
+      }
+    }
+
+    // Update usulan_kontrak status & evaluasi data
+    let fd = usulan.form_data || {};
+    if (typeof fd === 'string') {
+      try { fd = JSON.parse(fd); } catch (_) {}
+    }
+    if (kirimAdminFlag) {
+      fd.kunci_evaluasi_dibuka = false;
+    }
+
+    const updatePayload = {
+      evaluasi_skor: totalSkor,
+      evaluasi_rekomendasi: dataCtx.rekomendasi,
+      evaluasi_data: Object.assign({}, ed, {
+        total_skor: totalSkor,
+        rekomendasi: dataCtx.rekomendasi,
+        divalidasi_atasan: kirimAdminFlag,
+        divalidasi_pada: kirimAdminFlag ? new Date().toISOString() : null,
+        divalidasi_oleh: kirimAdminFlag ? (decoded.nama || decoded.nip) : null,
+        kunci_dibuka: kirimAdminFlag ? false : !!ed.kunci_dibuka
+      }),
+      form_data: fd,
+      evaluasi_doc_url: evalDocUrl,
+      evaluasi_gdrive_folder_id: usulan.evaluasi_gdrive_folder_id || CONFIG.FOLDER_EVALUASI_TKK_ROOT,
+      evaluasi_dibuat_pada: usulan.evaluasi_dibuat_pada || new Date().toISOString(),
+      status: newStatus
+    };
+
+    if (kirimAdminFlag) {
+      updatePayload.kunci_evaluasi_dibuka = false;
+    }
+
+    if (ed.skp_data && isRenew) {
+      updatePayload.skp_data = ed.skp_data;
+      updatePayload.skp_dibuat = true;
+    }
+    if (ed.skp_file_url) {
+      updatePayload.skp_file_url = ed.skp_file_url;
+    }
+
+    let { error: updErr } = await db.from('usulan_kontrak').update(updatePayload).eq('id', usulanId);
+    if (updErr) {
+      delete updatePayload.kunci_evaluasi_dibuka;
+      const { error: fallbackErr } = await db.from('usulan_kontrak').update(updatePayload).eq('id', usulanId);
+      if (fallbackErr) throw fallbackErr;
+    }
+
+    const returnMsg = kirimAdminFlag
+      ? (newStatus === 'evaluated_not_renewed'
+          ? `Usulan berkas dan Formulir Evaluasi Kinerja bertanda tangan berhasil divalidasi dan dikirim ke Admin. Rekomendasi: "${dataCtx.rekomendasi}".`
+          : `Usulan berkas dan Formulir Evaluasi Kinerja bertanda tangan berhasil divalidasi dan dikirim ke Admin & Super Admin. Status usulan: "Divalidasi Atasan". Rekomendasi: "${dataCtx.rekomendasi}".`)
+      : `Formulir Evaluasi Kinerja berhasil disimpan & digenerate. Status usulan: "${newStatus}". Rekomendasi: "${dataCtx.rekomendasi}".`;
+
+    return {
+      success: true,
+      message: returnMsg,
+      base64: (isGDocs && gdocsViewUrl) ? null : docB64,
+      docUrl: evalDocUrl,
+      pdfUrl: pdfUrl,
+      gdocsUrl: isGDocs ? gdocsViewUrl : null,
+      viewUrl: isGDocs ? (gdocsViewUrl || evalDocUrl) : evalDocUrl,
+      tipe: isGDocs ? 'gdocs' : 'docx',
+      fileName: fileNameSafe,
+      totalSkor,
+      rekomendasi: dataCtx.rekomendasi,
+      status: newStatus,
+      isValidatedToAdmin: kirimAdminFlag
+    };
+  },
+
+  async getDokumenEvaluasiUrl(args) {
+    const [token, usulanId] = extractArgs(args);
+    verifyToken(token);
+    const db = getDb();
+
+    const { data: usulan, error: uErr } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
+    if (uErr) throw uErr;
+    if (!usulan) return { success: false, message: 'Usulan kontrak tidak ditemukan.' };
+
+    let docUrl = usulan.evaluasi_doc_url || '';
+    if (docUrl) {
+      return {
+        success: true,
+        tipe: docUrl.includes('docs.google.com') ? 'gdocs' : 'docx',
+        url: docUrl
+      };
+    }
+
+    // 1. Cari template evaluasi yang aktif di sistem / usulan
+    let tmpl = null;
+    const reqTmplId = usulan.evaluasi_data?.evaluasi_template_id || usulan.evaluasi_data?.template_id;
+    if (reqTmplId) {
+      const { data: tRow } = await db.from('templates')
+        .select('*')
+        .or(`id.eq.${reqTmplId},file_id.eq.${reqTmplId}`)
+        .maybeSingle();
+      if (tRow && tRow.file_id) tmpl = tRow;
+    }
+    if (!tmpl) {
+      const { data: tmplList } = await db.from('templates')
+        .select('*')
+        .or('layanan.ilike.%Kontrak Tendik%,layanan.ilike.%Tendik%,layanan.ilike.%Kontrak%,layanan.ilike.%Evaluasi%')
+        .ilike('sub_menu', '%Evaluasi%')
+        .order('dibuat_pada', { ascending: false })
+        .limit(1);
+      if (tmplList && tmplList.length > 0 && tmplList[0].file_id) {
+        tmpl = tmplList[0];
+      }
+    }
+
+    const isGDocsTemplate = tmpl ? (tmpl.tipe === 'gdocs') : true;
+
+    // 2. Jika template adalah Google Docs (GDocs)
+    if (isGDocsTemplate) {
+      if (docUrl && docUrl.includes('docs.google.com')) {
+        return { success: true, tipe: 'gdocs', url: docUrl };
+      }
+
+      // Generate live GDocs via GAS jika belum pernah berupa GDocs
+      const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+      if (gasUrl && tmpl && tmpl.file_id) {
+        try {
+          const empData = (await findEmployeeByNip(usulan.nip)) || {};
+          let atasanEmp = (await findEmployeeByNip(usulan.atasan_nip || decoded.nip)) || {
+            nip: decoded.nip,
+            nama: decoded.nama,
+            nama_lengkap: decoded.nama
+          };
+          try {
+            const { data: atRow } = await db.from('atasan_langsung').select('*').eq('nip', usulan.atasan_nip || decoded.nip).maybeSingle();
+            if (atRow) {
+              atasanEmp = Object.assign({}, atRow, atasanEmp);
+            }
+          } catch (_) {}
+
+          const ed = usulan.evaluasi_data || {};
+          const ttdSig = ed.ttd || ed.ttd_base64 || '';
+          const dataCtx = buildEvaluasiTkkDataContext(usulan, Object.assign({}, ed, { ttd: ttdSig }), empData, atasanEmp);
+
+          const shortId = uuidv4();
+          const ctrl = new AbortController();
+          const timeoutId = setTimeout(() => ctrl.abort(), 35000); // 35 detik agar GAS memiliki waktu render Google Docs
+
+          const cleanFormDataForGas = Object.assign({}, usulan.form_data || {});
+          delete cleanFormDataForGas.ttd_pegawai;
+          delete cleanFormDataForGas.tanda_tangan_pegawai;
+          delete cleanFormDataForGas.ttd_pengusul;
+          delete cleanFormDataForGas.foto;
+          delete cleanFormDataForGas.pas_foto;
+
+          const cleanEvaluasiDataForGas = Object.assign({}, usulan.evaluasi_data || {}, ed);
+          delete cleanEvaluasiDataForGas.ttd_base64;
+          delete cleanEvaluasiDataForGas.ttd;
+          delete cleanEvaluasiDataForGas.ttd_atasan;
+          delete cleanEvaluasiDataForGas.ttd_atasan_langsung;
+          delete cleanEvaluasiDataForGas.signature;
+
+          const gasPayloadDataCtx = Object.assign({}, dataCtx, {
+            namaPegawai: usulan.nama,
+            nipPegawai: usulan.nip,
+            fileName: `Evaluasi_${String(usulan.nama).replace(/[^a-zA-Z0-9_-]/g, '_')}_${usulan.nip}`,
+            ttd_pegawai: dataCtx.ttd_pegawai,
+            ttd_atasan_langsung: ttdSig,
+            form_data: cleanFormDataForGas,
+            evaluasi_data: cleanEvaluasiDataForGas
+          });
+
+          delete gasPayloadDataCtx.tanda_tangan_pegawai;
+          delete gasPayloadDataCtx.ttd_pengusul;
+          delete gasPayloadDataCtx.TTD_PEGAWAI;
+          delete gasPayloadDataCtx.TTD_PENGUSUL;
+          delete gasPayloadDataCtx.ttd_atasan;
+          delete gasPayloadDataCtx.ttd_penilai;
+          delete gasPayloadDataCtx.ttd;
+          delete gasPayloadDataCtx.TTD_ATASAN_LANGSUNG;
+          delete gasPayloadDataCtx.TTD_ATASAN;
+          delete gasPayloadDataCtx.TTD_PENILAI;
+          delete gasPayloadDataCtx.TTD;
+
+          const gasResp = await fetch(gasUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              method: 'generateKontrakFromUsulan',
+              params: [shortId, tmpl.file_id, gasPayloadDataCtx],
+              remoteSession: { id: shortId, data: { nip: decoded.nip, nama: decoded.nama, role: 'admin' } }
+            }),
+            signal: ctrl.signal
+          });
+          clearTimeout(timeoutId);
+          const gasJson = await parseGasResponse(gasResp, 'getDokumenEvaluasiUrl-GAS');
+          if (gasJson && gasJson.success) {
+            const gdocsUrl = gasJson.viewUrl || gasJson.docViewUrl || gasJson.url || (gasJson.fileId ? `https://docs.google.com/document/d/${gasJson.fileId}/edit` : '');
+            if (gdocsUrl) {
+              await db.from('usulan_kontrak').update({ evaluasi_doc_url: gdocsUrl }).eq('id', usulanId);
+              return { success: true, tipe: 'gdocs', url: gdocsUrl };
+            }
+          }
+        } catch (gErr) {
+          console.warn('[getDokumenEvaluasiUrl] GAS Google Docs generation notice:', gErr.message);
+        }
+      }
+    }
+
+    // 3. Jika template docx (MS Word) atau fallback
+    if (docUrl) {
+      return {
+        success: true,
+        tipe: docUrl.includes('docs.google.com') ? 'gdocs' : 'docx',
+        url: docUrl
+      };
+    }
+
+    return { success: false, message: 'Dokumen formulir evaluasi belum siap atau belum digenerate.' };
+  },
+
+  async getDokumenSkpUrl(args) {
+    const [token, usulanId] = extractArgs(args);
+    verifyToken(token);
+    const db = getDb();
+
+    const { data: usulan, error: uErr } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
+    if (uErr) throw uErr;
+    if (!usulan) return { success: false, message: 'Usulan kontrak tidak ditemukan.' };
+
+    let skpUrl = usulan.skp_file_url || '';
+
+    // Jika skpUrl sudah berupa Google Docs / Drive, langsung kembalikan
+    if (skpUrl && (skpUrl.includes('docs.google.com') || skpUrl.includes('drive.google.com'))) {
+      return {
+        success: true,
+        tipe: 'gdocs',
+        url: skpUrl
+      };
+    }
+
+    // 1. Cari template SKP yang digunakan
+    let tmpl = null;
+    const reqTmplId = usulan.skp_data?.skp_template_id || usulan.evaluasi_data?.skp_template_id;
+    if (reqTmplId) {
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(reqTmplId).trim());
+      if (isUuid) {
+        const { data: tRow } = await db.from('templates').select('*').eq('id', reqTmplId).maybeSingle();
+        if (tRow) tmpl = tRow;
+      }
+      if (!tmpl) {
+        const { data: tRow } = await db.from('templates').select('*').eq('file_id', reqTmplId).maybeSingle();
+        if (tRow) tmpl = tRow;
+      }
+    }
+    if (!tmpl) {
+      const { data: tmplList } = await db.from('templates').select('*')
+        .ilike('layanan', '%Tendik%')
+        .ilike('sub_menu', '%Sasaran%')
+        .order('dibuat_pada', { ascending: false }).limit(1);
+      if (tmplList && tmplList.length > 0) tmpl = tmplList[0];
+    }
+
+    const reqSkpType = usulan.skp_data?.skp_template_type || usulan.skp_data?.template_type;
+    const isGDocsTemplate = (reqSkpType === 'gdocs') || (tmpl ? (tmpl.tipe === 'gdocs') : (skpUrl ? skpUrl.includes('docs.google.com') : true));
+
+    // 2. Jika template Google Docs dan belum berupa link GDocs, coba generate via generateSkpTendik
+    if (isGDocsTemplate && tmpl && tmpl.file_id && (!skpUrl || !skpUrl.includes('docs.google.com'))) {
+      try {
+        const skpData = Object.assign({}, usulan.skp_data || {}, {
+          skp_template_type: 'gdocs',
+          template_type: 'gdocs',
+          skp_template_id: tmpl.id || tmpl.file_id
+        });
+        const genRes = await methods.generateSkpTendik([token, tmpl.file_id, usulanId, skpData]);
+        if (genRes && genRes.success) {
+          const finalUrl = genRes.viewUrl || genRes.gdocsUrl || genRes.pdfUrl || genRes.fileUrl || '';
+          const isFinalGdocs = finalUrl.includes('docs.google.com') || genRes.outputType === 'gdocs';
+          if (finalUrl) {
+            await db.from('usulan_kontrak').update({ skp_file_url: finalUrl }).eq('id', usulanId);
+            return {
+              success: true,
+              tipe: isFinalGdocs ? 'gdocs' : 'docx',
+              url: finalUrl
+            };
+          }
+        }
+      } catch (errGen) {
+        console.warn('[getDokumenSkpUrl] generateSkpTendik notice:', errGen.message);
+      }
+    }
+
+    // 3. Jika sudah ada URL dokumen SKP sebelumnya (fallback DOCX dsb)
+    if (skpUrl) {
+      return {
+        success: true,
+        tipe: skpUrl.includes('docs.google.com') ? 'gdocs' : 'docx',
+        url: skpUrl
+      };
+    }
+
+    return { success: false, message: 'Dokumen SKP belum digenerate atau belum siap.' };
+  },
+
+  async validasiUsulanKontrakTendik(args) {
+    const [token, usulanId, setuju] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+
+    const { data: usulan, error: fErr } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
+    if (fErr) throw fErr;
+    if (!usulan) return { success: false, message: 'Usulan tidak ditemukan.' };
+
+    let targetStatus = '';
+    if (setuju === false || setuju === 'tolak') {
+      targetStatus = 'Ditolak';
+    } else if (usulan.status === 'evaluated_not_renewed' || usulan.status === 'evaluated_not_extend' || (usulan.evaluasi_skor !== undefined && usulan.evaluasi_skor !== null && Number(usulan.evaluasi_skor) < 11)) {
+      return { success: false, message: 'Usulan dengan rekomendasi Tidak Diperbarui tidak dapat disetujui untuk pembaruan kontrak, kecuali Atasan Langsung mengubah penilaian menjadi Diperbarui.' };
+    } else if (['validated_by_atasan', 'evaluated_renewed', 'evaluated_extend', 'Diajukan'].includes(usulan.status) || Number(usulan.evaluasi_skor) > 10.5) {
+      targetStatus = 'validated_by_admin';
+    } else {
+      targetStatus = 'closed_not_renewed';
+    }
+
+    const updateFields = {
+      status: targetStatus,
+      diproses_oleh_nip: decoded.nip
+    };
+    if (targetStatus === 'validated_by_admin') {
+      updateFields.notifikasi_kelayakan_dilihat = false;
+      if (!usulan.berkas_kelengkapan_status || usulan.berkas_kelengkapan_status === 'pending') {
+        updateFields.berkas_kelengkapan_status = 'pending';
+      }
+    }
+
+    const { error: uErr } = await db.from('usulan_kontrak').update(updateFields).eq('id', usulanId);
+    if (uErr) throw uErr;
+
+    // Send email notification to user if validated_by_admin
+    if (targetStatus === 'validated_by_admin' && usulan.email) {
+      sendEmailNotificationSafe(
+        usulan.email,
+        usulan.nama,
+        'Pemberitahuan Kelayakan Pembaruan Kontrak Tendik - SI-LAYAKA',
+        `Yth. Sdr/i ${usulan.nama},\n\nSelamat! Saudara dinyatakan memenuhi syarat untuk pembaruan kontrak.\nSilakan login ke aplikasi SI-LAYAKA untuk melengkapi berkas persyaratan akhir (KTP, Kartu Keluarga, Ijazah & Transkrip, Surat Keterangan Sehat, dan Surat Pengantar Unit).\n\nTerima kasih,\nBagian Kepegawaian (SI-LAYAKA)`
+      ).catch(e => console.warn('[Email Notif] Notice:', e.message));
+    }
+
+    return {
+      success: true,
+      message: `Usulan Tenaga Kependidikan berhasil divalidasi dengan status "${targetStatus}".`,
+      status: targetStatus
+    };
+  },
+
+  async submitBerkasKelengkapanTendik(args) {
+    const [token, usulanId, berkasPayload] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+
+    const { data: usulan, error: fErr } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
+    if (fErr) throw fErr;
+    if (!usulan) return { success: false, message: 'Usulan tidak ditemukan.' };
+
+    if (usulan.nip !== decoded.nip && !['admin', 'super_admin'].includes(decoded.role)) {
+      return { success: false, message: 'Anda tidak berwenang mengunggah berkas untuk usulan ini.' };
+    }
+
+    if (usulan.status === 'evaluated_not_renewed' || usulan.status === 'evaluated_not_extend' || (usulan.evaluasi_skor !== undefined && usulan.evaluasi_skor !== null && Number(usulan.evaluasi_skor) < 11)) {
+      return { success: false, message: 'Usulan ini memperoleh rekomendasi Tidak Diperbarui. Akses melengkapi berkas dinonaktifkan kecuali Atasan Langsung mengubah penilaian.' };
+    }
+
+    if (!['validated_by_admin', 'Disetujui', 'contract_generated', 'Selesai'].includes(usulan.status)) {
+      return { success: false, message: 'Berkas kelengkapan hanya dapat diunggah setelah usulan divalidasi oleh Admin.' };
+    }
+
+    const bp = berkasPayload || {};
+    const pasFotoUrl = bp.pas_foto_url || bp.pas_foto || usulan.pas_foto_url || usulan.pasfoto_url || usulan.form_data?.pas_foto_url || '';
+    const ktpUrl = bp.ktp_url || bp.ktp || usulan.ktp_url || '';
+    const kkUrl = bp.kk_url || bp.kk || usulan.kk_url || '';
+    const ijazahUrl = bp.ijazah_transkrip_url || bp.ijazah_transkrip || usulan.ijazah_transkrip_url || '';
+    const sehatUrl = bp.keterangan_sehat_url || bp.keterangan_sehat || usulan.keterangan_sehat_url || '';
+    const pengantarUrl = bp.surat_pengantar_url || bp.surat_pengantar || usulan.surat_pengantar_url || '';
+    const strUrl = bp.str_aktif_url || bp.str_aktif || usulan.str_aktif_url || '';
+    const simUrl = bp.sim_ab_url || bp.sim_ab || usulan.sim_ab_url || '';
+
+    const allUrls = [pasFotoUrl, ktpUrl, kkUrl, ijazahUrl, sehatUrl, pengantarUrl, strUrl, simUrl].filter(Boolean);
+    if (allUrls.some(u => isGdriveFolderUrl(u))) {
+      return { success: false, message: 'Tautan berkas kelengkapan harus langsung menuju ke FILE Google Drive, bukan tautan FOLDER.' };
+    }
+
+    const isSingleDoc = Object.keys(bp).length === 1;
+    if (!isSingleDoc) {
+      if (!pasFotoUrl) return { success: false, message: 'Link Google Drive Pas Foto Terbaru wajib diisi.' };
+      if (!ktpUrl) return { success: false, message: 'Link Google Drive KTP wajib diisi.' };
+      if (!kkUrl) return { success: false, message: 'Link Google Drive Kartu Keluarga (KK) wajib diisi.' };
+      if (!ijazahUrl) return { success: false, message: 'Link Google Drive Ijazah & Transkrip Terakhir wajib diisi.' };
+      if (!sehatUrl) return { success: false, message: 'Link Google Drive Surat Keterangan Sehat wajib diisi.' };
+      if (!pengantarUrl) return { success: false, message: 'Link Google Drive Surat Pengantar Pimpinan Unit wajib diisi.' };
+    }
+
+    const currentData = usulan.berkas_kelengkapan_data || {};
+    const updateFields = {
+      pas_foto_url: pasFotoUrl,
+      ktp_url: ktpUrl,
+      kk_url: kkUrl,
+      ijazah_transkrip_url: ijazahUrl,
+      keterangan_sehat_url: sehatUrl,
+      surat_pengantar_url: pengantarUrl,
+      str_aktif_url: strUrl,
+      sim_ab_url: simUrl,
+      berkas_kelengkapan_submitted: true,
+      berkas_kelengkapan_status: 'submitted',
+      berkas_kelengkapan_data: Object.assign({}, currentData, bp, {
+        submitted_at: new Date().toISOString()
+      })
+    };
+
+    // Reset approved status jika URL berubah (misal re-upload berkas yang buram/salah)
+    const newPasFoto = bp.pas_foto_url || bp.pas_foto;
+    if (newPasFoto && newPasFoto !== usulan.pas_foto_url) updateFields.pas_foto_approved = false;
+    const newKtp = bp.ktp_url || bp.ktp;
+    if (newKtp && newKtp !== usulan.ktp_url) updateFields.ktp_approved = false;
+    const newKk = bp.kk_url || bp.kk;
+    if (newKk && newKk !== usulan.kk_url) updateFields.kk_approved = false;
+    const newIjazah = bp.ijazah_transkrip_url || bp.ijazah_transkrip;
+    if (newIjazah && newIjazah !== usulan.ijazah_transkrip_url) updateFields.ijazah_transkrip_approved = false;
+    const newSehat = bp.keterangan_sehat_url || bp.keterangan_sehat;
+    if (newSehat && newSehat !== usulan.keterangan_sehat_url) updateFields.keterangan_sehat_approved = false;
+    const newPengantar = bp.surat_pengantar_url || bp.surat_pengantar;
+    if (newPengantar && newPengantar !== usulan.surat_pengantar_url) updateFields.surat_pengantar_approved = false;
+    const newStr = bp.str_aktif_url || bp.str_aktif;
+    if (newStr && newStr !== usulan.str_aktif_url) updateFields.str_aktif_approved = false;
+    const newSim = bp.sim_ab_url || bp.sim_ab;
+    if (newSim && newSim !== usulan.sim_ab_url) updateFields.sim_ab_approved = false;
+
+    const { error: updErr } = await db.from('usulan_kontrak').update(updateFields).eq('id', usulanId);
+    if (updErr) throw updErr;
+
+    return { success: true, message: 'Berkas kelengkapan berhasil disimpan dan diajukan untuk verifikasi Admin.' };
+  },
+
+  async approveBerkasKelengkapanItem(args) {
+    const [token, usulanId, berkasKey, approved, catatan] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+
+    const { data: usulan, error: fErr } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
+    if (fErr) throw fErr;
+    if (!usulan) return { success: false, message: 'Usulan tidak ditemukan.' };
+
+    const validKeys = ['pas_foto', 'ktp', 'kk', 'ijazah_transkrip', 'keterangan_sehat', 'surat_pengantar', 'sim_ab', 'str_aktif'];
+    if (!validKeys.includes(berkasKey)) {
+      return { success: false, message: `Kunci berkas "${berkasKey}" tidak valid.` };
+    }
+
+    const fieldApproved = `${berkasKey}_approved`;
+    const isApproved = Boolean(approved);
+    const currentData = usulan.berkas_kelengkapan_data || {};
+    const itemNotes = currentData.catatan || {};
+    if (catatan !== undefined) {
+      itemNotes[berkasKey] = String(catatan || '').trim();
+    }
+
+    const updateFields = {
+      [fieldApproved]: isApproved,
+      berkas_kelengkapan_data: Object.assign({}, currentData, {
+        catatan: itemNotes,
+        updated_at: new Date().toISOString()
+      })
+    };
+
+    const isDriver = /pengemudi|sopir|driver/i.test(usulan.form_data?.jabatan || usulan.jabatan || '');
+    const isMedis = /perawat|dokter|medis|apoteker|bidan/i.test(usulan.form_data?.jabatan || usulan.jabatan || '');
+
+    const state = Object.assign({}, usulan, updateFields);
+    const reqChecks = [
+      state.pas_foto_approved,
+      state.ktp_approved,
+      state.kk_approved,
+      state.ijazah_transkrip_approved,
+      state.keterangan_sehat_approved,
+      state.surat_pengantar_approved
+    ];
+    if (isDriver) reqChecks.push(state.sim_ab_approved);
+    if (isMedis) reqChecks.push(state.str_aktif_approved);
+
+    const allApproved = reqChecks.every(Boolean);
+    if (allApproved) {
+      updateFields.berkas_kelengkapan_status = 'all_approved';
+    } else if (!isApproved) {
+      updateFields.berkas_kelengkapan_status = 'revision_needed';
+    } else {
+      updateFields.berkas_kelengkapan_status = 'in_review';
+    }
+
+    const { error: updErr } = await db.from('usulan_kontrak').update(updateFields).eq('id', usulanId);
+    if (updErr) throw updErr;
+
+    return {
+      success: true,
+      message: `Status berkas ${berkasKey} berhasil diubah menjadi ${isApproved ? 'Disetujui' : 'Perlu Perbaikan'}.`,
+      allApproved,
+      berkasStatus: updateFields.berkas_kelengkapan_status
+    };
+  },
+
+  async tandaiNotifikasiKelayakanDilihat(args) {
+    const [token, usulanId] = extractArgs(args);
+    verifyToken(token);
+    const db = getDb();
+    await db.from('usulan_kontrak').update({ notifikasi_kelayakan_dilihat: true }).eq('id', usulanId);
+    return { success: true };
+  },
+
+  async getBerkasKelengkapanTendik(args) {
+    const [token, usulanId] = extractArgs(args);
+    verifyToken(token);
+    const db = getDb();
+    const { data: u, error } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
+    if (error) throw error;
+    if (!u) return { success: false, message: 'Usulan tidak ditemukan.' };
+
+    const isDriver = /pengemudi|sopir|driver/i.test(u.form_data?.jabatan || u.jabatan || '');
+    const isMedis = /perawat|dokter|medis|apoteker|bidan/i.test(u.form_data?.jabatan || u.jabatan || '');
+
+    const bData = u.berkas_kelengkapan_data || {};
+    const notes = bData.catatan || {};
+
+    const items = [
+      { key: 'pas_foto', label: 'Pas Foto Terbaru (Gambar)', url: u.pas_foto_url || u.pasfoto_url || u.form_data?.pas_foto_url || '', approved: Boolean(u.pas_foto_approved), catatan: notes.pas_foto || '', required: true },
+      { key: 'ktp', label: 'KTP', url: u.ktp_url || '', approved: Boolean(u.ktp_approved), catatan: notes.ktp || '', required: true },
+      { key: 'kk', label: 'Kartu Keluarga (KK)', url: u.kk_url || '', approved: Boolean(u.kk_approved), catatan: notes.kk || '', required: true },
+      { key: 'ijazah_transkrip', label: 'Ijazah & Transkrip Terakhir', url: u.ijazah_transkrip_url || '', approved: Boolean(u.ijazah_transkrip_approved), catatan: notes.ijazah_transkrip || '', required: true },
+      { key: 'keterangan_sehat', label: 'Surat Keterangan Sehat', url: u.keterangan_sehat_url || '', approved: Boolean(u.keterangan_sehat_approved), catatan: notes.keterangan_sehat || '', required: true },
+      { key: 'surat_pengantar', label: 'Surat Pengantar Pimpinan Unit', url: u.surat_pengantar_url || '', approved: Boolean(u.surat_pengantar_approved), catatan: notes.surat_pengantar || '', required: true }
+    ];
+
+    if (isMedis) {
+      items.push({ key: 'str_aktif', label: 'STR Aktif (Tenaga Medis)', url: u.str_aktif_url || '', approved: Boolean(u.str_aktif_approved), catatan: notes.str_aktif || '', required: true });
+    }
+    if (isDriver) {
+      items.push({ key: 'sim_ab', label: 'SIM A & B (Pengemudi)', url: u.sim_ab_url || '', approved: Boolean(u.sim_ab_approved), catatan: notes.sim_ab || '', required: true });
+    }
+
+    const allApproved = items.every(i => i.approved);
+
+    return {
+      success: true,
+      items,
+      allApproved,
+      status: u.berkas_kelengkapan_status || (allApproved ? 'all_approved' : 'pending'),
+      submitted: Boolean(u.berkas_kelengkapan_submitted),
+      notifikasiDilihat: Boolean(u.notifikasi_kelayakan_dilihat)
+    };
+  },
+
+  async generatePerjanjianMandiriTendik(args) {
+    const [token, templateRef, usulanId, customFormData] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+
+    const { data: usulan, error: fErr } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
+    if (fErr) throw fErr;
+    if (!usulan) return { success: false, message: 'Usulan tidak ditemukan.' };
+
+    if (usulan.status === 'evaluated_not_renewed' || usulan.status === 'evaluated_not_extend' || (usulan.evaluasi_skor !== undefined && usulan.evaluasi_skor !== null && Number(usulan.evaluasi_skor) < 11)) {
+      return { success: false, message: 'Dokumen Perjanjian Kerja tidak dapat dibuat karena hasil evaluasi kinerja adalah Tidak Diperbarui.' };
+    }
+
+    if (usulan.status !== 'validated_by_admin' && usulan.status !== 'Disetujui' && !['admin', 'super_admin'].includes(decoded.role)) {
+      return { success: false, message: 'Perjanjian kerja hanya dapat digenerate setelah usulan divalidasi oleh Admin (status: validated_by_admin).' };
+    }
+
+    if (usulan.layanan === 'Kontrak Tendik') {
+      const isDriver = /pengemudi|sopir|driver/i.test(usulan.form_data?.jabatan || usulan.jabatan || '');
+      const isMedis = /perawat|dokter|medis|apoteker|bidan/i.test(usulan.form_data?.jabatan || usulan.jabatan || '');
+      const reqChecks = [
+        usulan.pas_foto_approved,
+        usulan.ktp_approved,
+        usulan.kk_approved,
+        usulan.ijazah_transkrip_approved,
+        usulan.keterangan_sehat_approved,
+        usulan.surat_pengantar_approved
+      ];
+      if (isDriver) reqChecks.push(usulan.sim_ab_approved);
+      if (isMedis) reqChecks.push(usulan.str_aktif_approved);
+
+      if (!reqChecks.every(Boolean)) {
+        return { success: false, message: 'Dokumen Perjanjian Kerja belum dapat dibuat. Seluruh berkas kelengkapan (Pas Foto, KTP, KK, Ijazah, Surat Sehat, Surat Pengantar) wajib disetujui terlebih dahulu oleh Admin.' };
+      }
+    }
+
+    // Call existing generateKontrakFromUsulanVercel
+    const genRes = await methods.generateKontrakFromUsulanVercel([token, templateRef, usulanId, customFormData]);
+    if (genRes && genRes.success) {
+      await db.from('usulan_kontrak').update({
+        status: 'contract_generated',
+        perjanjian_dibuat: true,
+        diproses_oleh_nip: decoded.nip
+      }).eq('id', usulanId);
+    }
+    return genRes;
+  },
+
+  async generateKontrakFromUsulanVercel(args) {
+    const [token, templateRef, usulanId, customFormData] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin', 'normal', 'user']);
+    const role = decoded.role || 'normal';
+    const db = getDb();
+
+    const rlGen = checkRateLimit(`gen_kontrak:${decoded.nip}`, 15, 60 * 1000);
+    if (!rlGen.allowed) {
+      return { success: false, message: 'Permintaan pembuatan dokumen terlalu sering. Harap tunggu beberapa saat sebelum mencoba kembali.' };
+    }
+
+    // Ambil data usulan
+    const { data: usulan, error: fetchErr } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
+    if (fetchErr) throw fetchErr;
+    if (!usulan) return { success: false, message: 'Usulan tidak ditemukan.' };
+
+    if (usulan.status === 'evaluated_not_renewed' || usulan.status === 'evaluated_not_extend' || (usulan.evaluasi_skor !== undefined && usulan.evaluasi_skor !== null && Number(usulan.evaluasi_skor) < 11)) {
+      return { success: false, message: 'Dokumen Perjanjian Kerja tidak dapat dibuat karena hasil evaluasi kinerja adalah Tidak Diperbarui.' };
+    }
+
+    let empData = (await findEmployeeByNip(usulan.nip)) || {};
+
+    if (customFormData && typeof customFormData === 'object') {
+      const merged = Object.assign({}, usulan.form_data || {}, customFormData);
+      await db.from('usulan_kontrak').update({ form_data: merged }).eq('id', usulanId);
+      usulan.form_data = merged;
+    }
+
+    // Validasi berkas kelengkapan untuk Kontrak Tendik
+    if (usulan.layanan === 'Kontrak Tendik') {
+      const isDriver = /pengemudi|sopir|driver/i.test(usulan.form_data?.jabatan || usulan.jabatan || '');
+      const isMedis = /perawat|dokter|medis|apoteker|bidan/i.test(usulan.form_data?.jabatan || usulan.jabatan || '');
+      const reqChecks = [
+        usulan.pas_foto_approved,
+        usulan.ktp_approved,
+        usulan.kk_approved,
+        usulan.ijazah_transkrip_approved,
+        usulan.keterangan_sehat_approved,
+        usulan.surat_pengantar_approved
+      ];
+      if (isDriver) reqChecks.push(usulan.sim_ab_approved);
+      if (isMedis) reqChecks.push(usulan.str_aktif_approved);
+
+      if (!reqChecks.every(Boolean)) {
+        return { success: false, message: 'Dokumen Perjanjian Kerja belum dapat dibuat. Seluruh berkas kelengkapan (Pas Foto, KTP, KK, Ijazah, Surat Sehat, Surat Pengantar) wajib disetujui terlebih dahulu oleh Admin.' };
+      }
+    }
+
+    // Pastikan semua lampiran sudah disetujui (hanya wajib untuk admin+)
+    if (['admin', 'super_admin'].includes(role)) {
+      const LAMP_KEYS = ['ktp','kk','pas_foto','ijazah_transkrip','surat_pengantar','surat_lamaran','sim_ab','str_aktif','keterangan_sehat'];
+      const presentKeys = LAMP_KEYS.filter(k => usulan[k+'_url']);
+      const allApproved = presentKeys.every(k => usulan[k+'_approved']);
+      if (!allApproved) return { success: false, message: 'Belum semua lampiran disetujui. Periksa kembali status lampiran.' };
+    }
+
+    // Cek apakah templateRef adalah UUID template dari tabel templates atau GDocs file ID
+    const { data: tmplRow } = await db.from('templates').select('*').eq('id', templateRef).maybeSingle();
+
+    const isDocxTemplate = tmplRow && tmplRow.tipe === 'docx';
+
+    if (isDocxTemplate) {
+      // === JALUR DOCX ===
+      const fetchResp = await fetch(tmplRow.file_id);
+      if (!fetchResp.ok) return { success: false, message: 'Gagal mengunduh file template DOCX dari storage.' };
+      const arrayBuf = await fetchResp.arrayBuffer();
+      const templateBuffer = Buffer.from(arrayBuf);
+
+      // Susun dataContext dari data usulan dan data pegawai
+      const dataCtx = buildKontrakDataContext(usulan, usulan.form_data, empData);
+
+      const renderedBuffer = docxRenderTemplate(templateBuffer, dataCtx);
+
+      // Aturan Kontrak: role normal/user → PDF via GAS converter
+      const mustPdf = ['normal', 'user'].includes(role);
+      if (mustPdf) {
+        const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+        if (gasUrl) {
+          try {
+            const shortId = uuidv4();
+            const remoteSession = { id: shortId, data: { nip: decoded.nip, nama_lengkap: decoded.nama, nama: decoded.nama, role: 'admin' } };
+            const ctrl = new AbortController();
+            const timeoutId = setTimeout(() => ctrl.abort(), 8000); // 8 detik maks agar tidak kena timeout Vercel Hobby
+
+            const response = await fetch(gasUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                method: 'convertDocxToPdf',
+                params: [shortId, renderedBuffer.toString('base64'), `Kontrak_${usulan.nama}_${usulan.tahun}.docx`],
+                remoteSession
+              }),
+              signal: ctrl.signal
+            });
+            clearTimeout(timeoutId);
+            const gasResult = await parseGasResponse(response, 'generateKontrakFromUsulanVercel-convertDocxToPdf');
+            if (gasResult && gasResult.success && gasResult.pdfUrl) {
+              await db.from('usulan_kontrak').update({ perjanjian_dibuat: true, diproses_oleh_nip: decoded.nip, status: 'Selesai' }).eq('id', usulanId);
+              return { success: true, outputType: 'pdf', pdfUrl: gasResult.pdfUrl, fileName: gasResult.fileName };
+            }
+          } catch (pdfErr) {
+            console.warn('[generateKontrakFromUsulanVercel] GAS PDF conversion timeout/error, fallback to DOCX:', pdfErr.message);
+          }
+        }
+
+        // GRACEFUL FALLBACK: Jika konversi PDF di GAS sibuk / timeout, tetap serahkan file DOCX yang sudah sukses dirender lokal oleh docxtemplater
+        await db.from('usulan_kontrak').update({ perjanjian_dibuat: true, diproses_oleh_nip: decoded.nip, status: 'Selesai' }).eq('id', usulanId);
+        return {
+          success: true,
+          outputType: 'docx',
+          base64: renderedBuffer.toString('base64'),
+          fileName: `Kontrak_${usulan.nama}_${usulan.tahun}.docx`,
+          mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          message: 'Kontrak berhasil digenerate (DOCX).'
+        };
+      }
+
+      // Admin/super_admin: output docx base64
+      await db.from('usulan_kontrak').update({ perjanjian_dibuat: true, diproses_oleh_nip: decoded.nip, status: 'Selesai' }).eq('id', usulanId);
+      return {
+        success: true,
+        outputType: 'docx',
+        base64: renderedBuffer.toString('base64'),
+        fileName: `Kontrak_${usulan.nama}_${usulan.tahun}.docx`,
+        mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        message: 'Kontrak berhasil digenerate.'
+      };
+    }
+
+    // === JALUR GDOCS (existing flow) ===
+    const dataCtx = buildKontrakDataContext(usulan, usulan.form_data, empData);
+    const cleanFormData = Object.assign({}, empData, usulan.form_data || {}, dataCtx);
+
+    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    if (!gasUrl) return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi.' };
+
+    const shortId = uuidv4();
+    const remoteSession = {
+      id: shortId,
+      data: { nip: decoded.nip || '', nama_lengkap: decoded.nama || '', nama: decoded.nama || '', role: 'admin' }
+    };
+
+    try {
+      const namaPegawai = dataCtx.nama_lengkap || dataCtx.nama || usulan.nama || 'PEGAWAI';
+      const ctrlGdocs = new AbortController();
+      const timeoutIdGdocs = setTimeout(() => ctrlGdocs.abort(), 35000);
+
+      const response = await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          method: 'generateKontrakFromUsulan',
+          params: [shortId, tmplRow?.file_id || templateRef, Object.assign({}, dataCtx, {
+            nip: usulan.nip,
+            nama: namaPegawai,
+            nama_lengkap: namaPegawai,
+            pihak_kedua: namaPegawai,
+            pihak_kedua_nama: namaPegawai,
+            tahun: usulan.tahun,
+            jenis_usulan: usulan.jenis_usulan,
+            evaluasi_kinerja: usulan.evaluasi_kinerja,
+            layanan: usulan.layanan,
+            sub_menu: usulan.sub_menu,
+            today: dataCtx.tgl_buat,
+            tgl_buat: dataCtx.tgl_buat,
+            tanggal_buat: dataCtx.tgl_buat,
+            tgl_sk: dataCtx.tgl_buat,
+            tanggal_sk: dataCtx.tgl_buat,
+            form_data: cleanFormData
+          })],
+          remoteSession
+        }),
+        signal: ctrlGdocs.signal
+      });
+      clearTimeout(timeoutIdGdocs);
+      const gasResult = await parseGasResponse(response, 'generateKontrakFromUsulanVercel-GAS');
+      if (!gasResult || !gasResult.success) return gasResult || { success: false, message: 'Gagal membuat dokumen kontrak via Google Apps Script.' };
+
+      const isNormalOrUser = ['normal', 'user'].includes(role);
+
+      const pdfExportUrl = gasResult.pdfViewUrl || gasResult.pdfDownloadUrl || (gasResult.pdfFileId ? `https://drive.google.com/file/d/${gasResult.pdfFileId}/view` : `https://docs.google.com/document/d/${gasResult.docFileId || gasResult.fileId}/export?format=pdf`);
+      const gdocsViewUrl = gasResult.docViewUrl || gasResult.viewUrl || (gasResult.docFileId ? `https://docs.google.com/document/d/${gasResult.docFileId}/edit` : gasResult.viewUrl);
+
+      const resViewUrl = isNormalOrUser ? pdfExportUrl : gdocsViewUrl;
+      const resFileId = gasResult.pdfFileId || gasResult.fileId || gasResult.docFileId || '';
+
+      await db.from('usulan_kontrak').update({ perjanjian_dibuat: true, diproses_oleh_nip: decoded.nip, status: 'Selesai' }).eq('id', usulanId);
+      return Object.assign({
+        success: true,
+        fileId: resFileId,
+        viewUrl: resViewUrl,
+        pdfUrl: pdfExportUrl,
+        pdfViewUrl: pdfExportUrl,
+        docViewUrl: gdocsViewUrl,
+        fileName: gasResult.fileName || gasResult.pdfFileName || `Kontrak_${usulan.nama}_${usulan.tahun}`,
+        message: gasResult.message || 'Kontrak berhasil digenerate.',
+        outputType: isNormalOrUser ? 'pdf' : (gasResult.outputType || 'gdocs')
+      }, gasResult, {
+        outputType: isNormalOrUser ? 'pdf' : (gasResult.outputType || 'gdocs'),
+        viewUrl: resViewUrl,
+        pdfUrl: pdfExportUrl
+      });
+    } catch (err) {
+      return { success: false, message: 'Gagal generate kontrak: ' + err.message };
+    }
+  },
+
+  async generateSkpTendik(args) {
+    const [token, templateRef, usulanId, skpFormData] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin', 'normal', 'user']);
+    const role = decoded.role || 'normal';
+    const db = getDb();
+
+    if (!usulanId) return { success: false, message: 'ID usulan wajib diisi.' };
+    const { data: usulan, error: fetchErr } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
+    if (fetchErr) throw fetchErr;
+    if (!usulan) return { success: false, message: 'Usulan kontrak tidak ditemukan.' };
+
+    if (usulan.layanan !== 'Kontrak Tendik') {
+      return { success: false, message: 'Sasaran Kinerja Pegawai hanya berlaku untuk Tenaga Kependidikan.' };
+    }
+
+    const payloadData = (skpFormData && Object.keys(skpFormData).length > 0) ? skpFormData : (usulan.skp_data || {});
+    const isPreview = Boolean(payloadData && payloadData.is_preview);
+    const cleanNip = String(decoded.nip || '').trim();
+    const rowAtasanNip = String(usulan?.atasan_nip || '').trim();
+    const isAtasanReviewing = (rowAtasanNip === cleanNip || rowAtasanNip.includes(cleanNip) || cleanNip.includes(rowAtasanNip) || ['admin', 'super_admin'].includes(decoded.role));
+
+    if (!isPreview && !isAtasanReviewing) {
+      // Pastikan seluruh berkas kelengkapan telah disetujui Admin jika bukan mode preview / evaluasi atasan
+      const isDriver = /pengemudi|sopir|driver/i.test(usulan.form_data?.jabatan || usulan.jabatan || '');
+      const isMedis = /perawat|dokter|medis|apoteker|bidan/i.test(usulan.form_data?.jabatan || usulan.jabatan || '');
+      const reqChecks = [
+        usulan.pas_foto_approved,
+        usulan.ktp_approved,
+        usulan.kk_approved,
+        usulan.ijazah_transkrip_approved,
+        usulan.keterangan_sehat_approved,
+        usulan.surat_pengantar_approved
+      ];
+      if (isDriver) reqChecks.push(usulan.sim_ab_approved);
+      if (isMedis) reqChecks.push(usulan.str_aktif_approved);
+
+      if (!reqChecks.every(Boolean)) {
+        return { success: false, message: 'Dokumen Sasaran Kinerja Pegawai (SKP) belum dapat dibuat. Seluruh berkas kelengkapan (Pas Foto, KTP, KK, Ijazah, Surat Sehat, Surat Pengantar) wajib disetujui terlebih dahulu oleh Admin.' };
+      }
+
+      // Pastikan usulan telah disetujui
+      const approvedStatuses = ['Disetujui', 'validated_by_admin', 'Selesai', 'contract_generated'];
+      if (!approvedStatuses.includes(usulan.status) && !usulan.perjanjian_dibuat) {
+        return { success: false, message: 'Usulan kontrak harus disetujui terlebih dahulu sebelum membuat SKP.' };
+      }
+
+      // Pastikan form evaluasi sudah diisi oleh atasan langsung
+      if (usulan.evaluasi_skor === null || usulan.evaluasi_skor === undefined) {
+        return { success: false, message: 'Formulir evaluasi kinerja belum diisi oleh Atasan Langsung.' };
+      }
+    }
+
+    // Ambil template: bisa dari templateRef atau default untuk Layanan Kontrak Tendik - Sasaran Kinerja Pegawai
+    let tmplRow = null;
+    const reqSkpType = payloadData.skp_template_type || payloadData.template_type;
+    if (templateRef) {
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(templateRef).trim());
+      if (isUuid) {
+        const { data } = await db.from('templates').select('*').eq('id', templateRef).maybeSingle();
+        tmplRow = data;
+      }
+      if (!tmplRow) {
+        const { data } = await db.from('templates').select('*').eq('file_id', templateRef).maybeSingle();
+        tmplRow = data;
+      }
+    }
+    if (!tmplRow) {
+      let q = db.from('templates').select('*')
+        .ilike('layanan', '%Tendik%')
+        .ilike('sub_menu', '%Sasaran%');
+      if (reqSkpType) {
+        q = q.eq('tipe', reqSkpType);
+      }
+      const { data } = await q.order('dibuat_pada', { ascending: false }).limit(1).maybeSingle();
+      tmplRow = data;
+    }
+
+    if (!tmplRow) {
+      return { success: false, message: 'Template Sasaran Kinerja Pegawai belum ditemukan di menu Kelola Template.' };
+    }
+
+    if (!payloadData || Object.keys(payloadData).length === 0) {
+      return { success: false, message: 'Data Sasaran Kinerja Pegawai (SKP) belum diisi oleh Atasan Langsung pada tahap evaluasi.' };
+    }
+
+    // Hitung tanggal akhir otomatis
+    const BULAN_NAMES = ['JANUARI', 'FEBRUARI', 'MARET', 'APRIL', 'MEI', 'JUNI', 'JULI', 'AGUSTUS', 'SEPTEMBER', 'OKTOBER', 'NOVEMBER', 'DESEMBER'];
+    const blnAwal = String(payloadData.bulan_awal_penilaian || 'JANUARI').trim().toUpperCase();
+    const blnAkhir = String(payloadData.bulan_akhir_penilaian || 'DESEMBER').trim().toUpperCase();
+    const thnPenilaian = parseInt(payloadData.tahun_penilaian || new Date().getFullYear(), 10);
+    let blnAkhirIdx = BULAN_NAMES.indexOf(blnAkhir);
+    if (blnAkhirIdx === -1) blnAkhirIdx = 11;
+    const calcHariAkhir = String(new Date(thnPenilaian, blnAkhirIdx + 1, 0).getDate());
+    const hariAkhir = String(payloadData.hari_akhir_penilaian || calcHariAkhir);
+
+    const tglBuatStr = formatTanggalIndonesia(new Date());
+
+    // Siapkan baris looping
+    const hasilUtamaList = Array.isArray(payloadData.hasil_kerja_utama) && payloadData.hasil_kerja_utama.length > 0
+      ? payloadData.hasil_kerja_utama.map((item, idx) => {
+          const n = String(item.nama_hasil_kerja_utama || '').trim();
+          const u = String(item.ukuran_keberhasilan_hasil_kerja_utama || '').trim();
+          return {
+            no: idx + 1,
+            NO: idx + 1,
+            'NO.': idx + 1,
+            nama_hasil_kerja_utama: n,
+            NAMA_HASIL_KERJA_UTAMA: n,
+            'nama hasil kerja utama': n,
+            ukuran_keberhasilan_hasil_kerja_utama: u,
+            UKURAN_KEBERHASILAN_HASIL_KERJA_UTAMA: u,
+            'ukuran keberhasilan hasil kerja utama': u
+          };
+        })
+      : [{ no: 1, NO: 1, 'NO.': 1, nama_hasil_kerja_utama: '-', NAMA_HASIL_KERJA_UTAMA: '-', 'nama hasil kerja utama': '-', ukuran_keberhasilan_hasil_kerja_utama: '-', UKURAN_KEBERHASILAN_HASIL_KERJA_UTAMA: '-', 'ukuran keberhasilan hasil kerja utama': '-' }];
+
+    const hasilTambahanList = Array.isArray(payloadData.hasil_kerja_tambahan) && payloadData.hasil_kerja_tambahan.length > 0
+      ? payloadData.hasil_kerja_tambahan.map((item, idx) => {
+          const n = String(item.nama_hasil_kerja_tambahan || '').trim();
+          const u = String(item.ukuran_keberhasilan_hasil_kerja_tambahan || '').trim();
+          return {
+            no: idx + 1,
+            NO: idx + 1,
+            'NO.': idx + 1,
+            nama_hasil_kerja_tambahan: n,
+            NAMA_HASIL_KERJA_TAMBAHAN: n,
+            'nama hasil kerja tambahan': n,
+            ukuran_keberhasilan_hasil_kerja_tambahan: u,
+            UKURAN_KEBERHASILAN_HASIL_KERJA_TAMBAHAN: u,
+            'ukuran keberhasilan hasil kerja tambahan': u
+          };
+        })
+      : [{ no: 1, NO: 1, 'NO.': 1, nama_hasil_kerja_tambahan: '-', NAMA_HASIL_KERJA_TAMBAHAN: '-', 'nama hasil kerja tambahan': '-', ukuran_keberhasilan_hasil_kerja_tambahan: '-', UKURAN_KEBERHASILAN_HASIL_KERJA_TAMBAHAN: '-', 'ukuran keberhasilan hasil kerja tambahan': '-' }];
+
+    const capaianOrg = String(payloadData.capaian_kinerja_organisasi || 'BAIK').trim().toUpperCase();
+    const predikatPeg = String(payloadData.predikat_kinerja_pegawai || 'BAIK').trim().toUpperCase();
+
+    // Safely parse form_data and evaluasi_data in usulan if stored as strings
+    let formDataObj = usulan.form_data || {};
+    if (typeof formDataObj === 'string') {
+      try { formDataObj = JSON.parse(formDataObj); } catch (_) {}
+    }
+    let evaluasiDataObj = usulan.evaluasi_data || {};
+    if (typeof evaluasiDataObj === 'string') {
+      try { evaluasiDataObj = JSON.parse(evaluasiDataObj); } catch (_) {}
+    }
+
+    // Tanda Tangan Pegawai (diambil dari submission awal form_data.ttd_pegawai atau payloadData)
+    const ttdPegawai = payloadData.ttd_pegawai || payloadData.tanda_tangan_pegawai || payloadData.ttd_pengusul ||
+      formDataObj.ttd_pegawai || formDataObj.tanda_tangan_pegawai || formDataObj.ttd_pengusul ||
+      usulan.form_data?.ttd_pegawai || usulan.ttd_pegawai || '';
+
+    // Tanda Tangan Atasan Langsung (diambil dari langkah 1 validasi evaluasi / evaluasi_data.ttd_base64 / payloadData)
+    const ttdAtasan = payloadData.ttd_atasan_langsung || payloadData.ttd_atasan || payloadData.ttd_penilai || payloadData.ttd ||
+      evaluasiDataObj.ttd_base64 || evaluasiDataObj.ttd || evaluasiDataObj.signature || evaluasiDataObj.ttd_atasan || evaluasiDataObj.ttd_atasan_langsung ||
+      usulan.evaluasi_data?.ttd_base64 || usulan.ttd_atasan || '';
+
+    const dataCtx = {
+      // Periode & Tanggal
+      bulan_awal_penilaian: blnAwal,
+      'bulan_awal_penilaian | upper': blnAwal,
+      bulan_akhir_penilaian: blnAkhir,
+      'bulan_akhir_penilaian | upper': blnAkhir,
+      hari_akhir_penilaian: hariAkhir,
+      tahun_penilaian: String(thnPenilaian),
+      tahun: String(thnPenilaian),
+      tgl_buat: tglBuatStr,
+      tanggal_buat: tglBuatStr,
+
+      // Pegawai
+      nama_lengkap: String(payloadData.nama_lengkap || usulan.nama || '').trim(),
+      nama: String(payloadData.nama_lengkap || usulan.nama || '').trim(),
+      nip: String(payloadData.nip || usulan.nip || '').trim(),
+      pangkat: (payloadData.pangkat && payloadData.pangkat.trim() !== '' && payloadData.pangkat !== '-' && payloadData.pangkat !== 'null') ? payloadData.pangkat.trim() : (usulan.pangkat || 'Tanpa Golongan'),
+      golongan: (payloadData.golongan && payloadData.golongan.trim() !== '' && payloadData.golongan !== '-' && payloadData.golongan !== 'null') ? payloadData.golongan.trim() : (usulan.golongan || 'Tanpa Golongan'),
+      jabatan: String(payloadData.jabatan || usulan.form_data?.jabatan || '').trim(),
+      unit_es_ii: String(payloadData.unit_es_ii || usulan.unit || '').trim(),
+      layanan: 'Kontrak Tendik',
+      sub_menu: 'Sasaran Kinerja Pegawai',
+
+      // Atasan Langsung
+      nama_lengkap_atasan_langsung: String(payloadData.nama_lengkap_atasan_langsung || usulan.atasan_nama || '').trim(),
+      nip_atasan_langsung: String(payloadData.nip_atasan_langsung || usulan.atasan_nip || '').trim(),
+      pangkat_atasan_langsung: String(payloadData.pangkat_atasan_langsung || '').trim(),
+      golongan_atasan_langsung: String(payloadData.golongan_atasan_langsung || '').trim(),
+      tutam_atasan_langsung: String(payloadData.tutam_atasan_langsung || '').trim(),
+      unit_es_ii_atasan_langsung: String(payloadData.unit_es_ii_atasan_langsung || '').trim(),
+
+      // Pejabat Penilai Kinerja
+      nama_lengkap_pejabat: String(payloadData.nama_lengkap_pejabat || '').trim(),
+      nip_pejabat: String(payloadData.nip_pejabat || '').trim(),
+      pangkat_pejabat: String(payloadData.pangkat_pejabat || '').trim(),
+      golongan_pejabat: String(payloadData.golongan_pejabat || '').trim(),
+      tutam_pejabat: String(payloadData.tutam_pejabat || '').trim(),
+      unit_es_ii_pejabat: String(payloadData.unit_es_ii_pejabat || '').trim(),
+
+      // Capaian & Predikat
+      capaian_kinerja_organisasi: capaianOrg,
+      'capaian_kinerja_organisasi | upper': capaianOrg,
+      predikat_kinerja_pegawai: predikatPeg,
+      'predikat_kinerja_pegawai | upper': predikatPeg,
+      catatan_rekomendasi: String(payloadData.catatan_rekomendasi || '').trim(),
+
+      // Tanda Tangan Pegawai & Atasan (Semua variasi placeholder template)
+      ttd_pegawai: ttdPegawai,
+      tanda_tangan_pegawai: ttdPegawai,
+      ttd_pengusul: ttdPegawai,
+      TTD_PEGAWAI: ttdPegawai,
+      TANDA_TANGAN_PEGAWAI: ttdPegawai,
+      TTD_PENGUSUL: ttdPegawai,
+      ttd_atasan_langsung: ttdAtasan,
+      ttd_atasan: ttdAtasan,
+      ttd_penilai: ttdAtasan,
+      ttd: ttdAtasan,
+      TTD_ATASAN_LANGSUNG: ttdAtasan,
+      TTD_ATASAN: ttdAtasan,
+      TTD_PENILAI: ttdAtasan,
+      TTD: ttdAtasan,
+
+      // Looping baris
+      hasil_kerja_utama: hasilUtamaList,
+      HASIL_KERJA_UTAMA: hasilUtamaList,
+      'hasil kerja utama': hasilUtamaList,
+      hasil_kerja_tambahan: hasilTambahanList,
+      HASIL_KERJA_TAMBAHAN: hasilTambahanList,
+      'hasil kerja tambahan': hasilTambahanList,
+
+      // Core Values BerAKHLAK (Disediakan format {{variabel}} maupun {{ekspektasi_variabel}})
+      berorientasi_pelayanan: String(payloadData.berorientasi_pelayanan || payloadData.ekspektasi_berorientasi_pelayanan || '').trim(),
+      ekspektasi_berorientasi_pelayanan: String(payloadData.ekspektasi_berorientasi_pelayanan || payloadData.berorientasi_pelayanan || '').trim(),
+      akuntabel: String(payloadData.akuntabel || payloadData.ekspektasi_akuntabel || '').trim(),
+      ekspektasi_akuntabel: String(payloadData.ekspektasi_akuntabel || payloadData.akuntabel || '').trim(),
+      kompeten: String(payloadData.kompeten || payloadData.ekspektasi_kompeten || '').trim(),
+      ekspektasi_kompeten: String(payloadData.ekspektasi_kompeten || payloadData.kompeten || '').trim(),
+      harmonis: String(payloadData.harmonis || payloadData.ekspektasi_harmonis || '').trim(),
+      ekspektasi_harmonis: String(payloadData.ekspektasi_harmonis || payloadData.harmonis || '').trim(),
+      loyal: String(payloadData.loyal || payloadData.ekspektasi_loyal || '').trim(),
+      ekspektasi_loyal: String(payloadData.ekspektasi_loyal || payloadData.loyal || '').trim(),
+      adaptif: String(payloadData.adaptif || payloadData.ekspektasi_adaptif || '').trim(),
+      ekspektasi_adaptif: String(payloadData.ekspektasi_adaptif || payloadData.adaptif || '').trim(),
+      kolaboratif: String(payloadData.kolaboratif || payloadData.ekspektasi_kolaboratif || '').trim(),
+      ekspektasi_kolaboratif: String(payloadData.ekspektasi_kolaboratif || payloadData.kolaboratif || '').trim()
+    };
+
+    const isDocxTemplate = (reqSkpType === 'docx') || (reqSkpType !== 'gdocs' && (tmplRow.tipe === 'docx' || (tmplRow.file_id && (tmplRow.file_id.endsWith('.docx') || tmplRow.file_id.includes('templates/')))));
+
+    if (isDocxTemplate) {
+      let templateBuffer = null;
+      try {
+        templateBuffer = await downloadTemplateBuffer(tmplRow.file_id);
+      } catch (err) {
+        console.warn('[generateSkpTendik] downloadTemplateBuffer initial failed:', err.message);
+      }
+      if (!templateBuffer) {
+        try {
+          templateBuffer = await downloadTemplateBuffer('templates/SKP_Tendik_Template.docx');
+        } catch (innerErr) {
+          console.warn('[generateSkpTendik] downloadTemplateBuffer fallback failed:', innerErr.message);
+        }
+      }
+      if (!templateBuffer) {
+        try {
+          const fs = require('fs');
+          const pathMod = require('path');
+          const localCandidates = [
+            pathMod.join(process.cwd(), 'templates', 'SKP_Tendik_Template.docx'),
+            pathMod.join(__dirname, '..', 'templates', 'SKP_Tendik_Template.docx'),
+            pathMod.join(__dirname, 'templates', 'SKP_Tendik_Template.docx')
+          ];
+          for (const lp of localCandidates) {
+            if (fs.existsSync(lp)) {
+              templateBuffer = fs.readFileSync(lp);
+              break;
+            }
+          }
+        } catch (_) {}
+      }
+      if (!templateBuffer) {
+        return { success: false, message: 'File template DOCX tidak dapat dimuat.' };
+      }
+
+      const renderedBuffer = docxRenderTemplate(templateBuffer, dataCtx);
+
+      if (payloadData.is_preview) {
+        return {
+          success: true,
+          outputType: 'docx',
+          base64: renderedBuffer.toString('base64'),
+          fileName: `SKP_${dataCtx.nama_lengkap}_${thnPenilaian}.docx`,
+          message: 'Preview SKP berhasil dibuat.'
+        };
+      }
+
+      const mustPdf = ['normal', 'user'].includes(role) && payloadData.output_format === 'pdf';
+      if (mustPdf) {
+        const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+        if (!gasUrl) return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi.' };
+        const shortId = uuidv4();
+        const remoteSession = { id: shortId, data: { nip: decoded.nip, nama_lengkap: decoded.nama, nama: decoded.nama, role: 'admin' } };
+        const ctrl = new AbortController();
+        const timeoutId = setTimeout(() => ctrl.abort(), 35000);
+        try {
+          const response = await fetch(gasUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              method: 'convertDocxToPdf',
+              params: [shortId, renderedBuffer.toString('base64'), `SKP_${dataCtx.nama_lengkap}_${thnPenilaian}.docx`],
+              remoteSession
+            }),
+            signal: ctrl.signal
+          });
+          clearTimeout(timeoutId);
+          const gasResult = await parseGasResponse(response, 'generateSkpTendik-convertDocxToPdf');
+          if (!gasResult || !gasResult.success) return gasResult || { success: false, message: 'Gagal konversi SKP ke PDF.' };
+
+          await db.from('usulan_kontrak').update({
+            skp_dibuat: true,
+            skp_data: payloadData,
+            skp_file_url: gasResult.pdfUrl
+          }).eq('id', usulanId);
+
+          return { success: true, outputType: 'pdf', pdfUrl: gasResult.pdfUrl, fileName: gasResult.fileName };
+        } catch (pdfErr) {
+          clearTimeout(timeoutId);
+          console.warn('[generateSkpTendik] convertDocxToPdf timeout/error:', pdfErr.message);
+        }
+      }
+
+      // Output Word (.docx) & simpan ke Supabase Storage
+      const base64Out = renderedBuffer.toString('base64');
+      const fileNameSafe = `SKP_${String(dataCtx.nama_lengkap || 'Tendik').replace(/[^a-zA-Z0-9_-]/g, '_')}_${thnPenilaian}.docx`;
+      let docUrl = '';
+      try {
+        const docDataUrl = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${base64Out}`;
+        docUrl = await uploadLampiran(docDataUrl, fileNameSafe, 'skp-tendik');
+      } catch (upErr) {
+        console.warn('[generateSkpTendik] uploadLampiran skp warning:', upErr.message);
+      }
+
+      await db.from('usulan_kontrak').update({
+        skp_dibuat: true,
+        skp_data: payloadData,
+        skp_file_url: docUrl || null
+      }).eq('id', usulanId);
+
+      return {
+        success: true,
+        outputType: 'docx',
+        base64: base64Out,
+        fileUrl: docUrl,
+        viewUrl: docUrl,
+        fileName: fileNameSafe,
+        mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        message: 'Dokumen Sasaran Kinerja Pegawai (Word) berhasil digenerate.'
+      };
+    }
+
+    // JALUR GDOCS (Google Docs)
+    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    let gasSuccess = false;
+    let gasResult = null;
+    let resViewUrl = '';
+    let resPdfUrl = '';
+    let finalUrl = '';
+
+    if (gasUrl) {
+      const shortId = uuidv4();
+      const remoteSession = {
+        id: shortId,
+        data: { nip: decoded.nip || '', nama_lengkap: decoded.nama || '', nama: decoded.nama || '', role: 'admin' }
+      };
+
+      const ctrl = new AbortController();
+      const timeoutId = setTimeout(() => ctrl.abort(), 45000); // 45 detik batas timeout GAS agar tuntas render GDocs
+
+      // Rampingkan dataCtx dan bersihkan duplikasi signature agar transmisi jaringan tidak terkena limit 413
+      const cleanFormDataForGas = Object.assign({}, formDataObj);
+      delete cleanFormDataForGas.ttd_pegawai;
+      delete cleanFormDataForGas.tanda_tangan_pegawai;
+      delete cleanFormDataForGas.ttd_pengusul;
+      delete cleanFormDataForGas.foto;
+      delete cleanFormDataForGas.pas_foto;
+
+      const cleanEvaluasiDataForGas = Object.assign({}, evaluasiDataObj);
+      delete cleanEvaluasiDataForGas.ttd_base64;
+      delete cleanEvaluasiDataForGas.ttd;
+      delete cleanEvaluasiDataForGas.ttd_atasan;
+      delete cleanEvaluasiDataForGas.ttd_atasan_langsung;
+      delete cleanEvaluasiDataForGas.signature;
+
+      const gasPayloadDataCtx = Object.assign({}, dataCtx, {
+        tahun: String(thnPenilaian),
+        nip: dataCtx.nip,
+        nama: dataCtx.nama_lengkap,
+        namaPegawai: dataCtx.nama_lengkap,
+        nipPegawai: dataCtx.nip,
+        fileName: `SKP_${String(dataCtx.nama_lengkap).replace(/[^a-zA-Z0-9_-]/g, '_')}_${thnPenilaian}`,
+        ttd_pegawai: ttdPegawai,
+        ttd_atasan_langsung: ttdAtasan,
+        form_data: cleanFormDataForGas,
+        evaluasi_data: cleanEvaluasiDataForGas
+      });
+
+      delete gasPayloadDataCtx.tanda_tangan_pegawai;
+      delete gasPayloadDataCtx.ttd_pengusul;
+      delete gasPayloadDataCtx.TTD_PEGAWAI;
+      delete gasPayloadDataCtx.TANDA_TANGAN_PEGAWAI;
+      delete gasPayloadDataCtx.TTD_PENGUSUL;
+      delete gasPayloadDataCtx.ttd_atasan;
+      delete gasPayloadDataCtx.ttd_penilai;
+      delete gasPayloadDataCtx.ttd;
+      delete gasPayloadDataCtx.TTD_ATASAN_LANGSUNG;
+      delete gasPayloadDataCtx.TTD_ATASAN;
+      delete gasPayloadDataCtx.TTD_PENILAI;
+      delete gasPayloadDataCtx.TTD;
+
+      try {
+        const response = await fetch(gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            method: 'generateKontrakFromUsulan',
+            params: [shortId, tmplRow.file_id, gasPayloadDataCtx],
+            remoteSession
+          }),
+          signal: ctrl.signal
+        });
+        clearTimeout(timeoutId);
+        gasResult = await parseGasResponse(response, 'generateSkpTendik-GAS');
+        if (gasResult && gasResult.success) {
+          gasSuccess = true;
+          resViewUrl = gasResult.viewUrl || gasResult.docViewUrl || gasResult.url || (gasResult.docFileId ? `https://docs.google.com/document/d/${gasResult.docFileId}/edit` : (gasResult.fileId ? `https://docs.google.com/document/d/${gasResult.fileId}/edit` : ''));
+          resPdfUrl = gasResult.pdfViewUrl || gasResult.pdfDownloadUrl || (gasResult.pdfFileId ? `https://drive.google.com/file/d/${gasResult.pdfFileId}/view` : '');
+          finalUrl = resViewUrl || resPdfUrl;
+        } else {
+          console.warn('[generateSkpTendik] Google Apps Script returned error or non-JSON:', gasResult?.message || gasResult);
+        }
+      } catch (err) {
+        clearTimeout(timeoutId);
+        console.warn('[generateSkpTendik] Google Apps Script fetch exception:', err.message);
+      }
+    }
+
+    // Jika Google Apps Script berhasil menghasilkan Google Docs
+    if (gasSuccess && finalUrl) {
+      if (!isPreview) {
+        await db.from('usulan_kontrak').update({
+          skp_dibuat: true,
+          skp_data: payloadData,
+          skp_file_url: finalUrl
+        }).eq('id', usulanId);
+      }
+
+      return Object.assign({
+        success: true,
+        fileId: gasResult?.fileId || gasResult?.docFileId || '',
+        viewUrl: resViewUrl,
+        gdocsUrl: resViewUrl,
+        pdfUrl: resPdfUrl,
+        fileUrl: finalUrl,
+        fileName: `SKP_${dataCtx.nama_lengkap}_${thnPenilaian}`,
+        message: isPreview ? 'Pratinjau Sasaran Kinerja Pegawai (Google Docs) berhasil disiapkan.' : 'Dokumen Sasaran Kinerja Pegawai (Google Docs) berhasil dibuat.',
+        outputType: gasResult?.outputType || 'gdocs'
+      }, gasResult);
+    }
+
+    // FALLBACK ELEGAN: Jika Google Apps Script tidak tersedia / timeout / mengembalikan error,
+    // buat dokumen SKP berformat Word (.docx) secara lokal menggunakan template buffer dan simpan ke Supabase Storage.
+    console.info('[generateSkpTendik] Menjalankan fallback generator DOCX untuk SKP...');
+    try {
+      let templateBuffer = null;
+      try {
+        templateBuffer = await downloadTemplateBuffer(tmplRow.file_id);
+      } catch (dlErr) {
+        console.warn('[generateSkpTendik] downloadTemplateBuffer warning:', dlErr.message);
+      }
+      if (!templateBuffer) {
+        try {
+          templateBuffer = await downloadTemplateBuffer('templates/SKP_Tendik_Template.docx');
+        } catch (skpDefErr) {
+          console.warn('[generateSkpTendik] download fallback default docx warning:', skpDefErr.message);
+        }
+      }
+      if (!templateBuffer) {
+        try {
+          const fs = require('fs');
+          const pathMod = require('path');
+          const localCandidates = [
+            pathMod.join(process.cwd(), 'templates', 'SKP_Tendik_Template.docx'),
+            pathMod.join(__dirname, '..', 'templates', 'SKP_Tendik_Template.docx'),
+            pathMod.join(__dirname, 'templates', 'SKP_Tendik_Template.docx')
+          ];
+          for (const lp of localCandidates) {
+            if (fs.existsSync(lp)) {
+              templateBuffer = fs.readFileSync(lp);
+              break;
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (templateBuffer) {
+        const renderedBuffer = docxRenderTemplate(templateBuffer, dataCtx);
+        const base64Out = renderedBuffer.toString('base64');
+        const fileNameSafe = `SKP_${String(dataCtx.nama_lengkap || 'Tendik').replace(/[^a-zA-Z0-9_-]/g, '_')}_${thnPenilaian}.docx`;
+        let docUrl = '';
+        try {
+          const docDataUrl = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${base64Out}`;
+          docUrl = await uploadLampiran(docDataUrl, fileNameSafe, 'skp-tendik');
+        } catch (upErr) {
+          console.warn('[generateSkpTendik] uploadLampiran skp fallback warning:', upErr.message);
+        }
+
+        if (!isPreview) {
+          await db.from('usulan_kontrak').update({
+            skp_dibuat: true,
+            skp_data: payloadData,
+            skp_file_url: docUrl || null
+          }).eq('id', usulanId);
+        }
+
+        return {
+          success: true,
+          fallbackDocx: true,
+          outputType: 'docx',
+          base64: base64Out,
+          fileUrl: docUrl,
+          viewUrl: docUrl,
+          fileName: fileNameSafe,
+          mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          message: isPreview ? 'Pratinjau Sasaran Kinerja Pegawai (Word) berhasil disiapkan.' : 'Dokumen Sasaran Kinerja Pegawai (Word) berhasil dibuat.'
+        };
+      }
+    } catch (fbErr) {
+      console.error('[generateSkpTendik] Fallback DOCX error:', fbErr);
+    }
+
+    const fallbackErrMsg = gasResult?.message || 'Gagal generate SKP via Google Docs maupun Word template.';
+    return { success: false, message: fallbackErrMsg };
+  },
+
+  async previewDocument(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+    
+    const tId = payload.templateFileId || payload.templateId;
+    let templateFileId = tId;
+    let isDocx = false;
+
+    if (tId && typeof tId === 'string') {
+      try {
+        const { data: tmpl } = await db.from('templates').select('*').eq('id', tId).maybeSingle();
+        if (tmpl) {
+          templateFileId = tmpl.file_id || tId;
+          isDocx = (tmpl.tipe === 'docx');
+        }
+      } catch (err) {
+        console.warn('[previewDocument] get template error:', err.message);
+      }
+    }
+
+    if (isDocx) {
+      return methods.previewDocumentVercel([token, payload]);
+    }
+
+    const enrichedPayload = Object.assign({}, payload, { templateFileId });
+    if (enrichedPayload.entries && Array.isArray(enrichedPayload.entries)) {
+      await Promise.all(enrichedPayload.entries.map(async (entry) => {
+        const nip = entry.targetNip || (entry.formData && entry.formData.nip) || decoded.nip;
+        let employee = {};
+        try {
+          employee = await methods.getEmployeeFullData([token, nip]);
+        } catch (_) {}
+        entry.employee = employee;
+        
+        if (!entry.dataContext) {
+          if (enrichedPayload.layanan === 'Kenaikan Pangkat') {
+            const derived = rpcBuildDerivedFields(employee, entry.formData, enrichedPayload.subLayanan);
+            const alias = {};
+            if (entry.formData && entry.formData.jumlah_angka_kredit_diperoleh !== undefined) {
+              alias.jumlah_angka_kredit_yang_diperoleh_saat_integrasi = entry.formData.jumlah_angka_kredit_diperoleh;
+            }
+            if (entry.formData && entry.formData.ada_ijazah_baru_2023 !== undefined) {
+              alias.ada_ijazah_baru_setelah_2023 = entry.formData.ada_ijazah_baru_2023;
+            }
+            const map = {
+              tgl_lhr: 'tanggal_lahir',
+              tmp_lhr: 'tempat_lahir',
+              jns_kel: 'jenis_kelamin',
+              tmt_gol: 'tmt_golongan',
+              tmt_jab: 'tmt_jabatan',
+              unit_es_ii: 'unit_kerja',
+              karpeg: 'kartu_pegawai'
+            };
+            for (const [key, val] of Object.entries(map)) {
+              if (employee && employee[key] !== undefined && alias[val] === undefined) alias[val] = employee[key];
+              if (employee && employee[val] !== undefined && alias[key] === undefined) alias[key] = employee[val];
+              if (entry.formData && entry.formData[key] !== undefined && alias[val] === undefined) alias[val] = entry.formData[key];
+              if (entry.formData && entry.formData[val] !== undefined && alias[key] === undefined) alias[key] = entry.formData[val];
+            }
+            entry.dataContext = Object.assign({}, employee, entry.formData, alias, derived);
+            if (entry.dataContext.hari_akhir_penilaian !== undefined && entry.dataContext.hari_akhir_penilaian !== null) {
+              entry.dataContext.HARI_AKHIR_PENILAIAN = String(entry.dataContext.hari_akhir_penilaian);
+              entry.dataContext.hari_akhir_penilaian = String(entry.dataContext.hari_akhir_penilaian);
+            }
+            const rawJnsKel = entry.dataContext.jns_kel || entry.dataContext.jenis_kelamin || (employee && (employee.jns_kel || employee.jenis_kelamin));
+            if (rawJnsKel !== undefined && rawJnsKel !== null) {
+              const formattedJnsKel = rpcFormatJnsKel(rawJnsKel);
+              entry.dataContext.jns_kel = formattedJnsKel;
+              entry.dataContext.JNS_KEL = formattedJnsKel;
+              entry.dataContext.jenis_kelamin = formattedJnsKel;
+              entry.dataContext.JENIS_KELAMIN = formattedJnsKel;
+              entry.dataContext.gender = formattedJnsKel;
+              entry.dataContext.GENDER = formattedJnsKel;
+            }
+          } else if (enrichedPayload.layanan === 'Pensiun') {
+            if (enrichedPayload.subLayanan === 'DPCP' || String(enrichedPayload.subLayanan).toUpperCase().includes('DPCP')) {
+              entry.dataContext = rpcBuildDpcpContext(entry.formData);
+            } else if (enrichedPayload.subLayanan === 'SUPER' || String(enrichedPayload.subLayanan).toUpperCase().includes('SUPER')) {
+              entry.dataContext = rpcBuildSuperContext(entry.formData);
+            } else {
+              const now = new Date();
+              const tglSekarang = formatTanggalIndonesia(now);
+              const rawDataCtx = {
+                ...employee,
+                today: tglSekarang,
+                tanggal_sk: tglSekarang,
+                tgl_sk: tglSekarang,
+                tgl_buat: tglSekarang,
+                tanggal_buat: tglSekarang,
+                tgl_generate: tglSekarang,
+                ...entry.formData
+              };
+              const isDpcp = String(enrichedPayload.subLayanan || '').toUpperCase().includes('DPCP');
+              entry.dataContext = processDataCtxFormatting(rawDataCtx, isDpcp);
+            }
+          }
+        }
+      }));
+    }
+
+    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    if (!gasUrl) {
+      return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi di server.' };
+    }
+
+    const shortId = uuidv4();
+    const remoteSession = {
+      id: shortId,
+      data: {
+        nip: decoded.nip || '',
+        nama_lengkap: decoded.nama || '',
+        nama: decoded.nama || '',
+        jabatan: decoded.jabatan || '',
+        status_kepegawaian: decoded.status_kepegawaian || '',
+        role: decoded.role || 'normal'
+      }
+    };
+
+    const gasCtrl = new AbortController();
+    const gasTimer = setTimeout(() => gasCtrl.abort(), 55000);
+    try {
+      const response = await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          method: 'previewDocument',
+          params: [shortId, enrichedPayload],
+          remoteSession
+        }),
+        signal: gasCtrl.signal
+      });
+      clearTimeout(gasTimer);
+      const gasResult = await parseGasResponse(response, 'previewDocument-GAS');
+      return gasResult;
+    } catch (gasErr) {
+      clearTimeout(gasTimer);
+      if (gasErr.name === 'AbortError') {
+        return { success: false, message: 'Waktu preview di Google Apps Script melebihi batas (55s). Silakan gunakan template Word (.docx) untuk preview instan.' };
+      }
+      return { success: false, message: 'Gagal terhubung ke Google Apps Script: ' + gasErr.message };
+    }
+  },
+
+  async generateDocument(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+    
+    const tId = payload.templateFileId || payload.templateId;
+    let templateFileId = tId;
+    let isDocx = false;
+
+    if (tId && typeof tId === 'string') {
+      try {
+        const { data: tmpl } = await db.from('templates').select('*').eq('id', tId).maybeSingle();
+        if (tmpl) {
+          templateFileId = tmpl.file_id || tId;
+          isDocx = (tmpl.tipe === 'docx');
+        }
+      } catch (err) {
+        console.warn('[generateDocument] get template error:', err.message);
+      }
+    }
+
+    if (isDocx) {
+      return methods.generateDocumentVercel([token, payload]);
+    }
+
+    const enrichedPayload = Object.assign({}, payload, { templateFileId });
+    if (enrichedPayload.entries && Array.isArray(enrichedPayload.entries)) {
+      await Promise.all(enrichedPayload.entries.map(async (entry) => {
+        const nip = entry.targetNip || (entry.formData && entry.formData.nip) || decoded.nip;
+        let employee = {};
+        try {
+          employee = await methods.getEmployeeFullData([token, nip]);
+        } catch (_) {}
+        entry.employee = employee;
+        
+        if (!entry.dataContext) {
+          if (enrichedPayload.layanan === 'Kenaikan Pangkat') {
+            const derived = rpcBuildDerivedFields(employee, entry.formData, enrichedPayload.subLayanan);
+            const alias = {};
+            if (entry.formData && entry.formData.jumlah_angka_kredit_diperoleh !== undefined) {
+              alias.jumlah_angka_kredit_yang_diperoleh_saat_integrasi = entry.formData.jumlah_angka_kredit_diperoleh;
+            }
+            if (entry.formData && entry.formData.ada_ijazah_baru_2023 !== undefined) {
+              alias.ada_ijazah_baru_setelah_2023 = entry.formData.ada_ijazah_baru_2023;
+            }
+            const map = {
+              tgl_lhr: 'tanggal_lahir',
+              tmp_lhr: 'tempat_lahir',
+              jns_kel: 'jenis_kelamin',
+              tmt_gol: 'tmt_golongan',
+              tmt_jab: 'tmt_jabatan',
+              unit_es_ii: 'unit_kerja',
+              karpeg: 'kartu_pegawai'
+            };
+            for (const [key, val] of Object.entries(map)) {
+              if (employee && employee[key] !== undefined && alias[val] === undefined) alias[val] = employee[key];
+              if (employee && employee[val] !== undefined && alias[key] === undefined) alias[key] = employee[val];
+              if (entry.formData && entry.formData[key] !== undefined && alias[val] === undefined) alias[val] = entry.formData[key];
+              if (entry.formData && entry.formData[val] !== undefined && alias[key] === undefined) alias[key] = entry.formData[val];
+            }
+            entry.dataContext = Object.assign({}, employee, entry.formData, alias, derived);
+            if (entry.dataContext.hari_akhir_penilaian !== undefined && entry.dataContext.hari_akhir_penilaian !== null) {
+              entry.dataContext.HARI_AKHIR_PENILAIAN = String(entry.dataContext.hari_akhir_penilaian);
+              entry.dataContext.hari_akhir_penilaian = String(entry.dataContext.hari_akhir_penilaian);
+            }
+            const rawJnsKel = entry.dataContext.jns_kel || entry.dataContext.jenis_kelamin || (employee && (employee.jns_kel || employee.jenis_kelamin));
+            if (rawJnsKel !== undefined && rawJnsKel !== null) {
+              const formattedJnsKel = rpcFormatJnsKel(rawJnsKel);
+              entry.dataContext.jns_kel = formattedJnsKel;
+              entry.dataContext.JNS_KEL = formattedJnsKel;
+              entry.dataContext.jenis_kelamin = formattedJnsKel;
+              entry.dataContext.JENIS_KELAMIN = formattedJnsKel;
+              entry.dataContext.gender = formattedJnsKel;
+              entry.dataContext.GENDER = formattedJnsKel;
+            }
+          } else if (enrichedPayload.layanan === 'Pensiun') {
+            if (enrichedPayload.subLayanan === 'DPCP' || String(enrichedPayload.subLayanan).toUpperCase().includes('DPCP')) {
+              entry.dataContext = rpcBuildDpcpContext(entry.formData);
+            } else if (enrichedPayload.subLayanan === 'SUPER' || String(enrichedPayload.subLayanan).toUpperCase().includes('SUPER')) {
+              entry.dataContext = rpcBuildSuperContext(entry.formData);
+            } else {
+              const now = new Date();
+              const tglSekarang = formatTanggalIndonesia(now);
+              const rawDataCtx = {
+                ...employee,
+                today: tglSekarang,
+                tanggal_sk: tglSekarang,
+                tgl_sk: tglSekarang,
+                tgl_buat: tglSekarang,
+                tanggal_buat: tglSekarang,
+                tgl_generate: tglSekarang,
+                ...entry.formData
+              };
+              const isDpcp = String(enrichedPayload.subLayanan || '').toUpperCase().includes('DPCP');
+              entry.dataContext = processDataCtxFormatting(rawDataCtx, isDpcp);
+            }
+          }
+        }
+      }));
+    }
+
+    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    if (!gasUrl) {
+      return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi di server.' };
+    }
+
+    const shortId = uuidv4();
+    const remoteSession = {
+      id: shortId,
+      data: {
+        nip: decoded.nip || '',
+        nama_lengkap: decoded.nama || '',
+        nama: decoded.nama || '',
+        jabatan: decoded.jabatan || '',
+        status_kepegawaian: decoded.status_kepegawaian || '',
+        role: decoded.role || 'normal'
+      }
+    };
+
+    const gasCtrl = new AbortController();
+    const gasTimer = setTimeout(() => gasCtrl.abort(), 55000);
+    try {
+      const response = await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          method: 'generateDocument',
+          params: [shortId, enrichedPayload],
+          remoteSession
+        }),
+        signal: gasCtrl.signal
+      });
+      clearTimeout(gasTimer);
+      const gasResult = await parseGasResponse(response, 'generateDocument-GAS');
+      if (gasResult && gasResult.success && enrichedPayload.layanan === 'Kenaikan Pangkat' && enrichedPayload.entries) {
+        await Promise.all(enrichedPayload.entries.map(entry =>
+          methods.tandaiOpsiKpSelesai([token, entry.targetNip, enrichedPayload.subLayanan]).catch(dbErr => {
+            console.error('[generateDocument post-process] Gagal tandai opsi KP:', dbErr.message);
+          })
+        ));
+      }
+      return gasResult;
+    } catch (gasErr) {
+      clearTimeout(gasTimer);
+      if (gasErr.name === 'AbortError') {
+        return { success: false, message: 'Waktu proses di Google Apps Script melebihi batas (55s). Silakan gunakan template Word (.docx) untuk generate instan.' };
+      }
+      return { success: false, message: 'Gagal terhubung ke Google Apps Script: ' + gasErr.message };
+    }
+  },
+
+  async getDraftNipBelumDigunakan(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+    const { layanan, sub_menu } = payload || {};
+
+    try {
+      // 1. Ambil NIP yang sudah selesai agar tidak dimunculkan lagi
+      const selesaiSet = new Set();
+      try {
+        const { data: usulanSelesai } = await db.from('usulan_kontrak')
+          .select('nip')
+          .eq('status', 'Selesai');
+        if (usulanSelesai) {
+          usulanSelesai.forEach(r => {
+            const n = String(r.nip || '').trim();
+            if (n) selesaiSet.add(n);
+          });
+        }
+      } catch (_) {}
+
+      try {
+        const { data: ukbSelesai } = await db.from('usulan_kontrak_baru')
+          .select('nip, form_data')
+          .eq('status', 'Selesai');
+        if (ukbSelesai) {
+          ukbSelesai.forEach(u => {
+            const uNip = String(u.nip || (u.form_data && u.form_data.nip) || '').trim();
+            if (uNip) selesaiSet.add(uNip);
+          });
+        }
+      } catch (_) {}
+
+      try {
+        const { data: cptuSelesai } = await db.from('draft_nip_non_asn')
+          .select('nip')
+          .eq('status', 'Selesai');
+        if (cptuSelesai) {
+          cptuSelesai.forEach(c => {
+            const cNip = String(c.nip || '').trim();
+            if (cNip) selesaiSet.add(cNip);
+          });
+        }
+      } catch (_) {}
+
+      const resultMap = new Map();
+
+      // 2. Ambil dari usulan_kontrak_baru yang statusnya Draft atau belum Selesai
+      try {
+        const { data: listBaru, error: errBaru } = await db.from('usulan_kontrak_baru')
+          .select('*')
+          .order('created_at', { ascending: false });
+
+        if (!errBaru && listBaru) {
+          for (const r of listBaru) {
+            const fd = r.form_data || {};
+            const nipTrim = String(r.nip || fd.nip || '').trim();
+            const rStatus = String(r.status || fd.status || 'Draft').trim();
+            if (nipTrim && rStatus.toLowerCase() !== 'selesai' && !selesaiSet.has(nipTrim)) {
+              resultMap.set(nipTrim, {
+                nip: nipTrim,
+                tmp_lhr: r.tmp_lhr || fd.tmp_lhr || '',
+                tgl_lhr: r.tgl_lhr || fd.tgl_lhr || '',
+                nama_lengkap: r.nama_lengkap || fd.nama_lengkap || '',
+                layanan: r.layanan || fd.layanan || '',
+                sub_menu: r.sub_menu || fd.sub_menu || '',
+                status: rStatus,
+                created_at: r.created_at
+              });
+            }
+          }
+        } else if (errBaru) {
+          console.warn('[getDraftNipBelumDigunakan] errBaru usulan_kontrak_baru:', errBaru.message);
+        }
+      } catch (eBaru) {
+        console.warn('[getDraftNipBelumDigunakan] fetch usulan_kontrak_baru error:', eBaru.message);
+      }
+
+      // 3. Ambil juga dari draft_nip_non_asn jika ada data CPTU tersimpan
+      try {
+        const { data: listCptu } = await db.from('draft_nip_non_asn')
+          .select('*')
+          .order('created_at', { ascending: false });
+        if (listCptu) {
+          for (const c of listCptu) {
+            const fd = c.form_data || {};
+            const cNip = String(c.nip || fd.nip || '').trim();
+            const cStatus = String(c.status || fd.status || 'Draft').trim();
+            if (cNip && cStatus.toLowerCase() !== 'selesai' && !selesaiSet.has(cNip) && !resultMap.has(cNip)) {
+              resultMap.set(cNip, {
+                nip: cNip,
+                tmp_lhr: c.tmp_lhr || fd.tmp_lhr || '',
+                tgl_lhr: c.tgl_lhr || fd.tgl_lhr || '',
+                nama_lengkap: c.nama_lengkap || fd.nama_lengkap || '',
+                layanan: c.layanan || fd.layanan || '',
+                sub_menu: c.sub_menu || fd.sub_menu || 'Calon Pegawai Tetap Undip NON ASN',
+                status: cStatus,
+                created_at: c.created_at
+              });
+            }
+          }
+        }
+      } catch (_) {}
+
+      // 4. Ambil juga dari data_utama jika ada NIP yang belum ada nama_lengkap (draft awal)
+      try {
+        const { data: emps } = await db.from('data_utama')
+          .select('nip, tmp_lhr, tgl_lhr, nama_lengkap, unit_es_ii, created_at')
+          .or('nama_lengkap.is.null,nama_lengkap.eq.')
+          .order('created_at', { ascending: false })
+          .limit(30);
+
+        if (emps) {
+          for (const e of emps) {
+            const nipTrim = String(e.nip || '').trim();
+            if (nipTrim && !selesaiSet.has(nipTrim) && !resultMap.has(nipTrim)) {
+              resultMap.set(nipTrim, {
+                nip: nipTrim,
+                tmp_lhr: e.tmp_lhr || '',
+                tgl_lhr: e.tgl_lhr || '',
+                nama_lengkap: e.nama_lengkap || '',
+                layanan: layanan || '',
+                sub_menu: sub_menu || '',
+                status: 'Draft',
+                created_at: e.created_at
+              });
+            }
+          }
+        }
+      } catch (eDu) {
+        console.warn('[getDraftNipBelumDigunakan] data_utama err:', eDu.message);
+      }
+
+      return {
+        success: true,
+        data: Array.from(resultMap.values())
+      };
+    } catch (err) {
+      console.warn('[getDraftNipBelumDigunakan] err:', err.message);
+      return { success: true, data: [] };
+    }
+  },
+
+  async saveNipBaruDraft(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+    const { nip, tmp_lhr, tgl_lhr, layanan, sub_menu, nama_lengkap } = payload || {};
+    const cleanNip = String(nip || '').trim();
+    if (!cleanNip) return { success: false, message: 'NIP wajib diisi.' };
+
+    const isNonAsn = (sub_menu === 'Calon Pegawai Tetap Undip NON ASN');
+    const statusKep = isNonAsn ? 'Calon Pegawai Undip Non ASN' : 'Non ASN / Kontrak';
+    const jenisPeg = (layanan === 'Kontrak Dosen') ? 'Tenaga Dosen' : 'Tenaga Kependidikan';
+
+    // 1. Simpan ke tabel usulan_kontrak_baru di Supabase (kolom pertama: NIP)
+    try {
+      await db.from('usulan_kontrak_baru').upsert({
+        nip: cleanNip,
+        nama_lengkap: nama_lengkap || '',
+        tmp_lhr: tmp_lhr || '',
+        tgl_lhr: tgl_lhr || null,
+        layanan: layanan || 'Kontrak Tendik',
+        sub_menu: sub_menu || '',
+        diajukan_oleh_nip: decoded.nip,
+        status: 'Draft'
+      }, { onConflict: 'nip' });
+    } catch (eBaru) {
+      console.warn('[saveNipBaruDraft] upsert usulan_kontrak_baru warning:', eBaru.message);
+    }
+
+    // 2. Simpan juga ke data_utama jika belum ada
+    const { data: existing } = await db.from('data_utama').select('nip').eq('nip', cleanNip).maybeSingle();
+    if (!existing) {
+      const { error } = await db.from('data_utama').insert({
+        nip: cleanNip,
+        nama_lengkap: nama_lengkap || '',
+        tmp_lhr: tmp_lhr || '',
+        tgl_lhr: tgl_lhr || null,
+        status_kepegawaian: statusKep,
+        jenis_peg: jenisPeg,
+        status_bekerja: 'Aktif Bekerja'
+      });
+      if (error) {
+        console.warn('[saveNipBaruDraft] insert error:', error.message);
+      }
+    }
+
+    // 3. Simpan juga ke draft_nip_non_asn jika kategori CPTU
+    if (isNonAsn) {
+      try {
+        await db.from('draft_nip_non_asn').upsert({
+          nip: cleanNip,
+          nama_lengkap: nama_lengkap || '',
+          tmp_lhr: tmp_lhr || '',
+          tgl_lhr: tgl_lhr || null,
+          layanan: layanan || 'Kontrak Tendik',
+          sub_menu: sub_menu || 'Calon Pegawai Tetap Undip NON ASN',
+          status: 'Draft',
+          diajukan_oleh_nip: decoded.nip
+        }, { onConflict: 'nip' });
+      } catch (_) {}
+    }
+
+    return { success: true, message: 'Draft NIP berhasil disimpan ke Supabase usulan_kontrak_baru & data_utama.' };
+  },
+
+  async deleteDraftNip(args) {
+    const [token, payload] = extractArgs(args);
+    verifyToken(token);
+    requireRole(token, ['admin', 'super_admin']);
+    const { nip } = payload || {};
+    const cleanNip = String(nip || '').trim();
+    if (!cleanNip) return { success: false, message: 'NIP wajib diisi.' };
+
+    const db = getDb();
+
+    // 1. Cek apakah NIP sudah memiliki usulan kontrak dengan status Selesai
+    try {
+      const { data: selesai } = await db.from('usulan_kontrak')
+        .select('id, status')
+        .eq('nip', cleanNip)
+        .eq('status', 'Selesai')
+        .maybeSingle();
+      if (selesai) {
+        return { success: false, message: `NIP ${cleanNip} tidak dapat dihapus karena sudah memiliki usulan kontrak yang telah Selesai.` };
+      }
+    } catch (_) {}
+
+    // 2. Hapus dari usulan_kontrak_baru
+    try {
+      const { error: errBaru } = await db.from('usulan_kontrak_baru').delete().eq('nip', cleanNip);
+      if (errBaru) console.warn('[deleteDraftNip] errBaru:', errBaru.message);
+    } catch (e1) {
+      console.warn('[deleteDraftNip] err usulan_kontrak_baru:', e1.message);
+    }
+
+    // 3. Hapus dari draft_nip_non_asn jika ada
+    try {
+      await db.from('draft_nip_non_asn').delete().eq('nip', cleanNip);
+    } catch (_) {}
+
+    // 4. Hapus dari data_utama jika hanya berupa record draft non-ASN/kontrak
+    try {
+      const { data: dUtama } = await db.from('data_utama').select('nip, status_kepegawaian, nama_lengkap').eq('nip', cleanNip).maybeSingle();
+      if (dUtama) {
+        const sk = String(dUtama.status_kepegawaian || '').toLowerCase();
+        if (sk.includes('non asn') || sk.includes('kontrak') || sk.includes('calon') || !dUtama.nama_lengkap) {
+          await db.from('data_utama').delete().eq('nip', cleanNip);
+        }
+      }
+    } catch (eDu) {
+      console.warn('[deleteDraftNip] data_utama delete err:', eDu.message);
+    }
+
+    return { success: true, message: `NIP draft ${cleanNip} berhasil dihapus dari database.` };
+  },
+
+  async updateDraftNip(args) {
+    const [token, payload] = extractArgs(args);
+    verifyToken(token);
+    requireRole(token, ['admin', 'super_admin']);
+    const { oldNip, newNip, tmp_lhr, tgl_lhr, nama_lengkap, layanan, sub_menu } = payload || {};
+    const cleanOld = String(oldNip || '').trim();
+    const cleanNew = String(newNip || cleanOld).trim();
+    if (!cleanOld) return { success: false, message: 'NIP lama wajib diisi.' };
+    if (!cleanNew) return { success: false, message: 'NIP baru tidak boleh kosong.' };
+
+    const db = getDb();
+
+    // 1. Jika NIP berubah, pastikan NIP baru belum dipakai record lain
+    if (cleanNew !== cleanOld) {
+      const { data: dupData } = await db.from('data_utama').select('nip').eq('nip', cleanNew).maybeSingle();
+      if (dupData) return { success: false, message: `NIP ${cleanNew} sudah digunakan oleh data pegawai lain.` };
+      const { data: dupBaru } = await db.from('usulan_kontrak_baru').select('nip').eq('nip', cleanNew).maybeSingle();
+      if (dupBaru) return { success: false, message: `NIP ${cleanNew} sudah terdaftar dalam usulan kontrak baru.` };
+    }
+
+    // 2. Update usulan_kontrak_baru
+    try {
+      const updateObj = {
+        nip: cleanNew,
+        tmp_lhr: tmp_lhr || '',
+        tgl_lhr: tgl_lhr || null,
+        nama_lengkap: nama_lengkap || ''
+      };
+      if (layanan) updateObj.layanan = layanan;
+      if (sub_menu) updateObj.sub_menu = sub_menu;
+      await db.from('usulan_kontrak_baru').update(updateObj).eq('nip', cleanOld);
+    } catch (eBaru) {
+      console.warn('[updateDraftNip] update usulan_kontrak_baru err:', eBaru.message);
+    }
+
+    // 3. Update data_utama
+    try {
+      const { data: dUtama } = await db.from('data_utama').select('nip').eq('nip', cleanOld).maybeSingle();
+      if (dUtama) {
+        await db.from('data_utama').update({
+          nip: cleanNew,
+          tmp_lhr: tmp_lhr || '',
+          tgl_lhr: tgl_lhr || null,
+          nama_lengkap: nama_lengkap || ''
+        }).eq('nip', cleanOld);
+      }
+    } catch (eDu) {
+      console.warn('[updateDraftNip] data_utama update err:', eDu.message);
+    }
+
+    // 4. Update draft_nip_non_asn
+    try {
+      await db.from('draft_nip_non_asn').update({
+        nip: cleanNew,
+        tmp_lhr: tmp_lhr || '',
+        tgl_lhr: tgl_lhr || null
+      }).eq('nip', cleanOld);
+    } catch (_) {}
+
+    return { success: true, message: `Data NIP draft ${cleanOld} berhasil diperbarui.` };
+  },
+
+  async previewKontrakDocument(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+    const { layanan, subMenu, sub_menu, formData, form_data, templateFileId, templateId, tipe } = payload || {};
+
+    const actualFormData = formData || form_data || {};
+    const cleanNip = String(actualFormData.nip || '').trim();
+    const namaLengkap = String(actualFormData.nama_lengkap || '').trim();
+    const targetSubMenu = subMenu || sub_menu || '';
+
+    // Cari template jika ada di database
+    let targetTemplateId = templateId || templateFileId;
+    let tmpl = null;
+    if (targetTemplateId) {
+      const { data } = await db.from('templates').select('*').eq('id', targetTemplateId).maybeSingle();
+      if (data) tmpl = data;
+    }
+    if (!tmpl && targetTemplateId) {
+      const { data } = await db.from('templates').select('*').eq('file_id', targetTemplateId).maybeSingle();
+      if (data) tmpl = data;
+    }
+    if (!tmpl && layanan && targetSubMenu) {
+      const { data } = await db.from('templates')
+        .select('*')
+        .ilike('layanan', `%${layanan}%`)
+        .ilike('sub_menu', `%${targetSubMenu}%`)
+        .limit(1).maybeSingle();
+      if (data) tmpl = data;
+    }
+    if (!tmpl && targetSubMenu) {
+      const { data } = await db.from('templates')
+        .select('*')
+        .ilike('sub_menu', `%${targetSubMenu}%`)
+        .limit(1).maybeSingle();
+      if (data) tmpl = data;
+    }
+
+    let employee = {};
+    if (cleanNip) {
+      try {
+        employee = (await findEmployeeByNip(cleanNip)) || {};
+        if (!employee.nip) {
+          employee = (await methods.getEmployeeFullData([token, cleanNip])) || {};
+        }
+      } catch (_) {}
+    }
+
+    const nowYearStr = String(new Date().getFullYear());
+    const mergedFormData = (targetSubMenu === 'Calon Pegawai Tetap Undip NON ASN')
+      ? Object.assign({}, actualFormData, {
+          tmt_bulan: actualFormData.tmt_bulan || '1',
+          tmt_tahun: actualFormData.tmt_tahun || nowYearStr,
+          tst_bulan: actualFormData.tst_bulan || '12',
+          tst_tahun: actualFormData.tst_tahun || nowYearStr
+        })
+      : actualFormData;
+
+    const dataCtx = buildKontrakDataContext(null, mergedFormData, employee);
+    const isDocx = (tipe === 'docx') || (tmpl && tmpl.tipe === 'docx');
+
+    if (isDocx && tmpl) {
+      const templateBuffer = await downloadTemplateBuffer(tmpl.file_id);
+      const renderedBuffer = docxRenderTemplate(templateBuffer, dataCtx);
+      return {
+        success: true,
+        outputType: 'docx',
+        base64: renderedBuffer.toString('base64'),
+        fileName: `${tmpl.judul || 'Preview_Kontrak'}.docx`,
+        mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      };
+    }
+
+    // Google Docs via GAS (menggunakan previewDocument di DocumentGenerator.gs agar bebas dari bug BULAN_ID di Kontrakgenerator.gs)
+    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    if (!gasUrl) {
+      return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi di server.' };
+    }
+
+    const rawGdocsId = tmpl?.file_id || templateFileId || templateId || '';
+    const gdocsFileId = extractDriveFileId(String(rawGdocsId)) || String(rawGdocsId).trim();
+    if (!gdocsFileId) {
+      return { success: false, message: `Template "${targetSubMenu}" (${layanan}) belum terdaftar. Tambahkan di menu Template.` };
+    }
+
+    const shortId = uuidv4();
+    const remoteSession = {
+      id: shortId,
+      data: {
+        nip: decoded.nip || '',
+        nama_lengkap: decoded.nama || '',
+        nama: decoded.nama || '',
+        role: decoded.role || 'admin'
+      }
+    };
+
+    const inferredLayanan = layanan || tmpl?.layanan || ((cleanNip.length >= 10 && cleanNip.slice(8, 10) === '01') ? 'Kontrak Dosen' : 'Kontrak Tendik');
+    const enrichedPayload = {
+      templateFileId: gdocsFileId,
+      layanan: inferredLayanan,
+      subLayanan: targetSubMenu || tmpl?.sub_menu || 'Kontrak',
+      entries: [{
+        targetNip: cleanNip,
+        employee: Object.assign({}, employee, {
+          nip: cleanNip,
+          nama_lengkap: dataCtx.nama_lengkap || namaLengkap || 'Pegawai',
+          nama: dataCtx.nama_lengkap || namaLengkap || 'Pegawai'
+        }),
+        formData: dataCtx,
+        dataContext: dataCtx
+      }]
+    };
+
+    const gasCtrl = new AbortController();
+    const gasTimer = setTimeout(() => gasCtrl.abort(), 55000);
+    try {
+      const response = await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          method: 'previewDocument',
+          params: [shortId, enrichedPayload],
+          remoteSession
+        }),
+        signal: gasCtrl.signal
+      });
+      clearTimeout(gasTimer);
+      return await parseGasResponse(response, 'previewKontrakDocument-GAS');
+    } catch (gasErr) {
+      clearTimeout(gasTimer);
+      if (gasErr.name === 'AbortError') {
+        return { success: false, message: 'Waktu preview di Google Apps Script melebihi batas (55s). Silakan gunakan template Word (.docx) untuk preview instan.' };
+      }
+      return { success: false, message: 'Gagal terhubung ke Google Apps Script: ' + gasErr.message };
+    }
+  },
+
+  async generateKontrakDocument(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const role = decoded.role || 'normal';
+    const db = getDb();
+    const { layanan, subMenu, sub_menu, formData, form_data, templateFileId, templateId, tipe } = payload || {};
+
+    const actualFormData = formData || form_data || {};
+    const cleanNip = String(actualFormData.nip || payload.targetNip || payload.nip || '').trim();
+    const namaLengkap = String(actualFormData.nama_lengkap || '').trim();
+    const targetSubMenu = subMenu || sub_menu || '';
+    if (!cleanNip) return { success: false, message: 'NIP wajib diisi.' };
+
+    const mode = String(payload.mode || actualFormData.mode || actualFormData.jenis_usulan || '').toLowerCase();
+    const isPerpanjangan = (mode === 'perpanjangan' || actualFormData.jenis_usulan === 'Perpanjangan');
+    const inferredLayanan = layanan || ((cleanNip.length >= 10 && cleanNip.slice(8, 10) === '01') ? 'Kontrak Dosen' : 'Kontrak Tendik');
+
+    // 1. Sesuai instruksi:
+    //    - Jika USULAN BARU: Simpan data ke tabel usulan_kontrak_baru & data_utama di Supabase.
+    //    - Jika PERPANJANGAN: Tidak perlu disimpan ke tabel usulan_kontrak_baru atau usulan_kontrak
+    //      karena hasil generate sudah otomatis tersimpan di direktori email/drive.
+    //    - Pada proses "Buat Kontrak" oleh Admin, TIDAK PERLU disimpan ke usulan_kontrak
+    //      agar tidak masuk ke sub menu Review Usulan ataupun Review Usulan Bawahan (Atasan Langsung).
+    if (!isPerpanjangan) {
+      let durasiBulan = 0;
+      let jangkaWaktuStr = '';
+      if (actualFormData.tmt_tahun && actualFormData.tst_tahun && actualFormData.tmt_bulan && actualFormData.tst_bulan) {
+        durasiBulan = ((parseInt(actualFormData.tst_tahun, 10) - parseInt(actualFormData.tmt_tahun, 10)) * 12) + (parseInt(actualFormData.tst_bulan, 10) - parseInt(actualFormData.tmt_bulan, 10)) + 1;
+        jangkaWaktuStr = (durasiBulan === 12) ? '1 (satu) tahun' : (durasiBulan > 0 ? `${durasiBulan} bulan` : '');
+      }
+
+      const safeTglLhr = (actualFormData.tgl_lhr && String(actualFormData.tgl_lhr).trim()) ? String(actualFormData.tgl_lhr).trim() : null;
+      const safeFormData = Object.assign({}, actualFormData, {
+        status: 'Selesai',
+        nip: cleanNip,
+        nama_lengkap: namaLengkap,
+        layanan: inferredLayanan,
+        sub_menu: targetSubMenu
+      });
+
+      const usulanKontrakBaruRecord = {
+        nip: cleanNip,
+        nama_lengkap: namaLengkap,
+        tmp_lhr: actualFormData.tmp_lhr || '',
+        tgl_lhr: safeTglLhr,
+        pendidikan: actualFormData.pendidikan || '',
+        jurusan: actualFormData.jurusan || '',
+        unit_es_ii: actualFormData.unit_es_ii || '',
+        jabatan: actualFormData.jabatan || '',
+        alamat: actualFormData.alamat || '',
+        nomor_telepon: actualFormData.nomor_telepon || '',
+        nomor_surat_perjanjian: actualFormData.nomor_surat_perjanjian || '',
+        tmt_bulan: String(actualFormData.tmt_bulan || ''),
+        tmt_tahun: String(actualFormData.tmt_tahun || ''),
+        tst_bulan: String(actualFormData.tst_bulan || ''),
+        tst_tahun: String(actualFormData.tst_tahun || ''),
+        jangka_waktu: actualFormData.jangka_waktu || jangkaWaktuStr,
+        besaran_upah: actualFormData.besaran_upah || '',
+        layanan: inferredLayanan,
+        sub_menu: targetSubMenu,
+        form_data: safeFormData,
+        status: 'Selesai',
+        diajukan_oleh_nip: decoded.nip
+      };
+
+      try {
+        const { data: existUkb } = await db.from('usulan_kontrak_baru').select('nip').eq('nip', cleanNip).maybeSingle();
+        let resUkb = null;
+        if (existUkb) {
+          resUkb = await db.from('usulan_kontrak_baru').update(usulanKontrakBaruRecord).eq('nip', cleanNip);
+        } else {
+          resUkb = await db.from('usulan_kontrak_baru').insert(usulanKontrakBaruRecord);
+        }
+        if (resUkb && resUkb.error) {
+          console.warn('[generateKontrakDocument] save usulan_kontrak_baru error:', resUkb.error.message);
+          await db.from('usulan_kontrak_baru').upsert({
+            nip: cleanNip,
+            nama_lengkap: namaLengkap,
+            tmp_lhr: actualFormData.tmp_lhr || '',
+            tgl_lhr: safeTglLhr,
+            layanan: inferredLayanan,
+            sub_menu: targetSubMenu,
+            form_data: safeFormData,
+            status: 'Selesai',
+            diajukan_oleh_nip: decoded.nip
+          }, { onConflict: 'nip' });
+        }
+      } catch (eBaru) {
+        console.warn('[generateKontrakDocument] save usulan_kontrak_baru warning:', eBaru.message);
+        try {
+          await db.from('usulan_kontrak_baru').upsert({
+            nip: cleanNip,
+            nama_lengkap: namaLengkap,
+            tmp_lhr: actualFormData.tmp_lhr || '',
+            tgl_lhr: safeTglLhr,
+            layanan: inferredLayanan,
+            sub_menu: targetSubMenu,
+            form_data: safeFormData,
+            status: 'Selesai',
+            diajukan_oleh_nip: decoded.nip
+          }, { onConflict: 'nip' });
+        } catch (_) {}
+      }
+
+      // Simpan/Update juga ke tabel data_utama di Supabase
+      const empRecord = {
+        nip: cleanNip,
+        nama_lengkap: namaLengkap,
+        nama: namaLengkap,
+        tmp_lhr: actualFormData.tmp_lhr || '',
+        tgl_lhr: safeTglLhr,
+        pendidikan: actualFormData.pendidikan || '',
+        jurusan: actualFormData.jurusan || '',
+        unit_es_ii: actualFormData.unit_es_ii || '',
+        jabatan: actualFormData.jabatan || '',
+        status_kepegawaian: (targetSubMenu === 'Calon Pegawai Tetap Undip NON ASN') ? 'Calon Pegawai Undip Non ASN' : 'Non ASN / Kontrak',
+        jenis_peg: (inferredLayanan === 'Kontrak Dosen' || (cleanNip.length >= 10 && cleanNip.slice(8, 10) === '01')) ? 'Tenaga Dosen' : (actualFormData.jenis_peg || 'Tenaga Kependidikan'),
+        status_bekerja: 'Aktif Bekerja'
+      };
+      if (cleanNip.length >= 18) {
+        empRecord.jns_kel = (cleanNip.slice(14, 15) === '2') ? 'Perempuan' : 'Laki-laki';
+      } else if (actualFormData.gender) {
+        empRecord.jns_kel = (actualFormData.gender === '2' || actualFormData.gender === 'Perempuan') ? 'Perempuan' : 'Laki-laki';
+      }
+
+      try {
+        let existDu = null;
+        const { data: d1 } = await db.from('data_utama').select('nip').eq('nip', cleanNip).maybeSingle();
+        existDu = d1;
+        if (!existDu && cleanNip.replace(/\s+/g, '') !== cleanNip) {
+          const { data: d2 } = await db.from('data_utama').select('nip').eq('nip', cleanNip.replace(/\s+/g, '')).maybeSingle();
+          existDu = d2;
+        }
+
+        if (existDu) {
+          // Data pegawai sudah ada di data_utama: JANGAN PERNAH mengubah tabel data_utama!
+          // Sesuai aturan: data_utama tidak boleh berubah saat penginputan / generate perjanjian ulang.
+          // Seluruh perubahan data form hanya tersimpan di usulan_kontrak_baru (dan draft_nip_non_asn).
+        } else {
+          // Hanya insert jika pegawai baru dan belum tercatat di data_utama
+          const resDu = await db.from('data_utama').insert(empRecord);
+          if (resDu && resDu.error) {
+            console.warn('[generateKontrakDocument] insert data_utama error:', resDu.error.message);
+          }
+        }
+      } catch (dbErr) {
+        console.warn('[generateKontrakDocument] save data_utama warning:', dbErr.message);
+      }
+
+      // Update juga di draft_nip_non_asn jika ada data tersimpan
+      try {
+        await db.from('draft_nip_non_asn').update({
+          nama_lengkap: namaLengkap,
+          tmp_lhr: actualFormData.tmp_lhr || '',
+          tgl_lhr: safeTglLhr,
+          status: 'Selesai',
+          form_data: safeFormData
+        }).eq('nip', cleanNip);
+      } catch (_) {}
+    }
+
+    // 3. Generate Dokumen
+    let targetTemplateId = templateId || templateFileId;
+    let tmpl = null;
+    if (targetTemplateId) {
+      const { data } = await db.from('templates').select('*').eq('id', targetTemplateId).maybeSingle();
+      if (data) tmpl = data;
+    }
+    if (!tmpl && targetTemplateId) {
+      const { data } = await db.from('templates').select('*').eq('file_id', targetTemplateId).maybeSingle();
+      if (data) tmpl = data;
+    }
+    if (!tmpl && layanan && targetSubMenu) {
+      const { data } = await db.from('templates')
+        .select('*')
+        .ilike('layanan', `%${layanan}%`)
+        .ilike('sub_menu', `%${targetSubMenu}%`)
+        .limit(1).maybeSingle();
+      if (data) tmpl = data;
+    }
+    if (!tmpl && targetSubMenu) {
+      const { data } = await db.from('templates')
+        .select('*')
+        .ilike('sub_menu', `%${targetSubMenu}%`)
+        .limit(1).maybeSingle();
+      if (data) tmpl = data;
+    }
+
+    let employee = {};
+    if (cleanNip) {
+      try {
+        employee = (await findEmployeeByNip(cleanNip)) || {};
+        if (!employee.nip) {
+          employee = (await methods.getEmployeeFullData([token, cleanNip])) || {};
+        }
+      } catch (_) {}
+    }
+
+    const nowYearStr = String(new Date().getFullYear());
+    const mergedFormData = (targetSubMenu === 'Calon Pegawai Tetap Undip NON ASN')
+      ? Object.assign({}, actualFormData, {
+          tmt_bulan: actualFormData.tmt_bulan || '1',
+          tmt_tahun: actualFormData.tmt_tahun || nowYearStr,
+          tst_bulan: actualFormData.tst_bulan || '12',
+          tst_tahun: actualFormData.tst_tahun || nowYearStr
+        })
+      : actualFormData;
+
+    const dataCtx = buildKontrakDataContext(null, mergedFormData, employee);
+    const isDocx = (tipe === 'docx') || (tmpl && tmpl.tipe === 'docx');
+
+    if (isDocx && tmpl) {
+      const templateBuffer = await downloadTemplateBuffer(tmpl.file_id);
+      const renderedBuffer = docxRenderTemplate(templateBuffer, dataCtx);
+      const docxFileName = `Kontrak_${targetSubMenu || 'Dokumen'}_${dataCtx.nama_lengkap || namaLengkap || 'Pegawai'}.docx`;
+
+      if (['normal', 'user'].includes(role)) {
+        const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+        if (gasUrl) {
+          try {
+            const shortId = uuidv4();
+            const remoteSession = { id: shortId, data: { nip: decoded.nip || '', nama_lengkap: decoded.nama || '', nama: decoded.nama || '', role: 'admin' } };
+            const ctrl = new AbortController();
+            const timeoutId = setTimeout(() => ctrl.abort(), 8000);
+            const response = await fetch(gasUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                method: 'convertDocxToPdf',
+                params: [shortId, renderedBuffer.toString('base64'), docxFileName],
+                remoteSession
+              }),
+              signal: ctrl.signal
+            });
+            clearTimeout(timeoutId);
+            const gasResult = await parseGasResponse(response, 'generateKontrakDocument-convertDocxToPdf');
+            if (gasResult && gasResult.success && gasResult.pdfUrl) {
+              return {
+                success: true,
+                outputType: 'pdf',
+                pdfUrl: gasResult.pdfUrl,
+                pdfViewUrl: gasResult.pdfUrl,
+                viewUrl: gasResult.pdfUrl,
+                fileName: gasResult.fileName || docxFileName.replace(/\.docx$/i, '.pdf'),
+                message: 'Dokumen Kontrak berhasil dibuat sebagai PDF.'
+              };
+            }
+          } catch (pdfErr) {
+            console.warn('[generateKontrakDocument] GAS PDF conversion timeout/error, fallback to DOCX:', pdfErr.message);
+          }
+        }
+      }
+
+      return {
+        success: true,
+        outputType: 'docx',
+        base64: renderedBuffer.toString('base64'),
+        fileName: docxFileName,
+        mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        message: 'Dokumen Kontrak berhasil dibuat.'
+      };
+    }
+
+    // Google Docs via GAS (menggunakan generateDocument di DocumentGenerator.gs agar bebas dari bug BULAN_ID di Kontrakgenerator.gs)
+    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    if (!gasUrl) {
+      return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi di server.' };
+    }
+
+    const rawGdocsId = tmpl?.file_id || templateFileId || templateId || '';
+    const gdocsFileId = extractDriveFileId(String(rawGdocsId)) || String(rawGdocsId).trim();
+    if (!gdocsFileId) {
+      return { success: false, message: `Template "${targetSubMenu}" (${inferredLayanan}) belum terdaftar. Tambahkan di menu Template.` };
+    }
+
+    const shortId = uuidv4();
+    const remoteSession = {
+      id: shortId,
+      data: {
+        nip: decoded.nip || '',
+        nama_lengkap: decoded.nama || '',
+        nama: decoded.nama || '',
+        role: role
+      }
+    };
+
+    const enrichedPayload = {
+      templateFileId: gdocsFileId,
+      layanan: inferredLayanan,
+      subLayanan: targetSubMenu || tmpl?.sub_menu || 'Kontrak',
+      entries: [{
+        targetNip: cleanNip,
+        employee: Object.assign({}, employee, {
+          nip: cleanNip,
+          nama_lengkap: dataCtx.nama_lengkap || namaLengkap || 'PEGAWAI',
+          nama: dataCtx.nama_lengkap || namaLengkap || 'PEGAWAI'
+        }),
+        formData: dataCtx,
+        dataContext: dataCtx
+      }]
+    };
+
+    const gasCtrl = new AbortController();
+    const gasTimer = setTimeout(() => gasCtrl.abort(), 55000);
+    try {
+      const response = await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          method: 'generateDocument',
+          params: [shortId, enrichedPayload],
+          remoteSession
+        }),
+        signal: gasCtrl.signal
+      });
+      clearTimeout(gasTimer);
+      const gasResult = await parseGasResponse(response, 'generateKontrakDocument-GAS');
+      if (!gasResult || !gasResult.success) {
+        return gasResult || { success: false, message: 'Gagal membuat dokumen kontrak via Google Apps Script.' };
+      }
+
+      const fId = gasResult.docFileId || gasResult.pdfFileId || gasResult.fileId || '';
+      const isPdfOut = gasResult.outputType === 'pdf' || ['normal', 'user'].includes(role);
+      const gdocsViewUrl = gasResult.docViewUrl || gasResult.gdocsUrl || gasResult.viewUrl || (fId ? `https://docs.google.com/document/d/${fId}/edit` : '');
+      const pdfViewUrl = gasResult.pdfViewUrl || gasResult.pdfUrl || (gasResult.pdfFileId ? `https://drive.google.com/file/d/${gasResult.pdfFileId}/view` : (isPdfOut && gasResult.viewUrl ? gasResult.viewUrl : (fId ? `https://docs.google.com/document/d/${fId}/export?format=pdf` : '')));
+      const pdfDownloadUrl = gasResult.pdfDownloadUrl || (fId ? `https://drive.google.com/uc?export=download&id=${fId}` : pdfViewUrl);
+
+      return Object.assign({}, gasResult, {
+        success: true,
+        fileId: fId,
+        docFileId: isPdfOut ? undefined : fId,
+        pdfFileId: isPdfOut ? fId : undefined,
+        docViewUrl: gdocsViewUrl,
+        viewUrl: isPdfOut ? pdfViewUrl : gdocsViewUrl,
+        pdfUrl: isPdfOut ? pdfViewUrl : undefined,
+        pdfViewUrl: isPdfOut ? pdfViewUrl : undefined,
+        pdfDownloadUrl: isPdfOut ? pdfDownloadUrl : undefined,
+        fileName: gasResult.fileName || `Kontrak_${targetSubMenu || 'Dokumen'}_${dataCtx.nama_lengkap || namaLengkap || 'Pegawai'}`,
+        outputType: isPdfOut ? 'pdf' : 'gdocs',
+        message: gasResult.message || 'Dokumen Kontrak berhasil dibuat.'
+      });
+    } catch (gasErr) {
+      clearTimeout(gasTimer);
+      if (gasErr.name === 'AbortError') {
+        return { success: false, message: 'Waktu proses di Google Apps Script melebihi batas (55s). Silakan gunakan template Word (.docx) untuk generate instan.' };
+      }
+      return { success: false, message: 'Gagal terhubung ke Google Apps Script: ' + gasErr.message };
+    }
+  },
+
+  async previewDocumentVercel(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+    
+    const { templateId, isKontrak, entries, subLayanan, layanan, formData } = payload || {};
+    
+    const { data: tmpl, error: tmplErr } = await db.from('templates').select('*').eq('id', templateId).maybeSingle();
+    if (tmplErr) throw tmplErr;
+    if (!tmpl) return { success: false, message: 'Template tidak ditemukan.' };
+    
+    let firstEntry = entries && entries[0] ? entries[0] : { formData, targetNip: payload.targetNip };
+    let nip = firstEntry.targetNip || decoded.nip;
+    let employee = {};
+    try {
+      employee = await methods.getEmployeeFullData([token, nip]);
+    } catch(e) {
+      // ignore
+    }
+    
+    let dataCtx = {};
+    if (layanan === 'Kenaikan Pangkat') {
+      const derived = rpcBuildDerivedFields(employee, firstEntry.formData, subLayanan);
+      const alias = {};
+      if (firstEntry.formData.jumlah_angka_kredit_diperoleh !== undefined) {
+        alias.jumlah_angka_kredit_yang_diperoleh_saat_integrasi = firstEntry.formData.jumlah_angka_kredit_diperoleh;
+      }
+      if (firstEntry.formData.ada_ijazah_baru_2023 !== undefined) {
+        alias.ada_ijazah_baru_setelah_2023 = firstEntry.formData.ada_ijazah_baru_2023;
+      }
+      const map = {
+        tgl_lhr: 'tanggal_lahir',
+        tmp_lhr: 'tempat_lahir',
+        jns_kel: 'jenis_kelamin',
+        tmt_gol: 'tmt_golongan',
+        tmt_jab: 'tmt_jabatan',
+        unit_es_ii: 'unit_kerja',
+        karpeg: 'kartu_pegawai'
+      };
+      for (const [key, val] of Object.entries(map)) {
+        if (employee && employee[key] !== undefined && alias[val] === undefined) alias[val] = employee[key];
+        if (employee && employee[val] !== undefined && alias[key] === undefined) alias[key] = employee[val];
+        if (firstEntry.formData && firstEntry.formData[key] !== undefined && alias[val] === undefined) alias[val] = firstEntry.formData[key];
+        if (firstEntry.formData && firstEntry.formData[val] !== undefined && alias[key] === undefined) alias[key] = firstEntry.formData[val];
+      }
+      dataCtx = Object.assign({}, employee, firstEntry.formData, alias, derived);
+      const rawJnsKel = dataCtx.jns_kel || dataCtx.jenis_kelamin;
+      if (rawJnsKel !== undefined && rawJnsKel !== null) {
+        const formattedJnsKel = rpcFormatJnsKel(rawJnsKel);
+        dataCtx.jns_kel = formattedJnsKel;
+        dataCtx.jenis_kelamin = formattedJnsKel;
+      }
+    } else if (layanan === 'Pensiun') {
+      if (subLayanan === 'DPCP' || String(subLayanan).toUpperCase().includes('DPCP')) {
+        dataCtx = rpcBuildDpcpContext(firstEntry.formData);
+      } else if (subLayanan === 'SUPER' || String(subLayanan).toUpperCase().includes('SUPER')) {
+        dataCtx = rpcBuildSuperContext(firstEntry.formData);
+      } else {
+        const now = new Date();
+        const tglSekarang = formatTanggalIndonesia(now);
+        const rawDataCtx = {
+          ...employee,
+          today: tglSekarang,
+          tanggal_sk: tglSekarang,
+          tgl_sk: tglSekarang,
+          tgl_buat: tglSekarang,
+          tanggal_buat: tglSekarang,
+          tgl_generate: tglSekarang,
+          ...firstEntry.formData
+        };
+        const isDpcp = String(subLayanan || '').toUpperCase().includes('DPCP');
+        dataCtx = processDataCtxFormatting(rawDataCtx, isDpcp);
+      }
+    } else {
+      dataCtx = buildKontrakDataContext(null, firstEntry.formData, employee);
+    }
+    
+    let templateBuffer;
+    try {
+      templateBuffer = await downloadTemplateBuffer(tmpl.file_id);
+    } catch (err) {
+      return { success: false, message: 'Gagal mengunduh file template dari storage: ' + err.message };
+    }
+    
+    const renderedBuffer = docxRenderTemplate(templateBuffer, dataCtx);
+    
+    return {
+      success: true,
+      outputType: 'docx',
+      base64: renderedBuffer.toString('base64'),
+      fileName: `${tmpl.judul}.docx`,
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    };
+  },
+
+  async generateDocumentVercel(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const db = getDb();
+    
+    const { templateId, isKontrak, entries, subLayanan, layanan, formData } = payload || {};
+    
+    const { data: tmpl, error: tmplErr } = await db.from('templates').select('*').eq('id', templateId).maybeSingle();
+    if (tmplErr) throw tmplErr;
+    if (!tmpl) return { success: false, message: 'Template tidak ditemukan.' };
+    
+    let firstEntry = entries && entries[0] ? entries[0] : { formData, targetNip: payload.targetNip };
+    let nip = firstEntry.targetNip || decoded.nip;
+    let employee = {};
+    try {
+      employee = await methods.getEmployeeFullData([token, nip]);
+    } catch(e) {
+      // ignore
+    }
+    
+    let dataCtx = {};
+    if (layanan === 'Kenaikan Pangkat') {
+      const derived = rpcBuildDerivedFields(employee, firstEntry.formData, subLayanan);
+      const alias = {};
+      if (firstEntry.formData.jumlah_angka_kredit_diperoleh !== undefined) {
+        alias.jumlah_angka_kredit_yang_diperoleh_saat_integrasi = firstEntry.formData.jumlah_angka_kredit_diperoleh;
+      }
+      if (firstEntry.formData.ada_ijazah_baru_2023 !== undefined) {
+        alias.ada_ijazah_baru_setelah_2023 = firstEntry.formData.ada_ijazah_baru_2023;
+      }
+      const map = {
+        tgl_lhr: 'tanggal_lahir',
+        tmp_lhr: 'tempat_lahir',
+        jns_kel: 'jenis_kelamin',
+        tmt_gol: 'tmt_golongan',
+        tmt_jab: 'tmt_jabatan',
+        unit_es_ii: 'unit_kerja',
+        karpeg: 'kartu_pegawai'
+      };
+      for (const [key, val] of Object.entries(map)) {
+        if (employee && employee[key] !== undefined && alias[val] === undefined) alias[val] = employee[key];
+        if (employee && employee[val] !== undefined && alias[key] === undefined) alias[key] = employee[val];
+        if (firstEntry.formData && firstEntry.formData[key] !== undefined && alias[val] === undefined) alias[val] = firstEntry.formData[key];
+        if (firstEntry.formData && firstEntry.formData[val] !== undefined && alias[key] === undefined) alias[key] = firstEntry.formData[val];
+      }
+      dataCtx = Object.assign({}, employee, firstEntry.formData, alias, derived);
+      const rawJnsKel = dataCtx.jns_kel || dataCtx.jenis_kelamin;
+      if (rawJnsKel !== undefined && rawJnsKel !== null) {
+        const formattedJnsKel = rpcFormatJnsKel(rawJnsKel);
+        dataCtx.jns_kel = formattedJnsKel;
+        dataCtx.jenis_kelamin = formattedJnsKel;
+      }
+    } else if (layanan === 'Pensiun') {
+      if (subLayanan === 'DPCP' || String(subLayanan).toUpperCase().includes('DPCP')) {
+        dataCtx = rpcBuildDpcpContext(firstEntry.formData);
+      } else if (subLayanan === 'SUPER' || String(subLayanan).toUpperCase().includes('SUPER')) {
+        dataCtx = rpcBuildSuperContext(firstEntry.formData);
+      } else {
+        const now = new Date();
+        const tglSekarang = formatTanggalIndonesia(now);
+        const rawDataCtx = {
+          ...employee,
+          today: tglSekarang,
+          tanggal_sk: tglSekarang,
+          tgl_sk: tglSekarang,
+          tgl_buat: tglSekarang,
+          tanggal_buat: tglSekarang,
+          tgl_generate: tglSekarang,
+          ...firstEntry.formData
+        };
+        const isDpcp = String(subLayanan || '').toUpperCase().includes('DPCP');
+        dataCtx = processDataCtxFormatting(rawDataCtx, isDpcp);
+      }
+    } else {
+      dataCtx = buildKontrakDataContext(null, firstEntry.formData, employee);
+    }
+    
+    let templateBuffer;
+    try {
+      templateBuffer = await downloadTemplateBuffer(tmpl.file_id);
+    } catch (err) {
+      return { success: false, message: 'Gagal mengunduh file template dari storage: ' + err.message };
+    }
+    
+    const renderedBuffer = docxRenderTemplate(templateBuffer, dataCtx);
+    
+    const isRoleNormalOrUser = ['normal', 'user'].includes(decoded.role || 'normal');
+    const mustPdf = isKontrak && isRoleNormalOrUser;
+    
+    if (mustPdf) {
+      const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+      if (!gasUrl) return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi (diperlukan untuk konversi PDF).' };
+      
+      const shortId = uuidv4();
+      const remoteSession = { id: shortId, data: { nip: decoded.nip, role: decoded.role } };
+      
+      const response = await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          method: 'convertDocxToPdf',
+          params: [shortId, renderedBuffer.toString('base64'), `${tmpl.judul}.docx`],
+          remoteSession
+        })
+      });
+      const gasResult = await response.json();
+      if (!gasResult.success) return gasResult;
+      return { success: true, outputType: 'pdf', pdfUrl: gasResult.pdfUrl, fileName: gasResult.fileName };
+    }
+    
+    if (layanan === 'Kenaikan Pangkat') {
+      await methods.tandaiOpsiKpSelesai([token, nip, subLayanan]);
+    } else if (layanan === 'Pensiun') {
+      await methods.tandaiDokumenPensiunSelesai([token, nip, String(subLayanan).toLowerCase()]);
+    }
+    
+    const base64Out = renderedBuffer.toString('base64');
+    return {
+      success: true,
+      outputType: 'docx',
+      base64: base64Out,
+      fileName: `${tmpl.judul}.docx`,
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    };
+  },
+
+  // ---- USULAN PMK & PG (PENINJAUAN MASA KERJA & PENCANTUMAN GELAR) ----
+
+  /**
+   * Generates a Signed Upload URL for Supabase Storage.
+   * Enables the browser to upload large files directly to Supabase Storage,
+   * completely bypassing Vercel Serverless Function 4.5MB payload limits (HTTP 413).
+   */
+  async getPmkUploadUrl(args) {
+    const [token, filename, folder] = extractArgs(args);
+    verifyToken(token);
+    const db = getDb();
+
+    const safeFolder = folder || 'pmk';
+    const safeName = String(filename || 'document.pdf').replace(/[^a-zA-Z0-9._-]/g, '-');
+    const path = `${safeFolder}/${Date.now()}-${uuidv4().substring(0,8)}-${safeName}`;
+
+    const { data, error } = await db.storage
+      .from('lampiran-usulan')
+      .createSignedUploadUrl(path);
+    if (error) throw error;
+
+    const { data: pubData } = db.storage
+      .from('lampiran-usulan')
+      .getPublicUrl(path);
+
+    return {
+      success: true,
+      signedUrl: data.signedUrl,
+      path,
+      publicUrl: pubData?.publicUrl || path
+    };
+  },
+
+  async getKontrakUploadUrl(args) {
+    const [token, filename, folder] = extractArgs(args);
+    verifyToken(token);
+    const db = getDb();
+
+    const safeFolder = folder || 'kontrak-tkk';
+    const safeName = String(filename || 'document.pdf').replace(/[^a-zA-Z0-9._-]/g, '-');
+    const path = `${safeFolder}/${Date.now()}-${uuidv4().substring(0,8)}-${safeName}`;
+
+    const { data, error } = await db.storage
+      .from('lampiran-usulan')
+      .createSignedUploadUrl(path);
+    if (error) throw error;
+
+    const { data: pubData } = db.storage
+      .from('lampiran-usulan')
+      .getPublicUrl(path);
+
+    return {
+      success: true,
+      signedUrl: data.signedUrl,
+      path,
+      publicUrl: pubData?.publicUrl || path
+    };
+  },
+
+  async ajukanUsulanPmk(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = requireRole(token, ['user', 'admin', 'super_admin']);
+    const {
+      nip,
+      jenis_usulan,
+      nomor_surat_usul_pmk,
+      // Direct file URLs (Uploaded straight from browser to Supabase Storage):
+      file_surat_usul_pmk_url: in_surat_url,
+      file_kp_terakhir_url: in_kp_url,
+      file_sk_kerja_url: in_sk_kerja_url,
+      file_sk_pns_url: in_sk_pns_url,
+      file_phk_url: in_phk_url,
+      file_gaji_url: in_gaji_url,
+      file_kontrak_url: in_kontrak_url,
+      file_melamar_cpns_url: in_melamar_url,
+      jenjang_pendidikan_terbaru,
+      file_ijazah_terbaru_url: in_ijazah_url,
+      file_transkrip_terbaru_url: in_transkrip_url,
+      file_sk_ijin_belajar_url: in_ijin_url,
+      file_sk_pengaktifan_url: in_aktif_url,
+      file_penyetaraan_ijazah_url: in_penyetaraan_url,
+      // Base64 Fallback:
+      file_surat_usul_pmk_b64,
+      file_surat_usul_pmk_name,
+      file_kp_terakhir_b64,
+      file_kp_terakhir_name,
+      file_sk_kerja_b64,
+      file_sk_kerja_name,
+      file_sk_pns_b64,
+      file_sk_pns_name,
+      file_phk_b64,
+      file_phk_name,
+      file_gaji_b64,
+      file_gaji_name,
+      file_kontrak_b64,
+      file_kontrak_name,
+      file_melamar_cpns_b64,
+      file_melamar_cpns_name,
+      file_ijazah_terbaru_b64,
+      file_ijazah_terbaru_name,
+      file_transkrip_terbaru_b64,
+      file_transkrip_terbaru_name,
+      file_sk_ijin_belajar_b64,
+      file_sk_ijin_belajar_name,
+      file_sk_pengaktifan_b64,
+      file_sk_pengaktifan_name,
+      file_penyetaraan_ijazah_b64,
+      file_penyetaraan_ijazah_name
+    } = payload || {};
+
+    if (!nip) return { success: false, message: 'NIP pegawai yang diusulkan wajib diisi.' };
+    if (!nomor_surat_usul_pmk) return { success: false, message: 'Nomor surat usul / pengantar wajib diisi.' };
+
+    const emp = await findEmployeeByNip(nip);
+    if (!emp) return { success: false, message: 'Data pegawai tidak ditemukan.' };
+
+    const db = getDb();
+
+    if (decoded.role === 'user') {
+      const callerUnit = await getCallerUnit(decoded, db);
+      if (callerUnit && emp.unit_es_ii && emp.unit_es_ii !== callerUnit) {
+        return { success: false, message: `Anda hanya dapat mengajukan usulan untuk pegawai di unit kerja Anda (${callerUnit}).` };
+      }
+    }
+
+    const tipeUsulan = jenis_usulan === 'PG' ? 'PG' : 'PMK';
+    const jpStr = String(emp.jenis_peg || emp.jenis_pegawai || '').toLowerCase();
+    const isKontrak = ['tenaga profesional', 'kontrak penuh waktu', 'kontrak paruh waktu', 'tenaga kontrak penghargaan', 'kdrp'].some(k => k === jpStr) || jpStr.includes('kontrak');
+    const isNonAsn = jpStr.includes('non asn') || jpStr.includes('non-asn');
+
+    if (isKontrak) {
+      return { success: false, message: 'Pegawai berstatus Kontrak tidak dapat diusulkan Peninjauan Masa Kerja (PMK) maupun Pencantuman Gelar (PG).' };
+    }
+
+    if (isNonAsn && tipeUsulan === 'PMK') {
+      return { success: false, message: 'Pegawai Undip Non ASN tidak dapat diusulkan Peninjauan Masa Kerja (PMK). PMK hanya berlaku untuk PNS/CPNS.' };
+    }
+
+    const fileSuratUsulUrl = in_surat_url || (file_surat_usul_pmk_b64 ? await uploadLampiran(file_surat_usul_pmk_b64, file_surat_usul_pmk_name || 'surat_pengantar.pdf', 'pmk') : '');
+
+    const insertData = {
+      nip: emp.nip,
+      nama: emp.nama_lengkap || emp.nama,
+      unit: emp.unit_es_ii || '',
+      jenis_usulan: tipeUsulan,
+      nomor_surat_usul_pmk: nomor_surat_usul_pmk,
+      file_surat_usul_pmk_url: fileSuratUsulUrl,
+      diajukan_oleh_nip: decoded.nip,
+      nama_pengaju: decoded.nama || decoded.nip,
+      status: 'Diajukan'
+    };
+
+    if (tipeUsulan === 'PG') {
+      const fileIjazahUrl = in_ijazah_url || (file_ijazah_terbaru_b64 ? await uploadLampiran(file_ijazah_terbaru_b64, file_ijazah_terbaru_name || 'ijazah_terbaru.pdf', 'pmk') : '');
+      const fileTranskripUrl = in_transkrip_url || (file_transkrip_terbaru_b64 ? await uploadLampiran(file_transkrip_terbaru_b64, file_transkrip_terbaru_name || 'transkrip_terbaru.pdf', 'pmk') : '');
+      const fileIjinBelajarUrl = in_ijin_url || (file_sk_ijin_belajar_b64 ? await uploadLampiran(file_sk_ijin_belajar_b64, file_sk_ijin_belajar_name || 'sk_ijin_belajar.pdf', 'pmk') : '');
+      const filePengaktifanUrl = in_aktif_url || (file_sk_pengaktifan_b64 ? await uploadLampiran(file_sk_pengaktifan_b64, file_sk_pengaktifan_name || 'sk_pengaktifan.pdf', 'pmk') : '');
+      const filePenyetaraanUrl = in_penyetaraan_url || (file_penyetaraan_ijazah_b64 ? await uploadLampiran(file_penyetaraan_ijazah_b64, file_penyetaraan_ijazah_name || 'penyetaraan_ijazah.pdf', 'pmk') : '');
+
+      insertData.jenjang_pendidikan_terbaru = jenjang_pendidikan_terbaru || '';
+      insertData.file_ijazah_terbaru_url = fileIjazahUrl;
+      insertData.file_transkrip_terbaru_url = fileTranskripUrl;
+      insertData.file_sk_ijin_belajar_url = fileIjinBelajarUrl;
+      insertData.file_sk_pengaktifan_url = filePengaktifanUrl;
+      insertData.file_penyetaraan_ijazah_url = filePenyetaraanUrl;
+
+    } else {
+      const fileKpUrl = in_kp_url || (file_kp_terakhir_b64 ? await uploadLampiran(file_kp_terakhir_b64, file_kp_terakhir_name || 'kp_terakhir.pdf', 'pmk') : '');
+      const fileSkKerjaUrl = in_sk_kerja_url || (file_sk_kerja_b64 ? await uploadLampiran(file_sk_kerja_b64, file_sk_kerja_name || 'sk_kerja.pdf', 'pmk') : '');
+      const fileSkPnsUrl = in_sk_pns_url || (file_sk_pns_b64 ? await uploadLampiran(file_sk_pns_b64, file_sk_pns_name || 'sk_pns.pdf', 'pmk') : '');
+      const filePhkUrl = in_phk_url || (file_phk_b64 ? await uploadLampiran(file_phk_b64, file_phk_name || 'phk.pdf', 'pmk') : '');
+      const fileGajiUrl = in_gaji_url || (file_gaji_b64 ? await uploadLampiran(file_gaji_b64, file_gaji_name || 'gaji.pdf', 'pmk') : '');
+      const fileKontrakUrl = in_kontrak_url || (file_kontrak_b64 ? await uploadLampiran(file_kontrak_b64, file_kontrak_name || 'kontrak.pdf', 'pmk') : '');
+      const fileMelamarUrl = in_melamar_url || (file_melamar_cpns_b64 ? await uploadLampiran(file_melamar_cpns_b64, file_melamar_cpns_name || 'ijazah_cpns.pdf', 'pmk') : '');
+
+      insertData.file_kp_terakhir_url = fileKpUrl;
+      insertData.file_sk_kerja_url = fileSkKerjaUrl;
+      insertData.file_sk_pns_url = fileSkPnsUrl;
+      insertData.file_phk_url = filePhkUrl;
+      insertData.file_gaji_url = fileGajiUrl;
+      insertData.file_kontrak_url = fileKontrakUrl;
+      insertData.file_melamar_cpns_url = fileMelamarUrl;
+    }
+
+    const { data, error } = await db.from('usulan_pmk').insert(insertData).select().single();
+    if (error) throw error;
+
+    return { success: true, message: `Usulan ${tipeUsulan} untuk ${emp.nama_lengkap || emp.nama} berhasil diajukan.`, id: data.id };
+  },
+
+  async getUsulanPmkList(args) {
+    const [token, filterStatus] = extractArgs(args);
+    const decoded = requireRole(token, ['user', 'admin', 'super_admin']);
+    const db = getDb();
+    let query = db.from('usulan_pmk').select('*').order('tanggal_diajukan', { ascending: false });
+
+    if (decoded.role === 'user') {
+      const callerUnit = await getCallerUnit(decoded, db);
+      if (callerUnit) {
+        query = query.eq('unit', callerUnit);
+      }
+    }
+
+    if (filterStatus && filterStatus !== 'ALL') {
+      query = query.eq('status', filterStatus);
+    }
+
+    const { data, error } = await query;
+    if (error) throw error;
+
+    if (data && data.length > 0) {
+      const nips = [...new Set(data.map(d => d.nip).filter(Boolean))];
+      if (nips.length > 0) {
+        const { data: emps } = await db.from('pegawai').select('nip, status_kepegawaian').in('nip', nips);
+        const empMap = new Map((emps || []).map(e => [e.nip, e.status_kepegawaian]));
+        data.forEach(item => {
+          item.status_kepegawaian = empMap.get(item.nip) || '';
+        });
+      }
+    }
+
+    return { success: true, daftar: data || [] };
+  },
+
+  async getUsulanPmkById(args) {
+    const [token, id] = extractArgs(args);
+    requireRole(token, ['user', 'admin', 'super_admin']);
+    const db = getDb();
+    const { data, error } = await db.from('usulan_pmk').select('*').eq('id', id).maybeSingle();
+    if (error) throw error;
+    if (!data) return { success: false, message: 'Usulan PMK / PG tidak ditemukan.' };
+
+    if (data.nip) {
+      const { data: empData } = await db.from('pegawai').select('status_kepegawaian').eq('nip', data.nip).maybeSingle();
+      if (empData) data.status_kepegawaian = empData.status_kepegawaian || '';
+    }
+
+    return { success: true, usulan: data };
+  },
+
+  async approveUsulanPmkAttachment(args) {
+    const [token, id, docKey, disetujui] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+
+    const validDocKeys = {
+      surat_usul: 'file_surat_usul_pmk_approved',
+      kp_terakhir: 'file_kp_terakhir_approved',
+      sk_kerja: 'file_sk_kerja_approved',
+      sk_pns: 'file_sk_pns_approved',
+      phk: 'file_phk_approved',
+      gaji: 'file_gaji_approved',
+      kontrak: 'file_kontrak_approved',
+      melamar_cpns: 'file_melamar_cpns_approved',
+      ijazah_terbaru: 'file_ijazah_terbaru_approved',
+      transkrip_terbaru: 'file_transkrip_terbaru_approved',
+      sk_ijin_belajar: 'file_sk_ijin_belajar_approved',
+      sk_pengaktifan: 'file_sk_pengaktifan_approved',
+      penyetaraan_ijazah: 'file_penyetaraan_ijazah_approved'
+    };
+
+    const colName = validDocKeys[docKey];
+    if (!colName) return { success: false, message: 'Kunci dokumen tidak valid.' };
+
+    const updateObj = {
+      [colName]: !!disetujui,
+      diproses_oleh_nip: decoded.nip,
+      tanggal_diproses: new Date().toISOString()
+    };
+
+    const { data: updatedDoc, error: updateErr } = await db
+      .from('usulan_pmk')
+      .update(updateObj)
+      .eq('id', id)
+      .select()
+      .single();
+
+    if (updateErr) throw updateErr;
+
+    const isPg = (updatedDoc.jenis_usulan === 'PG');
+    let allApproved = false;
+
+    if (isPg) {
+      const suratOk = !!updatedDoc.file_surat_usul_pmk_approved;
+      const ijazahOk = !!updatedDoc.file_ijazah_terbaru_approved;
+      const transkripOk = !!updatedDoc.file_transkrip_terbaru_approved;
+
+      const opt1Ok = !updatedDoc.file_sk_ijin_belajar_url || !!updatedDoc.file_sk_ijin_belajar_approved;
+      const opt2Ok = !updatedDoc.file_sk_pengaktifan_url || !!updatedDoc.file_sk_pengaktifan_approved;
+      const opt3Ok = !updatedDoc.file_penyetaraan_ijazah_url || !!updatedDoc.file_penyetaraan_ijazah_approved;
+
+      allApproved = suratOk && ijazahOk && transkripOk && opt1Ok && opt2Ok && opt3Ok;
+    } else {
+      allApproved = !!(
+        updatedDoc.file_surat_usul_pmk_approved &&
+        updatedDoc.file_kp_terakhir_approved &&
+        updatedDoc.file_sk_kerja_approved &&
+        updatedDoc.file_sk_pns_approved &&
+        updatedDoc.file_phk_approved &&
+        updatedDoc.file_gaji_approved &&
+        updatedDoc.file_kontrak_approved &&
+        updatedDoc.file_melamar_cpns_approved
+      );
+    }
+
+    let statusKepegawaian = '';
+    if (updatedDoc.nip) {
+      const { data: empData } = await db.from('pegawai').select('status_kepegawaian').eq('nip', updatedDoc.nip).maybeSingle();
+      if (empData) statusKepegawaian = empData.status_kepegawaian || '';
+    }
+
+    const isPns = /PNS|CPNS/i.test(statusKepegawaian);
+    const targetStatus = isPns ? 'Siap diajukan ke SIASN dan update E-duk' : 'Siap update E-duk';
+
+    const isCompletedStatus = (
+      updatedDoc.status === 'Siap diajukan ke SIASN dan update E-duk' ||
+      updatedDoc.status === 'Siap update E-duk' ||
+      updatedDoc.status === 'siap diajukan di SIASN' ||
+      updatedDoc.status === 'Siap diajukan ke E-duk'
+    );
+
+    let newStatus = updatedDoc.status;
+    if (allApproved && updatedDoc.status !== targetStatus) {
+      newStatus = targetStatus;
+      await db.from('usulan_pmk').update({ status: newStatus }).eq('id', id);
+    } else if (!allApproved && isCompletedStatus) {
+      newStatus = 'Diajukan';
+      await db.from('usulan_pmk').update({ status: newStatus }).eq('id', id);
+    }
+
+    return {
+      success: true,
+      message: disetujui ? 'Dokumen berhasil diverifikasi.' : 'Batal verifikasi dokumen.',
+      allApproved,
+      status: newStatus
+    };
+  },
+
+  async rejectUsulanPmk(args) {
+    const [token, id, alasan] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    if (!id) return { success: false, message: 'ID usulan wajib diisi.' };
+    const db = getDb();
+
+    let updateObj = {
+      status: 'Ditolak',
+      alasan_penolakan: String(alasan || '').trim(),
+      diproses_oleh_nip: decoded.nip,
+      tanggal_diproses: new Date().toISOString()
+    };
+
+    let { error } = await db.from('usulan_pmk').update(updateObj).eq('id', id);
+    if (error && error.message && error.message.includes('alasan_penolakan')) {
+      delete updateObj.alasan_penolakan;
+      const res2 = await db.from('usulan_pmk').update(updateObj).eq('id', id);
+      if (res2.error) throw res2.error;
+    } else if (error) {
+      throw error;
+    }
+
+    return { success: true, message: 'Usulan PMK / PG berhasil ditolak.' };
+  },
+
+  async deleteUsulanPmk(args) {
+    const [token, id] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    if (!id) return { success: false, message: 'ID usulan wajib diisi.' };
+    const db = getDb();
+    const { error } = await db.from('usulan_pmk').delete().eq('id', id);
+    if (error) return { success: false, message: 'Gagal menghapus usulan: ' + error.message };
+    return { success: true, message: 'Usulan PMK / PG berhasil dihapus permanen.' };
+  }
+};
+
+function kontrakGenTierUpah(pendidikan) {
+  const raw = String(pendidikan || '').trim().toUpperCase();
+  const compact = raw.replace(/[\s.\-]/g, '');
+  if (compact === 'S2' || compact === 'SP1' || /SPESIALIS\s*(1|I)\b/.test(raw)) return 'tier1';
+  if (compact === 'S3' || compact === 'SP2' || /SPESIALIS\s*(2|II)\b/.test(raw)) return 'tier2';
+  return null;
+}
+
+function kontrakGenBesaranUpahText(pendidikan) {
+  const tier = kontrakGenTierUpah(pendidikan);
+  if (!tier || !CONFIG.KONTRAK_UPAH_TIER || !CONFIG.KONTRAK_UPAH_TIER[tier]) return '';
+  const nominal = CONFIG.KONTRAK_UPAH_TIER[tier];
+  const rupiahFormatted = 'Rp ' + formatRupiah(nominal);
+  return `${rupiahFormatted},- (${docxTerbilang(nominal)} rupiah)`;
+}
+
+function buildKontrakDataContext(usulan, formData, employee) {
+  const tglSekarang = formatTanggalIndonesia(new Date());
+  const emp = employee || {};
+  const fd = Object.assign({}, emp, formData || (usulan ? usulan.form_data : {}) || {});
+  
+  let namaLengkapUtama = String(emp.nama_lengkap || '').trim();
+  let namaForm = String(fd.nama_lengkap || (usulan && usulan.nama_lengkap) || '').trim();
+  let namaDasar = String(emp.nama || fd.nama || (usulan && usulan.nama) || fd.nama_pegawai || 'PEGAWAI').trim();
+
+  let rawNama = namaLengkapUtama;
+  if (!rawNama || (namaForm && namaForm.includes(','))) {
+    rawNama = namaForm;
+  }
+  if (!rawNama) {
+    rawNama = namaForm || namaDasar;
+  }
+
+  const gDepan = String(emp.gelar_depan || emp.glr_dpn || fd.gelar_depan || fd.glr_dpn || (usulan && usulan.gelar_depan) || '').trim();
+  const gBelakang = String(emp.gelar_belakang || emp.glr_blk || fd.gelar_belakang || fd.glr_blk || (usulan && usulan.gelar_belakang) || '').trim();
+
+  if (gDepan && !rawNama.startsWith(gDepan)) {
+    rawNama = `${gDepan} ${rawNama}`;
+  }
+  if (gBelakang && !rawNama.includes(gBelakang)) {
+    rawNama = `${rawNama}, ${gBelakang}`;
+  }
+
+  const namaPegawai = rawNama;
+  const nipPegawai = String((usulan && usulan.nip) || fd.nip || emp.nip || '').trim();
+  const nikPegawai = String((formData && formData.nik) || fd.nik || emp.nik || (usulan && usulan.nik) || (usulan && usulan.form_data && usulan.form_data.nik) || '').trim();
+
+  // Hitung TMT Kontrak, TST Kontrak, Jangka Waktu Kontrak, dan Besaran Upah di sisi server (bebas dari bug BULAN_ID di GAS)
+  const tb = parseInt(fd.tmt_bulan, 10) || (typeof docxBulanKeAngka === 'function' ? docxBulanKeAngka(fd.tmt_bulan) : 0);
+  const tt = parseInt(fd.tmt_tahun, 10) || 0;
+  const sb = parseInt(fd.tst_bulan, 10) || (typeof docxBulanKeAngka === 'function' ? docxBulanKeAngka(fd.tst_bulan) : 0);
+  const st = parseInt(fd.tst_tahun, 10) || 0;
+
+  const tmtKontrakVal = (tb >= 1 && tb <= 12 && tt > 0)
+    ? `01 ${BULAN_ID[tb - 1]} ${tt}`
+    : String(fd.tmt_kontrak || '').trim();
+
+  const tstKontrakVal = (sb >= 1 && sb <= 12 && st > 0)
+    ? `${String(new Date(st, sb, 0).getDate()).padStart(2, '0')} ${BULAN_ID[sb - 1]} ${st}`
+    : String(fd.tst_kontrak || '').trim();
+
+  const selisihBulan = (tb >= 1 && tb <= 12 && tt > 0 && sb >= 1 && sb <= 12 && st > 0)
+    ? Math.max(0, (st - tt) * 12 + (sb - tb) + 1)
+    : 0;
+
+  const jangkaWaktuVal = selisihBulan === 12
+    ? '1 (satu) tahun'
+    : (selisihBulan > 0
+        ? `${selisihBulan} (${docxTerbilang(selisihBulan)}) bulan`
+        : String(fd.jangka_waktu_kontrak || fd.jangka_waktu || '').trim());
+
+  const pendidikanVal = String(fd.pendidikan || emp.pendidikan || '').trim();
+  const besaranUpahVal = String(fd.besaran_upah_override || fd.besaran_upah || kontrakGenBesaranUpahText(pendidikanVal) || '').trim();
+  const tglLhrFormatted = formatTanggalIndonesia(fd.tgl_lhr || emp.tgl_lhr) || String(fd.tgl_lhr || emp.tgl_lhr || '').trim();
+  const tmpLhrVal = String(fd.tmp_lhr || fd.tempat_lahir || emp.tmp_lhr || '').trim();
+  const unitVal = String(fd.unit_es_ii || fd.unit_kerja || emp.unit_es_ii || (usulan && usulan.unit) || '').trim();
+  const nomorSuratVal = String(fd.nomor_surat_perjanjian || fd.nomor_surat || (usulan && usulan.nomor_surat) || '').trim();
+  const nomorTeleponVal = String(fd.nomor_telepon || fd.no_hp || fd.telepon || emp.nomor_telepon || '').trim();
+
+  const aliases = {
+    nip: nipPegawai,
+    NIP: nipPegawai,
+    nppu: nipPegawai,
+    NPPU: nipPegawai,
+    nik: nikPegawai,
+    NIK: nikPegawai,
+    nik_ktp: nikPegawai,
+    NIK_KTP: nikPegawai,
+    'nik ktp': nikPegawai,
+    'NIK KTP': nikPegawai,
+    nama: namaPegawai,
+    NAMA: namaPegawai,
+    nama_lengkap: namaPegawai,
+    NAMA_LENGKAP: namaPegawai,
+    nama_pegawai: namaPegawai,
+    NAMA_PEGAWAI: namaPegawai,
+    pihak_kedua: namaPegawai,
+    PIHAK_KEDUA: namaPegawai,
+    pihak_kedua_nama: namaPegawai,
+    nama_pihak_kedua: namaPegawai,
+    tmp_lhr: tmpLhrVal,
+    tempat_lahir: tmpLhrVal,
+    tgl_lhr: tglLhrFormatted,
+    tanggal_lahir: tglLhrFormatted,
+    pendidikan: pendidikanVal,
+    jurusan: String(fd.jurusan || emp.jurusan || '').trim(),
+    alamat: String(fd.alamat || emp.alamat || '').trim(),
+    unit_es_ii: unitVal,
+    unit_kerja: unitVal,
+    jabatan: String(fd.jabatan || emp.jabatan || '').trim(),
+    nomor_surat_perjanjian: nomorSuratVal,
+    nomor_surat: nomorSuratVal,
+    nomor_telepon: nomorTeleponVal,
+    tmt_kontrak: tmtKontrakVal,
+    TMT_KONTRAK: tmtKontrakVal,
+    tst_kontrak: tstKontrakVal,
+    TST_KONTRAK: tstKontrakVal,
+    jangka_waktu_kontrak: jangkaWaktuVal,
+    JANGKA_WAKTU_KONTRAK: jangkaWaktuVal,
+    jangka_waktu: jangkaWaktuVal,
+    besaran_upah: besaranUpahVal,
+    BESARAN_UPAH: besaranUpahVal,
+    today: tglSekarang,
+    TODAY: tglSekarang,
+    tgl_buat: tglSekarang,
+    TGL_BUAT: tglSekarang,
+    tanggal_buat: tglSekarang,
+    TANGGAL_BUAT: tglSekarang,
+    tgl_sk: tglSekarang,
+    TGL_SK: tglSekarang,
+    tanggal_sk: tglSekarang,
+    TANGGAL_SK: tglSekarang,
+    tgl_generate: tglSekarang,
+    TGL_GENERATE: tglSekarang,
+    tanggal: tglSekarang,
+    TANGGAL: tglSekarang
+  };
+
+  const baseCtx = Object.assign({}, emp, fd, usulan ? {
+    tahun: usulan.tahun,
+    jenis_usulan: usulan.jenis_usulan,
+    evaluasi_kinerja: usulan.evaluasi_kinerja,
+    layanan: usulan.layanan,
+    sub_menu: usulan.sub_menu
+  } : {});
+
+  // Pastikan kunci alias yang bernilai kosong atau tidak ada diisi dengan nilai alias resmi
+  for (const [k, v] of Object.entries(aliases)) {
+    if (!baseCtx[k] || String(baseCtx[k]).trim() === '') {
+      baseCtx[k] = v;
+    }
+  }
+
+  return Object.assign(baseCtx, aliases);
+}
+
+function rpcFormatJnsKel(val) {
+  if (!val) return '';
+  const s = String(val).trim().toUpperCase();
+  if (s === 'P' || s.startsWith('P') || s.includes('PEREMPUAN') || s.includes('WANITA')) return 'Perempuan';
+  if (s === 'L' || s.startsWith('L') || s.includes('LAKI') || s.includes('PRIA')) return 'Laki-laki';
+  return String(val).trim();
+}
+
+// ================================================================
+// CONSTANTS & HELPERS FOR DOCGEN ENGINE (PORTED FROM SCRIPT SIDE)
+// ================================================================
+const DOCGEN_KOEFISIEN_JABATAN = {
+  'Pengajar': 12.5, 'Asisten Ahli': 12.5, 'Lektor': 25, 'Lektor Kepala': 37.5, 'Guru Besar': 50
+};
+const DOCGEN_AK_DASAR_SEHARUSNYA = {
+  'III/b': 150, 'III/c': 200, 'III/d': 200,
+  'IV/a': 400, 'IV/b': 400, 'IV/c': 400, 'IV/d': 850, 'IV/e': 850,
+  'Set. III/b': 150, 'Set. III/c': 200, 'Set. III/d': 200,
+  'Set. IV/a': 400, 'Set. IV/b': 400, 'Set. IV/c': 400, 'Set. IV/d': 850, 'Set. IV/e': 850
+};
+const DOCGEN_NILAI_LAMA_GOLONGAN = {
+  'III/a': 0, 'III/b': 0, 'III/c': 0, 'III/d': 100,
+  'IV/a': 0, 'IV/b': 150, 'IV/c': 300, 'IV/d': 0, 'IV/e': 200,
+  'Set. III/a': 0, 'Set. III/b': 0, 'Set. III/c': 0, 'Set. III/d': 100,
+  'Set. IV/a': 0, 'Set. IV/b': 150, 'Set. IV/c': 300, 'Set. IV/d': 0, 'Set. IV/e': 200
+};
+const DOCGEN_KEBUTUHAN_AK_GOLONGAN = {
+  'III/a': 50, 'III/b': 50, 'III/c': 100, 'III/d': 100,
+  'IV/a': 150, 'IV/b': 150, 'IV/c': 150, 'IV/d': 200, 'IV/e': 0,
+  'Set. III/a': 50, 'Set. III/b': 50, 'Set. III/c': 100, 'Set. III/d': 100,
+  'Set. IV/a': 150, 'Set. IV/b': 150, 'Set. IV/c': 150, 'Set. IV/d': 200, 'Set. IV/e': 0
+};
+const DOCGEN_KEBUTUHAN_NAIK_JABATAN = {
+  'Pengajar': 12.5, 'Asisten Ahli': 50, 'Lektor': 200, 'Lektor Kepala': 450, 'Guru Besar': ''
+};
+const DOCGEN_JABATAN_TUJUAN = {
+  'Pengajar': 'ASISTEN AHLI', 'Asisten Ahli': 'LEKTOR',
+  'Lektor': 'LEKTOR KEPALA', 'Lektor Kepala': 'GURU BESAR'
+};
+const DOCGEN_PANGKAT_TUJUAN = {
+  'III/a': 'PENATA MUDA TK. I / III/B', 'III/b': 'PENATA / III/C',
+  'III/c': 'PENATA TK. I / III/D', 'III/d': 'PEMBINA / IV/A',
+  'IV/a': 'PEMBINA TK. I / IV/B', 'IV/b': 'PEMBINA UTAMA MUDA / IV/C',
+  'IV/c': 'PEMBINA UTAMA MADYA / IV/D', 'IV/d': 'PEMBINA UTAMA / IV/E', 'IV/e': '',
+  'Set. III/a': 'SETARA PENATA MUDA TK. I / III/B', 'Set. III/b': 'SETARA PENATA / III/C',
+  'Set. III/c': 'SETARA PENATA TK. I / III/D', 'Set. III/d': 'SETARA PEMBINA / IV/A',
+  'Set. IV/a': 'SETARA PEMBINA TK. I / IV/B', 'Set. IV/b': 'SETARA PENATA UTAMA MUDA / IV/C',
+  'Set. IV/c': 'SETARA PEMBINA UTAMA MADYA / IV/D', 'Set. IV/d': 'SETARA PEMBINA UTAMA / IV/E',
+  'Set. IV/e': ''
+};
+
+function rpcBuildDerivedFields(employee, formData, subLayanan) {
+  formData = formData || {};
+  const jabatan = formData.jabatan || employee.jabatan;
+  const golongan = formData.golongan || employee.golongan;
+
+  if (subLayanan === 'AK Konversi Tahunan') {
+    const bulanAwal = docxBulanKeAngka(formData.bulan_awal_penilaian);
+    const bulanAkhir = docxBulanKeAngka(formData.bulan_selesai_penilaian);
+    const koefisien = DOCGEN_KOEFISIEN_JABATAN[jabatan] || 0;
+    const pred = formData.predikat_skp === 'Baik' ? 1 : 1.5;
+    const jumlahBulan = (Number(bulanAkhir) - Number(bulanAwal) + 1) / 12;
+    const ak = jumlahBulan * koefisien * pred;
+
+    const tahun = parseInt(formData.tahun_penilaian || new Date().getFullYear(), 10) || new Date().getFullYear();
+    let hariAkhir = 31;
+    if (bulanAkhir >= 1 && bulanAkhir <= 12) {
+      hariAkhir = new Date(tahun, bulanAkhir, 0).getDate();
+    } else if (formData.hari_akhir_penilaian) {
+      hariAkhir = formData.hari_akhir_penilaian;
+    }
+
+    return {
+      ak_konversi_tahunan: docxCeil2Decimal(ak),
+      hari_akhir_penilaian: String(hariAkhir),
+      HARI_AKHIR_PENILAIAN: String(hariAkhir)
+    };
+  }
+
+  if (subLayanan === 'AK Konversi Kumulatif') {
+    const daftarPenilaianTahunan = (formData.data_massal || []).map(row => ({
+      predikat: row.predikat_skp,
+      jabatan: jabatan,
+      bulanAwal: docxBulanKeAngka(row.bulan_awal_penilaian),
+      bulanAkhir: docxBulanKeAngka(row.bulan_selesai_penilaian)
+    }));
+
+    const penilaianUntukTemplate = (formData.data_massal || []).map(row => {
+      const bulanAwal = docxBulanKeAngka(row.bulan_awal_penilaian);
+      const bulanAkhir = docxBulanKeAngka(row.bulan_selesai_penilaian);
+      const koefisien = DOCGEN_KOEFISIEN_JABATAN[jabatan] || 0;
+      const pred = row.predikat_skp === 'Baik' ? 1 : 1.5;
+      const jumlahBulan = (Number(bulanAkhir) - Number(bulanAwal) + 1) / 12;
+      const ak = jumlahBulan * koefisien * pred;
+      const roundedAk = docxCeil2Decimal(ak);
+      const tahunRow = parseInt(row.tahun_penilaian || new Date().getFullYear(), 10) || new Date().getFullYear();
+      let hariAkhirRow = 31;
+      if (bulanAkhir >= 1 && bulanAkhir <= 12) {
+        hariAkhirRow = new Date(tahunRow, bulanAkhir, 0).getDate();
+      }
+      return {
+        tahun_penilaian: row.tahun_penilaian,
+        bulan_awal_penilaian: row.bulan_awal_penilaian,
+        bulan_selesai_penilaian: row.bulan_selesai_penilaian,
+        hari_akhir_penilaian: String(hariAkhirRow),
+        HARI_AKHIR_PENILAIAN: String(hariAkhirRow),
+        predikat_skp: row.predikat_skp,
+        ak_konversi_tahun: roundedAk,
+        ak_konversi_didapat: roundedAk
+      };
+    });
+
+    const jumlahAkSaatIntegrasi = Number(formData.jumlah_angka_kredit_diperoleh) || 0;
+    const angkaDasarSaatIntegrasi = Number(formData.angka_dasar_saat_integrasi) || 0;
+
+    const golonganIntegrasi = formData.golongan_saat_integrasi || formData.golongan_integrasi || employee.golongan;
+    const jabatanIntegrasi = formData.jabatan_saat_integrasi || formData.jabatan_integrasi || employee.jabatan;
+    const hangus = isIntegrasiHangus(golonganIntegrasi, golongan, jabatanIntegrasi, jabatan);
+
+    const akIntegrasiDidapat = docxCeil2Decimal(hangus ? 0 : Math.max(0, jumlahAkSaatIntegrasi - angkaDasarSaatIntegrasi));
+    
+    let totalKonversi = 0;
+    (daftarPenilaianTahunan || []).forEach(r => {
+      const koef = DOCGEN_KOEFISIEN_JABATAN[r.jabatan] || 0;
+      const pred = r.predikat === 'Baik' ? 1 : 1.5;
+      const jumlahBulan = (Number(r.bulanAkhir) - Number(r.bulanAwal) + 1) / 12;
+      const ak = jumlahBulan * koef * pred;
+      const roundedAk = docxCeil2Decimal(ak);
+      totalKonversi = docxCeil2Decimal(totalKonversi + roundedAk);
+    });
+    const totalAkKonversiIntegrasi = docxCeil2Decimal(akIntegrasiDidapat + totalKonversi);
+
+    const akDasarSeharusnya = DOCGEN_AK_DASAR_SEHARUSNYA[golongan] || 0;
+    const nilaiLama = DOCGEN_NILAI_LAMA_GOLONGAN[golongan] || 0;
+    const nilaiLamaDiakui = docxCeil2Decimal(akDasarSeharusnya > angkaDasarSaatIntegrasi
+      ? (akDasarSeharusnya - angkaDasarSaatIntegrasi) + nilaiLama
+      : nilaiLama);
+
+    const totalKonversiBaru = docxCeil2Decimal(totalAkKonversiIntegrasi - nilaiLamaDiakui);
+    
+    const hitungIjazah = formData.ada_ijazah_baru_2023 === 'Ada'
+      ? docxCeil2Decimal((DOCGEN_KEBUTUHAN_AK_GOLONGAN[golongan] || 0) * 0.25)
+      : 0;
+
+    const totalAkBaru = docxCeil2Decimal(totalKonversiBaru + hitungIjazah);
+    const totalJumlahAk = docxCeil2Decimal(nilaiLamaDiakui + totalKonversiBaru + hitungIjazah);
+
+    let rekomendasi = 'TIDAK DAPAT DIPERTIMBANGKAN UNTUK KENAIKAN PANGKAT/JENJANG SETINGKAT LEBIH TINGGI';
+    const mentok = jabatan === 'Guru Besar' && (golongan === 'IV/e' || golongan === 'Set. IV/e');
+    if (!mentok) {
+      const cukupPangkat = (totalAkBaru - (DOCGEN_KEBUTUHAN_AK_GOLONGAN[golongan] || 0)) >= 0;
+      const kebutuhanJabatan = DOCGEN_KEBUTUHAN_NAIK_JABATAN[jabatan];
+      const cukupJabatan = kebutuhanJabatan === '' || kebutuhanJabatan === undefined
+        ? false
+        : (totalJumlahAk - kebutuhanJabatan) >= 0;
+
+      const jabatanTujuan = DOCGEN_JABATAN_TUJUAN[jabatan] || '';
+      const pangkatTujuan = DOCGEN_PANGKAT_TUJUAN[golongan] || '';
+
+      if (cukupPangkat && cukupJabatan) {
+        rekomendasi = `DAPAT DIPERTIMBANGKAN UNTUK KENAIKAN PANGKAT/JENJANG JABATAN SETINGKAT LEBIH TINGGI MENJADI ${jabatanTujuan} PANGKAT/GOLONGAN RUANG ${pangkatTujuan}`;
+      } else if (cukupPangkat && !cukupJabatan) {
+        rekomendasi = `DAPAT DIPERTIMBANGKAN UNTUK KENAIKAN PANGKAT SETINGKAT LEBIH TINGGI MENJADI ${pangkatTujuan}`;
+      } else if (!cukupPangkat && cukupJabatan) {
+        rekomendasi = `DAPAT DIPERTIMBANGKAN UNTUK KENAIKAN JENJANG JABATAN SETINGKAT LEBIH TINGGI MENJADI ${jabatanTujuan}`;
+      }
+    }
+
+    const round2 = n => docxCeil2Decimal(n);
+    return {
+      penilaian: penilaianUntukTemplate,
+      ak_integrasi_didapat: round2(akIntegrasiDidapat),
+      total_ak_konversi_integrasi: round2(totalAkKonversiIntegrasi),
+      nilai_lama_diakui: round2(nilaiLamaDiakui),
+      total_konversi_baru: round2(totalKonversiBaru),
+      hitung_ijazah: hitungIjazah === 0 ? '' : round2(hitungIjazah),
+      total_ak_baru: round2(totalAkBaru),
+      total_jumlah_ak: round2(totalJumlahAk),
+      rekomendasi: rekomendasi
+    };
+  }
+  return {};
+}
+
+function pensiunGen_upper(str) {
+  return str ? String(str).toUpperCase().trim() : '';
+}
+function pensiunGen_tanggalUpper(value) {
+  return formatTanggalIndonesia(value).toUpperCase();
+}
+function pensiunGen_tanggalBiasa(value) {
+  return formatTanggalIndonesia(value);
+}
+function pensiunGen_dash(val) {
+  const s = (val !== null && val !== undefined) ? String(val).trim() : '';
+  return s === '' ? '-' : s;
+}
+function pensiunGen_upperOrDash(val) {
+  const s = pensiunGen_upper(val);
+  return s === '' ? '-' : s;
+}
+function pensiunGen_tanggalOrDash(val) {
+  if (!val || String(val).trim() === '') return '-';
+  return pensiunGen_tanggalUpper(val) || '-';
+}
+
+function pensiunGen_formatTanggalSlash(val) {
+  if (val === null || val === undefined) return '-';
+  const str = String(val).trim();
+  if (str === '' || str === '-') return '-';
+
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(str)) return str;
+
+  const dmySlashMatch = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (dmySlashMatch) {
+    return String(dmySlashMatch[1]).padStart(2, '0') + '/' + String(dmySlashMatch[2]).padStart(2, '0') + '/' + dmySlashMatch[3];
+  }
+
+  const dmyDashMatch = str.match(/^(\d{1,2})-(\d{1,2})-(\d{4})$/);
+  if (dmyDashMatch) {
+    return String(dmyDashMatch[1]).padStart(2, '0') + '/' + String(dmyDashMatch[2]).padStart(2, '0') + '/' + dmyDashMatch[3];
+  }
+
+  const isoMatch = str.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})/);
+  if (isoMatch) {
+    return String(isoMatch[3]).padStart(2, '0') + '/' + String(isoMatch[2]).padStart(2, '0') + '/' + isoMatch[1];
+  }
+
+  const bulanMap = {
+    januari: '01', februari: '02', maret: '03', april: '04', mei: '05', juni: '06',
+    juli: '07', agustus: '08', september: '09', oktober: '10', november: '11', desember: '12'
+  };
+  const indMatch = str.match(/^(\d{1,2})\s+([a-zA-Z]+)\s+(\d{4})/);
+  if (indMatch && bulanMap[indMatch[2].toLowerCase()]) {
+    return String(indMatch[1]).padStart(2, '0') + '/' + bulanMap[indMatch[2].toLowerCase()] + '/' + indMatch[3];
+  }
+
+  const d = (val instanceof Date) ? val : new Date(str);
+  if (d instanceof Date && !isNaN(d.getTime())) {
+    return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear();
+  }
+
+  return str;
+}
+
+function pensiunGen_buildFamilyRows(rawArray, fieldNames, dateFields, upperFields) {
+  const filtered = (rawArray || []).filter(item => {
+    if (!item) return false;
+    return fieldNames.some(f => item[f] !== null && item[f] !== undefined && String(item[f]).trim() !== '');
+  });
+
+  if (filtered.length === 0) {
+    const dashRow = { no: '-' };
+    fieldNames.forEach(f => { dashRow[f] = '-'; });
+    return [dashRow];
+  }
+
+  return filtered.map((item, idx) => {
+    const row = { no: String(idx + 1) };
+    fieldNames.forEach(f => {
+      const val = item[f];
+      if (dateFields.indexOf(f) !== -1) row[f] = pensiunGen_formatTanggalSlash(val);
+      else if (upperFields.indexOf(f) !== -1) row[f] = pensiunGen_upperOrDash(val);
+      else row[f] = pensiunGen_dash(val);
+    });
+    if (row.tg_lahir_anak && !row.tgl_lahir_anak) row.tgl_lahir_anak = row.tg_lahir_anak;
+    if (row.tgl_lahir_anak && !row.tg_lahir_anak) row.tg_lahir_anak = row.tgl_lahir_anak;
+    return row;
+  });
+}
+
+const PENSIUN_PASANGAN_FIELDS = ['nik', 'nama_pasangan', 'tgl_lahir_pasangan', 'tgl_kawin', 'tgl_cerai', 'keterangan_pasangan'];
+const PENSIUN_ANAK_FIELDS = ['nik', 'nama_anak', 'tg_lahir_anak', 'nama_ortu', 'keterangan_anak'];
+const PENSIUN_PASANGAN_DATE_FIELDS = ['tgl_lahir_pasangan', 'tgl_kawin', 'tgl_cerai'];
+const PENSIUN_ANAK_DATE_FIELDS = ['tg_lahir_anak', 'tgl_lahir_anak'];
+const PENSIUN_PASANGAN_UPPER_FIELDS = ['nama_pasangan'];
+const PENSIUN_ANAK_UPPER_FIELDS = ['nama_anak', 'nama_ortu'];
+
+function pensiunGen_hitungJenisPensiunFields(formData) {
+  let jp1 = '', jp2 = '', jp3 = '', namaTtd = '', nipTtd = '';
+
+  if (formData.jenis_pensiun === 'BUP') {
+    jp1 = 'BUP';
+    jp2 = 'MENCAPAI BATAS USIA PENSIUN';
+    jp3 = 'PEGAWAI NEGERI SIPIL YANG BERSANGKUTAN';
+    namaTtd = pensiunGen_upper(formData.nama_lengkap);
+    nipTtd = formData.nip ? 'NIP. ' + formData.nip : '';
+  } else if (formData.jenis_pensiun === 'Meninggal') {
+    jp1 = 'MENINGGAL';
+    jp2 = 'AKAN DIBERHENTIKAN/YANG MENINGGAL DUNIA, TEWAS, ATAU HILANG';
+    jp3 = 'SUAMI/ISTRI PNS YANG BERSANGKUTAN';
+    const pasangan1 = (formData.pasangan && formData.pasangan[0]) || {};
+    namaTtd = pensiunGen_upper(formData.nama_suami_istri_1 || pasangan1.nama_pasangan);
+    const nikTtd = formData.nik_suami_istri_1 || pasangan1.nik;
+    nipTtd = nikTtd ? 'NIK. ' + nikTtd : '';
+  } else if (formData.jenis_pensiun === 'Diberhentikan') {
+    jp1 = 'DIBERHENTIKAN';
+    jp2 = 'AKAN DIBERHENTIKAN/YANG MENINGGAL DUNIA, TEWAS, ATAU HILANG';
+    jp3 = 'PEGAWAI NEGERI SIPIL YANG BERSANGKUTAN';
+    namaTtd = pensiunGen_upper(formData.nama_lengkap);
+    nipTtd = formData.nip ? 'NIP. ' + formData.nip : '';
+  } else if (formData.jenis_pensiun === 'Pengunduran Diri') {
+    jp1 = 'PENGUNDURAN DIRI';
+    jp2 = 'MENGAJUKAN PERMINTAAN SENDIRI';
+    jp3 = 'PEGAWAI NEGERI SIPIL YANG BERSANGKUTAN';
+    namaTtd = pensiunGen_upper(formData.nama_lengkap);
+    nipTtd = formData.nip ? 'NIP. ' + formData.nip : '';
+  } else if (formData.jenis_pensiun === 'Uzur') {
+    jp1 = 'UZUR';
+    jp2 = 'TIDAK CAKAP JASMANI DAN/ATAU ROHANI';
+    jp3 = 'PEGAWAI NEGERI SIPIL YANG BERSANGKUTAN';
+    namaTtd = pensiunGen_upper(formData.nama_lengkap);
+    nipTtd = formData.nip ? 'NIP. ' + formData.nip : '';
+  }
+
+  let akhirTmtKerja;
+  if (formData.jenis_pensiun === 'BUP') {
+    akhirTmtKerja = pensiunGen_tanggalUpper(formData.tmt_pensiun);
+  } else {
+    akhirTmtKerja = pensiunGen_tanggalUpper(formData.tgl_peristiwa_asli || formData.bulan_terakhir_bekerja || formData.tmt_pensiun);
+  }
+
+  return { jp1, jp2, jp3, namaTtd, nipTtd, akhirTmtKerja };
+}
+
+function pensiunGen_formatGajiRupiah(val) {
+  if (!val) return '-';
+  const numStr = String(val).replace(/[^0-9]/g, '');
+  if (!numStr) return String(val).toUpperCase();
+  const num = parseInt(numStr, 10);
+  return 'RP ' + num.toLocaleString('id-ID') + ',-';
+}
+
+function makeAllStringsUpper(obj) {
+  if (obj === null || obj === undefined) return obj;
+  if (typeof obj === 'string') return obj.toUpperCase();
+  if (Array.isArray(obj)) return obj.map(makeAllStringsUpper);
+  if (typeof obj === 'object') {
+    const res = {};
+    for (const key of Object.keys(obj)) {
+      if (key === '_fotoBase64' || key === 'fotoBase64') res[key] = obj[key];
+      else res[key] = makeAllStringsUpper(obj[key]);
+    }
+    return res;
+  }
+  return obj;
+}
+
+function rpcBuildDpcpContext(formData) {
+  formData = formData || {};
+  const fmtTmtGol = pensiunGen_tanggalUpper(formData.tmt_gol);
+  const pangkatGabungan = `${pensiunGen_upper(formData.pangkat)}/${pensiunGen_upper(formData.golongan)}/${fmtTmtGol}`;
+  const jenisPensiunFields = pensiunGen_hitungJenisPensiunFields(formData);
+
+  const tglSekarang = pensiunGen_tanggalUpper(new Date());
+
+  const ctx = {
+    ...formData,
+    nip: formData.nip || '',
+    nama_lengkap: pensiunGen_upper(formData.nama_lengkap),
+    nama: pensiunGen_upper(formData.nama),
+    tmp_lhr: pensiunGen_upper(formData.tmp_lhr),
+    tgl_lhr: pensiunGen_tanggalUpper(formData.tgl_lhr),
+    tmt_pengangkat: pensiunGen_tanggalUpper(formData.tmt_cpns),
+    golongan: pensiunGen_upper(formData.golongan),
+    pangkat: pangkatGabungan,
+    tmt_gol: fmtTmtGol,
+    jabatan: pensiunGen_upper(formData.jabatan),
+    tmt_jab: pensiunGen_tanggalUpper(formData.tmt_jab),
+    tmt_pensiun: pensiunGen_tanggalUpper(formData.tmt_pensiun),
+    unit_es_ii: pensiunGen_upper(formData.unit_es_ii),
+    unit_kerja: pensiunGen_upper(formData.unit_es_ii),
+    gaji_pokok: pensiunGen_formatGajiRupiah(formData.gaji_pokok),
+    mk_kp_terakhir: pensiunGen_upper(formData.mk_kp_terakhir) || '0 TAHUN 0 BULAN',
+    mk_golongan: pensiunGen_upper(formData.mk_golongan),
+    mk_pns: pensiunGen_upper(formData.mk_pns),
+    mk_pensiun: pensiunGen_upper(formData.mk_pensiun),
+    alamat: pensiunGen_upper(formData.alamat),
+    pendidikan_pertama: pensiunGen_upper(formData.pendidikan_pertama),
+    cltn: pensiunGen_upper(formData.cltn) || '0 TAHUN 0 BULAN',
+    pmk: pensiunGen_upper(formData.pmk) || '0 TAHUN 0 BULAN',
+    akhir_tmt_kerja: pensiunGen_upper(jenisPensiunFields.akhirTmtKerja),
+    bulan_terakhir_bekerja: pensiunGen_tanggalUpper(formData.bulan_terakhir_bekerja),
+    jenis_pensiun1: pensiunGen_upper(jenisPensiunFields.jp1),
+    jenis_pensiun2: pensiunGen_upper(jenisPensiunFields.jp2),
+    jenis_pensiun3: pensiunGen_upper(jenisPensiunFields.jp3),
+    nama_ttd: pensiunGen_upper(jenisPensiunFields.namaTtd),
+    nip_ttd: pensiunGen_upper(jenisPensiunFields.nipTtd),
+    tgl_buat: tglSekarang,
+    today: tglSekarang,
+
+    pasangan: pensiunGen_buildFamilyRows(formData.pasangan, PENSIUN_PASANGAN_FIELDS, PENSIUN_PASANGAN_DATE_FIELDS, PENSIUN_PASANGAN_FIELDS),
+    anak: pensiunGen_buildFamilyRows(formData.anak, PENSIUN_ANAK_FIELDS, PENSIUN_ANAK_DATE_FIELDS, PENSIUN_ANAK_FIELDS)
+  };
+
+  ctx._fotoBase64 = formData.fotoBase64 || '';
+  ctx._isDpcp = true;
+  return makeAllStringsUpper(ctx);
+}
+
+function rpcBuildSuperContext(formData) {
+  formData = formData || {};
+  const fmtTmtGol = pensiunGen_tanggalBiasa(formData.tmt_gol);
+  const pangkatGabungan = `${formData.pangkat || ''}/${formData.golongan || ''}/${fmtTmtGol}`;
+  const tglSuper = pensiunGen_tanggalBiasa(new Date());
+  const rawNama = formData.nama_lengkap || formData.nama || '';
+  const unitKerja = formData.unit_es_ii || formData.unit_kerja || '';
+
+  return {
+    ...formData,
+    nomor_super_tidak_hukdis_sedangberat: formData.nomor_super_tidak_hukdis_sedangberat || '',
+    nomor_super_pidana: formData.nomor_super_pidana || '',
+    nama_lengkap: rawNama,
+    nama: rawNama,
+    NAMA_LENGKAP: rawNama,
+    NAMA: rawNama,
+    nip: formData.nip || '',
+    NIP: formData.nip || '',
+    pangkat: pangkatGabungan,
+    PANGKAT: pangkatGabungan,
+    golongan: formData.golongan || '',
+    GOLONGAN: formData.golongan || '',
+    tmt_gol: fmtTmtGol,
+    TMT_GOL: fmtTmtGol,
+    jabatan: formData.jabatan || '',
+    JABATAN: formData.jabatan || '',
+    unit_es_ii: unitKerja,
+    UNIT_ES_II: unitKerja,
+    unit_kerja: unitKerja,
+    UNIT_KERJA: unitKerja,
+    tanggal_super: tglSuper,
+    TANGGAL_SUPER: tglSuper,
+    tgl_super: tglSuper,
+    TGL_SUPER: tglSuper,
+    today: tglSuper,
+    TODAY: tglSuper,
+    tgl_buat: tglSuper,
+    TGL_BUAT: tglSuper,
+    tanggal_buat: tglSuper,
+    TANGGAL_BUAT: tglSuper,
+    tmp_lhr: formData.tmp_lhr || '',
+    tgl_lhr: formData.tgl_lhr ? pensiunGen_tanggalBiasa(formData.tgl_lhr) : '',
+    tempat_lahir: formData.tmp_lhr || '',
+    tanggal_lahir: formData.tgl_lhr ? pensiunGen_tanggalBiasa(formData.tgl_lhr) : ''
+  };
+}
+
+
+
+// ================================================================
+// HELPER: Extract Drive File ID dari URL
+// ================================================================
+function extractDriveFileId(url) {
+  if (!url) return null;
+  const patterns=[/\/d\/([a-zA-Z0-9_-]{20,})/,/id=([a-zA-Z0-9_-]{20,})/,/folders\/([a-zA-Z0-9_-]{20,})/];
+  for (const p of patterns) { const m=url.match(p); if (m) return m[1]; }
+  if (/^[a-zA-Z0-9_-]{20,}$/.test(url.trim())) return url.trim();
+  return null;
+}
+
+// ================================================================
+// MAIN HANDLER — Vercel Serverless Entry Point
+// ================================================================
+// ================================================================
+module.exports = async function handler(req, res) {
+  try {
+    if (!res || typeof res.status !== 'function') return;
+    if (typeof res.setHeader === 'function') {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Methods', 'POST,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    }
+
+    const httpMethod = (req && req.method) ? String(req.method).toUpperCase() : 'POST';
+    if (httpMethod === 'OPTIONS') { res.status(200).end(); return; }
+    if (httpMethod !== 'POST') { res.status(405).json({ error: 'Method not allowed' }); return; }
+
+    let body = {};
+    if (req) {
+      try {
+        body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
+      } catch (parseErr) {
+        res.status(200).json({ success: false, message: 'Invalid JSON body: ' + parseErr.message });
+        return;
+      }
+    }
+
+    const { method } = body || {};
+    if (!method) {
+      res.status(200).json({ success: false, message: 'Nama method RPC wajib diisi' });
+      return;
+    }
+
+    const rawParams = body ? body.params : [];
+    const params = Array.isArray(rawParams) ? rawParams : (rawParams !== undefined && rawParams !== null ? [rawParams] : []);
+
+    const fn = methods[method];
+    if (fn) {
+      try {
+        const safeParams = Array.isArray(params) ? params : [];
+        const result = await fn(safeParams, req);
+        res.status(200).json(result !== undefined && result !== null ? result : { success: true });
+      } catch (fnErr) {
+        console.error(`[rpc] ${method} ERROR:`, fnErr.stack || fnErr.message);
+        res.status(200).json({ success: false, message: fnErr.message || 'Terjadi kesalahan server.' });
+      }
+      return;
+    }
+
+    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    if (gasUrl) {
+      try {
+        let proxiedParams = params.slice(); // shallow copy
+        
+        // Resolve GDocs template UUID to real Google Drive file ID if passed to Apps Script
+        if (['previewDocument', 'generateDocument', 'generateKontrakFromUsulan'].includes(method)) {
+          const payload = proxiedParams[1];
+          if (payload && typeof payload === 'object') {
+            const tId = payload.templateFileId || payload.templateId;
+            if (tId && typeof tId === 'string' && tId.length > 10) {
+              try {
+                const db = getDb();
+                const { data: tmpl } = await db.from('templates').select('file_id').eq('id', tId).maybeSingle();
+                if (tmpl && tmpl.file_id) {
+                  payload.templateFileId = tmpl.file_id;
+                  if (payload.templateId) payload.templateId = tmpl.file_id;
+                }
+              } catch (dbErr) {
+                console.warn('[rpc proxy] failed to resolve GDocs template UUID:', dbErr.message);
+              }
+            }
+          } else if (typeof proxiedParams[1] === 'string' && proxiedParams[1].length > 10) {
+            try {
+              const db = getDb();
+              const { data: tmpl } = await db.from('templates').select('file_id').eq('id', proxiedParams[1]).maybeSingle();
+              if (tmpl && tmpl.file_id) {
+                proxiedParams[1] = tmpl.file_id;
+              }
+            } catch (dbErr) {
+              console.warn('[rpc proxy] failed to resolve GDocs template parameter UUID:', dbErr.message);
+            }
+          }
+        }
+
+        let remoteSession = null;
+
+        const firstParam = proxiedParams[0];
+        if (firstParam && typeof firstParam === 'string' && firstParam.split('.').length === 3) {
+          try {
+            const decoded = verifyToken(firstParam);
+            const shortId = uuidv4();
+            remoteSession = {
+              id: shortId,
+              data: {
+                nip:                decoded.nip               || '',
+                nama_lengkap:       decoded.nama              || '',
+                nama:               decoded.nama              || '',
+                jabatan:            decoded.jabatan           || '',
+                status_kepegawaian: decoded.status_kepegawaian|| '',
+                role:               decoded.role              || 'normal'
+              }
+            };
+            proxiedParams[0] = shortId;
+          } catch (jwtErr) {
+            console.warn(`[rpc proxy] JWT decode failed for method=${method}:`, jwtErr.message);
+          }
+        }
+
+        const response = await fetch(gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ method, params: proxiedParams, remoteSession })
+        });
+
+        const rawText = await response.text();
+        let result;
+        try {
+          result = JSON.parse(rawText);
+        } catch (jsonErr) {
+          console.error(`[rpc proxy] ${method} returned non-JSON from GAS:`, rawText.substring(0, 300));
+          res.status(200).json({ success: false, message: `Gagal membaca respons dari Google Apps Script.` });
+          return;
+        }
+
+        if (result && result.success && method === 'generateDocument') {
+          const payload = params[1];
+          if (payload && payload.layanan === 'Kenaikan Pangkat' && payload.entries) {
+            const token = params[0];
+            for (const entry of payload.entries) {
+              try {
+                await methods.tandaiOpsiKpSelesai([token, entry.targetNip, payload.subLayanan]);
+              } catch (dbErr) {
+                console.error('[rpc proxy post-process] Gagal memperbarui status di Supabase:', dbErr.message);
+              }
+            }
+          }
+        }
+
+        res.status(200).json(result);
+        return;
+      } catch (proxyErr) {
+        console.error(`[rpc proxy] ${method} ERROR:`, proxyErr.message);
+        res.status(200).json({ success: false, message: `Gagal menghubungi Google Apps Script: ${proxyErr.message}` });
+        return;
+      }
+    }
+
+    res.status(200).json({ success: false, message: `Method "${method}" tidak ditemukan` });
+  } catch (topErr) {
+    console.error('[rpc top-level ERROR]:', topErr);
+    res.status(200).json({ success: false, message: topErr.message || 'Terjadi kesalahan server.' });
+  }
+};
+

@@ -1,0 +1,157 @@
+@layer theme, base, components, utilities;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+/* =========================================================================
+   SI-LAYAKA MECHA DESIGN SYSTEM TOKENS (Gundam Light & Godzilla Kaiju Dark)
+   Follows modern-web-guidance (dark-mode, css) & shadcn semantic variables
+   without global * resets so legacy SI-LAYAKA markup stays 100% intact.
+   ========================================================================= */
+:root {
+  color-scheme: light dark;
+
+  /* Raw brand & scrollbar tokens for progressive enhancement */
+  --mecha-brand-light: #0037b0;
+  --mecha-brand-dark: #00f0ff;
+  --mecha-accent-light: #1d4ed8;
+  --mecha-accent-dark: #ff007f;
+  --mecha-scroll-track-light: #e2e8f0;
+  --mecha-scroll-track-dark: #0e1526;
+  --mecha-scroll-thumb-light: #64748b;
+  --mecha-scroll-thumb-dark: #38bdf8;
+
+  --mecha-accent-active: var(--mecha-accent-light);
+  --mecha-scroll-track: var(--mecha-scroll-track-light);
+  --mecha-scroll-thumb: var(--mecha-scroll-thumb-light);
+
+  @media (prefers-color-scheme: dark) {
+    --mecha-accent-active: var(--mecha-accent-dark);
+    --mecha-scroll-track: var(--mecha-scroll-track-dark);
+    --mecha-scroll-thumb: var(--mecha-scroll-thumb-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --mecha-accent-active: light-dark(var(--mecha-accent-light), var(--mecha-accent-dark));
+    --mecha-scroll-track: light-dark(var(--mecha-scroll-track-light), var(--mecha-scroll-track-dark));
+    --mecha-scroll-thumb: light-dark(var(--mecha-scroll-thumb-light), var(--mecha-scroll-thumb-dark));
+  }
+
+  accent-color: var(--mecha-accent-active);
+  scrollbar-color: var(--mecha-scroll-thumb) var(--mecha-scroll-track);
+
+  /* Semantic tokens for Next.js / Tailwind / Mecha React components */
+  --background: oklch(0.98 0.006 265);
+  --foreground: oklch(0.18 0.03 265);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.18 0.03 265);
+  --primary: oklch(0.44 0.21 264);
+  --primary-foreground: oklch(0.99 0 0);
+  --secondary: oklch(0.92 0.025 264);
+  --secondary-foreground: oklch(0.22 0.04 264);
+  --muted: oklch(0.95 0.012 264);
+  --muted-foreground: oklch(0.46 0.03 260);
+  --accent: oklch(0.84 0.16 84);
+  --accent-foreground: oklch(0.24 0.05 70);
+  --destructive: oklch(0.55 0.22 27);
+  --destructive-foreground: oklch(0.99 0 0);
+  --border: oklch(0.84 0.02 264);
+  --ring: oklch(0.48 0.21 264);
+  --radius: 0.5rem;
+}
+
+/* Synchronize root viewport color-scheme & dark tokens with SI-LAYAKA body theme toggle */
+html:has(body.theme-light) {
+  color-scheme: light;
+}
+
+html:has(body.theme-dark),
+.dark {
+  color-scheme: dark;
+  --background: oklch(0.14 0.028 262);
+  --foreground: oklch(0.97 0.008 255);
+  --card: oklch(0.19 0.035 262);
+  --card-foreground: oklch(0.97 0.008 255);
+  --primary: oklch(0.86 0.16 205);
+  --primary-foreground: oklch(0.15 0.03 262);
+  --secondary: oklch(0.25 0.04 262);
+  --secondary-foreground: oklch(0.92 0.015 255);
+  --muted: oklch(0.23 0.035 262);
+  --muted-foreground: oklch(0.71 0.025 255);
+  --accent: oklch(0.64 0.26 350);
+  --accent-foreground: oklch(0.99 0 0);
+  --destructive: oklch(0.63 0.24 22);
+  --destructive-foreground: oklch(0.99 0 0);
+  --border: oklch(0.31 0.045 258);
+  --ring: oklch(0.86 0.16 205);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --font-sans: var(--font-inter), system-ui, sans-serif;
+  --font-display: var(--font-sora), system-ui, sans-serif;
+  --font-mecha: var(--font-orbitron), var(--font-sora), sans-serif;
+  --font-mono: var(--font-jetbrains-mono), monospace;
+}
+
+/* Legacy fallback for browsers without native scrollbar-color */
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--mecha-scroll-thumb);
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--mecha-scroll-track);
+  }
+}
+
+/* Scoped styling utilities for new React / Mecha components */
+@scope (.mecha-ui-scope) {
+  .mecha-frame {
+    position: relative;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--card-foreground);
+  }
+  .mecha-frame::before,
+  .mecha-frame::after {
+    content: "";
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    pointer-events: none;
+  }
+  .mecha-frame::before {
+    inset-block-start: -1px;
+    inset-inline-start: -1px;
+    border-block-start: 2px solid var(--primary);
+    border-inline-start: 2px solid var(--primary);
+  }
+  .mecha-frame::after {
+    inset-block-end: -1px;
+    inset-inline-end: -1px;
+    border-block-end: 2px solid var(--primary);
+    border-inline-end: 2px solid var(--primary);
+  }
+}
+
+/* Unlayered SI-LAYAKA original stylesheet — preserves 100% visual & DOM parity */
+@import "../styles/silayaka-legacy.css";
