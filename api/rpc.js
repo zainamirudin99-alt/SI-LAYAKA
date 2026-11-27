@@ -10112,38 +10112,48 @@ const methods = {
         str_aktif: makeItem('str_aktif', 'str_aktif_url', 'str_aktif_approved')
       };
 
+      const builtUsulan = Object.assign({}, data, {
+        tanggal_diajukan: formatTanggalIndonesia(data.tanggal_diajukan),
+        semua_lampiran_disetujui: semuaApproved,
+        skp_dibuat: !!data.skp_dibuat,
+        skp_data: data.skp_data || {},
+        skp_file_url: data.skp_file_url || '',
+        periode_kontrak: data.periode_kontrak || data.form_data?.periode_kontrak || '',
+        tmt_bulan: data.tmt_bulan || data.form_data?.tmt_bulan || '',
+        tmt_tahun: data.tmt_tahun || data.form_data?.tmt_tahun || '',
+        tst_bulan: data.tst_bulan || data.form_data?.tst_bulan || '',
+        tst_tahun: data.tst_tahun || data.form_data?.tst_tahun || '',
+        nomor_surat: data.nomor_surat || data.form_data?.nomor_surat || data.form_data?.nomor_perjanjian || '',
+        tempat_tanggal_lahir: ttl,
+        tempat_lahir: tmpLhr,
+        tanggal_lahir: tglLhr,
+        tmp_lhr: tmpLhr,
+        tgl_lhr: tglLhr,
+        pendidikan: pend,
+        jurusan: jur,
+        alamat: alamatEmp,
+        nomor_telepon: telpEmp,
+        email: emailEmp,
+        form_data: formDataEnriched,
+        berkas_kelengkapan: berkasKelengkapanMap,
+        lampiran: LAMP_KEYS.map(k => ({
+          key: k,
+          url: getLampiranUrl(data, k),
+          approved: !!data[k+'_approved']
+        })).filter(l => l.url)
+      });
+
+      const callerRole = String(decoded?.role || 'normal').toLowerCase();
+      const safeUsulan = ['normal', 'user'].includes(callerRole)
+        ? sanitizeUsulanForNormalUser(builtUsulan)
+        : Object.assign(builtUsulan, {
+            has_evaluasi_doc: Boolean(builtUsulan.evaluasi_doc_url || builtUsulan.evaluasi_skor),
+            has_skp_doc: Boolean(builtUsulan.skp_file_url || builtUsulan.skp_dibuat)
+          });
+
       return {
         success: true,
-        usulan: Object.assign({}, data, {
-          tanggal_diajukan: formatTanggalIndonesia(data.tanggal_diajukan),
-          semua_lampiran_disetujui: semuaApproved,
-          skp_dibuat: !!data.skp_dibuat,
-          skp_data: data.skp_data || {},
-          skp_file_url: data.skp_file_url || '',
-          periode_kontrak: data.periode_kontrak || data.form_data?.periode_kontrak || '',
-          tmt_bulan: data.tmt_bulan || data.form_data?.tmt_bulan || '',
-          tmt_tahun: data.tmt_tahun || data.form_data?.tmt_tahun || '',
-          tst_bulan: data.tst_bulan || data.form_data?.tst_bulan || '',
-          tst_tahun: data.tst_tahun || data.form_data?.tst_tahun || '',
-          nomor_surat: data.nomor_surat || data.form_data?.nomor_surat || data.form_data?.nomor_perjanjian || '',
-          tempat_tanggal_lahir: ttl,
-          tempat_lahir: tmpLhr,
-          tanggal_lahir: tglLhr,
-          tmp_lhr: tmpLhr,
-          tgl_lhr: tglLhr,
-          pendidikan: pend,
-          jurusan: jur,
-          alamat: alamatEmp,
-          nomor_telepon: telpEmp,
-          email: emailEmp,
-          form_data: formDataEnriched,
-          berkas_kelengkapan: berkasKelengkapanMap,
-          lampiran: LAMP_KEYS.map(k => ({
-            key: k,
-            url: getLampiranUrl(data, k),
-            approved: !!data[k+'_approved']
-          })).filter(l => l.url)
-        })
+        usulan: safeUsulan
       };
     } catch (err) {
       console.warn('[rpc] getUsulanKontrakSaya catch:', err.message);
@@ -12010,12 +12020,14 @@ const methods = {
       fd.kunci_evaluasi_dibuka = false;
     }
 
+    const evalPdfSnapshot = pdfUrl || deriveGdocsPdfExportUrl(evalDocUrl) || ed.evaluasi_pdf_url || '';
     const updatePayload = {
       evaluasi_skor: totalSkor,
       evaluasi_rekomendasi: dataCtx.rekomendasi,
       evaluasi_data: Object.assign({}, ed, {
         total_skor: totalSkor,
         rekomendasi: dataCtx.rekomendasi,
+        evaluasi_pdf_url: evalPdfSnapshot,
         divalidasi_atasan: kirimAdminFlag,
         divalidasi_pada: kirimAdminFlag ? new Date().toISOString() : null,
         divalidasi_oleh: kirimAdminFlag ? (decoded.nama || decoded.nip) : null,
@@ -12071,21 +12083,46 @@ const methods = {
   },
 
   async getDokumenEvaluasiUrl(args) {
-    const [token, usulanId] = extractArgs(args);
-    verifyToken(token);
+    const [token, usulanId, opts] = extractArgs(args);
+    const decoded = verifyToken(token);
     const db = getDb();
 
     const { data: usulan, error: uErr } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
     if (uErr) throw uErr;
     if (!usulan) return { success: false, message: 'Usulan kontrak tidak ditemukan.' };
 
-    let docUrl = usulan.evaluasi_doc_url || '';
-    if (docUrl) {
+    const access = resolveKontrakDocAccess(decoded, usulan, opts);
+    if (!access.allowed) {
+      return { success: false, message: 'Akses ditolak: Anda tidak berhak membuka dokumen evaluasi usulan ini.' };
+    }
+
+    const savedPdfUrl = usulan.evaluasi_data?.evaluasi_pdf_url || '';
+    const formatEvalResponse = (rawUrl, extraPdfUrl = '') => {
+      const effectivePdf = extraPdfUrl || savedPdfUrl;
+      if (access.readOnly) {
+        const ro = buildReadOnlyDocumentLinks(rawUrl, effectivePdf);
+        return {
+          success: true,
+          readOnly: true,
+          tipe: ro.tipe,
+          url: ro.previewUrl,
+          previewUrl: ro.previewUrl,
+          pdfUrl: ro.pdfUrl,
+          title: `Formulir Evaluasi Kinerja — ${usulan.nama || usulan.nip || ''}`
+        };
+      }
       return {
         success: true,
-        tipe: docUrl.includes('docs.google.com') ? 'gdocs' : 'docx',
-        url: docUrl
+        readOnly: false,
+        tipe: rawUrl.includes('docs.google.com') ? 'gdocs' : 'docx',
+        url: rawUrl,
+        pdfUrl: effectivePdf || deriveGdocsPdfExportUrl(rawUrl)
       };
+    };
+
+    let docUrl = usulan.evaluasi_doc_url || '';
+    if (docUrl) {
+      return formatEvalResponse(docUrl);
     }
 
     // 1. Cari template evaluasi yang aktif di sistem / usulan
@@ -12115,7 +12152,7 @@ const methods = {
     // 2. Jika template adalah Google Docs (GDocs)
     if (isGDocsTemplate) {
       if (docUrl && docUrl.includes('docs.google.com')) {
-        return { success: true, tipe: 'gdocs', url: docUrl };
+        return formatEvalResponse(docUrl);
       }
 
       // Generate live GDocs via GAS jika belum pernah berupa GDocs
@@ -12193,9 +12230,11 @@ const methods = {
           const gasJson = await parseGasResponse(gasResp, 'getDokumenEvaluasiUrl-GAS');
           if (gasJson && gasJson.success) {
             const gdocsUrl = gasJson.viewUrl || gasJson.docViewUrl || gasJson.url || (gasJson.fileId ? `https://docs.google.com/document/d/${gasJson.fileId}/edit` : '');
+            const gasPdf = gasJson.pdfViewUrl || gasJson.pdfDownloadUrl || (gasJson.pdfFileId ? `https://drive.google.com/file/d/${gasJson.pdfFileId}/view` : '') || deriveGdocsPdfExportUrl(gdocsUrl);
             if (gdocsUrl) {
-              await db.from('usulan_kontrak').update({ evaluasi_doc_url: gdocsUrl }).eq('id', usulanId);
-              return { success: true, tipe: 'gdocs', url: gdocsUrl };
+              const nextEvalData = Object.assign({}, usulan.evaluasi_data || {}, gasPdf ? { evaluasi_pdf_url: gasPdf } : {});
+              await db.from('usulan_kontrak').update({ evaluasi_doc_url: gdocsUrl, evaluasi_data: nextEvalData }).eq('id', usulanId);
+              return formatEvalResponse(gdocsUrl, gasPdf);
             }
           }
         } catch (gErr) {
@@ -12206,34 +12245,56 @@ const methods = {
 
     // 3. Jika template docx (MS Word) atau fallback
     if (docUrl) {
-      return {
-        success: true,
-        tipe: docUrl.includes('docs.google.com') ? 'gdocs' : 'docx',
-        url: docUrl
-      };
+      return formatEvalResponse(docUrl);
     }
 
     return { success: false, message: 'Dokumen formulir evaluasi belum siap atau belum digenerate.' };
   },
 
   async getDokumenSkpUrl(args) {
-    const [token, usulanId] = extractArgs(args);
-    verifyToken(token);
+    const [token, usulanId, opts] = extractArgs(args);
+    const decoded = verifyToken(token);
     const db = getDb();
 
     const { data: usulan, error: uErr } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
     if (uErr) throw uErr;
     if (!usulan) return { success: false, message: 'Usulan kontrak tidak ditemukan.' };
 
-    let skpUrl = usulan.skp_file_url || '';
+    const access = resolveKontrakDocAccess(decoded, usulan, opts);
+    if (!access.allowed) {
+      return { success: false, message: 'Akses ditolak: Anda tidak berhak membuka dokumen SKP usulan ini.' };
+    }
 
-    // Jika skpUrl sudah berupa Google Docs / Drive, langsung kembalikan
-    if (skpUrl && (skpUrl.includes('docs.google.com') || skpUrl.includes('drive.google.com'))) {
+    const savedSkpPdfUrl = usulan.skp_data?.skp_pdf_url || '';
+    const formatSkpResponse = (rawUrl, extraPdfUrl = '', isFinalGdocsOverride = null) => {
+      const effectivePdf = extraPdfUrl || savedSkpPdfUrl;
+      if (access.readOnly) {
+        const ro = buildReadOnlyDocumentLinks(rawUrl, effectivePdf);
+        return {
+          success: true,
+          readOnly: true,
+          tipe: ro.tipe,
+          url: ro.previewUrl,
+          previewUrl: ro.previewUrl,
+          pdfUrl: ro.pdfUrl,
+          title: `Sasaran Kinerja Pegawai (SKP) — ${usulan.nama || usulan.nip || ''}`
+        };
+      }
+      const isGdocs = isFinalGdocsOverride !== null ? isFinalGdocsOverride : (rawUrl.includes('docs.google.com') || rawUrl.includes('drive.google.com'));
       return {
         success: true,
-        tipe: 'gdocs',
-        url: skpUrl
+        readOnly: false,
+        tipe: isGdocs ? 'gdocs' : 'docx',
+        url: rawUrl,
+        pdfUrl: effectivePdf || deriveGdocsPdfExportUrl(rawUrl)
       };
+    };
+
+    let skpUrl = usulan.skp_file_url || '';
+
+    // Jika skpUrl sudah berupa Google Docs / Drive, langsung kembalikan sesuai role
+    if (skpUrl && (skpUrl.includes('docs.google.com') || skpUrl.includes('drive.google.com'))) {
+      return formatSkpResponse(skpUrl, '', true);
     }
 
     // 1. Cari template SKP yang digunakan
@@ -12272,14 +12333,12 @@ const methods = {
         const genRes = await methods.generateSkpTendik([token, tmpl.file_id, usulanId, skpData]);
         if (genRes && genRes.success) {
           const finalUrl = genRes.viewUrl || genRes.gdocsUrl || genRes.pdfUrl || genRes.fileUrl || '';
+          const genPdf = genRes.pdfUrl || deriveGdocsPdfExportUrl(finalUrl);
           const isFinalGdocs = finalUrl.includes('docs.google.com') || genRes.outputType === 'gdocs';
           if (finalUrl) {
-            await db.from('usulan_kontrak').update({ skp_file_url: finalUrl }).eq('id', usulanId);
-            return {
-              success: true,
-              tipe: isFinalGdocs ? 'gdocs' : 'docx',
-              url: finalUrl
-            };
+            const nextSkpData = Object.assign({}, usulan.skp_data || {}, genPdf ? { skp_pdf_url: genPdf } : {});
+            await db.from('usulan_kontrak').update({ skp_file_url: finalUrl, skp_data: nextSkpData }).eq('id', usulanId);
+            return formatSkpResponse(finalUrl, genPdf, isFinalGdocs);
           }
         }
       } catch (errGen) {
@@ -12289,11 +12348,7 @@ const methods = {
 
     // 3. Jika sudah ada URL dokumen SKP sebelumnya (fallback DOCX dsb)
     if (skpUrl) {
-      return {
-        success: true,
-        tipe: skpUrl.includes('docs.google.com') ? 'gdocs' : 'docx',
-        url: skpUrl
-      };
+      return formatSkpResponse(skpUrl);
     }
 
     return { success: false, message: 'Dokumen SKP belum digenerate atau belum siap.' };
@@ -13253,10 +13308,11 @@ const methods = {
 
     // Jika Google Apps Script berhasil menghasilkan Google Docs
     if (gasSuccess && finalUrl) {
+      const skpPdfSnapshot = resPdfUrl || deriveGdocsPdfExportUrl(finalUrl) || payloadData.skp_pdf_url || '';
       if (!isPreview) {
         await db.from('usulan_kontrak').update({
           skp_dibuat: true,
-          skp_data: payloadData,
+          skp_data: Object.assign({}, payloadData, skpPdfSnapshot ? { skp_pdf_url: skpPdfSnapshot } : {}),
           skp_file_url: finalUrl
         }).eq('id', usulanId);
       }
@@ -15652,7 +15708,7 @@ function rpcBuildSuperContext(formData) {
 
 
 // ================================================================
-// HELPER: Extract Drive File ID dari URL
+// HELPER: Extract Drive File ID dari URL & Read-Only Guard Kontrak
 // ================================================================
 function extractDriveFileId(url) {
   if (!url) return null;
@@ -15660,6 +15716,134 @@ function extractDriveFileId(url) {
   for (const p of patterns) { const m=url.match(p); if (m) return m[1]; }
   if (/^[a-zA-Z0-9_-]{20,}$/.test(url.trim())) return url.trim();
   return null;
+}
+
+function resolveKontrakDocAccess(decoded, usulan, opts = {}) {
+  const role = String(decoded?.role || 'normal').toLowerCase();
+  const cleanNip = String(decoded?.nip || '').trim();
+  const rowNip = String(usulan?.nip || '').trim();
+  const rowAtasanNip = String(usulan?.atasan_nip || '').trim();
+  const isAdmin = role === 'admin' || role === 'super_admin';
+  const isAtasan = Boolean(
+    cleanNip &&
+    rowAtasanNip &&
+    (rowAtasanNip === cleanNip || rowAtasanNip.includes(cleanNip) || cleanNip.includes(rowAtasanNip))
+  );
+  const isOwner = Boolean(cleanNip && rowNip && rowNip === cleanNip);
+  const forceReadOnly = Boolean(opts && typeof opts === 'object' && opts.readOnly === true);
+
+  if (isAdmin || isAtasan) {
+    return { allowed: true, readOnly: forceReadOnly };
+  }
+  if (isOwner || role === 'user') {
+    return { allowed: true, readOnly: true };
+  }
+  return { allowed: false, readOnly: true };
+}
+
+function deriveGdocsPdfExportUrl(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  const gdocMatch = s.match(/docs\.google\.com\/document\/d\/([a-zA-Z0-9_-]{10,})/i);
+  if (gdocMatch) return `https://docs.google.com/document/d/${gdocMatch[1]}/export?format=pdf`;
+  const driveMatch = s.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?.*id=)([a-zA-Z0-9_-]{10,})/i);
+  if (driveMatch) return `https://drive.google.com/uc?export=download&id=${driveMatch[1]}`;
+  return '';
+}
+
+function buildReadOnlyDocumentLinks(rawUrl, savedPdfUrl = '') {
+  const raw = String(rawUrl || '').trim();
+  const pdf = String(savedPdfUrl || '').trim();
+
+  if (pdf) {
+    const pdfDriveMatch = pdf.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?.*id=)([a-zA-Z0-9_-]{10,})/i);
+    if (pdfDriveMatch) {
+      return {
+        tipe: 'pdf',
+        previewUrl: `https://drive.google.com/file/d/${pdfDriveMatch[1]}/preview`,
+        pdfUrl: `https://drive.google.com/uc?export=download&id=${pdfDriveMatch[1]}`
+      };
+    }
+    if (!/docs\.google\.com\/document\/d\//i.test(pdf) && /^https?:\/\//i.test(pdf)) {
+      return {
+        tipe: 'pdf',
+        previewUrl: pdf,
+        pdfUrl: pdf
+      };
+    }
+  }
+
+  const gdocMatch = raw.match(/docs\.google\.com\/document\/d\/([a-zA-Z0-9_-]{10,})/i);
+  if (gdocMatch) {
+    const id = gdocMatch[1];
+    return {
+      tipe: 'gdocs_preview',
+      previewUrl: `https://docs.google.com/document/d/${id}/preview`,
+      pdfUrl: pdf || `https://docs.google.com/document/d/${id}/export?format=pdf`
+    };
+  }
+
+  const driveMatch = raw.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?.*id=)([a-zA-Z0-9_-]{10,})/i);
+  if (driveMatch) {
+    const id = driveMatch[1];
+    return {
+      tipe: 'drive_preview',
+      previewUrl: `https://drive.google.com/file/d/${id}/preview`,
+      pdfUrl: pdf || `https://drive.google.com/uc?export=download&id=${id}`
+    };
+  }
+
+  if (raw) {
+    return {
+      tipe: 'docx_preview',
+      previewUrl: `https://docs.google.com/viewer?embedded=true&url=${encodeURIComponent(raw)}`,
+      pdfUrl: pdf || ''
+    };
+  }
+
+  return { tipe: 'none', previewUrl: '', pdfUrl: '' };
+}
+
+function sanitizeUsulanForNormalUser(usulanObj) {
+  if (!usulanObj || typeof usulanObj !== 'object') return usulanObj;
+  const evalData = usulanObj.evaluasi_data && typeof usulanObj.evaluasi_data === 'object'
+    ? Object.assign({}, usulanObj.evaluasi_data)
+    : {};
+  const skpData = usulanObj.skp_data && typeof usulanObj.skp_data === 'object'
+    ? Object.assign({}, usulanObj.skp_data)
+    : {};
+
+  const hasEvalDoc = Boolean(
+    usulanObj.evaluasi_doc_url ||
+    usulanObj.doc_evaluasi_url ||
+    evalData.evaluasi_doc_url ||
+    evalData.evaluasi_pdf_url ||
+    usulanObj.evaluasi_skor
+  );
+  const hasSkpDoc = Boolean(
+    usulanObj.skp_file_url ||
+    skpData.skp_file_url ||
+    skpData.skp_pdf_url ||
+    usulanObj.skp_dibuat ||
+    skpData.nama_lengkap ||
+    skpData.tahun_penilaian
+  );
+
+  delete evalData.evaluasi_doc_url;
+  delete evalData.doc_evaluasi_url;
+  delete evalData.skp_file_url;
+  delete skpData.skp_file_url;
+
+  return Object.assign({}, usulanObj, {
+    evaluasi_doc_url: '',
+    doc_evaluasi_url: '',
+    skp_file_url: '',
+    evaluasi_data: evalData,
+    skp_data: skpData,
+    has_evaluasi_doc: hasEvalDoc,
+    has_skp_doc: hasSkpDoc,
+    dokumen_evaluasi_readonly: true
+  });
 }
 
 // ================================================================
@@ -15814,5 +15998,12 @@ module.exports = async function handler(req, res) {
     console.error('[rpc top-level ERROR]:', topErr);
     res.status(200).json({ success: false, message: topErr.message || 'Terjadi kesalahan server.' });
   }
+};
+
+module.exports._internals = {
+  resolveKontrakDocAccess,
+  deriveGdocsPdfExportUrl,
+  buildReadOnlyDocumentLinks,
+  sanitizeUsulanForNormalUser
 };
 

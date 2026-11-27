@@ -3776,3 +3776,143 @@
   .jas-table tr:hover {
     background: var(--surface-alt);
   }
+
+  /* ============ READ-ONLY DOCUMENT VIEWER MODAL (EVALUASI & SKP) ============ */
+  .ro-doc-modal-card {
+    width: min(96vw, 980px);
+    max-width: 980px;
+    max-height: 92vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+  .ro-doc-modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--border);
+  }
+  .ro-doc-title-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1;
+  }
+  .ro-doc-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ro-doc-lock-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    background: var(--primary-soft);
+    color: var(--primary);
+    border: 1px solid var(--primary);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .ro-doc-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .ro-doc-btn-pdf {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 6px 14px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    font-weight: 700;
+    text-decoration: none;
+    background: var(--primary);
+    color: #ffffff;
+    border: 1px solid var(--primary);
+    transition: opacity 0.2s ease;
+  }
+  body.theme-dark .ro-doc-btn-pdf {
+    color: #070a12;
+  }
+  .ro-doc-btn-pdf:hover {
+    opacity: 0.9;
+  }
+  .ro-doc-btn-pdf:focus-visible,
+  .ro-doc-close-btn:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+  .ro-doc-close-btn {
+    min-width: 36px;
+    min-height: 36px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .ro-doc-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 18px;
+    font-size: 12.5px;
+    line-height: 1.45;
+    background: var(--surface-alt);
+    color: var(--text-muted);
+    border-bottom: 1px solid var(--border);
+  }
+  .ro-doc-frame-wrap {
+    position: relative;
+    width: 100%;
+    height: min(74vh, 680px);
+    background: var(--surface-alt);
+  }
+  .ro-doc-loading {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-muted);
+    background: var(--surface-alt);
+    z-index: 2;
+  }
+  .ro-doc-frame {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    display: block;
+    background: #ffffff;
+  }
+  .eval-readonly-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+    background: var(--surface);
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+  }

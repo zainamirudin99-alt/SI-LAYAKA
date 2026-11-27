@@ -13417,10 +13417,11 @@ function handleUsulanKontrakSayaResult(res) {
             🚫 <strong>Akses Melengkapi Berkas Persyaratan &amp; Pembuatan Dokumen Perjanjian Kerja Dinonaktifkan Otomatis.</strong><br/>
             Tahap melengkapi berkas persyaratan final dan pembuatan kontrak kerja tidak dapat dilanjutkan kecuali Atasan Langsung melakukan perubahan penilaian kinerja.
           </div>
-          ${(u.evaluasi_doc_url || u.doc_evaluasi_url) ? `
+          ${(u.has_evaluasi_doc || u.evaluasi_doc_url || u.doc_evaluasi_url || u.evaluasi_skor) ? `
             <div style="margin-top:12px;">
-              <button type="button" class="btn btn-outline kp-small-btn" onclick="bukaDokumenEvaluasi('${u.id}', '${escapeHtml(u.evaluasi_doc_url || u.doc_evaluasi_url || '')}')" style="color:#b91c1c; border-color:#fca5a5; background:#fff; font-weight:700;">
-                📄 Buka Formulir Evaluasi Kinerja ↗
+              <button type="button" class="btn btn-outline kp-small-btn" onclick="bukaDokumenEvaluasi('${u.id}', '', true)" style="color:#b91c1c; border-color:#fca5a5; background:#fff; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                Lihat Formulir Evaluasi Kinerja (Hanya Lihat)
               </button>
             </div>
           ` : ''}
@@ -13753,21 +13754,29 @@ function handleUsulanKontrakSayaResult(res) {
 
     const evaluasiInfoHtml = u.evaluasi_skor ? `
       <div style="background:var(--surface-alt); border:2px solid var(--primary); border-radius:10px; padding:16px; margin-top:16px; margin-bottom:16px;">
-        <div style="font-weight:700; color:var(--primary); font-size:15px; margin-bottom:8px;">
-          Hasil Evaluasi Kinerja (Atasan Langsung: ${escapeHtml(u.atasan_nama || u.atasan_nip || '-')})
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+          <div style="font-weight:700; color:var(--primary); font-size:15px;">
+            Hasil Evaluasi Kinerja (Atasan Langsung: ${escapeHtml(u.atasan_nama || u.atasan_nip || '-')})
+          </div>
+          <span class="eval-readonly-pill" title="Dokumen hasil penilaian atasan tidak dapat diubah oleh akun pegawai">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+            Terkunci Atasan · Hanya Lihat
+          </span>
         </div>
         <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:10px; font-size:13.5px;">
           <div><strong>Total Skor (7 Kriteria):</strong> <span style="font-size:16px; font-weight:800; color:var(--primary);">${escapeHtml(u.evaluasi_skor)} / 21</span></div>
           <div><strong>Rekomendasi:</strong> <span style="font-weight:700; color:${u.evaluasi_skor > 10 ? '#16a34a' : '#dc2626'};">${escapeHtml(u.evaluasi_rekomendasi || '-')}</span></div>
         </div>
         <div style="margin-top:12px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
-          ${(u.evaluasi_doc_url || u.evaluasi_skor) ? `
-            <button type="button" class="btn btn-outline kp-small-btn" onclick="bukaDokumenEvaluasi('${u.id}', '${escapeHtml(u.evaluasi_doc_url || '')}')" style="color:var(--primary); border-color:var(--primary); font-weight:600; cursor:pointer;">
-              Buka Formulir Evaluasi Kinerja ↗
+          ${(u.has_evaluasi_doc || u.evaluasi_doc_url || u.evaluasi_skor) ? `
+            <button type="button" class="btn btn-outline kp-small-btn" onclick="bukaDokumenEvaluasi('${u.id}', '', true)" style="color:var(--primary); border-color:var(--primary); font-weight:600; display:inline-flex; align-items:center; gap:6px; cursor:pointer;">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+              Lihat Formulir Evaluasi Kinerja
             </button>` : ''}
-          ${(u.skp_file_url || u.skp_dibuat || (u.skp_data && (u.skp_data.nama_lengkap || u.skp_data.tahun_penilaian))) ? `
-            <button type="button" class="btn btn-outline kp-small-btn" onclick="bukaDokumenSkp('${u.id}', '${escapeHtml(u.skp_file_url || '')}')" style="color:#059669; border-color:#059669; font-weight:600; display:inline-flex; align-items:center; gap:6px; cursor:pointer;">
-              Buka Dokumen Sasaran Kinerja Pegawai (SKP) ↗
+          ${(u.has_skp_doc || u.skp_file_url || u.skp_dibuat || (u.skp_data && (u.skp_data.nama_lengkap || u.skp_data.tahun_penilaian))) ? `
+            <button type="button" class="btn btn-outline kp-small-btn" onclick="bukaDokumenSkp('${u.id}', '', true)" style="color:#059669; border-color:#059669; font-weight:600; display:inline-flex; align-items:center; gap:6px; cursor:pointer;">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+              Lihat Dokumen Sasaran Kinerja Pegawai (SKP)
             </button>` : ''}
         </div>
       </div>
@@ -16320,15 +16329,76 @@ async function approveBerkasKelengkapanAdmin(usulanId, docKey, isApprove, catata
   }
 }
 
-async function bukaDokumenEvaluasi(usulanId, currentDocUrl) {
-  if (currentDocUrl && (currentDocUrl.includes('docs.google.com') || currentDocUrl.includes('drive.google.com'))) {
+let _roDocEscListener = null;
+
+function bukaModalReadOnlyDocViewer({ title, previewUrl, pdfUrl }) {
+  const modal = document.getElementById('modalReadOnlyDocViewer');
+  const titleEl = document.getElementById('roDocViewerTitle');
+  const frameEl = document.getElementById('roDocViewerFrame');
+  const loadEl = document.getElementById('roDocViewerLoading');
+  const pdfBtn = document.getElementById('roDocViewerPdfBtn');
+
+  if (!modal || !frameEl) {
+    if (previewUrl) window.open(previewUrl, '_blank', 'noopener,noreferrer');
+    return;
+  }
+
+  if (titleEl) titleEl.textContent = title || 'Pratinjau Dokumen (Hanya Lihat)';
+  if (pdfBtn) {
+    if (pdfUrl) {
+      pdfBtn.href = pdfUrl;
+      pdfBtn.style.display = 'inline-flex';
+    } else {
+      pdfBtn.removeAttribute('href');
+      pdfBtn.style.display = 'none';
+    }
+  }
+
+  if (loadEl) loadEl.style.display = 'flex';
+  frameEl.onload = function() {
+    if (loadEl) loadEl.style.display = 'none';
+  };
+  frameEl.src = previewUrl || 'about:blank';
+  modal.style.display = 'flex';
+
+  if (_roDocEscListener) {
+    document.removeEventListener('keydown', _roDocEscListener);
+  }
+  _roDocEscListener = function(ev) {
+    if (ev.key === 'Escape') tutupModalReadOnlyDocViewer();
+  };
+  document.addEventListener('keydown', _roDocEscListener);
+}
+
+function tutupModalReadOnlyDocViewer() {
+  const modal = document.getElementById('modalReadOnlyDocViewer');
+  const frameEl = document.getElementById('roDocViewerFrame');
+  if (modal) modal.style.display = 'none';
+  if (frameEl) frameEl.src = 'about:blank';
+  if (_roDocEscListener) {
+    document.removeEventListener('keydown', _roDocEscListener);
+    _roDocEscListener = null;
+  }
+}
+
+async function bukaDokumenEvaluasi(usulanId, currentDocUrl, forceReadOnly = false) {
+  if (!forceReadOnly && currentDocUrl && (currentDocUrl.includes('docs.google.com') || currentDocUrl.includes('drive.google.com'))) {
     window.open(currentDocUrl, '_blank');
     return;
   }
   showToast('info', 'Membuka formulir evaluasi kinerja...');
   try {
-    const res = await rpc('getDokumenEvaluasiUrl', [SESSION.token, usulanId]);
-    if (res && res.success && res.url) {
+    const rpcArgs = forceReadOnly ? [SESSION.token, usulanId, { readOnly: true }] : [SESSION.token, usulanId];
+    const res = await rpc('getDokumenEvaluasiUrl', rpcArgs);
+    if (res && res.success && (res.previewUrl || res.url)) {
+      if (res.readOnly || forceReadOnly) {
+        bukaModalReadOnlyDocViewer({
+          title: res.title || 'Formulir Evaluasi Kinerja (Hanya Lihat)',
+          previewUrl: res.previewUrl || res.url,
+          pdfUrl: res.pdfUrl || ''
+        });
+        return;
+      }
       const finalUrl = res.url;
       if (finalUrl.includes('docs.google.com') || finalUrl.includes('drive.google.com')) {
         window.open(finalUrl, '_blank');
@@ -16336,14 +16406,14 @@ async function bukaDokumenEvaluasi(usulanId, currentDocUrl) {
         const viewerUrl = 'https://docs.google.com/viewer?url=' + encodeURIComponent(finalUrl);
         window.open(viewerUrl, '_blank');
       }
-    } else if (currentDocUrl) {
+    } else if (!forceReadOnly && currentDocUrl) {
       const viewerUrl = 'https://docs.google.com/viewer?url=' + encodeURIComponent(currentDocUrl);
       window.open(viewerUrl, '_blank');
     } else {
       showToast('error', res?.message || 'Dokumen formulir evaluasi belum siap.');
     }
   } catch (err) {
-    if (currentDocUrl) {
+    if (!forceReadOnly && currentDocUrl) {
       const viewerUrl = 'https://docs.google.com/viewer?url=' + encodeURIComponent(currentDocUrl);
       window.open(viewerUrl, '_blank');
     } else {
@@ -16352,39 +16422,47 @@ async function bukaDokumenEvaluasi(usulanId, currentDocUrl) {
   }
 }
 
-async function bukaDokumenSkp(usulanId, currentFileUrl) {
+async function bukaDokumenSkp(usulanId, currentFileUrl, forceReadOnly = false) {
   if (!currentFileUrl && typeof usulanId === 'string' && (usulanId.startsWith('http') || usulanId.includes('/'))) {
     currentFileUrl = usulanId;
     usulanId = '';
   }
 
-  // 1. Jika URL dokumen sudah merupakan Google Docs atau Google Drive, buka langsung di tab baru
-  if (currentFileUrl && (currentFileUrl.includes('docs.google.com') || currentFileUrl.includes('drive.google.com'))) {
+  // 1. Untuk Admin/Atasan (non-readOnly), jika URL sudah Google Docs/Drive buka langsung
+  if (!forceReadOnly && currentFileUrl && (currentFileUrl.includes('docs.google.com') || currentFileUrl.includes('drive.google.com'))) {
     window.open(currentFileUrl, '_blank');
     return;
   }
 
-  // 2. Jika belum berupa GDocs atau merupakan file .docx lokal, dapatkan/generate live Google Docs dari server
+  // 2. Ambil URL terverifikasi sesuai role dari server (mode read-only untuk akun normal)
   showToast('info', 'Membuka dokumen Sasaran Kinerja Pegawai (SKP)...');
   try {
-    const res = await rpc('getDokumenSkpUrl', [SESSION.token, usulanId]);
-    if (res && res.success && res.url) {
+    const rpcArgs = forceReadOnly ? [SESSION.token, usulanId, { readOnly: true }] : [SESSION.token, usulanId];
+    const res = await rpc('getDokumenSkpUrl', rpcArgs);
+    if (res && res.success && (res.previewUrl || res.url)) {
+      if (res.readOnly || forceReadOnly) {
+        bukaModalReadOnlyDocViewer({
+          title: res.title || 'Dokumen Sasaran Kinerja Pegawai (SKP)',
+          previewUrl: res.previewUrl || res.url,
+          pdfUrl: res.pdfUrl || ''
+        });
+        return;
+      }
       const finalUrl = res.url;
       if (finalUrl.includes('docs.google.com') || finalUrl.includes('drive.google.com')) {
         window.open(finalUrl, '_blank');
       } else {
-        // Jika file berformat .docx, buka via Google Docs Viewer online agar tidak memaksa browser mendownload file ke komputer
         const viewerUrl = 'https://docs.google.com/viewer?url=' + encodeURIComponent(finalUrl);
         window.open(viewerUrl, '_blank');
       }
-    } else if (currentFileUrl) {
+    } else if (!forceReadOnly && currentFileUrl) {
       const viewerUrl = 'https://docs.google.com/viewer?url=' + encodeURIComponent(currentFileUrl);
       window.open(viewerUrl, '_blank');
     } else {
       showToast('error', res?.message || 'Dokumen Sasaran Kinerja Pegawai (SKP) belum siap.');
     }
   } catch (err) {
-    if (currentFileUrl) {
+    if (!forceReadOnly && currentFileUrl) {
       const viewerUrl = 'https://docs.google.com/viewer?url=' + encodeURIComponent(currentFileUrl);
       window.open(viewerUrl, '_blank');
     } else {

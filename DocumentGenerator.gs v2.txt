@@ -655,6 +655,8 @@ function generateKontrakFromUsulan(sessionToken, templateFileId, usulanData) {
       fileId: docCopy.getId(),
       fileName: namaFile,
       viewUrl: docCopy.getUrl(),
+      previewUrl: `https://docs.google.com/document/d/${docCopy.getId()}/preview`,
+      pdfDownloadUrl: `https://docs.google.com/document/d/${docCopy.getId()}/export?format=pdf`,
       message: 'Perjanjian Kontrak berhasil dibuat.'
     };
   } catch (err) {

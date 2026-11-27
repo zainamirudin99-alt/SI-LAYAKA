@@ -120,3 +120,100 @@ describe("Next.js Legacy API Handlers Parity", () => {
     assert.strictEqual(noToken.result().statusCode, 401);
   });
 });
+
+describe("Read-Only Guard Dokumen Evaluasi & SKP (Akun Normal)", () => {
+  const {
+    resolveKontrakDocAccess,
+    buildReadOnlyDocumentLinks,
+    sanitizeUsulanForNormalUser,
+  } = rpcHandler._internals;
+
+  const sampleUsulan = {
+    id: "u-1",
+    nip: "199508100225011002",
+    atasan_nip: "198001012005012001",
+    evaluasi_skor: 14,
+    evaluasi_doc_url: "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit?usp=sharing",
+    skp_file_url: "https://docs.google.com/document/d/9ZyXwVuTsRqPoNmLkJiHgFeDcBa/edit",
+    evaluasi_data: {
+      evaluasi_doc_url: "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit",
+    },
+    skp_data: {
+      skp_file_url: "https://docs.google.com/document/d/9ZyXwVuTsRqPoNmLkJiHgFeDcBa/edit",
+    },
+  };
+
+  it("akun normal pemilik usulan hanya mendapat akses readOnly", () => {
+    const res = resolveKontrakDocAccess(
+      { nip: "199508100225011002", role: "normal" },
+      sampleUsulan
+    );
+    assert.deepStrictEqual(res, { allowed: true, readOnly: true });
+  });
+
+  it("akun normal milik pegawai lain ditolak aksesnya", () => {
+    const res = resolveKontrakDocAccess(
+      { nip: "199999999999999999", role: "normal" },
+      sampleUsulan
+    );
+    assert.deepStrictEqual(res, { allowed: false, readOnly: true });
+  });
+
+  it("atasan langsung ber-role normal dan admin tetap mendapat akses penuh", () => {
+    const atasanRes = resolveKontrakDocAccess(
+      { nip: "198001012005012001", role: "normal" },
+      sampleUsulan
+    );
+    assert.deepStrictEqual(atasanRes, { allowed: true, readOnly: false });
+
+    const adminRes = resolveKontrakDocAccess(
+      { nip: "197701012000011001", role: "admin" },
+      sampleUsulan
+    );
+    assert.deepStrictEqual(adminRes, { allowed: true, readOnly: false });
+  });
+
+  it("buildReadOnlyDocumentLinks mengubah URL /edit Google Docs menjadi /preview dan /export?format=pdf", () => {
+    const links = buildReadOnlyDocumentLinks(sampleUsulan.evaluasi_doc_url, "");
+    assert.strictEqual(links.tipe, "gdocs_preview");
+    assert.strictEqual(
+      links.previewUrl,
+      "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/preview"
+    );
+    assert.strictEqual(
+      links.pdfUrl,
+      "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/export?format=pdf"
+    );
+    assert.ok(!links.previewUrl.includes("/edit"));
+  });
+
+  it("buildReadOnlyDocumentLinks memprioritaskan PDF snapshot Google Drive dan fallback DOCX viewer", () => {
+    const fromPdf = buildReadOnlyDocumentLinks(
+      sampleUsulan.evaluasi_doc_url,
+      "https://drive.google.com/file/d/1PdfFileId1234567890abcd/view?usp=sharing"
+    );
+    assert.strictEqual(fromPdf.tipe, "pdf");
+    assert.strictEqual(
+      fromPdf.previewUrl,
+      "https://drive.google.com/file/d/1PdfFileId1234567890abcd/preview"
+    );
+
+    const fromDocx = buildReadOnlyDocumentLinks(
+      "https://example.supabase.co/storage/v1/object/public/lampiran/SKP_2026.docx",
+      ""
+    );
+    assert.strictEqual(fromDocx.tipe, "docx_preview");
+    assert.ok(fromDocx.previewUrl.startsWith("https://docs.google.com/viewer?embedded=true&url="));
+  });
+
+  it("sanitizeUsulanForNormalUser menghapus raw /edit URL tetapi mempertahankan flag tombol", () => {
+    const clean = sanitizeUsulanForNormalUser(sampleUsulan);
+    assert.strictEqual(clean.evaluasi_doc_url, "");
+    assert.strictEqual(clean.skp_file_url, "");
+    assert.strictEqual(clean.evaluasi_data.evaluasi_doc_url, undefined);
+    assert.strictEqual(clean.skp_data.skp_file_url, undefined);
+    assert.strictEqual(clean.has_evaluasi_doc, true);
+    assert.strictEqual(clean.has_skp_doc, true);
+    assert.strictEqual(clean.dokumen_evaluasi_readonly, true);
+  });
+});

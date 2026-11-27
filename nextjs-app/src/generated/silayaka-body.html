@@ -5015,3 +5015,37 @@
       </div>
     </div>
   </div>
+
+  <!-- 6. Modal Pratinjau Dokumen Evaluasi & SKP (Read-Only untuk Akun Normal) -->
+  <div id="modalReadOnlyDocViewer" class="guide-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="roDocViewerTitle" style="display:none; z-index:999999;" onclick="if(event.target===this)tutupModalReadOnlyDocViewer()">
+    <div class="guide-modal-card ro-doc-modal-card">
+      <div class="guide-modal-header ro-doc-modal-header">
+        <div class="ro-doc-title-group">
+          <span class="ro-doc-lock-badge" aria-label="Mode Hanya Lihat">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+            Hanya Lihat
+          </span>
+          <h3 id="roDocViewerTitle" class="guide-header-title ro-doc-title">Pratinjau Dokumen</h3>
+        </div>
+        <div class="ro-doc-header-actions">
+          <a id="roDocViewerPdfBtn" href="#" target="_blank" rel="noopener noreferrer" class="ro-doc-btn-pdf" style="display:none;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            Unduh PDF
+          </a>
+          <button type="button" class="guide-close-btn ro-doc-close-btn" onclick="tutupModalReadOnlyDocViewer()" title="Tutup (Esc)" aria-label="Tutup pratinjau dokumen">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+          </button>
+        </div>
+      </div>
+      <div class="ro-doc-banner">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+        <span>Dokumen final hasil penilaian Atasan Langsung. Akun pegawai hanya dapat melihat atau mengunduh salinan PDF dan tidak dapat mengubah isi dokumen.</span>
+      </div>
+      <div class="ro-doc-frame-wrap">
+        <div id="roDocViewerLoading" class="ro-doc-loading" aria-live="polite">
+          Memuat pratinjau dokumen read-only...
+        </div>
+        <iframe id="roDocViewerFrame" class="ro-doc-frame" title="Pratinjau Dokumen Read-Only" referrerpolicy="no-referrer"></iframe>
+      </div>
+    </div>
+  </div>
