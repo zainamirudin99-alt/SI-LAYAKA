@@ -1,0 +1,53 @@
+{
+  "version": 1.1,
+  "atDirectives": [
+    {
+      "name": "@theme",
+      "description": "Tailwind CSS v4: defines design tokens (CSS custom properties) that generate utility classes.",
+      "references": [
+        {
+          "name": "Tailwind CSS v4 @theme",
+          "url": "https://tailwindcss.com/docs/theme"
+        }
+      ]
+    },
+    {
+      "name": "@utility",
+      "description": "Tailwind CSS v4: registers a custom utility class.",
+      "references": [
+        {
+          "name": "Tailwind CSS v4 @utility",
+          "url": "https://tailwindcss.com/docs/adding-custom-styles#adding-custom-utilities"
+        }
+      ]
+    },
+    {
+      "name": "@variant",
+      "description": "Tailwind CSS v4: applies a Tailwind variant inside custom CSS."
+    },
+    {
+      "name": "@custom-variant",
+      "description": "Tailwind CSS v4: registers a custom variant selector."
+    },
+    {
+      "name": "@apply",
+      "description": "Tailwind CSS: inlines existing utility classes into custom CSS."
+    },
+    {
+      "name": "@source",
+      "description": "Tailwind CSS v4: adds an explicit source path for class detection."
+    },
+    {
+      "name": "@reference",
+      "description": "Tailwind CSS v4: imports theme/utilities for @apply without emitting duplicate CSS."
+    },
+    {
+      "name": "@plugin",
+      "description": "Tailwind CSS v4: loads a legacy JS plugin."
+    },
+    {
+      "name": "@config",
+      "description": "Tailwind CSS v4: loads a legacy tailwind.config.js file."
+    }
+  ]
+}
