@@ -6,6 +6,7 @@ export interface InitialSilayakaSession {
   token: string;
   user: SilayakaSessionUser;
   rememberMe: boolean;
+  expires: string;
   provider: "next-auth";
 }
 
@@ -100,6 +101,10 @@ export async function getServerSilayakaSession(): Promise<InitialSilayakaSession
       token: activeToken,
       user: freshUser,
       rememberMe: Boolean(session.rememberMe),
+      expires:
+        typeof session.expires === "string" && session.expires
+          ? session.expires
+          : new Date(Date.now() + (session.rememberMe ? 30 * 24 : 12) * 60 * 60 * 1000).toISOString(),
       provider: "next-auth",
     };
   } catch (err) {

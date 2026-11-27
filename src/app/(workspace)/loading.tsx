@@ -1,4 +1,4 @@
-export default function RootLoading() {
+export default function WorkspaceLoading() {
   return (
     <div
       aria-live="polite"

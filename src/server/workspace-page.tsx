@@ -9,38 +9,20 @@ import {
 import { getServerSilayakaSession } from "@/server/auth-session";
 import { getGeneratedWorkspaceSlices } from "@/server/generated-slices";
 
-export const dynamic = "force-dynamic";
-
-interface RoutePageProps {
-  params: Promise<{ slug?: string[] }>;
-}
-
-function slugToPathname(slug?: string[]): string {
-  if (!slug || slug.length === 0) return "/";
-  return "/" + slug.join("/");
-}
-
-export async function generateMetadata({ params }: RoutePageProps): Promise<Metadata> {
-  const { slug } = await params;
-  const pathname = slugToPathname(slug);
+export function buildWorkspaceMetadata(pathname: string): Metadata {
   const matched = resolveRouteByPath(pathname);
-
   if (!matched) {
     return {
       title: "Halaman Tidak Ditemukan — SI-LAYAKA",
     };
   }
-
   return {
     title: matched.pageTitle,
   };
 }
 
-export default async function WorkspaceRoutePage({ params }: RoutePageProps) {
-  const { slug } = await params;
-  const pathname = slugToPathname(slug);
+export async function renderWorkspaceRoute(pathname: string) {
   const matched = resolveRouteByPath(pathname);
-
   if (!matched) {
     notFound();
   }

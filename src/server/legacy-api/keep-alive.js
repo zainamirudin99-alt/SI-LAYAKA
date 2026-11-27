@@ -35,13 +35,12 @@ module.exports = async function handler(req, res) {
   }
 
   try {
-    const db = createClient(url, key);
-    // Query ultra-ringan 1 baris
-    const { data, error } = await db.from('users').select('id').limit(1);
+    const db = createClient(url, key, { auth: { persistSession: false } });
+    // Query ultra-ringan 1 baris pada tabel aktual SI-LAYAKA
+    const { error } = await db.from('user_roles').select('nip').limit(1);
 
     if (error) {
-      // Jika tabel users beda nama, coba tabel usulan_kontrak
-      const { data: d2, error: e2 } = await db.from('usulan_kontrak').select('id').limit(1);
+      const { error: e2 } = await db.from('data_utama').select('nip').limit(1);
       if (e2) {
         return res.status(500).json({
           success: false,

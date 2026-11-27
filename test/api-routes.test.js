@@ -4,6 +4,8 @@ const assert = require("node:assert");
 const rpcHandler = require("../src/server/legacy-api/rpc.js");
 const healthHandler = require("../src/server/legacy-api/health.js");
 const jasAuthHandler = require("../src/server/legacy-api/jas-google-auth.js");
+const jasCallbackHandler = require("../src/server/legacy-api/jas-google-callback.js");
+const { sealOAuthState, openOAuthState } = require("../src/server/legacy-api/jas-oauth-state.js");
 
 function createMockReqRes({ method = "GET", headers = {}, query = {}, body = undefined } = {}) {
   let statusCode = 200;
@@ -257,7 +259,11 @@ describe("NextAuth v5 + Supabase Cross-Tab Auth Integration", () => {
   it("konfigurasi NextAuth v5 menggunakan HttpOnly SameSite=Lax JWT cookie, trustHost, dan SSR hydration", () => {
     const root = path.resolve(__dirname, "..");
     const authSrc = fs.readFileSync(path.join(root, "src", "auth.ts"), "utf8");
-    const pageSrc = fs.readFileSync(path.join(root, "src", "app", "[[...slug]]", "page.tsx"), "utf8");
+    const homePageSrc = fs.readFileSync(path.join(root, "src", "app", "(workspace)", "page.tsx"), "utf8");
+    const pageSrc = fs.readFileSync(path.join(root, "src", "app", "(workspace)", "[...slug]", "page.tsx"), "utf8");
+    const notFoundTriggerSrc = fs.readFileSync(path.join(root, "src", "app", "404", "page.tsx"), "utf8");
+    const proxySrc = fs.readFileSync(path.join(root, "src", "proxy.ts"), "utf8");
+    const workspacePageSrc = fs.readFileSync(path.join(root, "src", "server", "workspace-page.tsx"), "utf8");
     const rpcRouteSrc = fs.readFileSync(path.join(root, "src", "app", "api", "rpc", "route.ts"), "utf8");
     const bridgeRouteSrc = fs.readFileSync(
       path.join(root, "src", "app", "api", "auth", "session-bridge", "route.ts"),
@@ -269,9 +275,13 @@ describe("NextAuth v5 + Supabase Cross-Tab Auth Integration", () => {
     assert.match(authSrc, /httpOnly:\s*true/);
     assert.match(authSrc, /sameSite:\s*"lax"/);
     assert.match(authSrc, /id:\s*"silayaka-credentials"/);
+    assert.match(homePageSrc, /export const dynamic = "force-dynamic"/);
     assert.match(pageSrc, /export const dynamic = "force-dynamic"/);
-    assert.match(pageSrc, /getServerSilayakaSession/);
+    assert.match(notFoundTriggerSrc, /notFound\(\)/);
+    assert.match(proxySrc, /export function proxy/);
+    assert.match(workspacePageSrc, /getServerSilayakaSession/);
     assert.match(rpcRouteSrc, /getServerSilayakaSession/);
+    assert.match(rpcRouteSrc, /maxDuration = 60/);
     assert.match(bridgeRouteSrc, /no-store/);
   });
 });
@@ -352,5 +362,73 @@ describe("Canonical Next.js App Router Menu & Submenu Routes", () => {
       routes.resolveRouteByViewAndSub("jas", "download").path,
       "/jas/unduh-berkas"
     );
+  });
+});
+
+describe("Security Hardening & Hydration Parity Regression Tests", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const { verifyToken, sanitizePostgrestValue } = rpcHandler._internals;
+
+  it("verifyToken menolak token simpeg.<nip>.<ts> tanpa tanda tangan JWT", () => {
+    assert.throws(() => verifyToken("simpeg.199508100225011002.123456"));
+  });
+
+  it("GET /api/jas-google-auth menolak JWT palsu tanpa signature valid (401)", async () => {
+    const fakePayload = Buffer.from(JSON.stringify({ nip: "123", role: "super_admin" })).toString("base64url");
+    const forged = `eyJhbGciOiJIUzI1NiJ9.${fakePayload}.invalid_sig`;
+    const c = createMockReqRes({ method: "GET", query: { token: forged } });
+    await jasAuthHandler(c.req, c.res);
+    assert.strictEqual(c.result().statusCode, 401);
+  });
+
+  it("GET /api/jas-google-callback menangkis Reflected XSS dan menolak state palsu (400)", async () => {
+    const xss = createMockReqRes({ method: "GET", query: { error: "<script>alert(1)</script>" } });
+    await jasCallbackHandler(xss.req, xss.res);
+    assert.strictEqual(xss.result().statusCode, 400);
+    assert.ok(!String(xss.result().payload).includes("<script>alert(1)</script>"));
+    assert.ok(String(xss.result().payload).includes("&lt;script&gt;"));
+
+    const fakeState = Buffer.from(JSON.stringify({ nip: "123", ts: Date.now() })).toString("base64url");
+    const forged = createMockReqRes({ method: "GET", query: { code: "abc", state: fakeState } });
+    await jasCallbackHandler(forged.req, forged.res);
+    assert.strictEqual(forged.result().statusCode, 400);
+    assert.match(String(forged.result().payload), /tidak valid|kedaluwarsa/i);
+  });
+
+  it("sealOAuthState & openOAuthState mengenkripsi payload dan menolak modifikasi atau kedaluwarsa", () => {
+    const secret = "test-secret-key-32-chars-minimum";
+    const sealed = sealOAuthState({ nip: "1995", clientSecret: "top-secret-value" }, secret);
+    assert.ok(!sealed.includes("top-secret-value"));
+    assert.ok(!Buffer.from(sealed, "base64url").toString("utf8").includes("top-secret-value"));
+
+    const opened = openOAuthState(sealed, secret);
+    assert.strictEqual(opened.nip, "1995");
+    assert.strictEqual(opened.clientSecret, "top-secret-value");
+    assert.strictEqual(openOAuthState(sealed + "A", secret), null);
+    assert.strictEqual(openOAuthState(sealed, "wrong-secret"), null);
+    assert.strictEqual(openOAuthState(sealed, secret, -1), null);
+  });
+
+  it("sanitizePostgrestValue menghapus karakter kontrol injeksi PostgREST", () => {
+    assert.strictEqual(sanitizePostgrestValue('admin%,role.eq.super_admin()'), "admin role.eq.super_admin");
+    assert.strictEqual(sanitizePostgrestValue('Hamy "Test" *'), "Hamy Test");
+  });
+
+  it("semua potongan HTML generated (logos, legacy-modals, 11 views) memiliki tag <div> seimbang", () => {
+    const root = path.resolve(__dirname, "..");
+    const files = [
+      path.join(root, "src", "generated", "logos.html"),
+      path.join(root, "src", "generated", "legacy-modals.html"),
+      ...fs.readdirSync(path.join(root, "src", "generated", "views")).map((f) =>
+        path.join(root, "src", "generated", "views", f)
+      ),
+    ];
+    for (const f of files) {
+      const html = fs.readFileSync(f, "utf8");
+      const open = (html.match(/<div\b/gi) || []).length;
+      const close = (html.match(/<\/div>/gi) || []).length;
+      assert.strictEqual(open, close, `Tag <div> tidak seimbang pada ${path.basename(f)}: open=${open}, close=${close}`);
+    }
   });
 });

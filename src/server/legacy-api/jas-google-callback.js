@@ -4,8 +4,18 @@
  */
 
 const { exchangeGoogleAuthCode } = require('./jas-core');
+const { openOAuthState } = require('./jas-oauth-state');
 let createClient;
 try { ({ createClient } = require('@supabase/supabase-js')); } catch(e) { createClient = null; }
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 function getDbClient() {
   const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '';
@@ -24,7 +34,7 @@ module.exports = async function handler(req, res) {
       <head><title>Otorisasi Dibatalkan</title><meta charset="utf-8"></head>
       <body style="font-family:sans-serif;text-align:center;padding:40px;">
         <h2 style="color:#ef4444;">❌ Otorisasi Google Dibatalkan</h2>
-        <p>Alasan: ${String(oauthErr)}</p>
+        <p>Alasan: ${escapeHtml(oauthErr)}</p>
         <button onclick="window.close()" style="padding:10px 20px;cursor:pointer;">Tutup Jendela</button>
       </body>
       </html>
@@ -35,11 +45,10 @@ module.exports = async function handler(req, res) {
     return res.status(400).send('<h3>400 Bad Request: Parameter code atau state tidak ditemukan.</h3>');
   }
 
-  let stateData;
-  try {
-    stateData = JSON.parse(Buffer.from(state, 'base64url').toString('utf8'));
-  } catch (e) {
-    return res.status(400).send('<h3>400 Bad Request: State parameter tidak valid.</h3>');
+  const jwtSecret = process.env.JWT_SECRET || 'simpeg-secret-change-me-in-env';
+  const stateData = openOAuthState(String(state), jwtSecret);
+  if (!stateData) {
+    return res.status(400).send('<h3>400 Bad Request: State parameter tidak valid atau telah kedaluwarsa.</h3>');
   }
 
   const ownerNip = stateData.nip;
@@ -105,12 +114,12 @@ module.exports = async function handler(req, res) {
         <div class="card">
           <div class="icon">✅</div>
           <h2>Google Drive Terhubung!</h2>
-          <p>Akun Google <strong>${googleEmail || 'Anda'}</strong> berhasil dihubungkan untuk layanan JAS.</p>
+          <p>Akun Google <strong>${escapeHtml(googleEmail || 'Anda')}</strong> berhasil dihubungkan untuk layanan JAS.</p>
           <button onclick="window.close()">Tutup Jendela Ini</button>
         </div>
         <script>
           if (window.opener) {
-            window.opener.postMessage({ type: 'JAS_GOOGLE_CONNECTED', email: ${JSON.stringify(googleEmail)} }, '*');
+            window.opener.postMessage({ type: 'JAS_GOOGLE_CONNECTED', email: ${JSON.stringify(googleEmail)} }, window.location.origin);
             setTimeout(function() { window.close(); }, 1500);
           }
         </script>
@@ -125,7 +134,7 @@ module.exports = async function handler(req, res) {
       <head><title>Gagal Menghubungkan Google</title><meta charset="utf-8"></head>
       <body style="font-family:sans-serif;text-align:center;padding:40px;">
         <h2 style="color:#ef4444;">❌ Gagal Menghubungkan Google Drive</h2>
-        <p>${err.message}</p>
+        <p>${escapeHtml(err && err.message ? err.message : 'Terjadi kesalahan internal.')}</p>
         <button onclick="window.close()" style="padding:10px 20px;cursor:pointer;">Tutup</button>
       </body>
       </html>

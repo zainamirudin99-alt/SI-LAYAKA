@@ -9177,6 +9177,8 @@ function toggleSkNonAsnSearchMode(mode) {
 }
 
 function loadSkNonAsnUsulanList() {
+  const role = String(SESSION?.user?.role || '').toLowerCase();
+  if (!SESSION || !SESSION.token || !['admin', 'super_admin'].includes(role)) return;
   const select = document.getElementById('skNonAsn_usulanSelect');
   if (!select) return;
   select.innerHTML = '<option value="">Memuat daftar usulan Non-ASN...</option>';
@@ -18594,6 +18596,8 @@ async function adminDeleteUsulanPmk(usulanId) {
  * UPLOAD FINAL SK PENSIUN (Admin / Super Admin) & STATUS USULAN SAYA (User)
  * ===================================================================== */
 function loadUploadSkPensiunList() {
+  const role = String(SESSION?.user?.role || '').toLowerCase();
+  if (!SESSION || !SESSION.token || !['admin', 'super_admin'].includes(role)) return;
   const container = document.getElementById('uploadSkPensiunList');
   if (!container) return;
   container.innerHTML = '<div style="padding:12px; color:var(--text-muted);">Memuat daftar usulan pensiun...</div>';

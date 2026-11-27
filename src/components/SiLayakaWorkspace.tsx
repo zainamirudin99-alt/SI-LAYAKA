@@ -142,6 +142,7 @@ function createNextAuthBridge(): NextAuthBridgeApi {
         token: bridge.token,
         user: bridge.user,
         rememberMe: bridge.rememberMe,
+        expires: new Date(Date.now() + (bridge.rememberMe ? 30 * 24 : 12) * 60 * 60 * 1000).toISOString(),
         provider: "next-auth",
       };
 
@@ -176,6 +177,7 @@ function createNextAuthBridge(): NextAuthBridgeApi {
         token: bridge.token,
         user: bridge.user,
         rememberMe: bridge.rememberMe,
+        expires: new Date(Date.now() + (bridge.rememberMe ? 30 * 24 : 12) * 60 * 60 * 1000).toISOString(),
         provider: "next-auth",
       };
 
@@ -256,9 +258,7 @@ export function SiLayakaWorkspace({
       },
       rpcToken: initialSession.token,
       rememberMe: initialSession.rememberMe,
-      expires: new Date(
-        Date.now() + (initialSession.rememberMe ? 30 * 24 : 12) * 60 * 60 * 1000
-      ).toISOString(),
+      expires: initialSession.expires,
     };
   }, [initialSession]);
 
@@ -307,25 +307,35 @@ export function SiLayakaWorkspace({
       console.error("[SI-LAYAKA] Client runtime error:", err);
     });
 
-    // 2. Defer non-critical document preview & analytics libraries
-    void loadScriptDeferred("https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js")
-      .then(() =>
-        loadScriptDeferred(
-          "https://cdn.jsdelivr.net/npm/docx-preview@0.3.3/dist/docx-preview.min.js"
+    // 2. Defer non-critical document preview & analytics CDN libraries until after window load
+    // so slow third-party CDNs never block initial page load or LCP
+    const loadOptionalLibs = () => {
+      void loadScriptDeferred("https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js")
+        .then(() =>
+          loadScriptDeferred(
+            "https://cdn.jsdelivr.net/npm/docx-preview@0.3.3/dist/docx-preview.min.js"
+          )
         )
-      )
-      .catch((err) => console.warn("[SI-LAYAKA] DOCX preview library skipped:", err));
+        .catch((err) => console.warn("[SI-LAYAKA] DOCX preview library skipped:", err));
 
-    void loadScriptDeferred("https://cdn.jsdelivr.net/npm/chart.js").catch((err) =>
-      console.warn("[SI-LAYAKA] Chart.js library skipped:", err)
-    );
+      void loadScriptDeferred("https://cdn.jsdelivr.net/npm/chart.js").catch((err) =>
+        console.warn("[SI-LAYAKA] Chart.js library skipped:", err)
+      );
 
-    void loadScriptDeferred(
-      "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"
-    ).catch((err) => console.warn("[SI-LAYAKA] XLSX library skipped:", err));
+      void loadScriptDeferred(
+        "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"
+      ).catch((err) => console.warn("[SI-LAYAKA] XLSX library skipped:", err));
+    };
+
+    if (document.readyState === "complete") {
+      loadOptionalLibs();
+    } else {
+      window.addEventListener("load", loadOptionalLibs, { once: true });
+    }
 
     return () => {
       window.removeEventListener("popstate", handlePopState);
+      window.removeEventListener("load", loadOptionalLibs);
     };
   }, [initialSession, initialRoute, requestedPath]);
 

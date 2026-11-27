@@ -23,16 +23,28 @@ const generatedDir = path.join(repoRoot, "src", "generated");
 const viewsDir = path.join(generatedDir, "views");
 ensureDir(viewsDir);
 
-// 1. Extract inline base64 Undip + DOSDM logos block for LoginScreen.tsx
-const logoStart = rawHtml.indexOf('<div class="login-logos">');
-const logoEndMarker = "</div>";
-let logosHtml = "";
-if (logoStart !== -1) {
-  const logoClose = rawHtml.indexOf(logoEndMarker, logoStart);
-  if (logoClose !== -1) {
-    logosHtml = rawHtml.slice(logoStart, logoClose + logoEndMarker.length);
+function extractBalancedDiv(html, startIdx) {
+  if (startIdx === -1) return "";
+  const tagRegex = /<\/?div\b[^>]*>/gi;
+  tagRegex.lastIndex = startIdx;
+  let depth = 0;
+  let match;
+  while ((match = tagRegex.exec(html)) !== null) {
+    if (match[0].startsWith("</")) {
+      depth -= 1;
+      if (depth === 0) {
+        return html.slice(startIdx, tagRegex.lastIndex);
+      }
+    } else {
+      depth += 1;
+    }
   }
+  return "";
 }
+
+// 1. Extract inline base64 Undip + DOSDM logos block (balanced <div> nesting) for LoginScreen.tsx
+const logoStart = rawHtml.indexOf('<div class="login-logos">');
+const logosHtml = extractBalancedDiv(rawHtml, logoStart);
 fs.writeFileSync(path.join(generatedDir, "logos.html"), logosHtml, "utf8");
 
 // 2. Slice each of the 11 domain view panels into discrete generated view fragments
@@ -78,6 +90,7 @@ for (let i = 0; i < markers.length; i++) {
   const slice = rawHtml
     .slice(start, end)
     .replace(/<!--\s*=+\s*VIEW:[\s\S]*?-->\s*$/i, "")
+    .replace(/(<img\b[^>]*?)\s+src=""/gi, "$1")
     .trim();
   fs.writeFileSync(path.join(viewsDir, `${markers[i].id}.html`), slice, "utf8");
 }
@@ -87,7 +100,10 @@ const modalsStart = rawHtml.lastIndexOf("<div", rawHtml.indexOf('id="modalOverla
 const roModalComment = rawHtml.indexOf("<!-- 6. Modal Pratinjau Dokumen Evaluasi & SKP");
 const jsIncludeIdx = rawHtml.indexOf("<?!= include('JavaScriptClient'); ?>");
 const modalsEnd = roModalComment !== -1 ? roModalComment : jsIncludeIdx;
-const legacyModalsHtml = rawHtml.slice(modalsStart, modalsEnd).trim();
+const legacyModalsHtml = rawHtml
+  .slice(modalsStart, modalsEnd)
+  .replace(/(<img\b[^>]*?)\s+src=""/gi, "$1")
+  .trim();
 fs.writeFileSync(path.join(generatedDir, "legacy-modals.html"), legacyModalsHtml, "utf8");
 
 // 4. Extract Stylesheet v1.txt -> src/styles/silayaka-legacy.css (self-hosted next/font + root-relative asset URLs)

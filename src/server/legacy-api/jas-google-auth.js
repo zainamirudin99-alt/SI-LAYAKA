@@ -4,26 +4,18 @@
  */
 
 const { isJasRole } = require('./jas-core');
+const { sealOAuthState } = require('./jas-oauth-state');
 let jwt;
 try { jwt = require('jsonwebtoken'); } catch (_) { jwt = null; }
 
 function decodeTokenSafe(token, secret) {
-  if (jwt && typeof jwt.verify === 'function') {
-    try {
-      return jwt.verify(token, secret);
-    } catch (_) {}
+  if (!token || typeof token !== 'string') return null;
+  if (!jwt || typeof jwt.verify !== 'function') return null;
+  try {
+    return jwt.verify(token, secret);
+  } catch (_) {
+    return null;
   }
-  if (typeof token === 'string' && token.includes('.')) {
-    const parts = token.split('.');
-    if (parts.length === 3) {
-      try {
-        return JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
-      } catch (_) {}
-    } else if (parts[0] === 'simpeg') {
-      return { nip: parts[1] || '', role: 'normal' };
-    }
-  }
-  return null;
 }
 
 module.exports = async function handler(req, res) {
@@ -101,14 +93,15 @@ module.exports = async function handler(req, res) {
   const host = req.headers['x-forwarded-host'] || req.headers.host;
   const redirectUri = `${proto}://${host}/api/jas-google-callback`;
 
-  // Encode state dengan NIP admin, custom credentials, dan timestamp untuk CSRF protection
-  const statePayload = {
-    nip: decoded.nip,
-    clientId: clientId,
-    clientSecret: clientSecret,
-    ts: Date.now()
-  };
-  const state = Buffer.from(JSON.stringify(statePayload)).toString('base64url');
+  // Enkripsi & tandatangani state dengan AES-256-GCM (CSRF protection + kerahasiaan clientSecret)
+  const state = sealOAuthState(
+    {
+      nip: decoded.nip,
+      clientId: clientId,
+      clientSecret: clientSecret,
+    },
+    jwtSecret
+  );
 
   const params = new URLSearchParams({
     client_id: clientId,

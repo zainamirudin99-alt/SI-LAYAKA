@@ -1,5 +1,10 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft, Compass, Home } from "lucide-react";
+
+export const metadata: Metadata = {
+  title: "Halaman Tidak Ditemukan — SI-LAYAKA",
+};
 
 export default function NotFoundPage() {
   return (

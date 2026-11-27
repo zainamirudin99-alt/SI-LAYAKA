@@ -358,23 +358,24 @@ function signToken(employee, role, sub_role) {
 }
 
 function verifyToken(token) {
-  if (!token) throw new Error('Sesi tidak ditemukan. Silakan login kembali.');
-  if (jwt && typeof jwt.verify === 'function') {
-    try {
-      return jwt.verify(token, JWT_SECRET);
-    } catch(e) {
-      if (token.startsWith('simpeg.')) {
-        const parts = token.split('.');
-        return { nip: parts[1] || '', role: 'normal' };
-      }
-      throw new Error('Sesi telah berakhir. Silakan login kembali.');
-    }
+  if (!token || typeof token !== 'string') {
+    throw new Error('Sesi tidak ditemukan. Silakan login kembali.');
   }
-  if (token.startsWith('simpeg.')) {
-    const parts = token.split('.');
-    return { nip: parts[1] || '', role: 'normal' };
+  if (!jwt || typeof jwt.verify !== 'function') {
+    throw new Error('Modul autentikasi server tidak tersedia.');
   }
-  return { nip: 'user', role: 'normal' };
+  try {
+    return jwt.verify(token, JWT_SECRET);
+  } catch (_) {
+    throw new Error('Sesi telah berakhir. Silakan login kembali.');
+  }
+}
+
+function sanitizePostgrestValue(value) {
+  return String(value ?? '')
+    .replace(/[,()\\"%*]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function requireRole(token, allowedRoles) {
@@ -3010,8 +3011,8 @@ async function downloadTemplateBuffer(fileIdOrUrl) {
       );
     }
     for (const lp of localCandidates) {
-      if (fs.existsSync(lp)) {
-        const fileBuf = fs.readFileSync(lp);
+      if (fs.existsSync(/*turbopackIgnore: true*/ lp)) {
+        const fileBuf = fs.readFileSync(/*turbopackIgnore: true*/ lp);
         if (fileBuf && fileBuf.length > 500 && fileBuf[0] === 0x50 && fileBuf[1] === 0x4b) {
           TEMPLATE_BUFFER_CACHE.set(cacheKey, fileBuf);
           return fileBuf;
@@ -4570,11 +4571,14 @@ const methods = {
         }
       });
     } else {
-      const { data: searchedEmps, error: searchErr } = await db.from('data_utama')
-        .select('nip,nama_lengkap,nama,unit_es_ii,status_kepegawaian')
-        .or(`nama_lengkap.ilike.%${q}%,nama.ilike.%${q}%,nip.ilike.%${q}%`)
-        .order('nama_lengkap')
-        .limit(50);
+      const safeQ = sanitizePostgrestValue(q);
+      const { data: searchedEmps, error: searchErr } = safeQ
+        ? await db.from('data_utama')
+            .select('nip,nama_lengkap,nama,unit_es_ii,status_kepegawaian')
+            .or(`nama_lengkap.ilike.%${safeQ}%,nama.ilike.%${safeQ}%,nip.ilike.%${safeQ}%`)
+            .order('nama_lengkap')
+            .limit(50)
+        : { data: [], error: null };
 
       if (searchErr) throw searchErr;
       emps = searchedEmps || [];
@@ -4685,10 +4689,11 @@ const methods = {
     }
 
     if (subMenu) {
+      const safeSubMenu = sanitizePostgrestValue(subMenu);
       if (layanan === 'Pensiun' && subMenu !== 'DPCP' && subMenu !== 'SUPER') {
-        query = query.or(`sub_menu.eq."${subMenu}",sub_menu.eq."Buat SK Pensiun Pegawai Undip Non ASN"`);
+        query = query.or(`sub_menu.eq."${safeSubMenu}",sub_menu.eq."Buat SK Pensiun Pegawai Undip Non ASN"`);
       } else if (layanan === 'Kontrak Tendik' || layanan === 'Kontrak Dosen' || layanan === 'Kontrak') {
-        query = query.or(`sub_menu.eq."${subMenu}",sub_menu.eq."Perjanjian Kerja"`);
+        query = query.or(`sub_menu.eq."${safeSubMenu}",sub_menu.eq."Perjanjian Kerja"`);
       } else {
         query = query.eq('sub_menu', subMenu);
       }
@@ -6642,7 +6647,9 @@ const methods = {
     try {
       let query = db.from('usulan_kp').select('*');
       if (callerUnit) {
-        query = query.or(`unit.eq."${callerUnit}",diajukan_oleh_nip.eq."${decoded.nip}"`);
+        const safeUnit = sanitizePostgrestValue(callerUnit);
+        const safeNip = sanitizePostgrestValue(decoded.nip);
+        query = query.or(`unit.eq."${safeUnit}",diajukan_oleh_nip.eq."${safeNip}"`);
       }
       const { data: uData } = await query;
       const rows = uData || [];
@@ -10485,7 +10492,7 @@ const methods = {
     const [token, query] = extractArgs(args);
     verifyToken(token);
     const db = getDb();
-    const q = String(query || '').trim();
+    const q = sanitizePostgrestValue(query);
     if (!q || q.length < 2) return { success: true, data: [] };
 
     const { data, error } = await db.from('data_utama')
@@ -12127,7 +12134,7 @@ const methods = {
 
     // 1. Cari template evaluasi yang aktif di sistem / usulan
     let tmpl = null;
-    const reqTmplId = usulan.evaluasi_data?.evaluasi_template_id || usulan.evaluasi_data?.template_id;
+    const reqTmplId = sanitizePostgrestValue(usulan.evaluasi_data?.evaluasi_template_id || usulan.evaluasi_data?.template_id);
     if (reqTmplId) {
       const { data: tRow } = await db.from('templates')
         .select('*')
@@ -13132,8 +13139,8 @@ const methods = {
             pathMod.join(__dirname, 'templates', 'SKP_Tendik_Template.docx')
           ];
           for (const lp of localCandidates) {
-            if (fs.existsSync(lp)) {
-              templateBuffer = fs.readFileSync(lp);
+            if (fs.existsSync(/*turbopackIgnore: true*/ lp)) {
+              templateBuffer = fs.readFileSync(/*turbopackIgnore: true*/ lp);
               break;
             }
           }
@@ -13357,8 +13364,8 @@ const methods = {
             pathMod.join(__dirname, 'templates', 'SKP_Tendik_Template.docx')
           ];
           for (const lp of localCandidates) {
-            if (fs.existsSync(lp)) {
-              templateBuffer = fs.readFileSync(lp);
+            if (fs.existsSync(/*turbopackIgnore: true*/ lp)) {
+              templateBuffer = fs.readFileSync(/*turbopackIgnore: true*/ lp);
               break;
             }
           }
@@ -16005,6 +16012,7 @@ module.exports._internals = {
   deriveGdocsPdfExportUrl,
   buildReadOnlyDocumentLinks,
   sanitizeUsulanForNormalUser,
+  sanitizePostgrestValue,
   signToken,
   verifyToken,
   authenticate: (nip, password) => methods.login([nip, password]),

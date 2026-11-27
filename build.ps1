@@ -121,17 +121,14 @@ if (Test-Path "darkmode.png") {
 
 if (Test-Path "Art Center Civic Park Panorama.png") {
     Copy-Item "Art Center Civic Park Panorama.png" "public/art-center-civic-park.png" -Force
-    Copy-Item "Art Center Civic Park Panorama.png" "public/Art Center Civic Park Panorama.png" -Force
 }
 
 if (Test-Path "Universitas Diponegoro Multi Dome Aerial Panorama.png") {
     Copy-Item "Universitas Diponegoro Multi Dome Aerial Panorama.png" "public/undip-multi-dome-aerial.png" -Force
-    Copy-Item "Universitas Diponegoro Multi Dome Aerial Panorama.png" "public/Universitas Diponegoro Multi Dome Aerial Panorama.png" -Force
 }
 
 if (Test-Path "Monumen Equestrian Universitas Diponegoro semarak langit biru.png") {
     Copy-Item "Monumen Equestrian Universitas Diponegoro semarak langit biru.png" "public/monumen-equestrian-undip.png" -Force
-    Copy-Item "Monumen Equestrian Universitas Diponegoro semarak langit biru.png" "public/Monumen Equestrian Universitas Diponegoro semarak langit biru.png" -Force
 }
 
 [System.IO.File]::WriteAllText("public/index.html", $output, [System.Text.Encoding]::UTF8)

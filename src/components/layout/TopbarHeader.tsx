@@ -97,7 +97,6 @@ const TopbarActions = React.memo(
             <div className="user-avatar-circle">
               <img
                 id="topbarUserAvatarImg"
-                src=""
                 alt="Foto Profil"
                 referrerPolicy="no-referrer"
                 style={{
