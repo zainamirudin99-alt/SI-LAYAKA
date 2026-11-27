@@ -432,3 +432,68 @@ describe("Security Hardening & Hydration Parity Regression Tests", () => {
     }
   });
 });
+
+describe("Global Loading & Error State Coverage (Pages, Features & Actions)", () => {
+  const fs = require("fs");
+  const path = require("path");
+
+  it("semua boundary loading & error Next.js App Router tersedia dan aksesibel", () => {
+    const root = path.resolve(__dirname, "..");
+    const globalErr = fs.readFileSync(path.join(root, "src", "app", "global-error.tsx"), "utf8");
+    const rootErr = fs.readFileSync(path.join(root, "src", "app", "error.tsx"), "utf8");
+    const wsErr = fs.readFileSync(path.join(root, "src", "app", "(workspace)", "error.tsx"), "utf8");
+    const wsLoad = fs.readFileSync(path.join(root, "src", "app", "(workspace)", "loading.tsx"), "utf8");
+    const feedback = fs.readFileSync(path.join(root, "src", "components", "ui", "StateFeedback.tsx"), "utf8");
+    const workspace = fs.readFileSync(path.join(root, "src", "components", "SiLayakaWorkspace.tsx"), "utf8");
+    const roDialog = fs.readFileSync(path.join(root, "src", "components", "modals", "ReadOnlyDocDialog.tsx"), "utf8");
+
+    assert.match(globalErr, /role="alert"/);
+    assert.match(rootErr, /RouteErrorFallback/);
+    assert.match(wsErr, /RouteErrorFallback/);
+    assert.match(wsLoad, /WorkspaceSkeleton/);
+    assert.match(feedback, /silayakaTopProgressBar/);
+    assert.match(feedback, /silayakaNetworkBanner/);
+    assert.match(feedback, /silayakaRuntimeErrorBanner/);
+    assert.match(workspace, /GlobalFeedbackShell/);
+    assert.match(roDialog, /roDocViewerError/);
+    assert.match(roDialog, /retryPreview/);
+  });
+
+  it("runtime klien memiliki progress tracker, offline/timeout guard, dan skeleton/retry state di seluruh modul", () => {
+    const root = path.resolve(__dirname, "..");
+    const clientJs = fs.readFileSync(path.join(root, "public", "si-layaka-client.js"), "utf8");
+    const modalsHtml = fs.readFileSync(path.join(root, "src", "generated", "legacy-modals.html"), "utf8");
+
+    assert.match(clientJs, /function renderLoadingStateHtml/);
+    assert.match(clientJs, /function renderErrorStateHtml/);
+    assert.match(clientJs, /__SILAYAKA_PROGRESS__/);
+    assert.match(clientJs, /unhandledrejection/);
+    assert.match(clientJs, /aria-busy/);
+    assert.match(clientJs, /Tidak ada koneksi internet/);
+    assert.match(modalsHtml, /sl-loading-overlay-card/);
+    assert.match(modalsHtml, /id="toastContainer"[^>]*aria-live="polite"/);
+
+    // Pastikan seluruh modul domain utama memakai renderErrorStateHtml dengan aksi retry
+    for (const retryFn of [
+      "loadProfilSaya()",
+      "loadDashboardUtamaData(true)",
+      "loadCheckKgbData(true)",
+      "loadTemplateList()",
+      "loadPensiunDashboard()",
+      "loadStatusUsulanSaya()",
+      "loadUsulanMasukDashboard()",
+      "loadUsulanMasukTmtDashboard(true)",
+      "loadSiapSkList()",
+      "loadApprovalSkQueue()",
+      "loadUploadSkList()",
+      "loadUsulanKontrakSaya()",
+      "loadKontrakAtasanReviewList()",
+      "loadKontrakReviewUnits()",
+      "loadPmkUsulanList()",
+      "loadUsulanSkSaya()",
+      "loadUsulanSkMasuk()",
+    ]) {
+      assert.ok(clientJs.includes(retryFn), `Retry handler tidak ditemukan untuk ${retryFn}`);
+    }
+  });
+});

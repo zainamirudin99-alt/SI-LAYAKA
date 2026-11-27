@@ -8,15 +8,39 @@
 
 
 
-// Helper Global RPC untuk Vercel / Supabase API
+// Helper Global RPC untuk Vercel / Supabase API (terintegrasi progress bar, offline check & timeout)
+const _SILENT_RPC_PROGRESS_METHODS = new Set([
+  'getEligibilityFormOptions',
+  'getDocGenFormOptions',
+  'getUsulanNotifikasiSummary',
+  'getUsulanPensiunNotifikasiSummary',
+  'getUsulanKontrakNotifikasiSummary',
+  'getApprovalSkCount',
+  'getSkApprovalQueueCount',
+  'getMenuAksesKontrak',
+  'logout'
+]);
+
 async function rpc(methodName, params = []) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('Tidak ada koneksi internet. Periksa jaringan Anda lalu coba lagi.');
+  }
+  const trackProgress = !_SILENT_RPC_PROGRESS_METHODS.has(methodName) &&
+    window.__SILAYAKA_PROGRESS__ &&
+    typeof window.__SILAYAKA_PROGRESS__.begin === 'function';
+  if (trackProgress) window.__SILAYAKA_PROGRESS__.begin(methodName);
+
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 120000) : null;
   try {
     const response = await fetch('/api/rpc', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ method: methodName, params: Array.isArray(params) ? params : [params] })
+      body: JSON.stringify({ method: methodName, params: Array.isArray(params) ? params : [params] }),
+      signal: ctrl ? ctrl.signal : undefined
     });
+    if (timer) clearTimeout(timer);
     const text = await response.text();
     let data;
     try { data = JSON.parse(text); } catch(e) {
@@ -27,11 +51,112 @@ async function rpc(methodName, params = []) {
     }
     return data;
   } catch(err) {
-    console.error('[rpc] Fetch error:', err);
+    if (timer) clearTimeout(timer);
+    if (err && err.name === 'AbortError') {
+      const timeoutErr = new Error('Permintaan melewati batas waktu (120 detik). Silakan coba lagi.');
+      console.error('[rpc] Timeout:', methodName);
+      throw timeoutErr;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new Error('Koneksi internet terputus saat memproses permintaan.');
+    }
+    console.error('[rpc] Fetch error:', methodName, err);
     throw err;
+  } finally {
+    if (trackProgress && window.__SILAYAKA_PROGRESS__ && typeof window.__SILAYAKA_PROGRESS__.end === 'function') {
+      window.__SILAYAKA_PROGRESS__.end();
+    }
   }
 }
 window.rpc = rpc;
+
+/* ------------------------- UNIFIED LOADING & ERROR STATE KIT ------------------------- */
+function _slEscape(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function renderLoadingStateHtml(message, opts) {
+  const o = opts || {};
+  const text = _slEscape(message || 'Memuat data...');
+  const rows = Number(o.rows) || 3;
+  const variant = o.variant || 'card';
+  const widths = ['100%', '84%', '66%', '92%', '74%'];
+  const skeletonRows = Array.from({ length: rows }, (_, i) =>
+    `<div class="sl-skeleton" style="height:${o.rowHeight || 14}px;width:${widths[i % widths.length]};"></div>`
+  ).join('');
+
+  const inner = variant === 'profile'
+    ? `<div class="sl-state-card sl-state-loading" role="status" aria-live="polite" aria-busy="true">
+        <div class="sl-state-loading-head"><span class="spinner" aria-hidden="true"></span><span>${text}</span></div>
+        <div style="display:flex;align-items:center;gap:14px;margin-top:4px;">
+          <div class="sl-skeleton" style="width:64px;height:64px;border-radius:999px;flex-shrink:0;"></div>
+          <div style="flex:1;display:flex;flex-direction:column;gap:8px;">
+            <div class="sl-skeleton" style="height:18px;width:48%;"></div>
+            <div class="sl-skeleton" style="height:13px;width:72%;"></div>
+          </div>
+        </div>
+        <div class="sl-state-skeleton-rows">${skeletonRows}</div>
+      </div>`
+    : `<div class="sl-state-card sl-state-loading" role="status" aria-live="polite" aria-busy="true">
+        <div class="sl-state-loading-head"><span class="spinner" aria-hidden="true"></span><span>${text}</span></div>
+        <div class="sl-state-skeleton-rows">${skeletonRows}</div>
+      </div>`;
+
+  if (o.colspan) {
+    return `<tr><td colspan="${Number(o.colspan)}" style="padding:14px;">${inner}</td></tr>`;
+  }
+  return inner;
+}
+
+function renderErrorStateHtml(message, retryAction, opts) {
+  const o = opts || {};
+  const title = _slEscape(o.title || 'Gagal Memuat Data');
+  const desc = _slEscape(message || 'Terjadi kendala saat terhubung ke server. Silakan coba lagi.');
+  const retryLabel = _slEscape(o.retryLabel || 'Coba Lagi');
+  const retryBtn = retryAction
+    ? `<button type="button" class="sl-retry-btn" onclick="${String(retryAction).replace(/"/g, '&quot;')}">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+        <span>${retryLabel}</span>
+      </button>`
+    : '';
+  const inner = `<div class="sl-state-card sl-state-error" role="alert" aria-live="assertive">
+      <div class="sl-state-error-main">
+        <span class="sl-state-error-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+        </span>
+        <div>
+          <div class="sl-state-error-title">${title}</div>
+          <p class="sl-state-error-msg">${desc}</p>
+        </div>
+      </div>
+      ${retryBtn}
+    </div>`;
+
+  if (o.colspan) {
+    return `<tr><td colspan="${Number(o.colspan)}" style="padding:14px;">${inner}</td></tr>`;
+  }
+  return inner;
+}
+
+window.renderLoadingStateHtml = renderLoadingStateHtml;
+window.renderErrorStateHtml = renderErrorStateHtml;
+
+if (typeof window !== 'undefined' && !window.__SILAYAKA_GLOBAL_ERR_BOUND__) {
+  window.__SILAYAKA_GLOBAL_ERR_BOUND__ = true;
+  window.addEventListener('unhandledrejection', (ev) => {
+    const reason = ev && ev.reason;
+    const msg = (reason && reason.message) ? String(reason.message) : '';
+    if (!msg || /AbortError|ResizeObserver/i.test(msg)) return;
+    if (typeof window.showToast === 'function') {
+      window.showToast('error', msg);
+    }
+  });
+}
 
 const GOLONGAN_TO_PANGKAT = {
   'I/A': 'Juru Muda',
@@ -687,6 +812,9 @@ function navigateToSilayakaRoute_(pathname, opts) {
             _silayakaRouteSyncSuspended = prev;
             syncSidebarAriaStates_();
           }
+        }).catch((err) => {
+          const msg = (err && err.message) || 'Gagal membuka modul Kontrak.';
+          showToast('error', msg);
         });
       } else if (view === 'buat-sk') {
         const preferredTab = route.subKey || (targetSub && targetSub.getAttribute('data-buatsk-tab')) || null;
@@ -1063,7 +1191,7 @@ let currentLoadedProfil = null;
 function loadProfilSaya() {
   const container = document.getElementById('profilSayaContent');
   if (container) {
-    container.innerHTML = '<div class="profile-glass-card mecha-border" style="padding:40px; text-align:center; color:var(--text-muted);"><div class="spinner" style="margin:0 auto 12px auto;"></div>Memuat data profil Anda...</div>';
+    container.innerHTML = renderLoadingStateHtml('Memuat data profil Anda...', { variant: 'profile', rows: 4 });
   }
 
   // Tampilkan / sembunyikan restricted access banner sesuai peran
@@ -1073,8 +1201,19 @@ function loadProfilSaya() {
     restrictedBanner.style.display = (userRole === 'normal') ? 'flex' : 'none';
   }
 
+  const onProfileError = (err) => {
+    const msg = (err && err.message) ? err.message : String(err || 'Gagal memuat profil.');
+    showToast('error', 'Gagal memuat profil: ' + msg);
+    if (container) {
+      container.innerHTML = renderErrorStateHtml(msg, 'loadProfilSaya()', { title: 'Gagal Memuat Profil Saya' });
+    }
+  };
+
   const onProfileSuccess = (res) => {
-    if (!res || !res.success) { showToast('error', (res && res.message) || 'Gagal memuat profil.'); return; }
+    if (!res || !res.success) {
+      onProfileError({ message: (res && res.message) || 'Gagal memuat profil.' });
+      return;
+    }
     currentLoadedProfil = res.profil || {};
     renderProfilSayaView(currentLoadedProfil);
     const nip = (currentLoadedProfil.nip || (SESSION.user && SESSION.user.nip) || '').trim();
@@ -1086,8 +1225,6 @@ function loadProfilSaya() {
       updateUserAvatarUI(photoToUse);
     }
   };
-
-  const onProfileError = (err) => showToast('error', 'Gagal memuat profil: ' + (err.message || err));
 
   if (typeof rpc === 'function') {
     rpc('getProfilSaya', [SESSION.token])
@@ -1629,15 +1766,25 @@ let peranAkunSearchTimer = null;
 function loadPeranAkunList(query = '') {
   const container = document.getElementById('peranAkunList');
   if (container && !query) {
-    container.innerHTML = '<div class="ce-dashboard-card cdc-empty">Memuat daftar akun...</div>';
+    container.innerHTML = renderLoadingStateHtml('Memuat daftar akun...', { rows: 4 });
   }
 
+  const retryCmd = `loadPeranAkunList(${JSON.stringify(String(query || ''))})`;
   google.script.run
     .withSuccessHandler(res => {
-      if (!res.success) { showToast('error', res.message); return; }
+      if (!res.success) {
+        const msg = res.message || 'Gagal memuat daftar akun.';
+        showToast('error', msg);
+        if (container) container.innerHTML = renderErrorStateHtml(msg, retryCmd, { title: 'Gagal Memuat Daftar Akun' });
+        return;
+      }
       renderPeranAkunList(res.daftar || []);
     })
-    .withFailureHandler(err => showToast('error', 'Gagal memuat daftar akun: ' + (err.message || err)))
+    .withFailureHandler(err => {
+      const msg = (err && err.message) || String(err || 'Gagal memuat daftar akun.');
+      showToast('error', 'Gagal memuat daftar akun: ' + msg);
+      if (container) container.innerHTML = renderErrorStateHtml(msg, retryCmd, { title: 'Gagal Memuat Daftar Akun' });
+    })
     .searchUserRolesForAdmin(SESSION.token, query);
 }
 
@@ -1763,25 +1910,31 @@ function bindPeranAkunSearch() {
 }
 
 async function logoutUser() {
-  const prevToken = SESSION && SESSION.token;
-  if (typeof google !== 'undefined' && google.script && google.script.run && prevToken) {
-    try { google.script.run.logout(prevToken); } catch (e) {}
-  }
-  if (window.__SILAYAKA_NEXTAUTH__ && typeof window.__SILAYAKA_NEXTAUTH__.signOutSession === 'function') {
-    try {
-      await window.__SILAYAKA_NEXTAUTH__.signOutSession();
-    } catch (e) {
-      console.warn('[auth] NextAuth signOut error:', e);
+  const logoutBtn = document.getElementById('logoutBtn');
+  setBtnLoading(logoutBtn, true, 'Keluar...');
+  try {
+    const prevToken = SESSION && SESSION.token;
+    if (typeof google !== 'undefined' && google.script && google.script.run && prevToken) {
+      try { google.script.run.logout(prevToken); } catch (e) {}
     }
+    if (window.__SILAYAKA_NEXTAUTH__ && typeof window.__SILAYAKA_NEXTAUTH__.signOutSession === 'function') {
+      try {
+        await window.__SILAYAKA_NEXTAUTH__.signOutSession();
+      } catch (e) {
+        console.warn('[auth] NextAuth signOut error:', e);
+      }
+    }
+    resetLocalAuthState_();
+    if (typeof window !== 'undefined' && window.history && window.location && window.location.pathname !== '/') {
+      try { window.history.replaceState(null, '', '/'); } catch (e) {}
+    }
+    if (typeof document !== 'undefined') {
+      document.title = 'SI-LAYAKA Personnel System';
+    }
+    broadcastAuthEvent_('AUTH_LOGOUT', {});
+  } finally {
+    setBtnLoading(logoutBtn, false);
   }
-  resetLocalAuthState_();
-  if (typeof window !== 'undefined' && window.history && window.location && window.location.pathname !== '/') {
-    try { window.history.replaceState(null, '', '/'); } catch (e) {}
-  }
-  if (typeof document !== 'undefined') {
-    document.title = 'SI-LAYAKA Personnel System';
-  }
-  broadcastAuthEvent_('AUTH_LOGOUT', {});
 }
 
 function setBtnLoading(btn, loading, label) {
@@ -1792,10 +1945,12 @@ function setBtnLoading(btn, loading, label) {
       btn.dataset.origHtml = btn.innerHTML;
     }
     btn.setAttribute('data-loading', 'true');
+    btn.setAttribute('aria-busy', 'true');
     const txt = label || 'Memproses...';
-    btn.innerHTML = '<span class="spinner"></span> ' + txt;
+    btn.innerHTML = '<span class="spinner" aria-hidden="true"></span> <span>' + _slEscape(txt) + '</span>';
   } else {
     btn.removeAttribute('data-loading');
+    btn.removeAttribute('aria-busy');
     if (label !== undefined && label !== null && label !== '') {
       btn.innerHTML = label;
     } else if (btn.dataset.origHtml) {
@@ -1901,14 +2056,7 @@ async function loadCheckKgbData(forceRefresh = false) {
 
   const tbody = document.getElementById('kgbTableBody');
   if (tbody && (forceRefresh || kgbRawList.length === 0)) {
-    tbody.innerHTML = `
-      <tr>
-        <td colspan="9" style="padding:40px; text-align:center; color:var(--text-muted);">
-          <div class="spinner" style="margin:0 auto 12px auto;"></div>
-          Memuat data usulan masuk Kenaikan Pangkat untuk Check KGB...
-        </td>
-      </tr>
-    `;
+    tbody.innerHTML = renderLoadingStateHtml('Memuat data usulan Kenaikan Pangkat untuk Check KGB...', { colspan: 9, rows: 4 });
   }
 
   try {
@@ -1936,26 +2084,17 @@ async function loadCheckKgbData(forceRefresh = false) {
       updateCheckKgbMetrics();
       applyCheckKgbFilters();
     } else {
+      const msg = res?.message || 'Tidak ada data usulan';
       if (tbody) {
-        tbody.innerHTML = `
-          <tr>
-            <td colspan="9" style="padding:32px; text-align:center; color:#ef4444;">
-              Gagal memuat data: ${escapeHtml(res?.message || 'Tidak ada data usulan')}
-            </td>
-          </tr>
-        `;
+        tbody.innerHTML = renderErrorStateHtml(msg, 'loadCheckKgbData(true)', { colspan: 9, title: 'Gagal Memuat Data Check KGB' });
       }
     }
   } catch (err) {
     console.error('loadCheckKgbData error:', err);
+    const msg = (err && err.message) || String(err);
+    showToast('error', 'Gagal memuat data Check KGB: ' + msg);
     if (tbody) {
-      tbody.innerHTML = `
-        <tr>
-          <td colspan="9" style="padding:32px; text-align:center; color:#ef4444;">
-            Terjadi kesalahan saat memuat data: ${escapeHtml(err.message || err)}
-          </td>
-        </tr>
-      `;
+      tbody.innerHTML = renderErrorStateHtml(msg, 'loadCheckKgbData(true)', { colspan: 9, title: 'Gagal Memuat Data Check KGB' });
     }
   } finally {
     kgbIsLoading = false;
@@ -4598,7 +4737,7 @@ function renderTemplateListRows() {
 async function loadTemplateList() {
   const tbody = document.getElementById('templateListBody');
   if (!tbody) return;
-  tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--text-muted); padding:16px;">⏳ Memuat template...</td></tr>';
+  tbody.innerHTML = renderLoadingStateHtml('Memuat daftar template...', { colspan: 5, rows: 3 });
   try {
     const res = await rpc('getTemplates', [SESSION.token, null, null]);
     const templates = (res && res.templates) ? res.templates : (Array.isArray(res) ? res : []);
@@ -4607,8 +4746,9 @@ async function loadTemplateList() {
     templates.forEach(t => { allLoadedTemplatesMap[t.id] = t; });
     renderTemplateListRows();
   } catch(err) {
-    if (tbody) tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--danger); padding:16px;">Gagal memuat template.</td></tr>';
-    showToast('error', 'Gagal memuat daftar template: ' + (err.message || err));
+    const msg = (err && err.message) || String(err);
+    if (tbody) tbody.innerHTML = renderErrorStateHtml(msg, 'loadTemplateList()', { colspan: 5, title: 'Gagal Memuat Daftar Template' });
+    showToast('error', 'Gagal memuat daftar template: ' + msg);
   }
 }
 
@@ -4849,28 +4989,74 @@ async function previewDocxTemplate(id, btnEl) {
 }
 
 /* ------------------------- TOAST ------------------------- */
+let _slLastToastKey = '';
+let _slLastToastTs = 0;
+
 function showToast(type, message) {
   const container = document.getElementById('toastContainer');
-  if (!container) { console.warn('[showToast]', type, message); return; }
+  const text = String(message || '').trim() || (type === 'error' ? 'Terjadi kesalahan.' : 'Berhasil.');
+  if (!container) { console.warn('[showToast]', type, text); return; }
+
+  // Dedupe rapid duplicate error bursts within 1.5s
+  const key = `${type}|${text}`;
+  const now = Date.now();
+  if (key === _slLastToastKey && now - _slLastToastTs < 1500) return;
+  _slLastToastKey = key;
+  _slLastToastTs = now;
+
+  // Keep toast stack clean (max 4 visible)
+  while (container.children.length >= 4) {
+    container.firstElementChild.remove();
+  }
+
+  const isError = type === 'error';
+  const isSuccess = type === 'success';
   const toast = document.createElement('div');
-  toast.className = 'toast ' + (type === 'error' ? 'error' : type === 'success' ? 'success' : '');
-  toast.textContent = message;
+  toast.className = 'toast ' + (isError ? 'error' : isSuccess ? 'success' : '');
+  toast.setAttribute('role', isError ? 'alert' : 'status');
+  toast.setAttribute('aria-live', isError ? 'assertive' : 'polite');
+
+  const iconSvg = isError
+    ? '<svg class="sl-toast-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>'
+    : isSuccess
+      ? '<svg class="sl-toast-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>'
+      : '<svg class="sl-toast-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>';
+
+  toast.innerHTML = `${iconSvg}<span class="sl-toast-text">${_slEscape(text)}</span><button type="button" class="sl-toast-close" aria-label="Tutup notifikasi"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>`;
+
+  let timer = setTimeout(() => toast.remove(), isError ? 5500 : 4000);
+  const closeBtn = toast.querySelector('.sl-toast-close');
+  if (closeBtn) {
+    closeBtn.addEventListener('click', () => {
+      clearTimeout(timer);
+      toast.remove();
+    });
+  }
+  toast.addEventListener('mouseenter', () => clearTimeout(timer));
+  toast.addEventListener('mouseleave', () => {
+    timer = setTimeout(() => toast.remove(), 2200);
+  });
+
   container.appendChild(toast);
-  setTimeout(() => toast.remove(), 4000);
 }
+window.showToast = showToast;
 
 function showLoadingOverlay(message) {
   const overlay = document.getElementById('globalLoadingOverlay');
   const txt = document.getElementById('globalLoadingText');
   if (overlay) {
     if (txt) txt.textContent = message || 'Memproses...';
+    overlay.setAttribute('aria-busy', 'true');
     overlay.style.display = 'flex';
   }
 }
 
 function hideLoadingOverlay() {
   const overlay = document.getElementById('globalLoadingOverlay');
-  if (overlay) overlay.style.display = 'none';
+  if (overlay) {
+    overlay.setAttribute('aria-busy', 'false');
+    overlay.style.display = 'none';
+  }
 }
 
 /* ------------------------- HELPERS ------------------------- */
@@ -5195,13 +5381,30 @@ function loadPensiunDashboardOnce() {
   loadPensiunDashboard();
 }
 function loadPensiunDashboard() {
+  const el = document.getElementById('pensiunDashboardLevel1');
+  if (el) {
+    el.style.display = 'grid';
+    el.innerHTML = renderLoadingStateHtml('Memuat ringkasan dashboard pensiun...', { rows: 3 });
+  }
   google.script.run
     .withSuccessHandler(res => {
-      if (!res.success) { showToast('error', res.message); return; }
-      document.getElementById('pensiunDashboardAmbang').textContent = `Ambang: < ${res.ambangTahun} tahun`;
+      if (!res.success) {
+        pensiunDashboardLoaded = false;
+        const msg = res.message || 'Gagal memuat dashboard pensiun.';
+        showToast('error', msg);
+        if (el) el.innerHTML = renderErrorStateHtml(msg, 'loadPensiunDashboard()', { title: 'Gagal Memuat Dashboard Pensiun' });
+        return;
+      }
+      const ambangEl = document.getElementById('pensiunDashboardAmbang');
+      if (ambangEl) ambangEl.textContent = `Ambang: < ${res.ambangTahun} tahun`;
       renderPensiunDashboardLevel1(res.daftarUnit);
     })
-    .withFailureHandler(err => showToast('error', 'Gagal memuat dashboard pensiun: ' + (err.message || err)))
+    .withFailureHandler(err => {
+      pensiunDashboardLoaded = false;
+      const msg = (err && err.message) || String(err);
+      showToast('error', 'Gagal memuat dashboard pensiun: ' + msg);
+      if (el) el.innerHTML = renderErrorStateHtml(msg, 'loadPensiunDashboard()', { title: 'Gagal Memuat Dashboard Pensiun' });
+    })
     .getPensiunDashboardSummary(SESSION.token);
 }
 function renderPensiunDashboardLevel1(daftarUnit) {
@@ -6077,7 +6280,7 @@ let umGlobalCache = null;
 async function loadUsulanMasukTmtDashboard(forceRefresh = false) {
   const container = document.getElementById('usulanMasukTmtContainer');
   if (container && (!umGlobalCache || forceRefresh)) {
-    container.innerHTML = '<div class="ce-dashboard-card cdc-empty">Memuat dashboard dan data usulan TMT...</div>';
+    container.innerHTML = renderLoadingStateHtml('Memuat dashboard dan data usulan TMT...', { rows: 4 });
   }
 
   const inputNama = document.getElementById('umInputNama');
@@ -6183,12 +6386,15 @@ async function loadUsulanMasukTmtDashboard(forceRefresh = false) {
           applyUsulanMasukDashboardData(res, container);
         })
         .withFailureHandler(e => {
-          showToast('error', 'Gagal memuat dashboard usulan: ' + (e.message || e));
-          if (container) container.innerHTML = '<div class="ce-dashboard-card cdc-empty">Gagal memuat data dari server.</div>';
+          const msg = (e && e.message) || String(e || 'Gagal memuat data dari server.');
+          showToast('error', 'Gagal memuat dashboard usulan: ' + msg);
+          if (container) container.innerHTML = renderErrorStateHtml(msg, 'loadUsulanMasukTmtDashboard(true)', { title: 'Gagal Memuat Usulan Masuk' });
         })
         .getUsulanMasukTmtGrouped(SESSION.token);
     } else if (!umGlobalCache && container) {
-      container.innerHTML = '<div class="ce-dashboard-card cdc-empty">Gagal memuat data dari server.</div>';
+      const msg = (err && err.message) || 'Gagal memuat data dari server.';
+      showToast('error', 'Gagal memuat dashboard usulan: ' + msg);
+      container.innerHTML = renderErrorStateHtml(msg, 'loadUsulanMasukTmtDashboard(true)', { title: 'Gagal Memuat Usulan Masuk' });
     }
   }
 }
@@ -8614,10 +8820,16 @@ function submitUsulanModal() {
 /* ---------- STATUS USULAN SAYA (peran user) ---------- */
 function loadStatusUsulanSaya() {
   const el = document.getElementById('statusUsulanList');
-  el.innerHTML = '<div class="ce-dashboard-card cdc-empty">Memuat...</div>';
+  if (!el) return;
+  el.innerHTML = renderLoadingStateHtml('Memuat status usulan Kenaikan Pangkat Anda...', { rows: 3 });
   google.script.run
     .withSuccessHandler(res => {
-      if (!res.success) { showToast('error', res.message); return; }
+      if (!res.success) {
+        const msg = res.message || 'Gagal memuat status usulan.';
+        showToast('error', msg);
+        el.innerHTML = renderErrorStateHtml(msg, 'loadStatusUsulanSaya()', { title: 'Gagal Memuat Status Usulan' });
+        return;
+      }
       if (!res.daftar.length) { el.innerHTML = '<div class="ce-dashboard-card cdc-empty">Anda belum pernah mengajukan usulan.</div>'; return; }
       el.innerHTML = res.daftar.map(u => {
         let actionHtml = '';
@@ -8638,7 +8850,11 @@ function loadStatusUsulanSaya() {
         `;
       }).join('');
     })
-    .withFailureHandler(err => showToast('error', 'Gagal memuat status usulan: ' + (err.message || err)))
+    .withFailureHandler(err => {
+      const msg = (err && err.message) || String(err);
+      showToast('error', 'Gagal memuat status usulan: ' + msg);
+      el.innerHTML = renderErrorStateHtml(msg, 'loadStatusUsulanSaya()', { title: 'Gagal Memuat Status Usulan' });
+    })
     .getUsulanSayaForUser(SESSION.token);
 }
 
@@ -8663,13 +8879,20 @@ function loadUsulanMasukBadge() {
 
 function loadUsulanMasukDashboard() {
   const el = document.getElementById('usulanMasukLevel1');
-  el.innerHTML = '<div class="ce-dashboard-card cdc-empty">Memuat...</div>';
-  document.getElementById('usulanMasukLevel1').style.display = 'grid';
-  document.getElementById('usulanMasukLevel2').style.display = 'none';
+  if (!el) return;
+  el.innerHTML = renderLoadingStateHtml('Memuat daftar usulan masuk Kenaikan Pangkat...', { rows: 3 });
+  el.style.display = 'grid';
+  const lvl2 = document.getElementById('usulanMasukLevel2');
+  if (lvl2) lvl2.style.display = 'none';
 
   google.script.run
     .withSuccessHandler(res => {
-      if (!res.success) { showToast('error', res.message); return; }
+      if (!res.success) {
+        const msg = res.message || 'Gagal memuat usulan masuk.';
+        showToast('error', msg);
+        el.innerHTML = renderErrorStateHtml(msg, 'loadUsulanMasukDashboard()', { title: 'Gagal Memuat Usulan Masuk' });
+        return;
+      }
       loadUsulanMasukBadge();
       if (!res.daftarUnit.length) {
         el.innerHTML = '<div class="ce-dashboard-card cdc-empty">Tidak ada usulan baru saat ini.</div>';
@@ -8683,7 +8906,11 @@ function loadUsulanMasukDashboard() {
         </button>
       `).join('');
     })
-    .withFailureHandler(err => showToast('error', 'Gagal memuat usulan masuk: ' + (err.message || err)))
+    .withFailureHandler(err => {
+      const msg = (err && err.message) || String(err);
+      showToast('error', 'Gagal memuat usulan masuk: ' + msg);
+      el.innerHTML = renderErrorStateHtml(msg, 'loadUsulanMasukDashboard()', { title: 'Gagal Memuat Usulan Masuk' });
+    })
     .getUsulanNotifikasiSummary(SESSION.token);
 }
 
@@ -8943,13 +9170,20 @@ function loadUsulanMasukPensiunBadge() {
 
 function loadUsulanMasukPensiunDashboard() {
   const el = document.getElementById('usulanMasukPensiunLevel1');
-  el.innerHTML = '<div class="ce-dashboard-card cdc-empty">Memuat...</div>';
-  document.getElementById('usulanMasukPensiunLevel1').style.display = 'grid';
-  document.getElementById('usulanMasukPensiunLevel2').style.display = 'none';
+  if (!el) return;
+  el.innerHTML = renderLoadingStateHtml('Memuat usulan masuk Pensiun...', { rows: 3 });
+  el.style.display = 'grid';
+  const lvl2 = document.getElementById('usulanMasukPensiunLevel2');
+  if (lvl2) lvl2.style.display = 'none';
 
   google.script.run
     .withSuccessHandler(res => {
-      if (!res.success) { showToast('error', res.message); return; }
+      if (!res.success) {
+        const msg = res.message || 'Gagal memuat usulan pensiun masuk.';
+        showToast('error', msg);
+        el.innerHTML = renderErrorStateHtml(msg, 'loadUsulanMasukPensiunDashboard()', { title: 'Gagal Memuat Usulan Pensiun Masuk' });
+        return;
+      }
       loadUsulanMasukPensiunBadge();
       if (!res.daftarUnit.length) { el.innerHTML = '<div class="ce-dashboard-card cdc-empty">Tidak ada usulan pensiun baru.</div>'; return; }
       el.innerHTML = res.daftarUnit.map(u => `
@@ -8960,7 +9194,11 @@ function loadUsulanMasukPensiunDashboard() {
         </button>
       `).join('');
     })
-    .withFailureHandler(err => showToast('error', 'Gagal memuat usulan pensiun masuk: ' + (err.message || err)))
+    .withFailureHandler(err => {
+      const msg = (err && err.message) || String(err);
+      showToast('error', 'Gagal memuat usulan pensiun masuk: ' + msg);
+      el.innerHTML = renderErrorStateHtml(msg, 'loadUsulanMasukPensiunDashboard()', { title: 'Gagal Memuat Usulan Pensiun Masuk' });
+    })
     .getUsulanPensiunNotifikasiSummary(SESSION.token);
 }
 
@@ -13489,23 +13727,38 @@ async function loadUsulanKontrakSaya() {
   const statusState = document.getElementById('kontrakUserStatusState');
   const formState = document.getElementById('kontrakUserFormState');
   if (!statusState || !formState) return;
-  
-  statusState.style.display = 'none';
+
   formState.style.display = 'none';
-  
+  statusState.style.display = 'block';
+  statusState.innerHTML = renderLoadingStateHtml('Memuat status usulan kontrak Anda...', { rows: 4 });
+
+  const renderErr = (err) => {
+    const msg = (err && err.message) || String(err || 'Gagal memuat status usulan kontrak.');
+    showToast('error', msg);
+    statusState.style.display = 'block';
+    statusState.innerHTML = renderErrorStateHtml(msg, 'loadUsulanKontrakSaya()', { title: 'Gagal Memuat Usulan Kontrak Saya' });
+  };
+
   try {
     const res = await rpc('getUsulanKontrakSaya', [SESSION.token]);
     if (res && res.success) {
       handleUsulanKontrakSayaResult(res);
       return;
     }
-  } catch (err) {}
-
-  if (typeof google !== 'undefined' && google.script && google.script.run) {
-    google.script.run
-      .withSuccessHandler(res => handleUsulanKontrakSayaResult(res))
-      .withFailureHandler(err => showToast('error', err.message || err))
-      .getUsulanKontrakSaya(SESSION.token);
+    renderErr({ message: res?.message || 'Gagal memuat status usulan kontrak.' });
+    return;
+  } catch (err) {
+    if (typeof google !== 'undefined' && google.script && google.script.run) {
+      google.script.run
+        .withSuccessHandler(res => {
+          if (res && res.success) handleUsulanKontrakSayaResult(res);
+          else renderErr({ message: res?.message || 'Gagal memuat status usulan kontrak.' });
+        })
+        .withFailureHandler(renderErr)
+        .getUsulanKontrakSaya(SESSION.token);
+      return;
+    }
+    renderErr(err);
   }
 }
 
@@ -14157,7 +14410,7 @@ let evalTkkHasDrawn = false;
 async function loadKontrakAtasanReviewList() {
   const el = document.getElementById('kontrakAtasanReviewList');
   if (!el) return;
-  el.innerHTML = '<div class="ce-dashboard-card cdc-empty">Memuat daftar usulan bawahan...</div>';
+  el.innerHTML = renderLoadingStateHtml('Memuat daftar usulan bawahan...', { rows: 4 });
 
   try {
     const res = await rpc('getUsulanKontrakAtasanLangsung', [SESSION.token]);
@@ -14177,10 +14430,14 @@ async function loadKontrakAtasanReviewList() {
         badge.style.display = pendingCount > 0 ? 'inline-block' : 'none';
       }
     } else {
-      el.innerHTML = `<div class="ce-dashboard-card cdc-empty">${escapeHtml(res?.message || 'Gagal memuat usulan.')}</div>`;
+      const msg = res?.message || 'Gagal memuat usulan bawahan.';
+      showToast('error', msg);
+      el.innerHTML = renderErrorStateHtml(msg, 'loadKontrakAtasanReviewList()', { title: 'Gagal Memuat Usulan Bawahan' });
     }
   } catch (err) {
-    el.innerHTML = `<div class="ce-dashboard-card cdc-empty">Terjadi kesalahan: ${escapeHtml(err.message || err)}</div>`;
+    const msg = (err && err.message) || String(err);
+    showToast('error', 'Gagal memuat usulan bawahan: ' + msg);
+    el.innerHTML = renderErrorStateHtml(msg, 'loadKontrakAtasanReviewList()', { title: 'Gagal Memuat Usulan Bawahan' });
   }
 }
 
@@ -15983,12 +16240,14 @@ function loadKontrakReviewBadge() {
 
 async function loadKontrakReviewUnits() {
   const el = document.getElementById('kontrakReviewUnitList');
-  if (el) el.innerHTML = '<div class="ce-dashboard-card cdc-empty">Memuat daftar usulan...</div>';
+  if (el) el.innerHTML = renderLoadingStateHtml('Memuat daftar usulan kontrak unit...', { rows: 4 });
   
   let res = null;
+  let lastErr = null;
   try {
     res = await rpc('getUsulanKontrakNotifikasiSummary', [SESSION.token]);
   } catch (err) {
+    lastErr = err;
     console.warn('[loadKontrakReviewUnits] rpc error:', err);
   }
   
@@ -15996,7 +16255,9 @@ async function loadKontrakReviewUnits() {
     google.script.run
       .withSuccessHandler(r => handleKontrakReviewSummarySuccess(r))
       .withFailureHandler(err => {
-        if (el) el.innerHTML = '<div class="ce-dashboard-card cdc-empty">Gagal memuat usulan: ' + escapeHtml(err.message || err) + '</div>';
+        const msg = (err && err.message) || String(err || 'Gagal memuat usulan unit.');
+        showToast('error', msg);
+        if (el) el.innerHTML = renderErrorStateHtml(msg, 'loadKontrakReviewUnits()', { title: 'Gagal Memuat Usulan Kontrak Unit' });
       })
       .getUsulanKontrakNotifikasiSummary(SESSION.token);
     return;
@@ -16005,7 +16266,9 @@ async function loadKontrakReviewUnits() {
   if (res) {
     handleKontrakReviewSummarySuccess(res);
   } else {
-    if (el) el.innerHTML = '<div class="ce-dashboard-card cdc-empty">Gagal memuat daftar usulan.</div>';
+    const msg = (lastErr && lastErr.message) || 'Gagal memuat daftar usulan kontrak unit.';
+    showToast('error', msg);
+    if (el) el.innerHTML = renderErrorStateHtml(msg, 'loadKontrakReviewUnits()', { title: 'Gagal Memuat Usulan Kontrak Unit' });
   }
 }
 
@@ -16013,8 +16276,9 @@ function handleKontrakReviewSummarySuccess(res) {
   const el = document.getElementById('kontrakReviewUnitList');
   if (!el) return;
   if (!res || !res.success) {
-    showToast('error', res?.message || 'Gagal memuat data usulan unit.');
-    el.innerHTML = '<div class="ce-dashboard-card cdc-empty">Terjadi kesalahan memuat data.</div>';
+    const msg = res?.message || 'Gagal memuat data usulan unit.';
+    showToast('error', msg);
+    el.innerHTML = renderErrorStateHtml(msg, 'loadKontrakReviewUnits()', { title: 'Gagal Memuat Usulan Kontrak Unit' });
     return;
   }
   
@@ -17269,10 +17533,15 @@ function loadApprovalSkBadge() {
 function loadSiapSkList() {
   const el = document.getElementById('siapSkList');
   if (!el) return;
-  el.innerHTML = '<div class="ce-dashboard-card cdc-empty">Memuat...</div>';
+  el.innerHTML = renderLoadingStateHtml('Memuat daftar usulan Siap Buat SK...', { rows: 3 });
   google.script.run
     .withSuccessHandler(res => {
-      if (!res.success) { showToast('error', res.message); return; }
+      if (!res.success) {
+        const msg = res.message || 'Gagal memuat daftar siap SK.';
+        showToast('error', msg);
+        el.innerHTML = renderErrorStateHtml(msg, 'loadSiapSkList()', { title: 'Gagal Memuat Daftar Siap SK' });
+        return;
+      }
       if (!res.daftar || !res.daftar.length) {
         if (el) el.innerHTML = '<div class="ce-dashboard-card cdc-empty">Tidak ada usulan berstatus Siap Dibuat SK saat ini.</div>';
         return;
@@ -17295,7 +17564,11 @@ function loadSiapSkList() {
         `).join('');
       }
     })
-    .withFailureHandler(err => showToast('error', 'Gagal memuat daftar siap SK: ' + (err.message || err)))
+    .withFailureHandler(err => {
+      const msg = (err && err.message) || String(err);
+      showToast('error', 'Gagal memuat daftar siap SK: ' + msg);
+      el.innerHTML = renderErrorStateHtml(msg, 'loadSiapSkList()', { title: 'Gagal Memuat Daftar Siap SK' });
+    })
     .getUsulanSiapSk(SESSION.token);
 }
 
@@ -17385,10 +17658,16 @@ function prosesBuatSkKp(usulanId) {
 // --- 3. TAMPIL ANTRIAN APPROVAL SK ---
 function loadApprovalSkQueue() {
   const el = document.getElementById('approvalSkList');
-  el.innerHTML = '<div class="ce-dashboard-card cdc-empty">Memuat...</div>';
+  if (!el) return;
+  el.innerHTML = renderLoadingStateHtml('Memuat antrian approval SK...', { rows: 3 });
   google.script.run
     .withSuccessHandler(res => {
-      if (!res.success) { showToast('error', res.message); return; }
+      if (!res.success) {
+        const msg = res.message || 'Gagal memuat antrian approval SK.';
+        showToast('error', msg);
+        el.innerHTML = renderErrorStateHtml(msg, 'loadApprovalSkQueue()', { title: 'Gagal Memuat Antrian Approval SK' });
+        return;
+      }
       loadApprovalSkBadge();
       if (!res.daftar || !res.daftar.length) {
         el.innerHTML = `<div class="ce-dashboard-card cdc-empty">Tidak ada SK menunggu persetujuan Anda saat ini. (Level Anda: ${escapeHtml(res.subRoleLabel || 'Tidak ada')})</div>`;
@@ -17429,7 +17708,11 @@ function loadApprovalSkQueue() {
         </div>
       `;
     })
-    .withFailureHandler(err => showToast('error', 'Gagal memuat antrian approval: ' + (err.message || err)))
+    .withFailureHandler(err => {
+      const msg = (err && err.message) || String(err);
+      showToast('error', 'Gagal memuat antrian approval: ' + msg);
+      el.innerHTML = renderErrorStateHtml(msg, 'loadApprovalSkQueue()', { title: 'Gagal Memuat Antrian Approval SK' });
+    })
     .getSkApprovalQueue(SESSION.token);
 }
 
@@ -17499,10 +17782,16 @@ function prosesApproveSkKp(usulanId) {
 // --- 4. TAMPIL LIST SIAP UPLOAD PDF SK FINAL ---
 function loadUploadSkList() {
   const el = document.getElementById('uploadSkList');
-  el.innerHTML = '<div class="ce-dashboard-card cdc-empty">Memuat...</div>';
+  if (!el) return;
+  el.innerHTML = renderLoadingStateHtml('Memuat daftar SK siap upload...', { rows: 3 });
   google.script.run
     .withSuccessHandler(res => {
-      if (!res.success) { showToast('error', res.message); return; }
+      if (!res.success) {
+        const msg = res.message || 'Gagal memuat daftar upload SK.';
+        showToast('error', msg);
+        el.innerHTML = renderErrorStateHtml(msg, 'loadUploadSkList()', { title: 'Gagal Memuat Daftar Upload SK' });
+        return;
+      }
       if (!res.daftar || !res.daftar.length) {
         el.innerHTML = '<div class="ce-dashboard-card cdc-empty">Tidak ada SK siap upload saat ini.</div>';
         return;
@@ -17525,7 +17814,11 @@ function loadUploadSkList() {
         </div>
       `).join('');
     })
-    .withFailureHandler(err => showToast('error', 'Gagal memuat daftar upload SK: ' + (err.message || err)))
+    .withFailureHandler(err => {
+      const msg = (err && err.message) || String(err);
+      showToast('error', 'Gagal memuat daftar upload SK: ' + msg);
+      el.innerHTML = renderErrorStateHtml(msg, 'loadUploadSkList()', { title: 'Gagal Memuat Daftar Upload SK' });
+    })
     .getUsulanSiapUploadSk(SESSION.token);
 }
 
@@ -18154,11 +18447,16 @@ function loadPmkUsulanList() {
   if (!container) return;
   const filterStatus = val('pmkFilterStatus') || 'ALL';
 
-  container.innerHTML = '<div class="ce-dashboard-card cdc-empty">Memuat daftar usulan PMK &amp; PG...</div>';
+  container.innerHTML = renderLoadingStateHtml('Memuat daftar usulan PMK & PG...', { rows: 4 });
 
   google.script.run
     .withSuccessHandler(res => {
-      if (!res.success) { showToast('error', res.message); return; }
+      if (!res.success) {
+        const msg = res.message || 'Gagal memuat daftar PMK & PG.';
+        showToast('error', msg);
+        container.innerHTML = renderErrorStateHtml(msg, 'loadPmkUsulanList()', { title: 'Gagal Memuat Daftar PMK & PG' });
+        return;
+      }
       const daftar = res.daftar || [];
       if (daftar.length === 0) {
         container.innerHTML = '<div class="ce-dashboard-card cdc-empty">Belum ada usulan PMK / PG terdaftar.</div>';
@@ -18223,7 +18521,11 @@ function loadPmkUsulanList() {
         </div>
       `;
     })
-    .withFailureHandler(err => showToast('error', 'Gagal memuat daftar PMK/PG: ' + (err.message || err)))
+    .withFailureHandler(err => {
+      const msg = (err && err.message) || String(err);
+      showToast('error', 'Gagal memuat daftar PMK/PG: ' + msg);
+      container.innerHTML = renderErrorStateHtml(msg, 'loadPmkUsulanList()', { title: 'Gagal Memuat Daftar PMK & PG' });
+    })
     .getUsulanPmkList(SESSION.token, filterStatus);
 }
 
@@ -18239,11 +18541,16 @@ function viewPmkUsulanDetail(usulanId) {
   document.getElementById('pmkUsulanDetailState').style.display = 'block';
   const container = document.getElementById('pmkDetailContainer');
 
-  container.innerHTML = '<div class="ce-dashboard-card cdc-empty">Memuat detail usulan...</div>';
+  container.innerHTML = renderLoadingStateHtml('Memuat detail usulan PMK & PG...', { rows: 4 });
 
   google.script.run
     .withSuccessHandler(res => {
-      if (!res.success) { showToast('error', res.message); return; }
+      if (!res.success) {
+        const msg = res.message || 'Gagal memuat detail usulan.';
+        showToast('error', msg);
+        container.innerHTML = renderErrorStateHtml(msg, `viewPmkUsulanDetail(${JSON.stringify(String(usulanId || ''))})`, { title: 'Gagal Memuat Detail Usulan' });
+        return;
+      }
       const u = res.usulan;
       const isCompletedStatus = (
         u.status === 'Siap diajukan ke SIASN dan update E-duk' ||
@@ -18489,12 +18796,14 @@ function loadUploadSkPensiunList() {
   if (!SESSION || !SESSION.token || !['admin', 'super_admin'].includes(role)) return;
   const container = document.getElementById('uploadSkPensiunList');
   if (!container) return;
-  container.innerHTML = '<div style="padding:12px; color:var(--text-muted);">Memuat daftar usulan pensiun...</div>';
+  container.innerHTML = renderLoadingStateHtml('Memuat daftar usulan Pensiun...', { rows: 3 });
 
   google.script.run
     .withSuccessHandler(res => {
       if (!res.success) {
-        container.innerHTML = `<div class="ce-dashboard-card cdc-empty">Gagal memuat usulan: ${escapeHtml(res.message || '')}</div>`;
+        const msg = res.message || 'Gagal memuat daftar usulan pensiun.';
+        showToast('error', msg);
+        container.innerHTML = renderErrorStateHtml(msg, 'loadUploadSkPensiunList()', { title: 'Gagal Memuat Daftar Upload SK Pensiun' });
         return;
       }
 
@@ -18550,7 +18859,9 @@ function loadUploadSkPensiunList() {
       container.innerHTML = html;
     })
     .withFailureHandler(err => {
-      container.innerHTML = `<div class="ce-dashboard-card cdc-empty">Gagal memuat data usulan: ${escapeHtml(err.message || err)}</div>`;
+      const msg = (err && err.message) || String(err);
+      showToast('error', 'Gagal memuat usulan pensiun: ' + msg);
+      container.innerHTML = renderErrorStateHtml(msg, 'loadUploadSkPensiunList()', { title: 'Gagal Memuat Daftar Upload SK Pensiun' });
     })
     .getUsulanPensiunNonAsnList(SESSION.token);
 }
@@ -18624,12 +18935,14 @@ async function submitUploadSkPensiun(usulanId) {
 function loadStatusUsulanPensiunSaya() {
   const container = document.getElementById('statusUsulanPensiunList');
   if (!container) return;
-  container.innerHTML = '<div style="padding:12px; color:var(--text-muted);">Memuat status usulan Anda...</div>';
+  container.innerHTML = renderLoadingStateHtml('Memuat status usulan Pensiun Anda...', { rows: 3 });
 
   google.script.run
     .withSuccessHandler(res => {
       if (!res.success) {
-        container.innerHTML = `<div class="ce-dashboard-card cdc-empty">Gagal memuat usulan: ${escapeHtml(res.message || '')}</div>`;
+        const msg = res.message || 'Gagal memuat status usulan pensiun.';
+        showToast('error', msg);
+        container.innerHTML = renderErrorStateHtml(msg, 'loadStatusUsulanPensiunSaya()', { title: 'Gagal Memuat Status Usulan Pensiun' });
         return;
       }
 
@@ -18665,7 +18978,9 @@ function loadStatusUsulanPensiunSaya() {
       }).join('');
     })
     .withFailureHandler(err => {
-      container.innerHTML = `<div class="ce-dashboard-card cdc-empty">Gagal memuat data: ${escapeHtml(err.message || err)}</div>`;
+      const msg = (err && err.message) || String(err);
+      showToast('error', 'Gagal memuat status usulan pensiun: ' + msg);
+      container.innerHTML = renderErrorStateHtml(msg, 'loadStatusUsulanPensiunSaya()', { title: 'Gagal Memuat Status Usulan Pensiun' });
     })
     .getUsulanPensiunSayaForUser(SESSION.token);
 }
@@ -19286,7 +19601,7 @@ async function submitUsulSk() {
 async function loadUsulanSkSaya() {
   const list = document.getElementById('usulSk_riwayatList');
   if (!list) return;
-  list.innerHTML = '<div class="ce-dashboard-card cdc-empty">Memuat...</div>';
+  list.innerHTML = renderLoadingStateHtml('Memuat riwayat usulan SK Anda...', { rows: 3 });
   try {
     const res = await rpc('getUsulanSkSaya', [SESSION.token]);
     const items = res.data || [];
@@ -19304,7 +19619,11 @@ async function loadUsulanSkSaya() {
         ${u.catatan_admin ? `<div style="margin-top:8px;font-size:12px;color:var(--text-muted);padding:6px 10px;background:var(--surface-alt);border-radius:6px;">&#x1F4AC; ${escHtml(u.catatan_admin)}</div>` : ''}
         ${u.file_surat_usul_url ? `<div style="margin-top:8px;"><a href="${escHtml(u.file_surat_usul_url)}" target="_blank" style="font-size:12px;color:var(--primary);">&#x1F4CE; Lihat Surat Usulan</a></div>` : ''}
       </div>`).join('');
-  } catch(e) { list.innerHTML = `<div class="ce-dashboard-card cdc-empty" style="color:#ef4444;">Gagal memuat: ${escHtml(e.message)}</div>`; }
+  } catch(e) {
+    const msg = (e && e.message) || String(e);
+    showToast('error', 'Gagal memuat riwayat usulan SK: ' + msg);
+    list.innerHTML = renderErrorStateHtml(msg, 'loadUsulanSkSaya()', { title: 'Gagal Memuat Riwayat Usulan SK' });
+  }
 }
 
 // ================================================================
@@ -19313,7 +19632,7 @@ async function loadUsulanSkSaya() {
 async function loadUsulanSkMasuk() {
   const list = document.getElementById('usulanSkMasukList');
   if (!list) return;
-  list.innerHTML = '<div class="ce-dashboard-card cdc-empty">Memuat...</div>';
+  list.innerHTML = renderLoadingStateHtml('Memuat daftar usulan SK masuk...', { rows: 4 });
   const filters = {
     status:         document.getElementById('usulanMasuk_filterStatus')?.value || '',
     jenis_proposal: document.getElementById('usulanMasuk_filterJenis')?.value || ''
@@ -19344,7 +19663,11 @@ async function loadUsulanSkMasuk() {
             <button class="btn btn-outline" style="font-size:12px;padding:4px 12px;color:#ef4444;border-color:#ef4444;" onclick="buatSkTolakUsulan('${u.id}')">&#x274C; Tolak</button>` : ''}
         </div>
       </div>`).join('');
-  } catch(e) { list.innerHTML = `<div class="ce-dashboard-card cdc-empty" style="color:#ef4444;">Gagal memuat: ${escHtml(e.message)}</div>`; }
+  } catch(e) {
+    const msg = (e && e.message) || String(e);
+    showToast('error', 'Gagal memuat usulan SK masuk: ' + msg);
+    list.innerHTML = renderErrorStateHtml(msg, 'loadUsulanSkMasuk()', { title: 'Gagal Memuat Usulan SK Masuk' });
+  }
 }
 async function updateStatusUsulanSk(id, status, catatan) {
   showLoadingOverlay('Memperbarui status...');
@@ -24284,6 +24607,15 @@ async function loadDashboardUtamaData(forceRefresh = false) {
     return;
   }
 
+  const dashView = document.getElementById('view-dashboard-utama');
+  let dashStateHost = document.getElementById('dashUtamaStateHost');
+  if (!dashStateHost && dashView) {
+    dashStateHost = document.createElement('div');
+    dashStateHost.id = 'dashUtamaStateHost';
+    dashStateHost.style.marginBottom = '16px';
+    dashView.insertBefore(dashStateHost, dashView.firstChild);
+  }
+
   const unitBadge = document.getElementById('dashUnitBadge');
   if (unitBadge) {
     unitBadge.textContent = 'Memuat...';
@@ -24291,8 +24623,13 @@ async function loadDashboardUtamaData(forceRefresh = false) {
   }
 
   if (!forceRefresh && _dashboardUtamaDataCache) {
+    if (dashStateHost) dashStateHost.innerHTML = '';
     renderDashboardUtamaStats(_dashboardUtamaDataCache);
     return;
+  }
+
+  if (dashStateHost) {
+    dashStateHost.innerHTML = renderLoadingStateHtml('Memuat statistik dan analitik dashboard...', { rows: 2 });
   }
 
   try {
@@ -24309,10 +24646,14 @@ async function loadDashboardUtamaData(forceRefresh = false) {
     }
 
     if (!res || !res.success) {
-      showToast('error', (res && res.message) || 'Gagal memuat statistik dashboard.');
+      const msg = (res && res.message) || 'Gagal memuat statistik dashboard.';
+      showToast('error', msg);
+      if (unitBadge) { unitBadge.textContent = 'Gagal memuat'; unitBadge.style.opacity = '1'; }
+      if (dashStateHost) dashStateHost.innerHTML = renderErrorStateHtml(msg, 'loadDashboardUtamaData(true)', { title: 'Gagal Memuat Dashboard Utama' });
       return;
     }
 
+    if (dashStateHost) dashStateHost.innerHTML = '';
     _dashboardUtamaDataCache = res;
     renderDashboardUtamaStats(res);
     if (forceRefresh) {
@@ -24320,7 +24661,10 @@ async function loadDashboardUtamaData(forceRefresh = false) {
     }
   } catch (err) {
     console.error('[loadDashboardUtamaData] error:', err);
-    showToast('error', 'Gagal memuat data dashboard: ' + (err.message || err));
+    const msg = (err && err.message) || String(err);
+    showToast('error', 'Gagal memuat data dashboard: ' + msg);
+    if (unitBadge) { unitBadge.textContent = 'Gagal memuat'; unitBadge.style.opacity = '1'; }
+    if (dashStateHost) dashStateHost.innerHTML = renderErrorStateHtml(msg, 'loadDashboardUtamaData(true)', { title: 'Gagal Memuat Dashboard Utama' });
   }
 }
 
@@ -24860,19 +25204,13 @@ function loadJasGoogleStatus() {
   const emailText = document.getElementById('jasGoogleEmailText');
   const connectBtn = document.getElementById('jasGoogleConnectBtn');
 
-  if (statusText) statusText.textContent = 'Memeriksa status...';
-  if (emailText) emailText.textContent = '';
+  if (statusText) statusText.textContent = 'Memeriksa status koneksi...';
+  if (emailText) emailText.textContent = 'Menghubungi layanan Google Drive...';
+  if (connectBtn) setBtnLoading(connectBtn, true, 'Memeriksa...');
 
-  fetch('/api/rpc', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      method: 'getJasGoogleStatus',
-      params: [SESSION.token]
-    })
-  })
-  .then(r => r.json())
+  rpc('getJasGoogleStatus', [SESSION.token])
   .then(res => {
+    if (connectBtn) setBtnLoading(connectBtn, false);
     _jasHasCredentials = Boolean(res && res.hasCredentials);
     _jasSavedClientId = (res && (res.fullClientId || res.clientId)) || '';
 
@@ -24899,8 +25237,17 @@ function loadJasGoogleStatus() {
     }
   })
   .catch(err => {
-    if (statusText) statusText.textContent = 'Gagal memeriksa status';
-    if (emailText) emailText.textContent = err.message || 'Error';
+    const msg = (err && err.message) || 'Gagal memeriksa status Google Drive.';
+    if (connectBtn) {
+      setBtnLoading(connectBtn, false);
+      connectBtn.textContent = 'Coba Lagi';
+      connectBtn.className = 'btn btn-outline';
+      connectBtn.onclick = loadJasGoogleStatus;
+    }
+    if (indicator) indicator.classList.remove('connected');
+    if (statusText) statusText.textContent = 'Gagal memeriksa status koneksi';
+    if (emailText) emailText.textContent = msg;
+    showToast('error', 'Status JAS Google Drive gagal dimuat: ' + msg);
   });
 }
 

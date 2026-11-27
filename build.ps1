@@ -6,12 +6,39 @@ $stylesheet = Get-Content -Raw -Encoding utf8 "Stylesheet v1.txt"
 $logos = Get-Content -Raw -Encoding utf8 "Logo.txt"
 $jsClient = Get-Content -Raw -Encoding utf8 "JavaScriptClient v2.txt"
 
-# Polyfill to map google.script.run to fetch(/api/rpc)
+# Polyfill to map google.script.run to fetch(/api/rpc) with unified progress & error states
 $polyfill = @"
 if (typeof google === 'undefined' || !google.script || !google.script.run) {
   var google = {
     script: {
       run: (function() {
+        const SILENT_BG_METHODS = new Set([
+          'getEligibilityFormOptions',
+          'getDocGenFormOptions',
+          'getUsulanNotifikasiSummary',
+          'getUsulanPensiunNotifikasiSummary',
+          'getUsulanKontrakNotifikasiSummary',
+          'getApprovalSkCount',
+          'getSkApprovalQueueCount',
+          'getMenuAksesKontrak',
+          'logout'
+        ]);
+        const trackBegin = (m) => {
+          if (!SILENT_BG_METHODS.has(m) && window.__SILAYAKA_PROGRESS__ && typeof window.__SILAYAKA_PROGRESS__.begin === 'function') {
+            window.__SILAYAKA_PROGRESS__.begin(m);
+          }
+        };
+        const trackEnd = (m) => {
+          if (!SILENT_BG_METHODS.has(m) && window.__SILAYAKA_PROGRESS__ && typeof window.__SILAYAKA_PROGRESS__.end === 'function') {
+            window.__SILAYAKA_PROGRESS__.end();
+          }
+        };
+        const fallbackNotifyError = (m, msg) => {
+          if (SILENT_BG_METHODS.has(m)) return;
+          if (typeof window.showToast === 'function') {
+            window.showToast('error', msg);
+          }
+        };
         const createBuilder = (successHandler = null, failureHandler = null) => {
           return new Proxy({}, {
             get(builderTarget, builderProp) {
@@ -26,6 +53,13 @@ if (typeof google === 'undefined' || !google.script || !google.script.run) {
                 };
               }
               return async function(...args) {
+                if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                  const offMsg = 'Tidak ada koneksi internet. Periksa jaringan Anda lalu coba lagi.';
+                  if (failureHandler) failureHandler({ message: offMsg });
+                  else fallbackNotifyError(builderProp, offMsg);
+                  return;
+                }
+                trackBegin(builderProp);
                 const ctrl = new AbortController();
                 const timer = setTimeout(() => ctrl.abort(), 120000);
                 try {
@@ -46,22 +80,31 @@ if (typeof google === 'undefined' || !google.script || !google.script.run) {
                     const isGasError = rawText.includes('A server error occurred');
                     const cleanMsg = isGasError ? 'Gagal terhubung ke Google Apps Script (Server Error).' : 'Gagal membaca respon server.';
                     if (failureHandler) failureHandler({ message: cleanMsg });
+                    else fallbackNotifyError(builderProp, cleanMsg);
                     return;
                   }
-                  console.log('[RPC]', builderProp, '->', data);
-                  // Server selalu mengembalikan HTTP 200; bedakan sukses dari field `success`
                   if (response.ok && data && data.success !== false) {
                     if (successHandler) successHandler(data);
                   } else {
-                    const msg = (data && (data.message || data.error)) || 'Server error';
+                    const msg = (data && (data.message || data.error)) || 'Terjadi kesalahan pada server.';
                     if (failureHandler) failureHandler({ message: msg });
-                    else console.error('[RPC] failure (no handler):', msg);
+                    else {
+                      console.error('[RPC] failure (no handler):', builderProp, msg);
+                      fallbackNotifyError(builderProp, msg);
+                    }
                   }
                 } catch (err) {
                   clearTimeout(timer);
-                  const msg = err.name === 'AbortError' ? 'Request timeout (120s)' : (err.message || String(err));
+                  const msg = err.name === 'AbortError'
+                    ? 'Permintaan melewati batas waktu (120 detik). Silakan coba lagi.'
+                    : ((typeof navigator !== 'undefined' && navigator.onLine === false)
+                      ? 'Koneksi internet terputus saat memproses permintaan.'
+                      : (err.message || String(err)));
                   console.error('[RPC] catch:', builderProp, msg);
                   if (failureHandler) failureHandler({ message: msg });
+                  else fallbackNotifyError(builderProp, msg);
+                } finally {
+                  trackEnd(builderProp);
                 }
               };
             }
@@ -82,19 +125,7 @@ if (typeof google === 'undefined' || !google.script || !google.script.run) {
             }
 
             return async function(...args) {
-              try {
-                const response = await fetch('/api/rpc', {
-                  method: 'POST',
-                  credentials: 'same-origin',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ method: prop, params: args })
-                });
-                const rawText = await response.text();
-                let data;
-                try { data = JSON.parse(rawText); } catch {}
-              } catch (err) {
-                console.error('RPC Error:', err);
-              }
+              return createBuilder(null, null)[prop](...args);
             };
           }
         });

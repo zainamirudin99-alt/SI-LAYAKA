@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import type { Session } from "next-auth";
 import { SessionProvider, signIn, signOut, useSession } from "next-auth/react";
 import { LoginScreen } from "@/components/auth/LoginScreen";
 import { SidebarNav } from "@/components/layout/SidebarNav";
 import { TopbarHeader } from "@/components/layout/TopbarHeader";
 import { ReadOnlyDocDialog } from "@/components/modals/ReadOnlyDocDialog";
+import { GlobalFeedbackShell } from "@/components/ui/StateFeedback";
 import {
   DomainViewPanels,
   LegacyModalsHost,
@@ -212,19 +213,22 @@ function NextAuthCrossTabObserver() {
   return null;
 }
 
-function loadScriptDeferred(src: string): Promise<void> {
+function loadScriptDeferred(src: string, forceReload = false): Promise<void> {
   return new Promise((resolve, reject) => {
     const existing = document.querySelector(`script[src="${src}"]`) as HTMLScriptElement | null;
     if (existing) {
-      if (existing.dataset.loaded === "true") {
+      if (forceReload && existing.dataset.loaded !== "true") {
+        existing.remove();
+      } else if (existing.dataset.loaded === "true") {
         resolve();
         return;
+      } else {
+        existing.addEventListener("load", () => resolve(), { once: true });
+        existing.addEventListener("error", () => reject(new Error(`Failed to load ${src}`)), {
+          once: true,
+        });
+        return;
       }
-      existing.addEventListener("load", () => resolve(), { once: true });
-      existing.addEventListener("error", () => reject(new Error(`Failed to load ${src}`)), {
-        once: true,
-      });
-      return;
     }
 
     const script = document.createElement("script");
@@ -234,7 +238,10 @@ function loadScriptDeferred(src: string): Promise<void> {
       script.dataset.loaded = "true";
       resolve();
     };
-    script.onerror = () => reject(new Error(`Failed to load ${src}`));
+    script.onerror = () => {
+      script.remove();
+      reject(new Error(`Failed to load ${src}`));
+    };
     document.body.appendChild(script);
   });
 }
@@ -248,6 +255,18 @@ export function SiLayakaWorkspace({
   requestedPath,
 }: SiLayakaWorkspaceProps) {
   const [activeRoute, setActiveRoute] = useState<SilayakaRoute>(initialRoute || DEFAULT_ROUTE);
+  const [runtimeError, setRuntimeError] = useState<string | null>(null);
+
+  const bootClientRuntime = useCallback((forceReload = false) => {
+    void loadScriptDeferred("/si-layaka-client.js", forceReload)
+      .then(() => setRuntimeError(null))
+      .catch((err) => {
+        console.error("[SI-LAYAKA] Client runtime error:", err);
+        setRuntimeError(
+          "Periksa koneksi jaringan Anda lalu klik Muat Ulang Modul untuk melanjutkan."
+        );
+      });
+  }, []);
 
   const nextAuthInitialSession = useMemo<Session | null>(() => {
     if (!initialSession) return null;
@@ -303,9 +322,7 @@ export function SiLayakaWorkspace({
     window.addEventListener("popstate", handlePopState);
 
     // 1. Boot SI-LAYAKA business & state runtime immediately (zero CDN block)
-    void loadScriptDeferred("/si-layaka-client.js").catch((err) => {
-      console.error("[SI-LAYAKA] Client runtime error:", err);
-    });
+    bootClientRuntime(false);
 
     // 2. Defer non-critical document preview & analytics CDN libraries until after window load
     // so slow third-party CDNs never block initial page load or LCP
@@ -337,13 +354,21 @@ export function SiLayakaWorkspace({
       window.removeEventListener("popstate", handlePopState);
       window.removeEventListener("load", loadOptionalLibs);
     };
-  }, [initialSession, initialRoute, requestedPath]);
+  }, [initialSession, initialRoute, requestedPath, bootClientRuntime]);
 
   const isInitiallyAuthenticated = Boolean(initialSession?.token && initialSession?.user?.nip);
 
   return (
     <SessionProvider session={nextAuthInitialSession} refetchOnWindowFocus={true}>
       <NextAuthCrossTabObserver />
+      <GlobalFeedbackShell
+        runtimeError={runtimeError}
+        onRetryRuntime={() => {
+          setRuntimeError(null);
+          bootClientRuntime(true);
+        }}
+        onDismissRuntimeError={() => setRuntimeError(null)}
+      />
 
       {/* Hidden compatibility theme trigger expected by legacy initTheme/updateThemeIcon */}
       <div className="theme-toggle" style={{ display: "none" }} aria-hidden="true">

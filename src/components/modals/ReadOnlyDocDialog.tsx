@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Download, Info, Lock, X } from "lucide-react";
+import { AlertTriangle, Download, Info, Lock, RefreshCw, X } from "lucide-react";
 
 interface ReadOnlyDocPayload {
   title?: string;
@@ -28,28 +28,70 @@ export function ReadOnlyDocDialog() {
     pdfUrl: "",
   });
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [frameKey, setFrameKey] = useState(0);
+  const loadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearLoadTimer = useCallback(() => {
+    if (loadTimerRef.current) {
+      clearTimeout(loadTimerRef.current);
+      loadTimerRef.current = null;
+    }
+  }, []);
+
+  const startLoadWatchdog = useCallback(() => {
+    clearLoadTimer();
+    loadTimerRef.current = setTimeout(() => {
+      setLoading(false);
+      setLoadError(
+        "Pratinjau dokumen terlalu lama dimuat atau diblokir browser. Coba muat ulang pratinjau atau unduh salinan PDF."
+      );
+    }, 15000);
+  }, [clearLoadTimer]);
 
   const closeDialog = useCallback(() => {
+    clearLoadTimer();
     const el = dialogRef.current;
     if (el && el.open) {
       el.close();
     }
     setDoc((prev) => ({ ...prev, previewUrl: "" }));
     setLoading(false);
-  }, []);
+    setLoadError(null);
+  }, [clearLoadTimer]);
 
   const openDialog = useCallback((payload: ReadOnlyDocPayload) => {
+    const nextUrl = payload?.previewUrl || "";
     setDoc({
       title: payload?.title || "Pratinjau Dokumen (Hanya Lihat)",
-      previewUrl: payload?.previewUrl || "",
+      previewUrl: nextUrl,
       pdfUrl: payload?.pdfUrl || "",
     });
-    setLoading(true);
+    if (!nextUrl) {
+      clearLoadTimer();
+      setLoading(false);
+      setLoadError("Tautan pratinjau dokumen tidak tersedia.");
+    } else {
+      setLoadError(null);
+      setLoading(true);
+      setFrameKey((k) => k + 1);
+      startLoadWatchdog();
+    }
     const el = dialogRef.current;
     if (el && !el.open) {
       el.showModal();
     }
-  }, []);
+  }, [clearLoadTimer, startLoadWatchdog]);
+
+  const retryPreview = useCallback(() => {
+    if (!doc.previewUrl) return;
+    setLoadError(null);
+    setLoading(true);
+    setFrameKey((k) => k + 1);
+    startLoadWatchdog();
+  }, [doc.previewUrl, startLoadWatchdog]);
+
+  useEffect(() => () => clearLoadTimer(), [clearLoadTimer]);
 
   useEffect(() => {
     const win = window as BridgeWindow;
@@ -97,9 +139,11 @@ export function ReadOnlyDocDialog() {
       className="ro-native-dialog"
       aria-labelledby="roDocViewerTitle"
       onClose={() => {
+        clearLoadTimer();
         if (dialogRef.current) dialogRef.current.returnValue = "";
         setDoc((prev) => ({ ...prev, previewUrl: "" }));
         setLoading(false);
+        setLoadError(null);
       }}
       {...({ closedby: "any" } as Record<string, string>)}
     >
@@ -150,17 +194,53 @@ export function ReadOnlyDocDialog() {
 
         <div className="ro-doc-frame-wrap">
           {loading ? (
-            <div id="roDocViewerLoading" className="ro-doc-loading" aria-live="polite">
-              Memuat pratinjau dokumen read-only...
+            <div id="roDocViewerLoading" className="ro-doc-loading" role="status" aria-live="polite" aria-busy="true">
+              <span className="spinner" aria-hidden="true" />
+              <span>Memuat pratinjau dokumen read-only...</span>
+            </div>
+          ) : null}
+          {loadError ? (
+            <div id="roDocViewerError" className="ro-doc-error" role="alert" aria-live="assertive">
+              <AlertTriangle size={24} strokeWidth={2.2} aria-hidden="true" />
+              <div className="ro-doc-error-title">Gagal Menampilkan Pratinjau Dokumen</div>
+              <p className="ro-doc-error-desc">{loadError}</p>
+              <div className="ro-doc-error-actions">
+                {doc.previewUrl ? (
+                  <button type="button" className="sl-btn-primary" onClick={retryPreview}>
+                    <RefreshCw size={15} strokeWidth={2.2} aria-hidden="true" />
+                    <span>Muat Ulang Pratinjau</span>
+                  </button>
+                ) : null}
+                {doc.pdfUrl ? (
+                  <a
+                    href={doc.pdfUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="sl-btn-secondary"
+                  >
+                    <Download size={15} strokeWidth={2.2} aria-hidden="true" />
+                    <span>Unduh PDF</span>
+                  </a>
+                ) : null}
+              </div>
             </div>
           ) : null}
           <iframe
+            key={frameKey}
             id="roDocViewerFrame"
             className="ro-doc-frame"
             title="Pratinjau Dokumen Read-Only"
             referrerPolicy="no-referrer"
             src={doc.previewUrl || "about:blank"}
-            onLoad={() => setLoading(false)}
+            onLoad={() => {
+              clearLoadTimer();
+              setLoading(false);
+            }}
+            onError={() => {
+              clearLoadTimer();
+              setLoading(false);
+              setLoadError("Dokumen gagal dimuat oleh pratinjau browser.");
+            }}
           />
         </div>
       </div>
