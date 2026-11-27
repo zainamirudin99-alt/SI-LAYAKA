@@ -2,6 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { SiLayakaWorkspace } from "@/components/SiLayakaWorkspace";
 import type { ViewSliceItem } from "@/components/views/DomainViewPanels";
+import { getServerSilayakaSession } from "@/server/auth-session";
+
+export const dynamic = "force-dynamic";
 
 const VIEW_IDS = [
   "view-dashboard-utama",
@@ -26,12 +29,15 @@ const views: ViewSliceItem[] = VIEW_IDS.map((id) => ({
   html: fs.readFileSync(path.join(generatedRoot, "views", `${id}.html`), "utf8"),
 }));
 
-export default function HomePage() {
+export default async function HomePage() {
+  const initialSession = await getServerSilayakaSession();
+
   return (
     <SiLayakaWorkspace
       logosHtml={logosHtml}
       views={views}
       legacyModalsHtml={legacyModalsHtml}
+      initialSession={initialSession}
     />
   );
 }

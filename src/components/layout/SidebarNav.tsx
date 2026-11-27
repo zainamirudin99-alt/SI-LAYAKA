@@ -500,9 +500,12 @@ export function SidebarNav() {
           <span>Menu Lainnya</span>
         </div>
 
-        <div className="sidebar-framework-footer">
+        <div
+          className="sidebar-framework-footer"
+          title="Sesi terenkripsi NextAuth (HttpOnly Cookie) tersinkron lintas tab"
+        >
           <span className="sidebar-fw-dot" aria-hidden="true" />
-          <span>SI-LAYAKA · Next.js</span>
+          <span>SI-LAYAKA · NextAuth + Supabase</span>
         </div>
       </aside>
 

@@ -217,3 +217,61 @@ describe("Read-Only Guard Dokumen Evaluasi & SKP (Akun Normal)", () => {
     assert.strictEqual(clean.dokumen_evaluasi_readonly, true);
   });
 });
+
+describe("NextAuth v5 + Supabase Cross-Tab Auth Integration", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const { signToken, verifyToken, authenticate } = rpcHandler._internals;
+
+  it("signToken dan verifyToken roundtrip mempertahankan nip, role, dan sub_role", () => {
+    const token = signToken(
+      {
+        nip: "199508100225011002",
+        nama_lengkap: "Hamy Dwi Kurniawan, A.Md.",
+        jabatan: "Pengadministrasi Umum",
+        status_kepegawaian: "Pegawai Undip Non ASN",
+        unit_es_ii: "Direktorat Organisasi dan SDM",
+      },
+      "admin",
+      "kontrak"
+    );
+    assert.ok(typeof token === "string" && token.split(".").length === 3);
+
+    const decoded = verifyToken(token);
+    assert.strictEqual(decoded.nip, "199508100225011002");
+    assert.strictEqual(decoded.role, "admin");
+    assert.strictEqual(decoded.sub_role, "kontrak");
+    assert.ok(decoded.exp > Math.floor(Date.now() / 1000));
+  });
+
+  it("verifyToken menolak token rusak atau signature tidak valid", () => {
+    assert.throws(() => verifyToken("invalid.jwt.token"));
+  });
+
+  it("authenticate menolak kredensial kosong dengan pesan validasi jelas", async () => {
+    const res = await authenticate("", "");
+    assert.strictEqual(res.success, false);
+    assert.match(res.message, /wajib diisi/i);
+  });
+
+  it("konfigurasi NextAuth v5 menggunakan HttpOnly SameSite=Lax JWT cookie, trustHost, dan SSR hydration", () => {
+    const root = path.resolve(__dirname, "..");
+    const authSrc = fs.readFileSync(path.join(root, "src", "auth.ts"), "utf8");
+    const pageSrc = fs.readFileSync(path.join(root, "src", "app", "page.tsx"), "utf8");
+    const rpcRouteSrc = fs.readFileSync(path.join(root, "src", "app", "api", "rpc", "route.ts"), "utf8");
+    const bridgeRouteSrc = fs.readFileSync(
+      path.join(root, "src", "app", "api", "auth", "session-bridge", "route.ts"),
+      "utf8"
+    );
+
+    assert.match(authSrc, /trustHost:\s*true/);
+    assert.match(authSrc, /strategy:\s*"jwt"/);
+    assert.match(authSrc, /httpOnly:\s*true/);
+    assert.match(authSrc, /sameSite:\s*"lax"/);
+    assert.match(authSrc, /id:\s*"silayaka-credentials"/);
+    assert.match(pageSrc, /export const dynamic = "force-dynamic"/);
+    assert.match(pageSrc, /getServerSilayakaSession/);
+    assert.match(rpcRouteSrc, /getServerSilayakaSession/);
+    assert.match(bridgeRouteSrc, /no-store/);
+  });
+});

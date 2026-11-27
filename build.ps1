@@ -31,6 +31,7 @@ if (typeof google === 'undefined' || !google.script || !google.script.run) {
                 try {
                   const response = await fetch('/api/rpc', {
                     method: 'POST',
+                    credentials: 'same-origin',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ method: builderProp, params: args }),
                     signal: ctrl.signal
@@ -84,6 +85,7 @@ if (typeof google === 'undefined' || !google.script || !google.script.run) {
               try {
                 const response = await fetch('/api/rpc', {
                   method: 'POST',
+                  credentials: 'same-origin',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({ method: prop, params: args })
                 });

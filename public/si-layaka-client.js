@@ -36,6 +36,7 @@ if (typeof google === 'undefined' || !google.script || !google.script.run) {
                 try {
                   const response = await fetch('/api/rpc', {
                     method: 'POST',
+                    credentials: 'same-origin',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ method: builderProp, params: args }),
                     signal: ctrl.signal
@@ -89,6 +90,7 @@ if (typeof google === 'undefined' || !google.script || !google.script.run) {
               try {
                 const response = await fetch('/api/rpc', {
                   method: 'POST',
+                  credentials: 'same-origin',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({ method: prop, params: args })
                 });
@@ -120,6 +122,7 @@ async function rpc(methodName, params = []) {
   try {
     const response = await fetch('/api/rpc', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ method: methodName, params: Array.isArray(params) ? params : [params] })
     });
@@ -219,6 +222,7 @@ document.addEventListener('DOMContentLoaded', () => {
   bindSidebarNav();
   bindTabs();
   bindTemplateManagerForm();
+  initCrossTabAuthSync_();
   restoreSessionIfAny();
 
   const defaultFormOptions = {
@@ -343,22 +347,180 @@ function updateThemeIcon(mode) {
   }
 }
 
-/* ------------------------- SESSION / LOGIN ------------------------- */
-function restoreSessionIfAny() {
+/* ------------------------- SESSION / LOGIN (NEXTAUTH + SUPABASE CROSS-TAB) ------------------------- */
+const SILAYAKA_AUTH_CHANNEL_NAME = 'silayaka-auth';
+const SILAYAKA_AUTH_SYNC_KEY = 'silayaka_auth_sync';
+let _silayakaAuthChannel = null;
+let _silayakaAuthSyncBound = false;
+
+function broadcastAuthEvent_(type, payload) {
+  const msg = Object.assign({ type, ts: Date.now() }, payload || {});
+  try {
+    if (!_silayakaAuthChannel && typeof BroadcastChannel !== 'undefined') {
+      _silayakaAuthChannel = new BroadcastChannel(SILAYAKA_AUTH_CHANNEL_NAME);
+    }
+    if (_silayakaAuthChannel) {
+      _silayakaAuthChannel.postMessage(msg);
+    }
+  } catch (e) {}
+  try {
+    localStorage.setItem(SILAYAKA_AUTH_SYNC_KEY, JSON.stringify(msg));
+  } catch (e) {}
+}
+
+function hydrateSessionAvatar_(user) {
+  if (!user || !user.nip) return;
+  if (!user.foto_url) {
+    const cached = localStorage.getItem('layaka_avatar_' + user.nip);
+    if (cached) user.foto_url = cached;
+  } else {
+    localStorage.setItem('layaka_avatar_' + user.nip, user.foto_url);
+  }
+}
+
+function applyAuthenticatedSession_(token, user) {
+  if (!token || !user || !user.nip) return false;
+  SESSION.token = token;
+  SESSION.user = user;
+  hydrateSessionAvatar_(SESSION.user);
+  // Mirror in sessionStorage only as non-authoritative legacy fallback for GAS mode
+  try { sessionStorage.setItem('sikp_token', token); } catch (e) {}
+  showApp();
+  return true;
+}
+
+function resetLocalAuthState_() {
+  try { sessionStorage.removeItem('sikp_token'); } catch (e) {}
+  window.__SILAYAKA_INITIAL_SESSION__ = null;
+  SESSION = { token: null, user: null };
+  currentSelectedTmt = '';
+  promosiDashboardData = null;
+  const appEl = document.getElementById('appShell');
+  const loginEl = document.getElementById('loginScreen');
+  const formEl = document.getElementById('loginForm');
+  if (appEl) appEl.style.display = 'none';
+  if (loginEl) loginEl.style.display = 'flex';
+  if (formEl) formEl.reset();
+}
+
+async function fetchNextAuthBridgeSession_() {
+  if (window.__SILAYAKA_NEXTAUTH__ && typeof window.__SILAYAKA_NEXTAUTH__.fetchBridgeSession === 'function') {
+    return window.__SILAYAKA_NEXTAUTH__.fetchBridgeSession();
+  }
+  const res = await fetch('/api/auth/session-bridge', {
+    method: 'GET',
+    credentials: 'same-origin',
+    cache: 'no-store'
+  });
+  if (!res.ok) return { authenticated: false, token: null, user: null };
+  return res.json();
+}
+
+async function handleCrossTabAuthSignal_(type) {
+  if (type === 'AUTH_LOGOUT') {
+    if (SESSION && SESSION.token) {
+      resetLocalAuthState_();
+    }
+    return;
+  }
+  if (type === 'AUTH_LOGIN') {
+    try {
+      const bridge = await fetchNextAuthBridgeSession_();
+      if (bridge && bridge.authenticated && bridge.token && bridge.user) {
+        const sameUser = SESSION && SESSION.user && SESSION.user.nip === bridge.user.nip && SESSION.token;
+        if (!sameUser) {
+          applyAuthenticatedSession_(bridge.token, bridge.user);
+        }
+      }
+    } catch (e) {}
+  }
+}
+
+function initCrossTabAuthSync_() {
+  if (_silayakaAuthSyncBound) return;
+  _silayakaAuthSyncBound = true;
+
+  // 1. Hook NextAuth SessionProvider status transitions across tabs
+  window.__SILAYAKA_ON_SESSION_CHANGE__ = (status, nextSession) => {
+    if (status === 'unauthenticated' && SESSION && SESSION.token) {
+      resetLocalAuthState_();
+    } else if (status === 'authenticated' && nextSession && nextSession.user && nextSession.user.nip) {
+      if (!SESSION || !SESSION.token || (SESSION.user && SESSION.user.nip !== nextSession.user.nip)) {
+        handleCrossTabAuthSignal_('AUTH_LOGIN');
+      }
+    }
+  };
+
+  // 2. BroadcastChannel instant cross-tab sync (Chrome, Edge, Firefox, Safari 15.4+)
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      _silayakaAuthChannel = new BroadcastChannel(SILAYAKA_AUTH_CHANNEL_NAME);
+      _silayakaAuthChannel.addEventListener('message', (ev) => {
+        const data = ev && ev.data;
+        if (data && data.type) handleCrossTabAuthSignal_(data.type);
+      });
+    } catch (e) {}
+  }
+
+  // 3. localStorage event fallback for older browsers
+  window.addEventListener('storage', (ev) => {
+    if (ev.key !== SILAYAKA_AUTH_SYNC_KEY || !ev.newValue) return;
+    try {
+      const parsed = JSON.parse(ev.newValue);
+      if (parsed && parsed.type) handleCrossTabAuthSignal_(parsed.type);
+    } catch (e) {}
+  });
+
+  // 4. Re-sync when switching back to a dormant tab
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    fetchNextAuthBridgeSession_()
+      .then((bridge) => {
+        if (bridge && bridge.authenticated && bridge.token && bridge.user) {
+          if (!SESSION || !SESSION.token) {
+            applyAuthenticatedSession_(bridge.token, bridge.user);
+          } else {
+            SESSION.token = bridge.token;
+          }
+        } else if (bridge && bridge.authenticated === false && SESSION && SESSION.token) {
+          resetLocalAuthState_();
+        }
+      })
+      .catch(() => {});
+  });
+}
+
+async function restoreSessionIfAny() {
+  // Priority 1: Zero-flash SSR NextAuth session hydrated by Next.js Server Component
+  const ssrSession = window.__SILAYAKA_INITIAL_SESSION__;
+  if (ssrSession && ssrSession.token && ssrSession.user && ssrSession.user.nip) {
+    applyAuthenticatedSession_(ssrSession.token, ssrSession.user);
+    return;
+  }
+
+  // Priority 2: Encrypted NextAuth HttpOnly Cookie via /api/auth/session-bridge (works across all tabs)
+  try {
+    const bridge = await fetchNextAuthBridgeSession_();
+    if (bridge && bridge.authenticated && bridge.token && bridge.user) {
+      applyAuthenticatedSession_(bridge.token, bridge.user);
+      return;
+    }
+    if (bridge && bridge.authenticated === false) {
+      // Confirmed unauthenticated on NextAuth server -> make sure login screen is visible
+      resetLocalAuthState_();
+      return;
+    }
+  } catch (err) {
+    console.warn('[auth] NextAuth bridge unavailable, falling back to legacy sessionStorage:', err);
+  }
+
+  // Priority 3: Legacy GAS iframe fallback
   const token = sessionStorage.getItem('sikp_token');
   if (!token) return;
   google.script.run
     .withSuccessHandler(res => {
       if (res.valid) {
-        SESSION.token = token;
-        SESSION.user = res.user;
-        if (SESSION.user && !SESSION.user.foto_url && SESSION.user.nip) {
-          const cached = localStorage.getItem('layaka_avatar_' + SESSION.user.nip);
-          if (cached) SESSION.user.foto_url = cached;
-        } else if (SESSION.user && SESSION.user.foto_url && SESSION.user.nip) {
-          localStorage.setItem('layaka_avatar_' + SESSION.user.nip, SESSION.user.foto_url);
-        }
-        showApp();
+        applyAuthenticatedSession_(token, res.user);
       } else {
         sessionStorage.removeItem('sikp_token');
       }
@@ -369,37 +531,52 @@ function restoreSessionIfAny() {
 
 function bindLoginForm() {
   const form = document.getElementById('loginForm');
-  form.addEventListener('submit', (e) => {
+  form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const nip = document.getElementById('loginNip').value.trim();
     const password = document.getElementById('loginPassword').value.trim();
+    const rememberMeEl = document.getElementById('rememberMe');
+    const rememberMe = Boolean(rememberMeEl && rememberMeEl.checked);
     const errBox = document.getElementById('loginError');
     const btn = document.getElementById('loginSubmitBtn');
 
     errBox.style.display = 'none';
     setBtnLoading(btn, true, 'Masuk...');
 
+    // Primary Path: NextAuth v5 Credentials Provider integrated with Supabase (HttpOnly Cookie shared across tabs)
+    if (window.__SILAYAKA_NEXTAUTH__ && typeof window.__SILAYAKA_NEXTAUTH__.signInWithCredentials === 'function') {
+      try {
+        const res = await window.__SILAYAKA_NEXTAUTH__.signInWithCredentials({ nip, password, rememberMe });
+        setBtnLoading(btn, false);
+        if (res && res.success && res.token && res.user) {
+          applyAuthenticatedSession_(res.token, res.user);
+          broadcastAuthEvent_('AUTH_LOGIN', { nip: res.user.nip });
+        } else {
+          errBox.textContent = (res && res.message) || 'Gagal melakukan autentikasi.';
+          errBox.style.display = 'block';
+        }
+      } catch (err) {
+        setBtnLoading(btn, false);
+        errBox.textContent = 'Terjadi kesalahan: ' + (err.message || err);
+        errBox.style.display = 'block';
+      }
+      return;
+    }
+
+    // Fallback Path: Legacy GAS execution
     google.script.run
       .withSuccessHandler(res => {
-        setBtnLoading(btn, false, 'Masuk');
+        setBtnLoading(btn, false);
         if (res.success) {
-          SESSION.token = res.token;
-          SESSION.user = res.user;
-          if (SESSION.user && !SESSION.user.foto_url && SESSION.user.nip) {
-            const cached = localStorage.getItem('layaka_avatar_' + SESSION.user.nip);
-            if (cached) SESSION.user.foto_url = cached;
-          } else if (SESSION.user && SESSION.user.foto_url && SESSION.user.nip) {
-            localStorage.setItem('layaka_avatar_' + SESSION.user.nip, SESSION.user.foto_url);
-          }
-          sessionStorage.setItem('sikp_token', res.token);
-          showApp();
+          applyAuthenticatedSession_(res.token, res.user);
+          broadcastAuthEvent_('AUTH_LOGIN', { nip: res.user && res.user.nip });
         } else {
           errBox.textContent = res.message;
           errBox.style.display = 'block';
         }
       })
       .withFailureHandler(err => {
-        setBtnLoading(btn, false, 'Masuk');
+        setBtnLoading(btn, false);
         errBox.textContent = 'Terjadi kesalahan: ' + (err.message || err);
         errBox.style.display = 'block';
       })
@@ -444,21 +621,25 @@ function bindRegisterForm() {
     setBtnLoading(btn, true, 'Mendaftar...');
 
     google.script.run
-      .withSuccessHandler(res => {
-        setBtnLoading(btn, false, 'Daftar & Masuk');
+      .withSuccessHandler(async (res) => {
+        setBtnLoading(btn, false);
         if (res.success) {
-          SESSION.token = res.token;
-          SESSION.user = res.user;
-          sessionStorage.setItem('sikp_token', res.token);
+          // Promote newly registered RPC token into encrypted NextAuth HttpOnly Cookie so new tabs stay signed in
+          if (window.__SILAYAKA_NEXTAUTH__ && typeof window.__SILAYAKA_NEXTAUTH__.handoffToken === 'function') {
+            try {
+              await window.__SILAYAKA_NEXTAUTH__.handoffToken({ rpcToken: res.token, rememberMe: true });
+            } catch (e) {}
+          }
+          applyAuthenticatedSession_(res.token, res.user);
+          broadcastAuthEvent_('AUTH_LOGIN', { nip: res.user && res.user.nip });
           showToast('success', res.message);
-          showApp();
         } else {
           errBox.textContent = res.message;
           errBox.style.display = 'block';
         }
       })
       .withFailureHandler(err => {
-        setBtnLoading(btn, false, 'Daftar & Masuk');
+        setBtnLoading(btn, false);
         errBox.textContent = 'Terjadi kesalahan: ' + (err.message || err);
         errBox.style.display = 'block';
       })
@@ -1525,17 +1706,20 @@ function bindPeranAkunSearch() {
   });
 }
 
-function logoutUser() {
-  if (typeof google !== 'undefined' && google.script && google.script.run) {
-    google.script.run.logout(SESSION.token);
+async function logoutUser() {
+  const prevToken = SESSION && SESSION.token;
+  if (typeof google !== 'undefined' && google.script && google.script.run && prevToken) {
+    try { google.script.run.logout(prevToken); } catch (e) {}
   }
-  sessionStorage.removeItem('sikp_token');
-  SESSION = { token: null, user: null };
-  currentSelectedTmt = '';
-  promosiDashboardData = null;
-  document.getElementById('appShell').style.display = 'none';
-  document.getElementById('loginScreen').style.display = 'flex';
-  document.getElementById('loginForm').reset();
+  if (window.__SILAYAKA_NEXTAUTH__ && typeof window.__SILAYAKA_NEXTAUTH__.signOutSession === 'function') {
+    try {
+      await window.__SILAYAKA_NEXTAUTH__.signOutSession();
+    } catch (e) {
+      console.warn('[auth] NextAuth signOut error:', e);
+    }
+  }
+  resetLocalAuthState_();
+  broadcastAuthEvent_('AUTH_LOGOUT', {});
 }
 
 function setBtnLoading(btn, loading, label) {

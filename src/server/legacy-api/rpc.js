@@ -16004,6 +16004,10 @@ module.exports._internals = {
   resolveKontrakDocAccess,
   deriveGdocsPdfExportUrl,
   buildReadOnlyDocumentLinks,
-  sanitizeUsulanForNormalUser
+  sanitizeUsulanForNormalUser,
+  signToken,
+  verifyToken,
+  authenticate: (nip, password) => methods.login([nip, password]),
+  validateToken: (token) => methods.validateSession([token])
 };
 

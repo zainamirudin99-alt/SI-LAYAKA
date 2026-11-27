@@ -13,6 +13,7 @@ import {
   Info,
   Lock,
   MapPin,
+  ShieldCheck,
   TrendingUp,
   User,
   UserPlus,
@@ -20,6 +21,7 @@ import {
 
 interface LoginScreenProps {
   logosHtml: string;
+  initialAuthenticated?: boolean;
 }
 
 const StaticLogos = React.memo(
@@ -29,11 +31,11 @@ const StaticLogos = React.memo(
   () => true
 );
 
-export function LoginScreen({ logosHtml }: LoginScreenProps) {
+export function LoginScreen({ logosHtml, initialAuthenticated = false }: LoginScreenProps) {
   const [showPassword, setShowPassword] = useState(false);
 
   return (
-    <div id="loginScreen">
+    <div id="loginScreen" style={initialAuthenticated ? { display: "none" } : undefined}>
       <header className="login-topbar">
         <div className="brand-title flex items-center gap-2">
           <img
@@ -297,7 +299,7 @@ export function LoginScreen({ logosHtml }: LoginScreenProps) {
                         margin: 0,
                       }}
                     />
-                    <span>Ingat Saya</span>
+                    <span>Ingat Saya (30 hari · lintas tab)</span>
                   </label>
                   <button
                     type="button"
@@ -344,6 +346,31 @@ export function LoginScreen({ logosHtml }: LoginScreenProps) {
                   <span>MASUK</span>
                   <ArrowRight size={18} strokeWidth={2.5} aria-hidden="true" />
                 </button>
+
+                <div
+                  style={{
+                    marginTop: 14,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 7,
+                    fontSize: 11.5,
+                    color: "var(--text-muted)",
+                    padding: "8px 10px",
+                    borderRadius: 8,
+                    background: "var(--surface-alt)",
+                  }}
+                >
+                  <ShieldCheck
+                    size={15}
+                    strokeWidth={2.2}
+                    aria-hidden="true"
+                    style={{ color: "#10b981", flexShrink: 0 }}
+                  />
+                  <span>
+                    Sesi terenkripsi <strong>NextAuth + Supabase</strong> — otomatis aktif di tab baru.
+                  </span>
+                </div>
               </form>
             </div>
 

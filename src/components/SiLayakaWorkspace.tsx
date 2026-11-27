@@ -1,6 +1,8 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useMemo } from "react";
+import type { Session } from "next-auth";
+import { SessionProvider, signIn, signOut, useSession } from "next-auth/react";
 import { LoginScreen } from "@/components/auth/LoginScreen";
 import { SidebarNav } from "@/components/layout/SidebarNav";
 import { TopbarHeader } from "@/components/layout/TopbarHeader";
@@ -10,11 +12,174 @@ import {
   LegacyModalsHost,
   type ViewSliceItem,
 } from "@/components/views/DomainViewPanels";
+import type { InitialSilayakaSession } from "@/server/auth-session";
+import { AUTH_ERROR_MESSAGES, resolveAuthErrorMessage } from "@/lib/auth-errors";
 
 interface SiLayakaWorkspaceProps {
   logosHtml: string;
   views: ViewSliceItem[];
   legacyModalsHtml: string;
+  initialSession: InitialSilayakaSession | null;
+}
+
+interface NextAuthBridgeApi {
+  signInWithCredentials: (params: {
+    nip: string;
+    password: string;
+    rememberMe?: boolean;
+  }) => Promise<{
+    success: boolean;
+    message?: string;
+    token?: string;
+    user?: InitialSilayakaSession["user"];
+    rememberMe?: boolean;
+  }>;
+  handoffToken: (params: {
+    rpcToken: string;
+    rememberMe?: boolean;
+  }) => Promise<{
+    success: boolean;
+    message?: string;
+    token?: string;
+    user?: InitialSilayakaSession["user"];
+    rememberMe?: boolean;
+  }>;
+  signOutSession: () => Promise<void>;
+  fetchBridgeSession: () => Promise<{
+    authenticated: boolean;
+    token: string | null;
+    user: InitialSilayakaSession["user"] | null;
+    rememberMe: boolean;
+  }>;
+  errorMessages: Record<string, string>;
+}
+
+declare global {
+  interface Window {
+    __SILAYAKA_INITIAL_SESSION__?: InitialSilayakaSession | null;
+    __SILAYAKA_NEXTAUTH__?: NextAuthBridgeApi;
+    __SILAYAKA_ON_SESSION_CHANGE__?: (status: string, session: Session | null) => void;
+  }
+}
+
+async function fetchBridgeSession(): Promise<{
+  authenticated: boolean;
+  token: string | null;
+  user: InitialSilayakaSession["user"] | null;
+  rememberMe: boolean;
+}> {
+  const res = await fetch("/api/auth/session-bridge", {
+    method: "GET",
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    return { authenticated: false, token: null, user: null, rememberMe: false };
+  }
+  const data = await res.json();
+  return {
+    authenticated: Boolean(data?.authenticated && data?.token && data?.user?.nip),
+    token: data?.token || null,
+    user: data?.user || null,
+    rememberMe: Boolean(data?.rememberMe),
+  };
+}
+
+function createNextAuthBridge(): NextAuthBridgeApi {
+  return {
+    async signInWithCredentials({ nip, password, rememberMe = false }) {
+      const result = await signIn("silayaka-credentials", {
+        nip,
+        password,
+        rememberMe: rememberMe ? "true" : "false",
+        redirect: false,
+      });
+
+      if (!result || result.error) {
+        return {
+          success: false,
+          message: resolveAuthErrorMessage(result?.code || result?.error),
+        };
+      }
+
+      const bridge = await fetchBridgeSession();
+      if (!bridge.authenticated || !bridge.token || !bridge.user) {
+        return {
+          success: false,
+          message: AUTH_ERROR_MESSAGES.INVALID_TOKEN,
+        };
+      }
+
+      window.__SILAYAKA_INITIAL_SESSION__ = {
+        token: bridge.token,
+        user: bridge.user,
+        rememberMe: bridge.rememberMe,
+        provider: "next-auth",
+      };
+
+      return {
+        success: true,
+        token: bridge.token,
+        user: bridge.user,
+        rememberMe: bridge.rememberMe,
+      };
+    },
+
+    async handoffToken({ rpcToken, rememberMe = true }) {
+      const result = await signIn("silayaka-credentials", {
+        rpcToken,
+        rememberMe: rememberMe ? "true" : "false",
+        redirect: false,
+      });
+
+      if (!result || result.error) {
+        return {
+          success: false,
+          message: resolveAuthErrorMessage(result?.code || result?.error),
+        };
+      }
+
+      const bridge = await fetchBridgeSession();
+      if (!bridge.authenticated || !bridge.token || !bridge.user) {
+        return { success: false, message: AUTH_ERROR_MESSAGES.INVALID_TOKEN };
+      }
+
+      window.__SILAYAKA_INITIAL_SESSION__ = {
+        token: bridge.token,
+        user: bridge.user,
+        rememberMe: bridge.rememberMe,
+        provider: "next-auth",
+      };
+
+      return {
+        success: true,
+        token: bridge.token,
+        user: bridge.user,
+        rememberMe: bridge.rememberMe,
+      };
+    },
+
+    async signOutSession() {
+      window.__SILAYAKA_INITIAL_SESSION__ = null;
+      await signOut({ redirect: false });
+    },
+
+    fetchBridgeSession,
+    errorMessages: AUTH_ERROR_MESSAGES,
+  };
+}
+
+function NextAuthCrossTabObserver() {
+  const { data, status } = useSession();
+
+  useEffect(() => {
+    if (status === "loading") return;
+    if (typeof window.__SILAYAKA_ON_SESSION_CHANGE__ === "function") {
+      window.__SILAYAKA_ON_SESSION_CHANGE__(status, data ?? null);
+    }
+  }, [status, data]);
+
+  return null;
 }
 
 function loadScriptDeferred(src: string): Promise<void> {
@@ -48,8 +213,27 @@ export function SiLayakaWorkspace({
   logosHtml,
   views,
   legacyModalsHtml,
+  initialSession,
 }: SiLayakaWorkspaceProps) {
+  const nextAuthInitialSession = useMemo<Session | null>(() => {
+    if (!initialSession) return null;
+    return {
+      user: {
+        ...initialSession.user,
+        name: initialSession.user.nama,
+      },
+      rpcToken: initialSession.token,
+      rememberMe: initialSession.rememberMe,
+      expires: new Date(
+        Date.now() + (initialSession.rememberMe ? 30 * 24 : 12) * 60 * 60 * 1000
+      ).toISOString(),
+    };
+  }, [initialSession]);
+
   useEffect(() => {
+    window.__SILAYAKA_INITIAL_SESSION__ = initialSession;
+    window.__SILAYAKA_NEXTAUTH__ = createNextAuthBridge();
+
     // 1. Boot SI-LAYAKA business & state runtime immediately (zero CDN block)
     void loadScriptDeferred("/si-layaka-client.js").catch((err) => {
       console.error("[SI-LAYAKA] Client runtime error:", err);
@@ -71,10 +255,14 @@ export function SiLayakaWorkspace({
     void loadScriptDeferred(
       "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"
     ).catch((err) => console.warn("[SI-LAYAKA] XLSX library skipped:", err));
-  }, []);
+  }, [initialSession]);
+
+  const isInitiallyAuthenticated = Boolean(initialSession?.token && initialSession?.user?.nip);
 
   return (
-    <>
+    <SessionProvider session={nextAuthInitialSession} refetchOnWindowFocus={true}>
+      <NextAuthCrossTabObserver />
+
       {/* Hidden compatibility theme trigger expected by legacy initTheme/updateThemeIcon */}
       <div className="theme-toggle" style={{ display: "none" }} aria-hidden="true">
         <span id="themeLabel">Light</span>
@@ -83,11 +271,11 @@ export function SiLayakaWorkspace({
         </button>
       </div>
 
-      {/* Native React/Next.js Login & Register Screen */}
-      <LoginScreen logosHtml={logosHtml} />
+      {/* Native React/Next.js Login & Register Screen (hidden immediately on authenticated new tabs) */}
+      <LoginScreen logosHtml={logosHtml} initialAuthenticated={isInitiallyAuthenticated} />
 
       {/* Native React/Next.js App Shell (Sidebar + Topbar + 11 Modular Domain View Slices) */}
-      <div id="appShell">
+      <div id="appShell" style={isInitiallyAuthenticated ? { display: "block" } : undefined}>
         <div className="app-layout">
           <SidebarNav />
           <main className="main-content">
@@ -100,6 +288,6 @@ export function SiLayakaWorkspace({
       {/* Legacy Workflow Modals + Native HTML <dialog> Read-Only Document Viewer */}
       <LegacyModalsHost html={legacyModalsHtml} />
       <ReadOnlyDocDialog />
-    </>
+    </SessionProvider>
   );
 }
