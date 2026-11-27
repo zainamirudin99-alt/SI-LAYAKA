@@ -1,0 +1,453 @@
+<div class="view-panel" id="view-buat-sk" style="display:none;">
+          <div class="card kp-panel">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:20px;border-bottom:1px solid var(--border);padding-bottom:16px;">
+              <div>
+                <h3 style="margin:0;font-size:17px;font-weight:700;">📋 Buat SK dan Surat</h3>
+                <p style="margin:4px 0 0 0;color:var(--text-muted);font-size:13px;">Kelola pengajuan dan pembuatan Surat Keputusan (SK) dan Surat Jabatan.</p>
+              </div>
+            </div>
+            <!-- TAB NAVIGATION -->
+            <div id="buatSkTabsBar" class="buat-sk-tabs-bar" style="display:flex;gap:10px;margin-bottom:20px;flex-wrap:wrap;align-items:center;">
+              <button class="btn btn-outline" id="tabBuatSkUsulSk" onclick="buatSkSwitchTab('usul-sk')" style="font-size:13px;padding:0 20px;font-weight:600;min-width:180px;height:42px;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;">📤 Usul SK</button>
+              <button class="btn btn-outline" id="tabBuatSkUsulanMasuk" onclick="buatSkSwitchTab('usulan-masuk')" style="font-size:13px;padding:0 20px;font-weight:600;display:none;min-width:180px;height:42px;align-items:center;justify-content:center;box-sizing:border-box;">📥 Usulan Masuk</button>
+              <button class="btn btn-primary" id="tabBuatSkBuatSk" onclick="buatSkSwitchTab('buat-sk')" style="font-size:13px;padding:0 20px;font-weight:600;display:none;min-width:180px;height:42px;align-items:center;justify-content:center;box-sizing:border-box;">⚡ Buat SK dan Surat</button>
+            </div>
+
+            <!-- TAB: USUL SK (user + admin) -->
+            <div id="buatSkTab-usul-sk">
+              <h4 style="margin:0 0 16px 0;color:var(--text-muted);font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;">Ajukan Usulan SK / Surat</h4>
+              <div class="kp-grid">
+                <div class="stack-field grid-full">
+                  <label class="kp-label">Nama / NIP Pegawai yang Diusulkan <span style="color:#ef4444;">*</span></label>
+                  <input type="text" id="usulSk_searchEmp" class="field-input" placeholder="Ketik nama atau NIP..." autocomplete="off" oninput="usulSkSearchEmployee()" />
+                  <div id="usulSk_searchDropdown" style="display:none;position:relative;z-index:200;"></div>
+                  <input type="hidden" id="usulSk_nipTarget" />
+                  <div id="usulSk_selectedTarget" style="display:none;padding:8px 12px;background:var(--surface-alt);border-radius:8px;border:1px solid var(--border);font-size:13px;margin-top:6px;"></div>
+                </div>
+                <div class="stack-field">
+                  <label class="kp-label">Jenis Proposal <span style="color:#ef4444;">*</span></label>
+                  <select id="usulSk_jenisProposal" class="field-input" onchange="usulSkJenisProposalChange()">
+                    <option value="">⏳ Memuat jenis surat...</option>
+                  </select>
+                  <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Jenis surat yang tersedia ditentukan oleh admin.</div>
+                </div>
+                <div class="stack-field grid-full" id="usulSk_sekprodiWrap" style="display:none;background:var(--surface-alt);border:1px solid var(--border);border-radius:10px;padding:16px;margin:8px 0 12px 0;">
+                  <div style="font-weight:700;font-size:13px;color:var(--primary);margin-bottom:10px;display:flex;align-items:center;gap:6px;">
+                    <span>🎓</span> Validasi Ketentuan SK Tutam Sekprodi (Data PDDIKTI)
+                  </div>
+                  <div class="kp-grid" style="grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap:12px;">
+                    <div class="stack-field" style="position:relative;">
+                      <label class="kp-label">Pilih Program Studi &amp; Jenjang <span style="color:#ef4444;">*</span></label>
+                      <input type="text" id="usulSk_searchProdi" class="field-input" placeholder="Ketik nama Prodi atau Jenjang..." autocomplete="off" oninput="usulSkSearchProdi()" onfocus="usulSkSearchProdi()" />
+                      <div id="usulSk_prodiDropdown" style="display:none;position:absolute;top:100%;left:0;right:0;max-height:220px;overflow-y:auto;background:var(--surface);border:1px solid var(--border);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.18);z-index:300;margin-top:4px;"></div>
+                      <input type="hidden" id="usulSk_selectedProdi" />
+                      <input type="hidden" id="usulSk_selectedJenjang" />
+                      <input type="hidden" id="usulSk_jumlahMahasiswa" value="0" />
+                    </div>
+                    <div class="stack-field">
+                      <label class="kp-label">Jumlah Mahasiswa Aktif (PDDIKTI)</label>
+                      <input type="text" id="usulSk_jumlahMahasiswaDisplay" class="field-input" placeholder="Otomatis terisi setelah memilih prodi" readonly style="background:var(--surface);font-weight:700;" />
+                    </div>
+                  </div>
+                  <!-- Status alert box untuk syarat >= 100 mahasiswa -->
+                  <div id="usulSk_sekprodiAlert" style="display:none;margin-top:12px;padding:10px 14px;border-radius:8px;font-size:12.5px;line-height:1.4;"></div>
+                </div>
+                <div class="stack-field">
+                  <label class="kp-label">Nomor Surat Usulan</label>
+                  <input type="text" id="usulSk_nomorSurat" class="field-input" placeholder="Nomor surat resmi" />
+                </div>
+                <div class="stack-field">
+                  <label class="kp-label">Tanggal Surat</label>
+                  <input type="date" id="usulSk_tglSurat" class="field-input" />
+                </div>
+                <div class="stack-field grid-full">
+                  <label class="kp-label">Upload Surat Usulan (PDF/JPG) <span style="color:#ef4444;">*</span></label>
+                  <input type="file" id="usulSk_fileSurat" class="field-input" accept=".pdf,.jpg,.jpeg,.png" />
+                </div>
+                <div class="grid-full" style="margin-top:8px;">
+                  <button class="btn btn-primary" id="btnSubmitUsulSk" onclick="submitUsulSk()">📤 Ajukan Usulan</button>
+                </div>
+              </div>
+              <!-- Riwayat Usulan Saya -->
+              <div style="margin-top:32px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+                  <h4 style="margin:0;font-size:14px;font-weight:700;">📋 Riwayat Usulan Saya</h4>
+                  <button class="btn btn-secondary" style="font-size:12px;padding:5px 12px;" onclick="loadUsulanSkSaya()">🔄 Refresh</button>
+                </div>
+                <div id="usulSk_riwayatList"><div class="ce-dashboard-card cdc-empty">Memuat riwayat usulan...</div></div>
+              </div>
+            </div>
+
+            <!-- TAB: USULAN MASUK (admin) -->
+            <div id="buatSkTab-usulan-masuk" style="display:none;">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px;">
+                <h4 style="margin:0;font-size:14px;font-weight:700;">📥 Usulan SK Masuk</h4>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <select id="usulanMasuk_filterStatus" class="field-input" style="font-size:12.5px;padding:5px 10px;max-width:180px;" onchange="loadUsulanSkMasuk()">
+                    <option value="">Semua Status</option>
+                    <option value="Diajukan">Diajukan</option>
+                    <option value="Diverifikasi">Diverifikasi</option>
+                    <option value="SK Dibuat">SK Dibuat</option>
+                    <option value="Ditolak">Ditolak</option>
+                  </select>
+                  <select id="usulanMasuk_filterJenis" class="field-input" style="font-size:12.5px;padding:5px 10px;max-width:160px;" onchange="loadUsulanSkMasuk()">
+                    <option value="">Semua Jenis</option>
+                  </select>
+                  <button class="btn btn-secondary" style="font-size:12px;padding:5px 12px;" onclick="loadUsulanSkMasuk()">🔄 Refresh</button>
+                </div>
+              </div>
+              <div id="usulanSkMasukList"><div class="ce-dashboard-card cdc-empty">Memuat usulan masuk...</div></div>
+            </div>
+
+            <!-- TAB: BUAT SK DAN SURAT (admin) -->
+            <div id="buatSkTab-buat-sk" style="display:none;">
+              <h4 style="margin:0 0 16px 0;color:var(--text-muted);font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;">Buat SK dan Surat</h4>
+              <div class="kp-grid">
+                <!-- Step 1: Jenis SK -->
+                <div class="stack-field grid-full">
+                  <label class="kp-label">Jenis SK / Surat <span style="color:#ef4444;">*</span></label>
+                  <div style="display:flex; gap:10px; align-items:center;">
+                    <select id="buatSk_jenisSk" class="field-input" style="flex:1; width:100%; min-width:0; margin:0;" onchange="buatSkJenisChange()">
+                      <option value="">⏳ Memuat jenis surat...</option>
+                    </select>
+                    <button type="button" class="btn btn-primary" id="btnTambahJenisSk" title="Tambah Jenis SK / Surat" onclick="bukaModalTambahJenisSurat()" style="white-space:nowrap; width:42px; min-width:42px; height:42px; padding:0; font-size:18px; font-weight:700; flex:0 0 42px; display:none; align-items:center; justify-content:center;">
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Step 1a: Pilihan Tipe Template (Word vs GDocs) & Preview -->
+                <div class="stack-field" id="buatSk_tipeWrap" style="display:none;">
+                  <label class="kp-label">Tipe Template &amp; Preview <span style="color:#ef4444;">*</span></label>
+                  <div style="display:flex; gap:10px; align-items:center;">
+                    <select id="buatSk_tipeTemplate" class="field-input" style="flex:1; margin:0;" onchange="buatSkTipeTemplateChange()">
+                      <option value="docx">📄 Word Document (.docx)</option>
+                      <option value="gdocs">🌐 Google Docs</option>
+                    </select>
+                    <button type="button" class="btn btn-outline" id="buatSk_btnPreviewTemplate" onclick="if(BUAT_SK.templateId) previewDocxTemplate(BUAT_SK.templateId, this)" title="Preview file template yang digunakan" style="display:none; white-space:nowrap; height:42px; padding:0 16px; font-weight:600; font-size:13px; align-items:center; gap:6px; flex-shrink:0;">
+                      👁️ Preview Template
+                    </button>
+                  </div>
+                </div>
+                <!-- Alert Banner jika template belum diupload -->
+                <div class="grid-full" id="buatSk_noTemplateAlert" style="display:none;margin-top:12px;padding:14px 16px;background:#fef2f2;border:1px solid #fca5a5;border-radius:10px;color:#991b1b;font-size:13px;align-items:center;gap:12px;">
+                  <span style="font-size:22px;">⚠️</span>
+                  <div>
+                    <strong id="buatSk_noTemplateTitle" style="font-size:14px;display:block;">Template Belum Diupload</strong>
+                    <div id="buatSk_noTemplateMsg" style="margin-top:2px;font-size:12px;color:#b91c1c;">Template untuk jenis ini belum diupload oleh Admin. Silakan upload template terlebih dahulu di menu <strong>Template Management</strong>.</div>
+                  </div>
+                </div>
+                <!-- Step 1b: Pilihan Jenis Tutam Struktural (khusus SK Tutam Struktural - Multi Select) -->
+                <div class="stack-field grid-full" id="buatSk_strukturalWrap" style="display:none;margin-top:12px;">
+                  <label class="kp-label" style="font-weight:700;margin-bottom:8px;display:block;">
+                    Pilih Jenis Tutam Struktural <span style="color:#ef4444;">*</span>
+                    <span style="font-size:12px;color:var(--text-muted);font-weight:400;margin-left:6px;">(Bisa pilih lebih dari satu)</span>
+                  </label>
+                  <div id="buatSk_strukturalChips" style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+                    <!-- Rendered via renderStrukturalChips() -->
+                  </div>
+                  <div id="buatSk_customStrukturalWrap" style="display:none;margin-top:8px;">
+                    <label style="font-size:12px;color:var(--text-muted);margin-bottom:4px;display:block;">Jabatan Struktural Lainnya (Ketik manual, pisahkan koma jika &gt; 1):</label>
+                    <input type="text" id="buatSk_customJenisTutamStruktural" class="field-input" placeholder="Contoh: Kepala Pusat, Sekretaris Lembaga" oninput="buatSkUpdateStrukturalSelection()" />
+                  </div>
+                  <div id="buatSk_strukturalSelectedPreview" style="margin-top:10px;padding:10px 14px;background:var(--surface-alt,#f8fafc);border:1px solid var(--border,#cbd5e1);border-radius:8px;font-size:13px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+                    <div>
+                      <span style="color:var(--text-muted);">Hasil Pilihan:</span>
+                      <strong id="buatSk_strukturalPreviewText" style="margin-left:6px;color:var(--primary,#4f46e5);">- Belum ada yang dipilih -</strong>
+                    </div>
+                    <button type="button" class="btn btn-primary" id="buatSk_btnProceedStruktural" onclick="buatSkStrukturalProceed()" style="font-size:12px;padding:6px 16px;font-weight:600;" disabled>Lanjutkan ke Form ➔</button>
+                  </div>
+                </div>
+                <!-- Step 2: Pilih Template -->
+                <div class="stack-field" id="buatSk_templateWrap" style="display:none;">
+                  <label class="kp-label">Template <span style="color:#ef4444;">*</span></label>
+                  <select id="buatSk_template" class="field-input" onchange="buatSkTemplateChange()">
+                    <option value="">-- Pilih Template --</option>
+                  </select>
+                </div>
+                <!-- Step 3: Pilih Unit (untuk SK yang perlu unit) -->
+                <div class="stack-field grid-full" id="buatSk_unitWrap" style="display:none;">
+                  <label class="kp-label">Unit / Fakultas <span style="color:#ef4444;">*</span></label>
+                  <select id="buatSk_unit" class="field-input" onchange="buatSkUnitChange()">
+                    <option value="">-- Pilih Unit --</option>
+                  </select>
+                  <div id="buatSk_pimpinanBadge" style="display:none;padding:8px 12px;background:var(--surface-alt);border-radius:8px;border:1px solid var(--border);font-size:13px;margin-top:8px;"></div>
+                </div>
+                <!-- Step 4: Search Pegawai untuk auto-fill (untuk SK dengan 1 subjek) -->
+                <div class="stack-field grid-full" id="buatSk_searchEmpWrap" style="display:none;position:relative;">
+                  <label class="kp-label">Cari Pegawai untuk Auto-fill</label>
+                  <input type="text" id="buatSk_searchEmp" class="field-input" placeholder="Ketik nama atau NIP untuk auto-isi form..." autocomplete="off" oninput="buatSkSearchEmployee()" />
+                  <div id="buatSk_searchDropdown" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:9999;background:var(--surface,#ffffff);border:1px solid var(--border,#cbd5e1);border-radius:8px;box-shadow:0 10px 25px rgba(0,0,0,0.15);max-height:250px;overflow-y:auto;margin-top:4px;"></div>
+                </div>
+              </div>
+
+              <!-- Step 5: Dynamic Form Fields & Batch CPTU Option -->
+              <div id="buatSk_dynamicFormWrap" style="display:none;margin-top:16px;">
+                <!-- Opsi Mode Pembuatan SK CPTU (Tunggal vs Batch) -->
+                <div id="buatSk_cptuBatchCard" style="display:none; margin-bottom:18px; background:var(--surface-alt,#f8fafc); border:1px solid var(--border,#cbd5e1); border-radius:12px; padding:16px; box-shadow:0 2px 8px rgba(0,0,0,0.04);">
+                  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:14px;">
+                    <div>
+                      <h4 style="margin:0 0 4px 0; font-size:15px; font-weight:700; color:var(--primary,#1e40af); display:flex; align-items:center; gap:8px;">
+                        <span id="cptu_batchCardTitle">⚡ Mode Pembuatan Dokumen Kolektif</span>
+                      </h4>
+                      <p style="margin:0; font-size:12px; color:var(--text-muted);" id="cptu_batchCardSubtitle">Pilih apakah ingin mengisi form satu dokumen secara manual atau memproses dokumen secara kolektif (Excel, Google Spreadsheet, atau Input Tabel).</p>
+                    </div>
+                    <!-- Toggle Pill -->
+                    <div style="display:inline-flex; background:var(--surface,#ffffff); border:1px solid var(--border,#cbd5e1); border-radius:8px; padding:3px; gap:4px;">
+                      <button type="button" id="cptu_modeSingleBtn" class="btn btn-sm" style="background:var(--primary,#1e40af); color:#fff; border-radius:6px; font-size:12px; padding:6px 14px; font-weight:600; border:none; cursor:pointer;" onclick="cptuSwitchMode('single')">📝 Form Tunggal</button>
+                      <button type="button" id="cptu_modeBatchBtn" class="btn btn-sm btn-ghost" style="border-radius:6px; font-size:12px; padding:6px 14px; font-weight:600; border:none; cursor:pointer;" onclick="cptuSwitchMode('batch')">⚡ Buat SK Kolektif</button>
+                    </div>
+                  </div>
+
+                  <!-- Container Khusus Import Batch & Kolektif -->
+                  <div id="cptu_batchSection" style="display:none; border-top:1px dashed var(--border,#cbd5e1); padding-top:14px; margin-top:8px;">
+                    <div class="grid-2 kp-grid" style="gap:14px; margin-bottom:12px;">
+                      <!-- Opsi 1: File Excel -->
+                      <div style="background:var(--surface,#ffffff); border:1px solid var(--border,#cbd5e1); border-radius:10px; padding:14px;">
+                        <label style="font-weight:700; font-size:13px; margin-bottom:6px; display:block; color:var(--text-main);">📁 Opsi 1: Upload File Excel (.xlsx / .xls / .csv)</label>
+                        <p style="font-size:11px; color:var(--text-muted); margin:0 0 10px 0;">Unggah berkas spreadsheet dari komputer Anda.</p>
+                        <div style="display:flex; gap:8px; align-items:center;">
+                          <input type="file" id="cptu_batchFileInput" accept=".xlsx,.xls,.csv" style="display:none;" onchange="cptuHandleBatchFileUpload(event)" />
+                          <button type="button" class="btn btn-secondary btn-sm" style="font-size:12px; display:flex; align-items:center; gap:6px;" onclick="document.getElementById('cptu_batchFileInput').click()">
+                            <span>📂 Pilih File Excel</span>
+                          </button>
+                          <span id="cptu_batchFileName" style="font-size:12px; color:var(--text-muted); font-style:italic;">Belum ada file dipilih</span>
+                        </div>
+                      </div>
+
+                      <!-- Opsi 2: Link Google Spreadsheet -->
+                      <div style="background:var(--surface,#ffffff); border:1px solid var(--border,#cbd5e1); border-radius:10px; padding:14px;">
+                        <label style="font-weight:700; font-size:13px; margin-bottom:6px; display:block; color:var(--text-main);">🔗 Opsi 2: Link Google Spreadsheet</label>
+                        <p style="font-size:11px; color:var(--text-muted); margin:0 0 10px 0;">Pastikan link sheet memiliki akses "Anyone with link" atau organisasi.</p>
+                        <div style="display:flex; gap:8px;">
+                          <input type="url" id="cptu_batchSpreadsheetUrl" class="field-input" placeholder="https://docs.google.com/spreadsheets/d/..." style="font-size:12px; padding:6px 10px;" />
+                          <button type="button" class="btn btn-secondary btn-sm" style="font-size:12px; white-space:nowrap;" onclick="cptuFetchGoogleSpreadsheet()">📥 Ambil Sheet</button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- Pemilih Sheet (Muncul saat file Excel atau Google Spreadsheet dimuat) -->
+                    <div id="cptu_batchSheetSelectWrap" style="display:none; background:var(--surface,#ffffff); border:1px solid var(--border,#cbd5e1); border-radius:10px; padding:12px 14px; margin-bottom:12px; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+                      <div style="display:flex; align-items:center; gap:8px;">
+                        <span style="font-size:18px;">📑</span>
+                        <div>
+                          <strong style="font-size:13px; color:var(--text-main);">Pilih Sheet yang Ingin Diambil:</strong>
+                          <span id="cptu_batchSheetInfo" style="font-size:11px; color:var(--text-muted); margin-left:6px;">Pilih sheet yang sesuai</span>
+                        </div>
+                      </div>
+                      <div style="display:flex; align-items:center; gap:8px;">
+                        <select id="cptu_batchSheetSelect" class="field-input" style="font-size:12px; font-weight:600; padding:6px 12px; min-width:220px; max-width:340px;" onchange="cptuHandleSheetChange(this.value)">
+                        </select>
+                      </div>
+                    </div>
+
+                    <!-- Opsi 3: Tambah Tabel Manual (Input Kolektif & Cari Data Utama) -->
+                    <div id="cptu_manualTableOptionWrap" style="background:var(--surface,#ffffff); border:1px solid var(--border,#cbd5e1); border-radius:10px; padding:12px 14px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                      <div>
+                        <strong style="font-size:13px; color:var(--text-main); display:flex; align-items:center; gap:6px;">
+                          <span>➕ Opsi 3: Tambah Tabel Langsung (Input Kolektif)</span>
+                        </strong>
+                        <p style="font-size:11px; color:var(--text-muted); margin:2px 0 0 0;">Cari nama lengkap pegawai dari Data Utama untuk mengisi kolom otomatis, dan lengkapi kolom yang kosong secara manual di tabel.</p>
+                      </div>
+                      <button type="button" class="btn btn-outline btn-sm" style="font-size:12px; display:flex; align-items:center; gap:6px; border-color:var(--primary); color:var(--primary);" onclick="cptuManualAddRow()">
+                        <span>➕ Tambah Baris ke Tabel</span>
+                      </button>
+                    </div>
+
+                    <!-- Petunjuk Header Kolom & Tombol Download Template -->
+                    <div style="background:rgba(59, 130, 246, 0.06); border:1px solid rgba(59, 130, 246, 0.2); border-radius:8px; padding:12px 14px; margin-bottom:14px;">
+                      <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px;">
+                        <div style="flex:1; min-width:260px;">
+                          <div style="font-weight:700; font-size:12px; color:var(--primary,#1e40af); margin-bottom:4px; display:flex; align-items:center; gap:6px;">
+                            <span>💡 Format Kolom Header Excel / Spreadsheet</span>
+                          </div>
+                          <p style="font-size:11px; color:var(--text-main); margin:0 0 6px 0; line-height:1.5;">
+                            Gunakan nama kolom berikut (mendukung dengan kurung kurawal <code>{{...}}</code> maupun tanpa kurung kurawal):
+                          </p>
+                          <div id="cptu_batchPlaceholderBadges" style="display:flex; flex-wrap:wrap; gap:4px; margin-bottom:6px;">
+                            <span class="tag-chip"><code>{{nomor_sk}}</code></span>
+                            <span class="tag-chip"><code>{{tmt}}</code></span>
+                            <span class="tag-chip"><code>{{nama_lengkap}}</code></span>
+                            <span class="tag-chip"><code>{{nip}}</code></span>
+                            <span class="tag-chip"><code>{{tmp_lhr}}</code></span>
+                            <span class="tag-chip"><code>{{tgl_lhr}}</code></span>
+                            <span class="tag-chip"><code>{{pendidikan}}</code></span>
+                            <span class="tag-chip"><code>{{jurusan}}</code></span>
+                            <span class="tag-chip"><code>{{thn_lulus}}</code></span>
+                            <span class="tag-chip"><code>{{pangkat}}</code></span>
+                            <span class="tag-chip"><code>{{golongan}}</code></span>
+                            <span class="tag-chip"><code>{{gaji_pokok}}</code></span>
+                            <span class="tag-chip"><code>{{total_gaji}}</code></span>
+                            <span class="tag-chip"><code>{{jabatan}}</code></span>
+                            <span class="tag-chip"><code>{{unit_es_ii}}</code></span>
+                          </div>
+                          <div style="font-size:11px; color:var(--text-muted); line-height:1.4;">
+                            * Untuk <strong>gaji pokok</strong> cukup input angkanya saja (misal: <code>3000000</code>), sistem otomatis memformat menjadi rupiah dan terbilang lengkap, serta menghitung 80% gaji CPTU jika berlaku.
+                          </div>
+                        </div>
+                        <button type="button" class="btn btn-outline btn-sm" style="font-size:12px; white-space:nowrap; display:flex; align-items:center; gap:6px; border-color:var(--primary); color:var(--primary);" onclick="cptuDownloadExcelTemplate()">
+                          <span>📥 Unduh Format Excel Template</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <!-- Tabel Pratinjau Baris Terdeteksi -->
+                    <div id="cptu_batchPreviewWrap" style="display:none;">
+                      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:8px;">
+                        <div style="font-weight:700; font-size:13px; display:flex; align-items:center; gap:8px;">
+                          <span>📋 Pratinjau & Input Data Kolektif</span>
+                          <span id="cptu_batchCountBadge" class="badge" style="background:var(--success,#10b981); color:#fff; font-size:11px; padding:2px 8px; border-radius:12px;">0 Data</span>
+                        </div>
+                        <div style="display:flex; gap:8px; align-items:center;">
+                          <button type="button" class="btn btn-secondary btn-sm" style="font-size:11.5px; display:flex; align-items:center; gap:4px;" onclick="cptuManualAddRow()">➕ Tambah Baris</button>
+                          <button type="button" class="btn btn-ghost btn-sm" style="color:var(--danger); font-size:11px;" onclick="cptuResetBatchData()">🗑️ Hapus Semua Data</button>
+                        </div>
+                      </div>
+                      <div style="overflow-x:auto; max-height:420px; border:1px solid var(--border); border-radius:8px; background:var(--surface,#ffffff); margin-bottom:14px;">
+                        <table id="cptu_batchTable" style="width:100%; border-collapse:collapse; font-size:11.5px;">
+                          <thead id="cptu_batchTableHead" style="position:sticky; top:0; background:var(--surface-alt); border-bottom:1px solid var(--border); font-weight:700; text-align:left; z-index:10;">
+                            <tr id="cptu_batchTableHeadRow">
+                              <th style="padding:6px 10px;">#</th>
+                              <th style="padding:6px 10px;">Nama Lengkap</th>
+                              <th style="padding:6px 10px;">NIP</th>
+                              <th style="padding:6px 10px;" id="cptu_th_nomorDoc">Nomor SK / SPMT</th>
+                              <th style="padding:6px 10px;">TMT</th>
+                              <th style="padding:6px 10px;">Golongan</th>
+                              <th style="padding:6px 10px;">Pangkat</th>
+                              <th style="padding:6px 10px;">Gaji Pokok</th>
+                              <th style="padding:6px 10px;">Total Gaji (80%)</th>
+                              <th style="padding:6px 10px;">Jabatan</th>
+                              <th style="padding:6px 10px;">Unit</th>
+                              <th style="padding:6px 10px;">Aksi</th>
+                            </tr>
+                          </thead>
+                          <tbody id="cptu_batchTableBody"></tbody>
+                        </table>
+                      </div>
+
+                      <!-- Progress & Tombol Eksekusi Batch -->
+                      <div id="cptu_batchProgressWrap" style="display:none; margin-bottom:14px;">
+                        <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:4px; font-weight:600;">
+                          <span id="cptu_batchProgressMsg">Memproses dokumen...</span>
+                          <span id="cptu_batchProgressPercent">0%</span>
+                        </div>
+                        <div style="width:100%; height:8px; background:var(--surface-alt); border-radius:4px; overflow:hidden; border:1px solid var(--border);">
+                          <div id="cptu_batchProgressBar" style="width:0%; height:100%; background:var(--primary); transition:width 0.3s ease;"></div>
+                        </div>
+                      </div>
+
+                      <div style="display:flex; justify-content:flex-end; gap:10px;">
+                        <button type="button" id="cptu_batchGenerateBtn" class="btn btn-primary" style="padding:9px 20px; font-weight:700; font-size:13px; display:flex; align-items:center; gap:8px;" onclick="cptuExecuteBatchGenerate()">
+                          <span>🚀 Generate Semua Dokumen (Batch .ZIP)</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="buatSk_singleFormWrap">
+                  <div style="border-top:1px solid var(--border);padding-top:16px;margin-bottom:12px;">
+                    <h4 style="margin:0 0 4px 0;font-size:14px;font-weight:700;">📝 Data SK</h4>
+                    <p style="margin:0;font-size:12px;color:var(--text-muted);">Field yang diisi otomatis (pimpinan, nama jabatan, gaji pokok) tidak perlu diisi manual.</p>
+                  </div>
+                  <div id="buatSk_dynamicFields" class="kp-grid"></div>
+                </div>
+              </div>
+
+              <!-- Step 6: Loop Tabel Pejabat (untuk SK Tutam) -->
+              <div id="buatSk_loopWrap" style="display:none;margin-top:24px;">
+                <!-- Tabel Pejabat Dilantik -->
+                <div style="border-top:1px solid var(--border);padding-top:16px;margin-bottom:24px;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+                    <h4 style="margin:0;font-size:14px;font-weight:700;">👥 Pejabat yang Dilantik</h4>
+                    <div style="font-size:12px;color:var(--text-muted);margin:6px 0 10px 0;padding:6px 10px;background:var(--surface-alt);border-radius:6px;border:1px solid var(--border);">ℹ️ <strong>Format Excel Dilantik:</strong> Nomor, Nama Lengkap, NIP, Jabatan, Golongan, Jenis Tutam</div>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                      <button class="btn btn-secondary" style="font-size:12px;padding:5px 12px;background:var(--primary);color:#fff;border:none;" onclick="buatSkOpenSearchLoopModal('dilantik')">🔍 Cari &amp; Tambah Pegawai</button><button class="btn btn-secondary" style="font-size:12px;padding:5px 12px;" onclick="buatSkAddRowDilantik()">➕ Baris Kosong</button>
+                      <label class="btn btn-secondary" style="font-size:12px;padding:5px 12px;cursor:pointer;" title="Format: Nama Lengkap | NIP | Jabatan | Golongan | Jenis Tutam">
+                        📂 Import Excel
+                        <input type="file" id="buatSk_excelDilantik" accept=".xlsx,.xls" style="display:none;" onchange="buatSkImportExcel('dilantik')" />
+                      </label>
+                      <button class="btn btn-secondary" style="font-size:12px;padding:5px 12px;" onclick="buatSkShowSpreadsheetModal('dilantik')">🔗 Link Spreadsheet</button>
+                    </div>
+                  </div>
+                  <div style="overflow-x:auto;">
+                    <table style="width:100%;border-collapse:collapse;font-size:13px;">
+                      <thead id="buatSk_tabelDilantikHead"><tr style="background:var(--surface-alt);">
+                        <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);width:40px;">No</th>
+                        <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Nama Lengkap</th>
+                        <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">NIP</th>
+                        <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Jabatan</th>
+                        <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Golongan</th>
+                        <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Jenis Tutam</th>
+                        <th style="padding:8px 10px;text-align:center;border:1px solid var(--border);width:60px;">Hapus</th>
+                      </tr></thead>
+                      <tbody id="buatSk_tabelDilantikBody"></tbody>
+                    </table>
+                  </div>
+                  <div id="buatSk_dilantikEmpty" style="padding:16px;text-align:center;color:var(--text-muted);font-size:13px;border:1px dashed var(--border);border-radius:8px;margin-top:8px;">Belum ada data. Tambah manual atau import.</div>
+                </div>
+                <!-- Tabel Pejabat Diberhentikan -->
+                <div style="border-top:1px solid var(--border);padding-top:16px;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+                    <h4 style="margin:0;font-size:14px;font-weight:700;">🚫 Pejabat yang Diberhentikan</h4>
+                    <div style="font-size:12px;color:var(--text-muted);margin:6px 0 10px 0;padding:6px 10px;background:var(--surface-alt);border-radius:6px;border:1px solid var(--border);">ℹ️ <strong>Format Excel Diberhentikan:</strong> Nomor, Nama Lengkap, NIP, Jabatan, Golongan, Jenis Tutam</div>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                      <button class="btn btn-secondary" style="font-size:12px;padding:5px 12px;background:var(--primary);color:#fff;border:none;" onclick="buatSkOpenSearchLoopModal('diberhentikan')">🔍 Cari &amp; Tambah Pegawai</button><button class="btn btn-secondary" style="font-size:12px;padding:5px 12px;" onclick="buatSkAddRowDiberhentikan()">➕ Baris Kosong</button>
+                      <label class="btn btn-secondary" style="font-size:12px;padding:5px 12px;cursor:pointer;" title="Format: Nama Lengkap | NIP | Jenis Tutam">
+                        📂 Import Excel
+                        <input type="file" id="buatSk_excelDiberhentikan" accept=".xlsx,.xls" style="display:none;" onchange="buatSkImportExcel('diberhentikan')" />
+                      </label>
+                      <button class="btn btn-secondary" style="font-size:12px;padding:5px 12px;" onclick="buatSkShowSpreadsheetModal('diberhentikan')">🔗 Link Spreadsheet</button>
+                    </div>
+                  </div>
+                  <div style="overflow-x:auto;">
+                    <table style="width:100%;border-collapse:collapse;font-size:13px;">
+                      <thead id="buatSk_tabelDiberhentikanHead"><tr style="background:var(--surface-alt);">
+                        <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);width:40px;">No</th>
+                        <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Nama Lengkap</th>
+                        <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">NIP</th>
+                        <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Jabatan</th>
+                        <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Golongan</th>
+                        <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Jenis Tutam</th>
+                        <th style="padding:8px 10px;text-align:center;border:1px solid var(--border);width:60px;">Hapus</th>
+                      </tr></thead>
+                      <tbody id="buatSk_tabelDiberhentikanBody"></tbody>
+                    </table>
+                  </div>
+                  <div id="buatSk_diberhentikanEmpty" style="padding:16px;text-align:center;color:var(--text-muted);font-size:13px;border:1px dashed var(--border);border-radius:8px;margin-top:8px;">Belum ada data. Tambah manual atau import.</div>
+                </div>
+              </div>
+
+              <!-- Tombol Generate & Preview -->
+              <div id="buatSk_actionBar" style="display:none;margin-top:24px;padding-top:16px;border-top:1px solid var(--border);gap:10px;flex-wrap:wrap;">
+                <button class="btn btn-primary" id="buatSk_btnGenerate" onclick="buatSkGenerate(this)" style="font-weight:700;">⚡ Buat SK</button>
+                <button class="btn btn-secondary" id="buatSk_btnPreview" onclick="buatSkPreview(this)" style="font-weight:600;background:var(--surface-alt);color:var(--text-main);border:1px solid var(--border);">👁️ Preview SK</button>
+                <button class="btn btn-secondary" onclick="buatSkReset()">🔄 Reset Form</button>
+              </div>
+
+            <!-- TAB: KELOLA JENIS SK (admin only) -->
+            <div id="buatSkTab-kelola-jenis" style="display:none;">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:20px; border-bottom:1px solid var(--border); padding-bottom:16px;">
+                <div>
+                  <h4 style="margin:0; color:var(--text); font-size:16px; font-weight:700;">⚙️ Kelola Jenis SK dan Surat</h4>
+                  <p style="margin:4px 0 0 0; color:var(--text-muted); font-size:13px;">Tambah jenis baru, atur visibilitas pada akun pegawai/user, atau hapus jenis SK/Surat.</p>
+                </div>
+                <button type="button" class="btn btn-primary" onclick="bukaModalTambahJenisSurat()" style="font-weight:700; padding:10px 20px; font-size:13px; display:inline-flex; align-items:center; gap:8px;">
+                  ➕ Tambah Jenis SK / Surat Baru
+                </button>
+              </div>
+
+              <!-- List jenis yang sudah ada -->
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+                <div style="font-weight:700; font-size:14px; color:var(--text);">📋 Daftar Jenis SK / Surat Terdaftar</div>
+                <button class="btn btn-secondary" onclick="kelolaJenisLoad()" style="font-size:12px; padding:5px 14px;">🔄 Refresh List</button>
+              </div>
+              <div id="kelolaJenisList" style="display:flex; flex-direction:column; gap:8px;">
+                <div class="ce-dashboard-card cdc-empty" style="padding:18px; text-align:center; color:var(--text-muted);">⏳ Memuat daftar jenis surat...</div>
+              </div>
+            </div>
+
+
+          </div>
+        </div>
+      </div>

@@ -1,0 +1,541 @@
+<div class="view-panel" id="view-kontrak" style="display:none;">
+          <!-- Kontrak Navigation Tabs -->
+          <div id="kontrakAdminTabs" class="ce-tabs" style="display:none; margin-bottom: 20px; flex-wrap:wrap; gap:8px;">
+            <button type="button" class="tab-btn" id="tabBtnKontrakAdminBuat" data-kontrak-tab="buat" style="display:none;">Buat Kontrak (Admin)</button>
+            <button type="button" class="tab-btn" id="tabBtnKontrakAdminReview" data-kontrak-tab="review" style="display:none;">Review Usulan Unit <span id="kontrakReviewBadge" class="badge-count" style="display:none; background:#ff4444; color:#fff; border-radius:10px; padding:2px 6px; font-size:11px; margin-left:4px;">0</span></button>
+            <button type="button" class="tab-btn" id="tabBtnKontrakAtasan" data-kontrak-tab="atasan" style="display:none;">👔 Review Usulan Bawahan (Atasan Langsung) <span id="kontrakAtasanBadge" class="badge-count" style="display:none; background:#3b82f6; color:#fff; border-radius:10px; padding:2px 6px; font-size:11px; margin-left:4px;">0</span></button>
+            <button type="button" class="tab-btn" id="tabBtnKontrakUserStatus" data-kontrak-tab="user-status" style="display:none;">Usulan Kontrak Saya</button>
+          </div>
+
+          <!-- SECTION: ADMIN DIRECT GENERATION -->
+          <div id="kontrakAdminDirectSection" class="card kp-panel" style="display:none;">
+            <!-- STATE 1: Tenaga Kependidikan / Dosen -->
+            <div id="kontrakPilihKategoriState">
+              <div class="helper-text" style="margin-bottom:14px;">Pilih kategori pegawai untuk membuat dokumen Kontrak/Perjanjian Kerja.</div>
+              <div class="ce-dashboard-grid">
+                <button type="button" class="ce-dashboard-card" onclick="pilihKategoriKontrak('Kontrak Tendik')">
+                  <div class="cdc-title">Tenaga Kependidikan</div>
+                </button>
+                <button type="button" class="ce-dashboard-card" onclick="pilihKategoriKontrak('Kontrak Dosen')">
+                  <div class="cdc-title">Dosen</div>
+                </button>
+              </div>
+              <button type="button" class="btn btn-outline" id="kontrakKelolaAksesBtn" style="display:none; margin-top:16px;">🔐 Kelola Akses Mandiri per Kategori</button>
+            </div>
+
+            <!-- STATE 0 (khusus admin/super_admin): Kelola Akses Mandiri per Kategori -->
+            <div id="kontrakKelolaAksesState" style="display:none;">
+              <button type="button" class="ce-dashboard-back" id="kontrakBackFromAksesBtn">&larr; Kembali</button>
+              <div class="helper-text" style="margin-bottom:14px;">
+                Izinkan/cabut akses "Perpanjangan Mandiri" untuk SELURUH pegawai dalam satu kategori status kepegawaian sekaligus
+                (bukan satu per satu) — begitu diizinkan, semua pegawai berkategori itu langsung bisa membuat kontrak perpanjangan sendiri.
+              </div>
+              <div id="kontrakAksesKategoriList" class="ce-dashboard-list"></div>
+
+              <!-- SEKSI KHUSUS: PENGATURAN ALUR PENGUSULAN DOSEN (SEPERTI TENDIK) -->
+              <div style="margin-top:24px; padding-top:18px; border-top:1.5px dashed var(--border, #e2e8f0);">
+                <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:6px;">
+                  <div>
+                    <div style="font-weight:700; font-size:15px; color:var(--text, #0f172a); display:flex; align-items:center; gap:8px;">
+                      <span>🎓 Alur Pengusulan Pegawai Dosen</span>
+                      <span id="badgeStatusAlurDosen" style="font-size:11px; font-weight:600; padding:2px 8px; border-radius:12px; background:#f1f5f9; color:#64748b;">Memuat...</span>
+                    </div>
+                    <div class="helper-text" style="margin-top:4px; max-width:650px;">
+                      Ubah alur pengusulan kontrak Dosen agar bertahap seperti Tenaga Kependidikan (Surat Lamaran, Bukti Hasil Kerja, TTD Digital &amp; Penilaian Atasan Langsung). Karena data Atasan Langsung dosen belum otomatis di sistem, pilihan Atasan Langsung dapat dicari secara manual oleh pengusul.
+                    </div>
+                  </div>
+                </div>
+                <div class="ce-dashboard-list" style="margin-top:10px;">
+                  <div class="ce-dashboard-list-item" style="cursor:default; display:flex; justify-content:space-between; align-items:center;">
+                    <div>
+                      <div class="cdli-name" style="font-weight:600;">Aktifkan Alur Dosen Seperti Tendik</div>
+                      <div style="font-size:12px; color:var(--text-muted, #64748b);">Pengusulan Dosen melalui review bertahap Atasan Langsung (pencarian manual)</div>
+                    </div>
+                    <label style="display:flex; align-items:center; gap:8px; cursor:pointer; min-height:44px;">
+                      <input type="checkbox" id="toggleAlurDosenTendik" style="width:18px; height:18px; cursor:pointer;" />
+                      <span id="labelAlurDosenTendik" style="font-weight:600; font-size:13.5px; color:#888;">Tidak Aktif</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- STATE 2: pilih jenis kontrak spesifik -->
+            <div id="kontrakPilihSubMenuState" style="display:none;">
+              <button type="button" class="ce-dashboard-back" id="kontrakBackToKategoriBtn">&larr; Kembali</button>
+              <div id="kontrakSubMenuGrid" class="ce-dashboard-grid"></div>
+            </div>
+
+            <!-- STATE 3: Usulan Baru / Perpanjangan / Buat Ulang -->
+            <div id="kontrakPilihModeState" style="display:none;">
+              <button type="button" class="ce-dashboard-back" id="kontrakBackToSubMenuBtn">&larr; Kembali</button>
+              <div class="ce-dashboard-grid" id="kontrakModeGrid">
+                <button type="button" class="ce-dashboard-card" onclick="pilihModeKontrak('baru')">
+                  <div class="cdc-title">Usulan Baru</div>
+                  <div class="cdc-sub">Pegawai/tenaga baru, belum ada di data utama</div>
+                </button>
+                <button type="button" class="ce-dashboard-card" onclick="pilihModeKontrak('perpanjangan')">
+                  <div class="cdc-title">Perpanjangan</div>
+                  <div class="cdc-sub">Pegawai sudah ada di data utama</div>
+                </button>
+              </div>
+            </div>
+
+            <!-- STATE 4: Form -->
+            <div id="kontrakFormState" style="display:none;">
+              <button type="button" class="ce-dashboard-back" id="kontrakBackToModeBtn">&larr; Kembali</button>
+
+              <div class="stack-field autocomplete-wrap" id="kontrakSearchWrap">
+                <label class="kp-label">Cari Pegawai</label>
+                <input type="text" id="kontrak_search" class="field-input" placeholder="Cari nama atau NIP..." autocomplete="off" />
+                <input type="hidden" id="kontrak_nip" />
+                <div class="autocomplete-list" id="kontrak_searchList"></div>
+              </div>
+
+              <div class="grid-2 kp-grid">
+                <div class="stack-field">
+                  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                    <label style="margin-bottom:0;">NIP/NIK</label>
+                    <button type="button" id="kontrak_btnHapusDraftNip" class="btn btn-sm btn-outline-danger" style="display:none; padding:2px 8px; font-size:11px; border-radius:4px; border:1px solid #ef4444; color:#ef4444; background:transparent; cursor:pointer;" onclick="hapusNipFromFormUsulan()" title="Hapus NIP draft ini dan ulangi generate NIP">🗑️ Hapus NIP</button>
+                  </div>
+                  <input type="text" id="kontrak_nipManual" class="field-input" />
+                  <div id="kontrak_draftNipBuatUlangWrap" style="display:none; margin-top:6px;">
+                    <label style="font-size:11px; font-weight:700; color:var(--primary); margin-bottom:2px; display:flex; align-items:center; gap:4px;">
+                      <span>📌 NIP Draft CPTU Tersimpan (Belum Selesai):</span>
+                    </label>
+                    <select id="kontrak_draftNipBuatUlangSelect" class="field-input" style="font-size:12px; padding:6px 10px; font-weight:600; color:var(--primary); border:1.5px dashed var(--primary); background:var(--surface-alt, #f0f9ff);" onchange="onSelectDraftNipBuatUlang(this.value)">
+                      <option value="">-- Pilih NIP Draft CPTU untuk Digunakan --</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="stack-field autocomplete-wrap" style="position:relative;">
+                  <label>Nama Lengkap</label>
+                  <input type="text" id="kontrak_namaLengkap" class="field-input" autocomplete="off" placeholder="Ketik nama lengkap..." />
+                  <div class="autocomplete-list" id="kontrak_namaSearchList" style="display:none;"></div>
+                </div>
+                <div class="stack-field">
+                  <label>Tempat Lahir</label>
+                  <input type="text" id="kontrak_tmpLhr" class="field-input" />
+                </div>
+                <div class="stack-field">
+                  <label>Tanggal Lahir</label>
+                  <input type="date" id="kontrak_tglLhr" class="field-input" />
+                </div>
+                <div class="stack-field">
+                  <label>Pendidikan</label>
+                  <input type="text" id="kontrak_pendidikan" class="field-input" />
+                </div>
+                <div class="stack-field">
+                  <label>Jurusan</label>
+                  <input type="text" id="kontrak_jurusan" class="field-input" />
+                </div>
+                <div class="stack-field">
+                  <label>Unit Kerja</label>
+                  <input type="text" id="kontrak_unitEsIi" class="field-input" />
+                </div>
+                <div class="stack-field">
+                  <label>Jabatan</label>
+                  <input type="text" id="kontrak_jabatan" class="field-input" />
+                </div>
+                <div class="stack-field grid-full">
+                  <label>Alamat</label>
+                  <textarea id="kontrak_alamat" class="field-input" rows="2"></textarea>
+                  <div class="helper-text" id="kontrak_alamatMsg"></div>
+                </div>
+                <div class="stack-field">
+                  <label>Nomor Telepon</label>
+                  <input type="text" id="kontrak_nomorTelepon" class="field-input" />
+                </div>
+                <div class="stack-field">
+                  <label>Nomor Surat Perjanjian (opsional)</label>
+                  <input type="text" id="kontrak_nomorSurat" class="field-input" placeholder="Kosongkan bila belum ada" />
+                </div>
+                <!-- ATASAN LANGSUNG SELECTOR (TENDIK & CALON NON ASN) - HANYA UNTUK USULAN AKUN NORMAL -->
+                <div class="stack-field autocomplete-wrap grid-full" id="kontrak_atasanWrap" style="display:none; background:var(--surface-alt); border:1px solid var(--primary); border-radius:10px; padding:14px; margin-top:8px; margin-bottom:8px;">
+                  <label style="font-weight:700; color:var(--primary); display:flex; align-items:center; gap:6px;">
+                    <span>👔 Cari &amp; Pilih Atasan Langsung</span>
+                  </label>
+                  <input type="text" id="kontrak_atasanSearch" class="field-input" placeholder="Ketik NIP atau Nama Atasan Langsung..." autocomplete="off" />
+                  <input type="hidden" id="kontrak_atasanNip" />
+                  <input type="hidden" id="kontrak_atasanNama" />
+                  <div id="kontrak_atasanSearchList" class="autocomplete-list" style="display:none;"></div>
+                  <div id="kontrak_atasanSelected" style="margin-top:8px; font-weight:600; color:var(--success); display:none;"></div>
+                </div>
+                <!-- CONTAINER DINAMIS UNTUK PLACEHOLDER TEMPLATE TAMBAHAN (TTD OTOMATIS TIDAK DITAMPILKAN) -->
+                <div id="kontrak_dynamicPlaceholdersWrap" class="grid-2 kp-grid grid-full" style="display:none; margin-top:10px;"></div>
+              </div>
+
+              <!-- NIK KHUSUS CALON PEGAWAI TETAP UNDIP NON ASN (MENGGANTIKAN PERIODE KONTRAK) -->
+              <div class="stack-field grid-full" id="kontrak_nikWrap" style="display:none; margin-top:10px;">
+                <label style="font-weight:700; color:var(--text-main); display:flex; align-items:center; gap:6px;">
+                  <span>🪪 NIK (Nomor Induk Kependudukan)</span>
+                  <span style="font-size:11px; color:var(--danger); font-weight:600;">*Wajib diisi</span>
+                </label>
+                <input type="text" id="kontrak_nik" class="field-input" placeholder="Masukkan 16 digit NIK..." maxlength="20" />
+                <div class="helper-text">Nomor Induk Kependudukan sesuai KTP (menggantikan periode kontrak pada template CPTU).</div>
+              </div>
+
+              <div class="grid-2 kp-grid" id="kontrak_periodeKontrakWrap">
+                <div class="stack-field">
+                  <label>TMT Kontrak (mulai)</label>
+                  <div class="mk-input-pair">
+                    <select id="kontrak_tmtBulan" class="field-input"></select>
+                    <select id="kontrak_tmtTahun" class="field-input"></select>
+                  </div>
+                </div>
+                <div class="stack-field">
+                  <label>TST Kontrak (selesai)</label>
+                  <div class="mk-input-pair">
+                    <select id="kontrak_tstBulan" class="field-input"></select>
+                    <select id="kontrak_tstTahun" class="field-input"></select>
+                  </div>
+                </div>
+                <div class="stack-field">
+                  <label>Jangka Waktu Kontrak</label>
+                  <input type="text" id="kontrak_jangkaWaktu" class="field-input" readonly placeholder="Otomatis dari TMT & TST di atas" />
+                </div>
+                <div class="stack-field"></div>
+              </div>
+
+              <div class="stack-field" id="kontrak_besaranUpahWrap" style="display:none;">
+                <label>Besaran Upah</label>
+                <input type="text" id="kontrak_besaranUpah" class="field-input" readonly />
+                <div class="helper-text" id="kontrak_besaranUpahMsg">Otomatis dari Pendidikan (S2/Sp1 atau S3/Sp2).</div>
+              </div>
+
+              <div class="stack-field" style="margin-top: 16px; margin-bottom: 8px;">
+                <label style="font-weight:600; margin-bottom:6px; display:block;">Pilih Tipe & Template Kontrak</label>
+                <div style="display:flex; gap:16px; margin-bottom:8px;">
+                  <label style="display:flex; align-items:center; gap:6px; font-weight:500; font-size:13px; cursor:pointer;">
+                    <input type="radio" name="kontrak_templateSelectType" value="gdocs" checked onchange="filterServiceTemplates('kontrak_templateSelect', 'gdocs')"> Google Docs (GDocs)
+                  </label>
+                  <label style="display:flex; align-items:center; gap:6px; font-weight:500; font-size:13px; cursor:pointer;">
+                    <input type="radio" name="kontrak_templateSelectType" value="docx" onchange="filterServiceTemplates('kontrak_templateSelect', 'docx')"> Microsoft Word (.docx)
+                  </label>
+                </div>
+                <select id="kontrak_templateSelect" class="field-input" required onchange="onKontrakTemplateSelectChange(this.value)"></select>
+              </div>
+
+              <div class="actions-bar">
+                <button class="btn btn-outline" id="kontrak_previewBtn">Preview</button>
+                <button class="btn btn-primary" id="kontrak_generateBtn">Generate</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- SECTION: REVIEW USULAN MASUK (Admin Only) -->
+          <div id="kontrakAdminReviewSection" class="card kp-panel" style="display:none;">
+            <div id="kontrakReviewUnitListState">
+               <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
+                 <div>
+                   <h3 style="margin:0;">Daftar Usulan Kontrak per Unit &amp; Tahun</h3>
+                   <div class="helper-text" style="margin-top:3px;">Pilih unit kerja dan tahun usulan untuk meninjau usulan serta memverifikasi kelengkapan berkas pegawai.</div>
+                 </div>
+                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                   <button type="button" class="btn btn-outline kp-small-btn" id="btnBuatNotaDinasKontrak" onclick="buatNotaDinasReviewUsulan()" style="font-weight:700; background:#f0fdf4; border-color:#16a34a; color:#15803d; display:inline-flex; align-items:center; gap:6px; box-shadow:0 1px 3px rgba(22,163,74,0.15);" title="Buat Surat Nota Dinas Telaah Perpanjangan Kontrak (Khusus Tenaga Kependidikan)">
+                     📝 Buat Surat Nota Dinas
+                   </button>
+                   <button type="button" class="btn btn-primary kp-small-btn" onclick="openModalBulkGenerateEvaluasi()" style="font-weight:700; background:#2563eb; border-color:#2563eb; display:inline-flex; align-items:center; gap:6px; box-shadow:0 2px 6px rgba(37,99,235,0.2);" title="Generate Evaluasi Kinerja Kolektif (Khusus Tenaga Kependidikan)">
+                     📄 Generate Evaluasi Kinerja Kolektif
+                   </button>
+                   <label for="kontrakReviewFilterJenisPegawai" style="font-size:13px; font-weight:600; color:var(--text-muted); margin:0;">Jenis Pegawai:</label>
+                   <select id="kontrakReviewFilterJenisPegawai" class="field-input" style="width:auto; min-width:165px; padding:6px 12px; font-size:13px;" onchange="filterKontrakReviewUnits()">
+                     <option value="Semua">Semua Jenis Pegawai</option>
+                     <option value="Tenaga Kependidikan">Tenaga Kependidikan</option>
+                     <option value="Dosen">Dosen</option>
+                   </select>
+                   <label for="kontrakReviewFilterTahun" style="font-size:13px; font-weight:600; color:var(--text-muted); margin:0;">Tahun:</label>
+                   <select id="kontrakReviewFilterTahun" class="field-input" style="width:auto; min-width:130px; padding:6px 12px; font-size:13px;" onchange="filterKontrakReviewUnits()">
+                     <option value="Semua">Semua Tahun</option>
+                   </select>
+                   <button type="button" class="btn btn-outline kp-small-btn" onclick="loadKontrakReviewUnits()">🔄 Refresh</button>
+                 </div>
+               </div>
+               <!-- KONTROL PENGATURAN BATAS WAKTU PENILAIAN EVALUASI ATASAN (Admin/Superadmin) -->
+               <div id="adminBatasWaktuPanel" style="background:linear-gradient(135deg, #eff6ff 0%, #f0fdf4 100%); border:1px solid #bfdbfe; border-radius:10px; padding:14px 18px; margin-bottom:16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+                 <div>
+                   <div style="font-weight:700; color:#1e40af; font-size:13.5px; display:flex; align-items:center; gap:6px;">
+                     <span>📅 Batas Waktu Penilaian Kinerja (Atasan Langsung)</span>
+                   </div>
+                   <div style="font-size:12px; color:#475569; margin-top:2px;">
+                     Atur tanggal batas waktu penilaian yang akan ditampilkan pada formulir evaluasi kinerja atasan langsung.
+                   </div>
+                 </div>
+                 <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                   <input type="text" id="admin_inputBatasWaktuAtasan" class="field-input" placeholder="Contoh: 30 September 2026" style="width:230px; padding:6px 12px; font-size:13px;" />
+                   <button type="button" class="btn btn-primary" onclick="simpanBatasWaktuAtasanByAdmin()" style="padding:6px 14px; font-size:13px; font-weight:700;">
+                     Simpan Batas Waktu
+                   </button>
+                 </div>
+               </div>
+               <div id="kontrakReviewUnitList" class="ce-dashboard-list"></div>
+            </div>
+            <div id="kontrakReviewListState" style="display:none;">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                <button type="button" class="ce-dashboard-back" onclick="backToKontrakReviewUnits()">&larr; Kembali ke Daftar Unit</button>
+                <button type="button" class="btn btn-outline kp-small-btn" onclick="refreshKontrakReviewCurrentUnit()">🔄 Refresh</button>
+              </div>
+              <h3 id="kontrakReviewUnitTitle" style="margin-top:10px;">Usulan Unit</h3>
+              <div id="kontrakReviewDaftarPegawai" class="ce-dashboard-list" style="margin-top:14px;"></div>
+            </div>
+            <div id="kontrakReviewDetailState" style="display:none;">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                <button type="button" class="ce-dashboard-back" onclick="backToKontrakReviewList()">&larr; Kembali ke Daftar Usulan</button>
+                <button type="button" class="btn btn-outline kp-small-btn" onclick="refreshKontrakReviewCurrentDetail()">🔄 Refresh</button>
+              </div>
+              <h3 style="margin-top:10px;">Detail Usulan Kontrak</h3>
+              <div id="kontrakReviewDetailContent" style="margin-top:14px;"></div>
+            </div>
+          </div>
+
+          <!-- SECTION: REVIEW USULAN BAWAHAN (Atasan Langsung) -->
+          <div id="kontrakAtasanReviewSection" class="card kp-panel" style="display:none;">
+             <div id="kontrakAtasanListState">
+               <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                 <div>
+                   <h3 style="margin:0; color:var(--text);">👔 Review Usulan Bawahan (Atasan Langsung)</h3>
+                   <div class="helper-text">Daftar usulan perpanjangan kontrak pegawai non-dosen (Tendik) yang memerlukan penilaian evaluasi kinerja 7 kriteria dari Anda.</div>
+                 </div>
+                 <button type="button" class="btn btn-outline kp-small-btn" onclick="loadKontrakAtasanReviewList()">🔄 Refresh</button>
+               </div>
+               <div id="kontrakAtasanReviewList" class="ce-dashboard-list"></div>
+             </div>
+          </div>
+
+          <!-- SECTION: USER PROPOSAL (Normal / User Accounts) -->
+          <div id="kontrakUserProposalSection" class="card kp-panel" style="display:none;">
+             <!-- State: Status Usulan Aktif -->
+             <div id="kontrakUserStatusState" style="display:none;">
+               <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                 <h3 style="margin:0;">Status Usulan Kontrak Anda</h3>
+                 <div style="display:flex; align-items:center; gap:8px;">
+                   <button type="button" class="btn btn-outline kp-small-btn" onclick="loadUsulanKontrakSaya()">🔄 Refresh</button>
+                   <button type="button" class="btn btn-outline kp-small-btn" onclick="openKontrakUserNewForm()">➕ Buat Pengajuan Usulan Baru</button>
+                 </div>
+               </div>
+               <div class="proposal-status-card" id="kontrakUserStatusCard" style="margin-top:14px; border:1px solid #ddd; padding:18px; border-radius:8px;"></div>
+             </div>
+             <!-- State: Form Pengajuan Usulan -->
+             <div id="kontrakUserFormState" style="display:none;">
+               <button type="button" class="ce-dashboard-back" id="btnBackToKontrakStatus" onclick="backToKontrakUserStatus()" style="display:none; margin-bottom:14px;">&larr; Kembali ke Status Usulan</button>
+               <h3>Pengajuan Usulan Kontrak Baru / Pembaruan</h3>
+               <form id="kontrakUserForm" onsubmit="submitUsulanKontrak(event)" style="margin-top:14px;">
+                 <div class="grid-2 kp-grid">
+                    <div class="stack-field autocomplete-wrap grid-full">
+                      <label style="font-weight:600; color:var(--primary);">🔍 Cari &amp; Pilih Pegawai di Unit Kerja Anda</label>
+                      <input type="text" id="kontrakUser_search" class="field-input" placeholder="Ketik Nama atau NIP pegawai yang diusulkan..." autocomplete="off" />
+                      <div id="kontrakUser_searchList" class="autocomplete-list" style="display:none;"></div>
+                    </div>
+                    <div class="stack-field">
+                      <label>NIP/NIK <span style="color:red;">*</span></label>
+                      <input type="text" id="kontrakUser_nip" class="field-input" required placeholder="Masukkan NIP/NIK" />
+                    </div>
+                    <div class="stack-field">
+                      <label>Nama Lengkap <span style="color:red;">*</span></label>
+                      <input type="text" id="kontrakUser_nama" class="field-input" required placeholder="Masukkan Nama Lengkap" />
+                    </div>
+                    <div class="stack-field">
+                      <label>Unit Kerja <span style="color:red;">*</span></label>
+                      <input type="text" id="kontrakUser_unit" class="field-input" required placeholder="Masukkan Unit Kerja" />
+                    </div>
+                    <div class="stack-field">
+                      <label>Jabatan</label>
+                      <input type="text" id="kontrakUser_jabatan" class="field-input" placeholder="Masukkan Jabatan" />
+                    </div>
+                    <div class="stack-field">
+                      <label>Email Kontak</label>
+                      <input type="email" id="kontrakUser_email" class="field-input" required placeholder="contoh@email.com" />
+                    </div>
+                    <div class="stack-field">
+                      <label id="kontrakUser_tahunLabel">Tahun Evaluasi</label>
+                      <input type="text" id="kontrakUser_tahun" class="field-input" placeholder="2026" />
+                    </div>
+                   <div class="stack-field">
+                     <label>Jenis Usulan</label>
+                     <select id="kontrakUser_jenisUsulan" class="field-input" onchange="toggleEvaluasiKinerjaUser()" required>
+                       <option value="Pembaruan Kontrak" selected>Pembaruan Kontrak</option>
+                       <option value="Baru">Usulan Baru</option>
+                     </select>
+                   </div>
+                   <div class="stack-field" id="kontrakUser_evaluasiWrap">
+                     <label>Evaluasi Kinerja Tahun Sebelumnya</label>
+                     <select id="kontrakUser_evaluasiKinerja" class="field-input">
+                       <option value="Sangat Baik">Sangat Baik</option>
+                       <option value="Baik" selected>Baik</option>
+                       <option value="Cukup">Cukup</option>
+                       <option value="Kurang">Kurang</option>
+                     </select>
+                   </div>
+                   <div class="stack-field">
+                     <label>Kategori Pegawai</label>
+                     <select id="kontrakUser_layanan" class="field-input" onchange="onKontrakUserLayananChange()" required>
+                       <option value="">Pilih Kategori...</option>
+                       <option value="Kontrak Tendik">Tenaga Kependidikan</option>
+                       <option value="Kontrak Dosen">Dosen</option>
+                     </select>
+                   </div>
+                   <div class="stack-field">
+                     <label>Jenis Perjanjian Kerja</label>
+                     <select id="kontrakUser_subMenu" class="field-input" required>
+                       <option value="">Pilih Kategori Pegawai Dahulu...</option>
+                     </select>
+                   </div>
+
+                    <!-- ATASAN LANGSUNG OTOMATIS (TENDIK) & SELECTOR (DOSEN) -->
+                    <div class="stack-field grid-full" id="kontrakUser_atasanAutoNotice" style="display:none; background:var(--surface-alt, #f8fafc); border:1.5px solid #cbd5e1; border-radius:10px; padding:16px; margin-top:8px; margin-bottom:8px;">
+                      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                        <label style="font-weight:700; color:var(--text, #1e293b); font-size:13.5px; display:flex; align-items:center; gap:6px; margin:0;">
+                          <span>Atasan Langsung (Penilai Evaluasi Kinerja)</span>
+                        </label>
+                        <span style="font-size:11.5px; background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; border-radius:6px; padding:3px 8px; font-weight:600; display:flex; align-items:center; gap:4px;">
+                          Otomatis Sistem (Terkunci)
+                        </span>
+                      </div>
+
+                      <!-- Loading State -->
+                      <div id="kontrakUser_atasanLoading" style="display:none; color:#64748b; font-size:13px; padding:8px 0;">
+                        <span style="display:inline-block; width:14px; height:14px; border:2px solid #cbd5e1; border-top-color:#3b82f6; border-radius:50%; animation:spin 0.8s linear infinite; vertical-align:middle; margin-right:6px;"></span>
+                        Mendeteksi data Atasan Langsung berdasarkan Unit Kerja...
+                      </div>
+
+                      <!-- Found Atasan State -->
+                      <div id="kontrakUser_atasanFoundCard" style="display:none;">
+                        <input type="text" id="kontrakUser_atasanDisplay" class="field-input" readonly style="background:#ffffff; color:#0f172a; font-weight:700; cursor:not-allowed; border:1.5px solid #cbd5e1; width:100%; box-sizing:border-box; margin-bottom:8px;" value="" />
+                        <div style="display:flex; flex-wrap:wrap; gap:12px; font-size:12px; color:#475569; background:#ffffff; border:1px solid #e2e8f0; border-radius:6px; padding:8px 12px;">
+                          <div><strong>NIP:</strong> <span id="kontrakUser_atasanNipTxt">-</span></div>
+                          <div><strong>Unit / Prodi:</strong> <span id="kontrakUser_atasanProdiTxt">-</span></div>
+                          <div id="kontrakUser_atasanTutamTxtWrap" style="display:none;"><strong>Jabatan / Tutam:</strong> <span id="kontrakUser_atasanTutamTxt">-</span></div>
+                        </div>
+                      </div>
+
+                      <!-- Error / Not Found State -->
+                      <div id="kontrakUser_atasanErrorCard" style="display:none; background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:12px 14px; color:#991b1b; font-size:13px; line-height:1.5;">
+                        <div style="font-weight:700; margin-bottom:2px; display:flex; align-items:center; gap:6px;">
+                          <span>Atasan Langsung Belum Terdaftar</span>
+                        </div>
+                        <div id="kontrakUser_atasanErrorMsg">Atasan Langsung untuk Unit Kerja / Prodi Anda belum terdaftar di sistem. Silakan hubungi Administrator Kepegawaian untuk mendaftarkan Atasan Langsung Anda.</div>
+                      </div>
+
+                      <div style="font-size:11.5px; color:#64748b; margin-top:8px;">
+                        * Ditentukan otomatis oleh sistem berdasarkan kecocokan unit kerja (unit_es_iv) Anda dan tidak dapat diubah manual.
+                      </div>
+                    </div>
+                   <div class="stack-field autocomplete-wrap grid-full" id="kontrakUser_atasanWrap" style="display:none; background:var(--surface-alt); border:1px solid var(--primary); border-radius:10px; padding:14px; margin-top:8px; margin-bottom:8px;">
+                     <label style="font-weight:700; color:var(--primary); display:flex; align-items:center; gap:6px;">
+                       <span>👔 Cari &amp; Pilih Atasan Langsung (Penilai Evaluasi Kinerja)</span>
+                       <span style="color:red;">*</span>
+                     </label>
+                     <input type="text" id="kontrakUser_atasanSearch" class="field-input" placeholder="Ketik NIP atau Nama Atasan Langsung..." autocomplete="off" />
+                     <input type="hidden" id="kontrakUser_atasanNip" />
+                     <input type="hidden" id="kontrakUser_atasanNama" />
+                     <div id="kontrakUser_atasanSearchList" class="autocomplete-list" style="display:none;"></div>
+                     <div id="kontrakUser_atasanSelected" style="margin-top:8px; font-weight:600; color:var(--success); display:none;"></div>
+                     <div class="helper-text" style="margin-top:4px;">Wajib dicari dan dipilih agar usulan kontrak diteruskan langsung ke akun Atasan Langsung untuk penilaian evaluasi kinerja.</div>
+                   </div>
+                 </div>
+
+                 <h4 style="margin-top:20px; border-bottom:1px solid #ddd; padding-bottom:6px; display:flex; align-items:center; gap:8px;">
+                    🔗 Tautan Lampiran Persyaratan (Google Drive)
+                  </h4>
+                  <div style="background:var(--surface-alt, #f8fafc); border:1px solid #93c5fd; border-left:4px solid #2563eb; border-radius:8px; padding:12px 16px; margin-top:12px; margin-bottom:18px; font-size:13px; line-height:1.6; color:var(--text, #1e293b);">
+                    <div style="font-weight:700; color:#1e40af; margin-bottom:4px; display:flex; align-items:center; gap:6px;">
+                      <span>💡</span> Petunjuk Tautan Berkas Google Drive:
+                    </div>
+                    <ul style="margin:4px 0 0 18px; padding:0;">
+                      <li>Unggah berkas persyaratan ke Google Drive pribadi Anda terlebih dahulu.</li>
+                      <li>Pastikan akses berbagi file disetel ke <strong>"Siapa saja yang memiliki link dapat melihat"</strong> (Anyone with the link can view).</li>
+                      <li>Salin <strong>link langsung menuju ke FILE</strong> (contoh: <code>https://drive.google.com/file/d/.../view</code>). <strong>Bukan link folder!</strong></li>
+                    </ul>
+                  </div>
+
+                  <div class="grid-2 kp-grid" id="kontrakUserAttachmentsWrap">
+                    <div class="stack-field">
+                      <label>KTP (PDF/Gambar) <span style="color:red;">*</span></label>
+                      <input type="url" id="kontrakUser_file_ktp" class="field-input" placeholder="https://drive.google.com/file/d/.../view" required autocomplete="off" />
+                      <div class="helper-text" style="font-size:11px; color:#64748b; margin-top:3px;">Link Google Drive langsung ke file KTP (bukan folder)</div>
+                    </div>
+                    <div class="stack-field">
+                      <label>Kartu Keluarga (PDF/Gambar) <span style="color:red;">*</span></label>
+                      <input type="url" id="kontrakUser_file_kk" class="field-input" placeholder="https://drive.google.com/file/d/.../view" required autocomplete="off" />
+                      <div class="helper-text" style="font-size:11px; color:#64748b; margin-top:3px;">Link Google Drive langsung ke file Kartu Keluarga (bukan folder)</div>
+                    </div>
+                    <div class="stack-field">
+                      <label>Pas Foto Terbaru (Gambar) <span style="color:red;">*</span></label>
+                      <input type="url" id="kontrakUser_file_pas_foto" class="field-input" placeholder="https://drive.google.com/file/d/.../view" required autocomplete="off" />
+                      <div class="helper-text" style="font-size:11px; color:#64748b; margin-top:3px;">Link Google Drive langsung ke file Pas Foto Terbaru</div>
+                    </div>
+                    <div class="stack-field">
+                      <label>Ijazah & Transkrip Terakhir (PDF) <span style="color:red;">*</span></label>
+                      <input type="url" id="kontrakUser_file_ijazah" class="field-input" placeholder="https://drive.google.com/file/d/.../view" required autocomplete="off" />
+                      <div class="helper-text" style="font-size:11px; color:#64748b; margin-top:3px;">Link Google Drive langsung ke file Ijazah & Transkrip</div>
+                    </div>
+                    <div class="stack-field">
+                      <label>Surat Pengantar Pimpinan Unit (PDF) <span style="color:red;">*</span></label>
+                      <input type="url" id="kontrakUser_file_surat_pengantar" class="field-input" placeholder="https://drive.google.com/file/d/.../view" required autocomplete="off" />
+                      <div class="helper-text" style="font-size:11px; color:#64748b; margin-top:3px;">Link Google Drive langsung ke file Surat Pengantar Unit</div>
+                    </div>
+                    <div class="stack-field">
+                      <label>Surat Lamaran (PDF) <span style="color:red;">*</span></label>
+                      <input type="url" id="kontrakUser_file_surat_lamaran" class="field-input" placeholder="https://drive.google.com/file/d/.../view" required autocomplete="off" />
+                      <div class="helper-text" style="font-size:11px; color:#64748b; margin-top:3px;">Link Google Drive langsung ke file Surat Lamaran</div>
+                    </div>
+                    <div class="stack-field">
+                      <label>Surat Keterangan Sehat (PDF/Gambar) <span style="color:red;">*</span></label>
+                      <input type="url" id="kontrakUser_file_ket_sehat" class="field-input" placeholder="https://drive.google.com/file/d/.../view" required autocomplete="off" />
+                      <div class="helper-text" style="font-size:11px; color:#64748b; margin-top:3px;">Link Google Drive langsung ke file Surat Keterangan Sehat</div>
+                    </div>
+                    <div class="stack-field" id="kontrakUser_simWrap" style="display:none;">
+                      <label>SIM A & B (PDF/Gambar) <span style="color:red;">*</span></label>
+                      <input type="url" id="kontrakUser_file_sim" class="field-input" placeholder="https://drive.google.com/file/d/.../view" autocomplete="off" />
+                      <div class="helper-text" style="font-size:11px; color:#64748b; margin-top:3px;">Link Google Drive langsung ke file SIM A/B (Khusus Pengemudi)</div>
+                    </div>
+                    <div class="stack-field" id="kontrakUser_strWrap" style="display:none;">
+                      <label>STR Aktif (PDF) <span style="color:red;">*</span></label>
+                      <input type="url" id="kontrakUser_file_str" class="field-input" placeholder="https://drive.google.com/file/d/.../view" autocomplete="off" />
+                      <div class="helper-text" style="font-size:11px; color:#64748b; margin-top:3px;">Link Google Drive langsung ke file STR Aktif (Khusus Tenaga Medis)</div>
+                    </div>
+                    <div class="stack-field grid-full" id="kontrakUser_hasilKerjaWrap" style="display:none; grid-column: 1 / -1;">
+                      <label>Link Hasil Kerja (Dokumentasi / PowerPoint) <span style="color:red;">*</span></label>
+                      <input type="url" id="kontrakUser_file_hasil_kerja" class="field-input" placeholder="https://drive.google.com/file/d/.../view" autocomplete="off" />
+                      <div class="helper-text" style="font-size:11px; color:#64748b; margin-top:3px;">Tautan Google Drive file hasil kerja langsung (dapat berupa dokumentasi pekerjaan atau presentasi PowerPoint PPT). Bukan link folder. Khusus Tenaga Kependidikan.</div>
+                    </div>
+                    <div class="stack-field grid-full" id="kontrakUser_ttdPegawaiWrap" style="display:none; grid-column: 1 / -1; margin-top:8px;">
+                      <label style="font-weight:600; margin-bottom:6px; display:block;">
+                        Tanda Tangan Digital Pegawai <span style="color:red;">*</span>
+                      </label>
+                      <div style="border:2px dashed #cbd5e1; border-radius:8px; background:#f8fafc; padding:8px; display:inline-block; max-width:100%;">
+                        <canvas id="kontrakUserTtdPad" width="380" height="130" style="touch-action:none; cursor:crosshair; display:block; background:#ffffff; border-radius:4px; box-shadow:0 1px 3px rgba(0,0,0,0.05);"></canvas>
+                      </div>
+                      <div style="display:flex; align-items:center; gap:10px; margin-top:8px; flex-wrap:wrap;">
+                        <button type="button" class="btn btn-secondary" onclick="clearKontrakUserTtdPad()" style="padding:5px 12px; font-size:12px; display:inline-flex; align-items:center; gap:6px; border-radius:6px;">
+                          <span>🗑️</span> Hapus TTD
+                        </button>
+                        <div style="display:inline-flex; align-items:center; gap:8px; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:6px; padding:4px 10px;">
+                          <label for="kontrakUser_lineWidthSelect" style="font-size:12px; font-weight:600; color:#334155; margin:0; white-space:nowrap;">
+                            ✏️ Ketebalan Goresan:
+                          </label>
+                          <select id="kontrakUser_lineWidthSelect" onchange="changeKontrakUserLineWidth(this.value)" style="padding:3px 8px; font-size:12px; font-weight:600; border:1px solid #94a3b8; border-radius:4px; background:#ffffff; color:#0f172a; cursor:pointer; height:28px;">
+                            <option value="0.5">0.5 (Sangat Tipis)</option>
+                            <option value="1.0">1.0</option>
+                            <option value="1.5">1.5</option>
+                            <option value="2.0">2.0</option>
+                            <option value="2.5" selected>2.5 (Standar)</option>
+                            <option value="3.0">3.0</option>
+                            <option value="3.5">3.5</option>
+                            <option value="4.0">4.0 (Tebal)</option>
+                            <option value="4.5">4.5</option>
+                            <option value="5.0">5.0 (Sangat Tebal)</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div class="helper-text" style="font-size:11px; color:#64748b; margin-top:5px;">Bubuhkan tanda tangan digital Anda menggunakan mouse atau layar sentuh. Tanda tangan ini akan otomatis disisipkan pada dokumen SKP Anda pada placeholder {{ttd_pegawai}}. Khusus Tenaga Kependidikan.</div>
+                    </div>
+                  </div>
+               
+               <div class="actions-bar" style="margin-top:20px;">
+                <button type="submit" class="btn btn-primary" id="kontrakUser_submitBtn">Ajukan Usulan</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>

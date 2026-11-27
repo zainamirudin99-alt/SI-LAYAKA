@@ -1,7 +1,12 @@
 .env
+.env*.local
 node_modules/
+.next/
+out/
 .vercel/
 scratch/
+next-env.d.ts
+*.tsbuildinfo
 
 .env.example
 migrate_to_supabase.gs

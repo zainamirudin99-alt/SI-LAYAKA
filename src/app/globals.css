@@ -1,0 +1,232 @@
+@layer theme, base, components, utilities;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+/* =========================================================================
+   SI-LAYAKA NEXT.JS APP ROUTER DESIGN SYSTEM (Gundam Light & Godzilla Dark)
+   Follows modern-web-guidance (dark-mode, css, dialog, responsive-design)
+   without global * resets so every domain form/table retains exact parity.
+   ========================================================================= */
+:root {
+  color-scheme: light dark;
+
+  --mecha-accent-light: #1d4ed8;
+  --mecha-accent-dark: #ff007f;
+  --mecha-scroll-track-light: #e2e8f0;
+  --mecha-scroll-track-dark: #0e1526;
+  --mecha-scroll-thumb-light: #64748b;
+  --mecha-scroll-thumb-dark: #38bdf8;
+
+  --mecha-accent-active: var(--mecha-accent-light);
+  --mecha-scroll-track: var(--mecha-scroll-track-light);
+  --mecha-scroll-thumb: var(--mecha-scroll-thumb-light);
+
+  @media (prefers-color-scheme: dark) {
+    --mecha-accent-active: var(--mecha-accent-dark);
+    --mecha-scroll-track: var(--mecha-scroll-track-dark);
+    --mecha-scroll-thumb: var(--mecha-scroll-thumb-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --mecha-accent-active: light-dark(var(--mecha-accent-light), var(--mecha-accent-dark));
+    --mecha-scroll-track: light-dark(var(--mecha-scroll-track-light), var(--mecha-scroll-track-dark));
+    --mecha-scroll-thumb: light-dark(var(--mecha-scroll-thumb-light), var(--mecha-scroll-thumb-dark));
+  }
+
+  accent-color: var(--mecha-accent-active);
+  scrollbar-color: var(--mecha-scroll-thumb) var(--mecha-scroll-track);
+
+  --background: oklch(0.98 0.006 265);
+  --foreground: oklch(0.18 0.03 265);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.18 0.03 265);
+  --primary: oklch(0.44 0.21 264);
+  --primary-foreground: oklch(0.99 0 0);
+  --secondary: oklch(0.92 0.025 264);
+  --secondary-foreground: oklch(0.22 0.04 264);
+  --muted: oklch(0.95 0.012 264);
+  --muted-foreground: oklch(0.46 0.03 260);
+  --accent: oklch(0.84 0.16 84);
+  --accent-foreground: oklch(0.24 0.05 70);
+  --destructive: oklch(0.55 0.22 27);
+  --destructive-foreground: oklch(0.99 0 0);
+  --border: oklch(0.84 0.02 264);
+  --ring: oklch(0.48 0.21 264);
+  --radius: 0.5rem;
+}
+
+html:has(body.theme-light) {
+  color-scheme: light;
+}
+
+html:has(body.theme-dark),
+.dark {
+  color-scheme: dark;
+  --background: oklch(0.14 0.028 262);
+  --foreground: oklch(0.97 0.008 255);
+  --card: oklch(0.19 0.035 262);
+  --card-foreground: oklch(0.97 0.008 255);
+  --primary: oklch(0.86 0.16 205);
+  --primary-foreground: oklch(0.15 0.03 262);
+  --secondary: oklch(0.25 0.04 262);
+  --secondary-foreground: oklch(0.92 0.015 255);
+  --muted: oklch(0.23 0.035 262);
+  --muted-foreground: oklch(0.71 0.025 255);
+  --accent: oklch(0.64 0.26 350);
+  --accent-foreground: oklch(0.99 0 0);
+  --destructive: oklch(0.63 0.24 22);
+  --destructive-foreground: oklch(0.99 0 0);
+  --border: oklch(0.31 0.045 258);
+  --ring: oklch(0.86 0.16 205);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --font-sans: var(--font-inter), system-ui, sans-serif;
+  --font-display: var(--font-sora), system-ui, sans-serif;
+  --font-mecha: var(--font-orbitron), var(--font-sora), sans-serif;
+  --font-mono: var(--font-jetbrains-mono), monospace;
+}
+
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--mecha-scroll-thumb);
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--mecha-scroll-track);
+  }
+}
+
+/* Unlayered SI-LAYAKA design stylesheet — 100% domain view parity */
+@import "../styles/silayaka-legacy.css";
+
+/* =========================================================================
+   MODERN NEXT.JS SHELL ENHANCEMENTS (responsive-design + dialog + Lucide)
+   ========================================================================= */
+html,
+body,
+#loginScreen {
+  min-height: 100dvh;
+}
+
+.main-content {
+  container-type: inline-size;
+  container-name: workspace-main;
+}
+
+.info-hero-title {
+  font-size: clamp(1.6rem, 1.2rem + 1.4vw, 2.35rem);
+}
+
+/* Uniform SVG alignment inside React SidebarNav */
+.sidebar .nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sidebar .nav-parent {
+  justify-content: space-between;
+}
+
+.sidebar .nav-parent-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sidebar .nav-svg-icon {
+  flex-shrink: 0;
+  opacity: 0.9;
+}
+
+.sidebar .nav-parent.expanded .nav-chevron {
+  transform: rotate(180deg);
+}
+
+.sidebar .nav-chevron {
+  transition: transform 0.2s ease;
+  flex-shrink: 0;
+}
+
+.sidebar-framework-footer {
+  margin-top: auto;
+  padding: 12px 14px 4px;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-jetbrains-mono), monospace;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: rgba(203, 213, 225, 0.72);
+}
+
+.sidebar-fw-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #10b981;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.7);
+}
+
+/* Native HTML <dialog> modal styling & scroll containment (modern-web-guidance: dialog) */
+dialog.ro-native-dialog {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  max-width: min(96dvw, 980px);
+  max-height: 92dvh;
+  margin: auto;
+  overflow: visible;
+}
+
+dialog.ro-native-dialog[open] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+dialog.ro-native-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.ro-native-dialog::backdrop {
+  background: rgba(2, 6, 23, 0.72);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.ro-native-dialog-card {
+  width: min(94dvw, 960px);
+  max-height: 90dvh;
+  box-shadow: 0 24px 60px rgba(2, 6, 23, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar .nav-chevron,
+  .ro-doc-btn-pdf {
+    transition: none;
+  }
+}

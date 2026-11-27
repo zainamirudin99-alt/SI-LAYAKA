@@ -1,37 +1,9 @@
 {
+  "framework": "nextjs",
   "crons": [
     {
       "path": "/api/keep-alive",
       "schedule": "0 2 * * *"
-    }
-  ],
-  "functions": {
-    "api/rpc.js": {
-      "memory": 1024,
-      "maxDuration": 300
-    },
-    "api/jas-*.js": {
-      "memory": 1024,
-      "maxDuration": 300
-    },
-    "api/keep-alive.js": {
-      "memory": 256,
-      "maxDuration": 10
-    }
-  },
-  "headers": [
-    {
-      "source": "/(.*)",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0"
-        },
-        {
-          "key": "Content-Security-Policy",
-          "value": "default-src 'self' https: data: blob: 'unsafe-inline' 'unsafe-eval'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://fonts.googleapis.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:;"
-        }
-      ]
     }
   ]
 }

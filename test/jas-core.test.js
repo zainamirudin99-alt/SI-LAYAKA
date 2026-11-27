@@ -28,7 +28,7 @@ const {
   detectColumnsFromRows,
   formatDuplicateSuffix,
   formatDuplicateRowName
-} = require('../api/jas-core');
+} = require('../src/server/legacy-api/jas-core');
 
 describe('1. Role Guard isJasRole()', () => {
   it('harus bernilai true untuk admin dan super_admin persis', () => {
@@ -185,7 +185,7 @@ describe('8. Penamaan _2 dan (baris N)', () => {
 });
 
 describe('9. Validasi Parameter Ekstraksi Gemini & Buffer PDF (Fitur 1)', () => {
-  const { callGeminiExtractPdf } = require('../api/jas-core');
+  const { callGeminiExtractPdf } = require('../src/server/legacy-api/jas-core');
 
   it('menolak jika API key Gemini kosong atau tidak ada', async () => {
     const dummyBuffer = Buffer.from('%PDF-1.4 dummy');
@@ -211,7 +211,7 @@ describe('9. Validasi Parameter Ekstraksi Gemini & Buffer PDF (Fitur 1)', () => 
 });
 
 describe('10. Perlindungan SSRF & Ekstraksi Link Cell (Fitur 2)', () => {
-  const { isSafeUrl, extractUrlsFromCell } = require('../api/jas-core');
+  const { isSafeUrl, extractUrlsFromCell } = require('../src/server/legacy-api/jas-core');
 
   it('isSafeUrl memblokir loopback, IP privat, dan protokol selain http/https', async () => {
     assert.strictEqual(await isSafeUrl('http://127.0.0.1/test'), false);

@@ -1,0 +1,317 @@
+<div class="view-panel" id="view-pensiun" style="display:none;">
+          <div class="card kp-panel">
+            <div class="tabs" data-tab-group="pensiun">
+              <button class="tab-btn active" data-tab-target="tab-dpcp">DPCP</button>
+              <button class="tab-btn" data-tab-target="tab-statusUsulanPensiun" id="tabBtnStatusUsulanPensiun" style="display:none;">Status Usulan Saya</button>
+              <button class="tab-btn" data-tab-target="tab-usulanMasukPensiun" id="tabBtnUsulanMasukPensiun" style="display:none;">📨 Usulan Masuk <span id="usulanMasukPensiunBadge" class="cdli-badge" style="display:none;"></span></button>
+              <button class="tab-btn" data-tab-target="tab-skPensiunNonAsn" id="tabBtnSkPensiunNonAsn" style="display:none;">📜 Buat SK Pensiun Pegawai Undip Non ASN</button>
+              <button class="tab-btn" data-tab-target="tab-uploadSkPensiun" id="tabBtnUploadSkPensiun" style="display:none;">📤 Upload Final SK Pensiun</button>
+            </div>
+
+            <div class="tab-panel active" data-tab-group-panel="pensiun" id="tab-dpcp">
+
+              <!-- STATE 1: Dashboard (unit -> daftar pegawai akan pensiun) -->
+              <div id="pensiunDashboardState">
+                <div class="ce-dashboard">
+                  <div class="ce-dashboard-header">
+                    <span class="ce-dashboard-title">🧓 Pegawai Akan Pensiun</span>
+                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                      <span class="ce-dashboard-target" id="pensiunDashboardAmbang"></span>
+                      <button type="button" class="btn btn-outline kp-small-btn" onclick="loadPensiunDashboard()">🔄 Refresh</button>
+                    </div>
+                  </div>
+                  <div id="pensiunDashboardLevel1" class="ce-dashboard-grid"></div>
+                  <div id="pensiunDashboardLevel2" style="display:none;">
+                    <button type="button" class="ce-dashboard-back" id="pensiunBackToUnit">&larr; Kembali ke daftar unit</button>
+                    <div id="pensiunDashboardLevel2List" class="ce-dashboard-list"></div>
+                  </div>
+                </div>
+                <div class="helper-text" style="margin-top:14px;">Tidak menemukan pegawai di daftar? Cari manual langsung di bawah.</div>
+                <button type="button" class="btn btn-outline" id="pensiunGoToFormBtn" style="margin-top:8px;">Cari Pegawai Manual / Isi Form DPCP</button>
+              </div>
+
+              <!-- STATE 2: Form DPCP + SUPER -->
+              <div id="pensiunFormState" style="display:none;">
+                <button type="button" class="btn btn-outline" id="pensiunBackToDashboard" style="margin-bottom:18px;">&larr; Kembali ke Dashboard</button>
+
+                <div class="stack-field autocomplete-wrap">
+                  <label class="kp-label">Search Nama (atau pilih dari dashboard)</label>
+                  <input type="text" id="subjectPensiun_input" class="field-input" placeholder="Cari Nama atau NIP pegawai..." autocomplete="off" />
+                  <input type="hidden" id="subjectPensiun_nip" />
+                  <div class="autocomplete-list" id="subjectPensiun_list"></div>
+                </div>
+                <div class="helper-text" id="pensiunRiwayatMsg" style="display:none;"></div>
+
+                <div class="grid-2 kp-grid" style="margin-top:18px;">
+                  <div class="stack-field">
+                    <label>Jenis Pensiun</label>
+                    <select id="pensiun_jenisPensiun"></select>
+                  </div>
+                  <div class="stack-field grid-full" id="pensiun_tglPeristiwaWrap" style="display:none;">
+                    <label id="pensiun_tglPeristiwaLabel">Tanggal Peristiwa</label>
+                    <input type="date" id="pensiun_tglPeristiwa" class="field-input" />
+                  </div>
+                </div>
+
+                <div class="grid-2 kp-grid">
+                  <div class="stack-field"><label>NIP</label><input type="text" id="pensiun_nip" class="field-input" /></div>
+                  <div class="stack-field"><label>Nama Lengkap</label><input type="text" id="pensiun_namaLengkap" class="field-input" /></div>
+                  <div class="stack-field"><label>Nama Panggilan</label><input type="text" id="pensiun_nama" class="field-input" /></div>
+                  <div class="stack-field"><label>Tempat Lahir</label><input type="text" id="pensiun_tmpLhr" class="field-input" /></div>
+                  <div class="stack-field"><label>Tanggal Lahir</label><input type="date" id="pensiun_tglLhr" class="field-input" /></div>
+                  <div class="stack-field"><label>TMT CPNS</label><input type="date" id="pensiun_tmtCpns" class="field-input" /></div>
+                  <div class="stack-field"><label>Pangkat</label><input type="text" id="pensiun_pangkat" class="field-input" /></div>
+                  <div class="stack-field"><label>Golongan</label><input type="text" id="pensiun_golongan" class="field-input" /></div>
+                  <div class="stack-field"><label>TMT Golongan</label><input type="date" id="pensiun_tmtGol" class="field-input" /></div>
+                  <div class="stack-field"><label>Jabatan</label><input type="text" id="pensiun_jabatan" class="field-input" /></div>
+                  <div class="stack-field"><label>TMT Jabatan</label><input type="date" id="pensiun_tmtJab" class="field-input" /></div>
+                  <div class="stack-field"><label>TMT Pensiun</label><input type="date" id="pensiun_tmtPensiun" class="field-input" /></div>
+                  <div class="stack-field"><label>Bulan Terakhir Bekerja</label><input type="date" id="pensiun_bulanTerakhirBekerja" class="field-input" /></div>
+                  <div class="stack-field"><label>Unit Kerja</label><input type="text" id="pensiun_unitEsIi" class="field-input" /></div>
+                  <div class="stack-field"><label>Gaji Pokok</label><input type="text" id="pensiun_gajiPokok" class="field-input" placeholder="Contoh: 3500000" /></div>
+                  <div class="stack-field"><label>Pendidikan Pertama</label><input type="text" id="pensiun_pendidikanPertama" class="field-input" /></div>
+                </div>
+
+                <div class="grid-2 kp-grid">
+                  <div class="stack-field">
+                    <label>Masa Kerja Golongan Terakhir (KP)</label>
+                    <div class="mk-input-pair">
+                      <input type="number" id="pensiun_mkKpTahun" min="0" max="50" placeholder="Tahun" class="field-input" />
+                      <input type="number" id="pensiun_mkKpBulan" min="0" max="11" placeholder="Bulan" class="field-input" />
+                    </div>
+                  </div>
+                  <div class="stack-field">
+                    <label>Masa Kerja Sebelum CPNS</label>
+                    <div class="mk-input-pair">
+                      <input type="number" id="pensiun_mkSebelumTahun" min="0" max="50" placeholder="Tahun" class="field-input" />
+                      <input type="number" id="pensiun_mkSebelumBulan" min="0" max="11" placeholder="Bulan" class="field-input" />
+                    </div>
+                  </div>
+                  <div class="stack-field">
+                    <label>CLTN (Cuti Luar Tanggungan Negara)</label>
+                    <div class="mk-input-pair">
+                      <input type="number" id="pensiun_cltnTahun" min="0" max="50" placeholder="Tahun" class="field-input" />
+                      <input type="number" id="pensiun_cltnBulan" min="0" max="11" placeholder="Bulan" class="field-input" />
+                    </div>
+                  </div>
+                  <div class="stack-field">
+                    <label>PMK (Penambahan Masa Kerja)</label>
+                    <div class="mk-input-pair">
+                      <input type="number" id="pensiun_pmkTahun" min="0" max="50" placeholder="Tahun" class="field-input" />
+                      <input type="number" id="pensiun_pmkBulan" min="0" max="11" placeholder="Bulan" class="field-input" />
+                    </div>
+                  </div>
+                </div>
+
+                <div class="mk-display-row">
+                  <div>Masa Kerja Golongan: <strong id="pensiun_txtMkGolongan">0 TAHUN 0 BULAN</strong></div>
+                  <div>Masa Kerja PNS: <strong id="pensiun_txtMkPns">0 TAHUN 0 BULAN</strong></div>
+                  <div>Masa Kerja Pensiun: <strong id="pensiun_txtMkPensiun">0 TAHUN 0 BULAN</strong></div>
+                </div>
+
+                <div class="stack-field grid-full">
+                  <label>Alamat</label>
+                  <textarea id="pensiun_alamat" rows="2" class="field-input"></textarea>
+                  <div class="helper-text" id="pensiun_alamatMsg">Otomatis dari data pegawai bila tersedia, dapat diubah bila perlu.</div>
+                </div>
+
+                <div class="stack-field grid-full">
+                  <label>Foto (opsional, maks. 1 MB, .jpg/.jpeg)</label>
+                  <input type="file" id="pensiun_fotoUpload" accept=".jpg,.jpeg" />
+                  <div class="helper-text" id="pensiun_fotoMsg" style="display:none;">✓ Foto berhasil dimuat.</div>
+                </div>
+
+                <div class="kp-penilaian-block">
+                  <div class="kp-penilaian-header">
+                    <label style="font-weight:700; font-size:14px;">Data Pasangan (maks. 2)</label>
+                    <button type="button" class="btn btn-outline kp-small-btn" id="pensiun_addPasangan">+ Tambah Pasangan</button>
+                  </div>
+                  <div id="pensiunPasanganContainer"></div>
+                </div>
+
+                <div class="kp-penilaian-block">
+                  <div class="kp-penilaian-header">
+                    <label style="font-weight:700; font-size:14px;">Data Anak (maks. 5)</label>
+                    <button type="button" class="btn btn-outline kp-small-btn" id="pensiun_addAnak">+ Tambah Anak</button>
+                  </div>
+                  <div id="pensiunAnakContainer"></div>
+                </div>
+
+                <div class="stack-field" style="margin-top:8px;">
+                  <label style="display:flex; align-items:center; gap:8px; font-weight:600;">
+                    <input type="checkbox" id="pensiun_isSaveActive" checked style="width:auto;" />
+                    Simpan data ini ke riwayat (Save Data)
+                  </label>
+                </div>
+
+                <div class="stack-field" style="margin-top: 16px; margin-bottom: 8px;">
+                  <label style="font-weight:600; margin-bottom:6px; display:block;">Pilih Tipe & Template DPCP</label>
+                  <div style="display:flex; gap:16px; margin-bottom:8px;">
+                    <label style="display:flex; align-items:center; gap:6px; font-weight:500; font-size:13px; cursor:pointer;">
+                      <input type="radio" name="pensiun_dpcpTemplateSelectType" value="gdocs" checked onchange="filterServiceTemplates('pensiun_dpcpTemplateSelect', 'gdocs')"> Google Docs (GDocs)
+                    </label>
+                    <label style="display:flex; align-items:center; gap:6px; font-weight:500; font-size:13px; cursor:pointer;">
+                      <input type="radio" name="pensiun_dpcpTemplateSelectType" value="docx" onchange="filterServiceTemplates('pensiun_dpcpTemplateSelect', 'docx')"> Microsoft Word (.docx)
+                    </label>
+                  </div>
+                  <select id="pensiun_dpcpTemplateSelect" class="field-input" required></select>
+                </div>
+
+                <div class="actions-bar">
+                  <button class="btn btn-outline" id="pensiun_previewDpcpBtn">Preview DPCP</button>
+                  <button class="btn btn-primary" id="pensiun_generateDpcpBtn">Generate DPCP</button>
+                </div>
+
+                <!-- ---------- SUPER ---------- -->
+                <div class="kp-penilaian-block" style="margin-top:28px; padding-top:20px; border-top:1px solid var(--border);">
+                  <label style="font-weight:700; font-size:14px;">Dokumen SUPER (Surat Pernyataan Pensiun)</label>
+                  <div class="helper-text" style="margin-bottom:14px;">Memakai NIP, Nama, Pangkat/Golongan, dan Jabatan dari data di atas.</div>
+                  <div class="grid-2 kp-grid">
+                    <div class="stack-field">
+                      <label>Nomor Surat Tidak Hukdis Sedang/Berat</label>
+                      <input type="text" id="pensiun_nomorSuperHukdis" class="field-input" />
+                    </div>
+                    <div class="stack-field">
+                      <label>Nomor Surat Tidak Pernah Pidana</label>
+                      <input type="text" id="pensiun_nomorSuperPidana" class="field-input" />
+                    </div>
+                  </div>
+
+                  <div class="stack-field" style="margin-top: 16px; margin-bottom: 8px;">
+                    <label style="font-weight:600; margin-bottom:6px; display:block;">Pilih Tipe & Template SUPER</label>
+                    <div style="display:flex; gap:16px; margin-bottom:8px;">
+                      <label style="display:flex; align-items:center; gap:6px; font-weight:500; font-size:13px; cursor:pointer;">
+                        <input type="radio" name="pensiun_superTemplateSelectType" value="gdocs" checked onchange="filterServiceTemplates('pensiun_superTemplateSelect', 'gdocs')"> Google Docs (GDocs)
+                      </label>
+                      <label style="display:flex; align-items:center; gap:6px; font-weight:500; font-size:13px; cursor:pointer;">
+                        <input type="radio" name="pensiun_superTemplateSelectType" value="docx" onchange="filterServiceTemplates('pensiun_superTemplateSelect', 'docx')"> Microsoft Word (.docx)
+                      </label>
+                    </div>
+                    <select id="pensiun_superTemplateSelect" class="field-input" required></select>
+                  </div>
+
+                  <div class="actions-bar">
+                    <button class="btn btn-outline" id="pensiun_previewSuperBtn">Preview SUPER</button>
+                    <button class="btn btn-primary" id="pensiun_generateSuperBtn">Generate SUPER</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- ---------- STATUS USULAN PENSIUN SAYA (peran user) ---------- -->
+            <div class="tab-panel" data-tab-group-panel="pensiun" id="tab-statusUsulanPensiun">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                <div class="helper-text" style="margin:0;">Daftar pegawai yang pernah Anda ajukan untuk Pensiun, beserta status terkini.</div>
+                <button type="button" class="btn btn-outline kp-small-btn" onclick="loadStatusUsulanPensiunSaya()">🔄 Refresh</button>
+              </div>
+              <div id="statusUsulanPensiunList" class="ce-dashboard-list"></div>
+            </div>
+
+            <!-- ---------- USULAN MASUK PENSIUN (peran admin/super_admin) ---------- -->
+            <div class="tab-panel" data-tab-group-panel="pensiun" id="tab-usulanMasukPensiun">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                <div class="helper-text" style="margin:0;">Usulan Pensiun yang diajukan User, dikelompokkan per Unit/Fakultas. Buat DPCP dan SUPER untuk memprosesnya.</div>
+                <button type="button" class="btn btn-outline kp-small-btn" onclick="loadUsulanMasukPensiunDashboard()">🔄 Refresh</button>
+              </div>
+              <div id="usulanMasukPensiunLevel1" class="ce-dashboard-grid"></div>
+              <div id="usulanMasukPensiunLevel2" style="display:none;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+                  <button type="button" class="ce-dashboard-back" id="usulanMasukPensiunBackBtn">&larr; Kembali ke daftar unit</button>
+                  <button type="button" class="btn btn-outline kp-small-btn" onclick="loadUsulanMasukPensiunDashboard()">🔄 Refresh</button>
+                </div>
+                <div id="usulanMasukPensiunLevel2List" class="ce-dashboard-list"></div>
+              </div>
+            </div>
+
+            <!-- ---------- BUAT SK PENSIUN PEGAWAI UNDIP NON ASN (peran admin/super_admin) ---------- -->
+            <div class="tab-panel" data-tab-group-panel="pensiun" id="tab-skPensiunNonAsn">
+              <div class="helper-text" style="margin-bottom:14px;">
+                Pembuatan SK Pensiun khusus <strong>Pegawai Undip Non ASN</strong>. Anda dapat memilih pegawai dari usulan user atau mencari manual.
+              </div>
+
+              <!-- Sumber Data Selection -->
+              <div class="stack-field" style="margin-bottom:16px;">
+                <label style="font-weight:600; margin-bottom:6px; display:block;">Mekanisme Cari Data Pegawai</label>
+                <div style="display:flex; gap:16px; margin-bottom:8px;">
+                  <label style="display:flex; align-items:center; gap:6px; font-weight:500; font-size:13px; cursor:pointer;">
+                    <input type="radio" name="skNonAsn_modeSearch" value="usulan" checked onchange="toggleSkNonAsnSearchMode('usulan')"> Pilih dari Usulan User
+                  </label>
+                  <label style="display:flex; align-items:center; gap:6px; font-weight:500; font-size:13px; cursor:pointer;">
+                    <input type="radio" name="skNonAsn_modeSearch" value="manual" onchange="toggleSkNonAsnSearchMode('manual')"> Cari Manual Pegawai Non-ASN
+                  </label>
+                </div>
+              </div>
+
+              <!-- Option A: Select from Usulan -->
+              <div id="skNonAsn_usulanWrap" class="stack-field" style="margin-bottom:16px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:4px;">
+                  <label class="kp-label" style="margin:0;">Pilih Pegawai dari Daftar Usulan Non-ASN</label>
+                  <button type="button" class="btn btn-outline kp-small-btn" onclick="loadSkNonAsnUsulanList()">🔄 Refresh</button>
+                </div>
+                <select id="skNonAsn_usulanSelect" class="field-input" onchange="onSelectSkNonAsnUsulan()"></select>
+                <div class="helper-text" id="skNonAsn_usulanInfo" style="display:none; margin-top:4px;"></div>
+              </div>
+
+              <!-- Option B: Manual Search -->
+              <div id="skNonAsn_manualWrap" class="stack-field autocomplete-wrap" style="display:none; margin-bottom:16px;">
+                <label class="kp-label">Cari Nama / NIP Pegawai Non-ASN</label>
+                <input type="text" id="skNonAsn_manualInput" class="field-input" placeholder="Ketik NIP atau Nama Pegawai Undip Non ASN..." autocomplete="off" />
+                <input type="hidden" id="skNonAsn_manualNip" />
+                <div class="autocomplete-list" id="skNonAsn_manualList"></div>
+              </div>
+
+              <!-- Jenis Pensiun -->
+              <div class="stack-field" style="margin-bottom:16px;">
+                <label style="font-weight:600; margin-bottom:6px; display:block;">Pilihan Jenis Pensiun</label>
+                <select id="skNonAsn_jenisPensiun" class="field-input" onchange="onJenisPensiunChangeSkNonAsn()">
+                  <option value="">-- Pilih Jenis Pensiun --</option>
+                  <option value="BUP">1. BUP (Batas Usia Pensiun)</option>
+                  <option value="Meninggal">2. Meninggal</option>
+                  <option value="Uzur">3. Uzur</option>
+                  <option value="Undur Diri">4. Undur Diri</option>
+                </select>
+              </div>
+
+              <!-- Template Selection -->
+              <div class="stack-field" style="margin-bottom: 16px;">
+                <label style="font-weight:600; margin-bottom:6px; display:block;">Pilih Tipe & Template SK Pensiun Non-ASN</label>
+                <div style="display:flex; gap:16px; margin-bottom:8px;">
+                  <label style="display:flex; align-items:center; gap:6px; font-weight:500; font-size:13px; cursor:pointer;">
+                    <input type="radio" name="skNonAsn_templateSelectType" value="gdocs" checked onchange="filterServiceTemplates('skNonAsn_templateSelect', 'gdocs')"> Google Docs (GDocs)
+                  </label>
+                  <label style="display:flex; align-items:center; gap:6px; font-weight:500; font-size:13px; cursor:pointer;">
+                    <input type="radio" name="skNonAsn_templateSelectType" value="docx" onchange="filterServiceTemplates('skNonAsn_templateSelect', 'docx')"> Microsoft Word (.docx)
+                  </label>
+                </div>
+                <select id="skNonAsn_templateSelect" class="field-input" required onchange="onSelectSkNonAsnTemplate()"></select>
+              </div>
+
+              <!-- Dynamic Form Container -->
+              <div id="skNonAsn_dynamicContainer" style="display:none; margin-top:20px; padding:16px; border:1px solid var(--border-color); border-radius:8px; background:var(--card-bg-subtle, rgba(0,0,0,0.02));">
+                <h4 style="margin-top:0; margin-bottom:12px; font-size:14px; color:var(--text-color);">Form Isian Dynamic SK Pensiun</h4>
+                <div class="helper-text" style="margin-bottom:12px;">Field dengan label <span style="color:#10b981; font-weight:600;">[Auto-filled]</span> terisi otomatis dari database pegawai, dan field lainnya dapat diisi secara manual.</div>
+                <div id="skNonAsn_dynamicFields" class="grid-2 kp-grid"></div>
+              </div>
+
+              <div class="actions-bar" style="margin-top:20px; display:flex; gap:12px;">
+                <button type="button" class="btn btn-outline" id="skNonAsn_previewBtn" style="flex:1; justify-content:center; padding:12px 24px; font-size:15px; font-weight:700;">
+                  👁️ Preview SK Pensiun
+                </button>
+                <button type="button" class="btn btn-primary" id="skNonAsn_generateBtn" style="flex:1; justify-content:center; padding:12px 24px; font-size:15px; font-weight:700;">
+                  🚀 Generate &amp; Terbitkan SK Pensiun
+                </button>
+              </div>
+            </div>
+
+            <!-- ---------- UPLOAD FINAL SK PENSIUN (peran admin/super_admin) ---------- -->
+            <div class="tab-panel" data-tab-group-panel="pensiun" id="tab-uploadSkPensiun">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                <div class="helper-text" style="margin:0;">
+                  Unggah file PDF SK Pensiun yang telah ditandatangani dan dicap basah sesuai nama usulan pegawai. User yang mengusulkan dapat melihat dan mengunduh file SK tersebut secara langsung.
+                </div>
+                <button type="button" class="btn btn-outline kp-small-btn" onclick="loadUploadSkPensiunList()">🔄 Refresh</button>
+              </div>
+              <div id="uploadSkPensiunList" class="ce-dashboard-list"></div>
+            </div>
+          </div>
+        </div>

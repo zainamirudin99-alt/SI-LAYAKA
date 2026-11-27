@@ -1,0 +1,15 @@
+<div class="view-panel" id="view-peran-akun" style="display:none;">
+          <div class="card kp-panel">
+            <div class="helper-text" style="margin-bottom:18px;">
+              Ubah peran akun seorang pegawai (Normal/User &rarr; Admin). Peran Super Admin tidak bisa diubah lewat menu ini.
+            </div>
+            <div class="stack-field">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:4px;">
+                <label class="kp-label" style="margin:0;">Cari Nama / NIP</label>
+                <button type="button" class="btn btn-outline kp-small-btn" onclick="loadPeranAkunList()">🔄 Refresh</button>
+              </div>
+              <input type="text" id="peranAkun_search" class="field-input" placeholder="Ketik untuk menyaring daftar di bawah..." />
+            </div>
+            <div id="peranAkunList" class="ce-dashboard-list" style="margin-top:16px;"></div>
+          </div>
+        </div>

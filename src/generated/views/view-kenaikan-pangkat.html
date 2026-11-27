@@ -1,0 +1,1103 @@
+<div class="view-panel" id="view-kenaikan-pangkat" style="display:none;">
+          <div class="card kp-panel">
+            <div class="tabs" data-tab-group="kp">
+              <button class="tab-btn active" data-tab-target="tab-checkEligible">0. Check Eligible</button>
+              <button class="tab-btn" data-tab-target="tab-optA">Opsi A: AK Konversi Tahunan</button>
+              <button class="tab-btn" data-tab-target="tab-optB">Opsi B: AK Konversi Kumulatif</button>
+              <button class="tab-btn" data-tab-target="tab-statusUsulan" id="tabBtnStatusUsulan" style="display:none;">Status Usulan Saya</button>
+              <button class="tab-btn" data-tab-target="tab-usulanMasuk" id="tabBtnUsulanMasuk" style="display:none;">📨 Usulan Masuk <span id="usulanMasukBadge" class="cdli-badge" style="display:none;"></span></button>
+              <button class="tab-btn" data-tab-target="tab-siapSk" id="tabBtnSiapSk" style="display:none;">📝 Siap Buat SK</button>
+              <button class="tab-btn" data-tab-target="tab-approvalSk" id="tabBtnApprovalSk" style="display:none;">🔑 Approval SK <span id="approvalSkBadge" class="cdli-badge" style="display:none; background:#ef4444; color:#fff;"></span></button>
+              <button class="tab-btn" data-tab-target="tab-uploadSk" id="tabBtnUploadSk" style="display:none;">📤 Upload Final SK</button>
+            </div>
+
+            <!-- ---------- CHECK ELIGIBLE ---------- -->
+            <div class="tab-panel active" data-tab-group-panel="kp" id="tab-checkEligible">
+
+              <!-- Dashboard eligible (skrining masa kerja) -- tampil SEBELUM pemilihan nama -->
+              <div class="ce-dashboard" id="ceDashboard">
+                <div class="ce-dashboard-header">
+                  <div style="display:flex; flex-direction:column; gap:4px; align-items:flex-start;">
+                    <span class="ce-dashboard-title">📊 Dashboard Eligible Kenaikan Pangkat Administratif</span>
+                    <span style="font-size:11.5px; color:var(--text-muted); font-weight:normal; font-style:italic;">* belum termasuk perhitungan angka kredit, perlu dihitung dengan kalkulator di bawah</span>
+                  </div>
+                  <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <span class="ce-dashboard-target" id="ceDashboardTarget"></span>
+                    <button type="button" class="btn btn-outline kp-small-btn" onclick="loadPromosiDashboard(currentSelectedTmt)">🔄 Refresh</button>
+                    <button type="button" class="btn btn-outline kp-small-btn" onclick="bukaModalSyaratKp()" style="font-weight:600; border-color:#3b82f6; color:#2563eb;">📋 Syarat-Syarat Kenaikan Pangkat</button>
+                    <button type="button" class="btn btn-primary kp-small-btn" id="ceDashboardAjukanUsulanBtn" style="display:none;">📨 Ajukan Usulan</button>
+                  </div>
+                </div>
+
+                <div id="ceSummaryWidgets" style="margin-top:18px;"></div>
+
+                <div id="ceDashboardLevel1" class="ce-dashboard-grid"></div>
+
+                <div id="ceDashboardLevel2" style="display:none;">
+                  <button type="button" class="ce-dashboard-back" data-back="1">&larr; Kembali ke daftar unit</button>
+                  <div class="ce-dashboard-grid" id="ceDashboardLevel2Grid"></div>
+                </div>
+
+                <div id="ceDashboardLevel3" style="display:none;">
+                  <button type="button" class="ce-dashboard-back" data-back="2">&larr; Kembali</button>
+                  <div id="ceDashboardLevel3List" class="ce-dashboard-list"></div>
+                </div>
+              </div>
+
+              <div class="stack-field autocomplete-wrap" style="margin-top:20px;">
+                <label class="kp-label">Search Nama</label>
+                <input type="text" id="subjectCE_input" class="field-input" placeholder="Cari Nama atau NIP pegawai..." autocomplete="off" />
+                <input type="hidden" id="subjectCE_nip" />
+                <div class="autocomplete-list" id="subjectCE_list"></div>
+              </div>
+
+              <div class="grid-2" style="margin-top:18px;">
+                <div class="stack-field">
+                  <label>Golongan (saat ini)</label>
+                  <select id="ce_golongan"></select>
+                  <div class="helper-text" id="ce_golonganAutoFillMsg">Otomatis dari data pegawai, dapat diubah bila perlu.</div>
+                </div>
+                <div class="stack-field">
+                  <label>TMT Golongan (saat ini)</label>
+                  <input type="date" id="ce_tmtGolonganSaatIni" class="field-input" />
+                  <div class="helper-text">Otomatis dari data pegawai, dapat diubah jika perlu.</div>
+                </div>
+                <div class="stack-field">
+                  <label>Jabatan</label>
+                  <select id="ce_jabatan"></select>
+                  <div class="helper-text" id="ce_jabatanAutoFillMsg">Otomatis dari data pegawai, dapat diubah bila perlu.</div>
+                </div>
+                <div class="stack-field">
+                  <label>TMT Jabatan (saat ini)</label>
+                  <input type="date" id="ce_tmtJabatanSaatIni" class="field-input" />
+                  <div class="helper-text">Otomatis dari data pegawai, dapat diubah jika perlu.</div>
+                </div>
+                <div class="stack-field grid-full" id="ce_tmtGolonganBaruWrap" style="display:none;">
+                  <label>TMT Golongan (baru)</label>
+                  <input type="text" id="ce_tmtGolonganBaru" class="field-input" placeholder="Ketik manual, cth: 1 Agustus 2026" />
+                  <div class="helper-text">Wajib diisi karena Golongan diubah dari data utama — TMT lama sudah tidak berlaku untuk golongan baru ini.</div>
+                </div>
+                <div class="stack-field grid-full" id="ce_tmtJabatanBaruWrap" style="display:none;">
+                  <label>TMT Jabatan (baru)</label>
+                  <input type="text" id="ce_tmtJabatanBaru" class="field-input" placeholder="Ketik manual, cth: 1 Agustus 2026" />
+                  <div class="helper-text">Wajib diisi karena Jabatan diubah dari data utama — TMT lama sudah tidak berlaku untuk jabatan baru ini.</div>
+                </div>
+
+                <div class="stack-field">
+                  <label>AK Integrasi</label>
+                  <input type="number" id="ce_akIntegrasi" step="any" />
+                </div>
+                <div class="stack-field">
+                  <label>Jabatan Saat Integrasi</label>
+                  <select id="ce_jabatanIntegrasi"></select>
+                </div>
+                <div class="stack-field">
+                  <label>Golongan Saat Integrasi</label>
+                  <select id="ce_golonganIntegrasi"></select>
+                </div>
+                <div class="stack-field">
+                  <label>Ada Ijazah Baru Setelah 2023</label>
+                  <select id="ce_ijazahBaru"></select>
+                  <div class="helper-text">Jika "Ada", nilai pendidikan dihitung 25% dari kebutuhan AK golongan sekarang.</div>
+                </div>
+              </div>
+
+              <div style="margin-top:18px;">
+                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+                  <label style="font-weight:700; font-size:14px;">Predikat SKP</label>
+                  <button type="button" class="btn btn-outline" id="ce_addPredikatRow" style="padding:6px 12px; font-size:12.5px;">+ Tambah</button>
+                </div>
+                <div style="overflow-x:auto;">
+                  <table class="dyn-table">
+                    <thead>
+                      <tr>
+                        <th>Tahun Penilaian</th>
+                        <th>Predikat</th>
+                        <th>Bulan Mulai Penilaian</th>
+                        <th>Bulan Akhir Penilaian</th>
+                        <th></th>
+                      </tr>
+                    </thead>
+                    <tbody id="ce_predikatTableBody"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="actions-bar">
+                <button class="btn btn-primary" id="ce_hitungBtn">Hitung / Cek Eligibility</button>
+              </div>
+
+              <div class="card" id="ce_resultCard" style="display:none; margin-top:18px; background:var(--surface-alt);">
+                <h3 style="margin-top:0;" id="ce_resultTitle">Hasil Perhitungan</h3>
+                <div id="ce_resultBody"></div>
+                <div class="actions-bar" style="justify-content:flex-start; margin-top:16px;">
+                  <button class="btn btn-primary" id="ce_ajukanUsulanBtn" style="display:none;">📨 Ajukan Usulan</button>
+                  <button class="btn btn-secondary" id="ce_lanjutABtn">Lanjut ke Opsi A →</button>
+                  <button class="btn btn-secondary" id="ce_lanjutBBtn">Lanjut ke Opsi B →</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- ---------- OPSI A ---------- -->
+            <div class="tab-panel" data-tab-group-panel="kp" id="tab-optA">
+              <div class="helper-text" style="margin-bottom:14px;">
+                Angka pada dokumen yang dihasilkan (AK Konversi Tahunan) mengikuti rumus baku sesuai format Surat Keputusan, dan bisa berbeda dari estimasi cepat di tab "0. Check Eligible".
+              </div>
+
+              <div class="kp-entries-toolbar" style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+                <span class="helper-text" style="margin:0; flex:1;">Tiap entri menghasilkan satu bagian dokumen. Beberapa entri akan digabung jadi <strong>satu file</strong> saat Preview/Generate.</span>
+                <div style="display:flex; gap:8px;">
+                  <button type="button" class="btn btn-outline" id="optA_copyEntryBtn" style="border-color:#1976d2; color:#1976d2;">📄 Salin Data Pertama</button>
+                  <button type="button" class="btn btn-outline" id="optA_addEntryBtn">+ Tambah Data</button>
+                </div>
+              </div>
+
+              <div id="optA_entriesContainer"></div>
+
+              <div class="stack-field" style="margin-top: 16px; margin-bottom: 8px;">
+                <label style="font-weight:600; margin-bottom:6px; display:block;">Pilih Tipe & Template</label>
+                <div style="display:flex; gap:16px; margin-bottom:8px;">
+                  <label style="display:flex; align-items:center; gap:6px; font-weight:500; font-size:13px; cursor:pointer;">
+                    <input type="radio" name="optA_templateSelectType" value="gdocs" checked onchange="filterServiceTemplates('optA_templateSelect', 'gdocs')"> Google Docs (GDocs)
+                  </label>
+                  <label style="display:flex; align-items:center; gap:6px; font-weight:500; font-size:13px; cursor:pointer;">
+                    <input type="radio" name="optA_templateSelectType" value="docx" onchange="filterServiceTemplates('optA_templateSelect', 'docx')"> Microsoft Word (.docx)
+                  </label>
+                </div>
+                <select id="optA_templateSelect" class="field-input" required></select>
+              </div>
+
+              <div class="actions-bar">
+                <button class="btn btn-outline" id="optA_previewBtn">Preview</button>
+                <button class="btn btn-primary" id="optA_generateBtn">Generate</button>
+              </div>
+            </div>
+
+            <!-- ---------- OPSI B ---------- -->
+            <div class="tab-panel" data-tab-group-panel="kp" id="tab-optB">
+              <div class="helper-text" style="margin-bottom:14px;">
+                Angka pada dokumen yang dihasilkan (AK Konversi Kumulatif), termasuk Rekomendasi, mengikuti rumus baku sesuai format Surat Keputusan, dan bisa berbeda dari estimasi cepat di tab "0. Check Eligible".
+              </div>
+
+              <div class="kp-entries-toolbar" style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+                <span class="helper-text" style="margin:0; flex:1;">Tiap entri menghasilkan satu bagian dokumen. Beberapa entri akan digabung jadi <strong>satu file</strong> saat Preview/Generate.</span>
+                <div style="display:flex; gap:8px;">
+                  <button type="button" class="btn btn-outline" id="optB_copyEntryBtn" style="border-color:#1976d2; color:#1976d2;">📄 Salin Data Pertama</button>
+                  <button type="button" class="btn btn-outline" id="optB_addEntryBtn">+ Tambah Data</button>
+                </div>
+              </div>
+
+              <div id="optB_entriesContainer"></div>
+
+              <div class="stack-field" style="margin-top: 16px; margin-bottom: 8px;">
+                <label style="font-weight:600; margin-bottom:6px; display:block;">Pilih Tipe & Template</label>
+                <div style="display:flex; gap:16px; margin-bottom:8px;">
+                  <label style="display:flex; align-items:center; gap:6px; font-weight:500; font-size:13px; cursor:pointer;">
+                    <input type="radio" name="optB_templateSelectType" value="gdocs" checked onchange="filterServiceTemplates('optB_templateSelect', 'gdocs')"> Google Docs (GDocs)
+                  </label>
+                  <label style="display:flex; align-items:center; gap:6px; font-weight:500; font-size:13px; cursor:pointer;">
+                    <input type="radio" name="optB_templateSelectType" value="docx" onchange="filterServiceTemplates('optB_templateSelect', 'docx')"> Microsoft Word (.docx)
+                  </label>
+                </div>
+                <select id="optB_templateSelect" class="field-input" required></select>
+              </div>
+
+              <div class="actions-bar">
+                <button class="btn btn-outline" id="optB_previewBtn">Preview</button>
+                <button class="btn btn-primary" id="optB_generateBtn">Generate</button>
+              </div>
+            </div>
+
+            <!-- ---------- STATUS USULAN SAYA (peran user) ---------- -->
+            <div class="tab-panel" data-tab-group-panel="kp" id="tab-statusUsulan">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                <div class="helper-text" style="margin:0;">Daftar pegawai yang pernah Anda ajukan untuk Kenaikan Pangkat, beserta status terkini.</div>
+                <button type="button" class="btn btn-outline kp-small-btn" onclick="loadStatusUsulanSaya()">🔄 Refresh</button>
+              </div>
+              <div id="statusUsulanList" class="ce-dashboard-list"></div>
+            </div>
+
+            <!-- ---------- USULAN MASUK (peran admin/super_admin) ---------- -->
+            <div class="tab-panel" data-tab-group-panel="kp" id="tab-usulanMasuk">
+              <div class="helper-text" style="margin-bottom:14px;">
+                Dashboard Usulan Masuk Kenaikan Pangkat. Admin & Super Admin dapat menginput usulan, memantau pie chart statistik usulan berdasarkan status, serta melihat tabel usulan yang dikelompokkan secara otomatis berdasarkan TMT (Tahun &amp; Bulan).
+              </div>
+
+              <!-- Layout Bagian Atas: Pie Chart Dashboard & Statistic Cards -->
+              <div class="um-dashboard-card" style="margin-bottom:24px;">
+                <div class="um-dashboard-header">
+                  <h3 style="margin:0; font-size:16px; font-weight:700; color:var(--text-main);">📊 Dashboard Status Usulan Masuk</h3>
+                  <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <div style="display:flex; align-items:center; gap:4px;">
+                      <label class="kp-label" for="umYearFilterSelect" style="margin:0; font-weight:700; font-size:12px;">Tahun:</label>
+                      <select id="umYearFilterSelect" class="field-input" onchange="onUmYearFilterChange()" style="padding:4px 8px; font-weight:700; border-color:var(--primary); min-height:34px;">
+                        <option value="ALL" selected>Semua Tahun</option>
+                        <option value="2026">Tahun 2026</option>
+                        <option value="2027">Tahun 2027</option>
+                        <option value="2028">Tahun 2028</option>
+                        <option value="2025">Tahun 2025</option>
+                        <option value="2024">Tahun 2024</option>
+                      </select>
+                    </div>
+
+                    <div style="display:flex; align-items:center; gap:4px;">
+                      <label class="kp-label" for="umJenisFilterSelect" style="margin:0; font-weight:700; font-size:12px;">Jenis:</label>
+                      <select id="umJenisFilterSelect" class="field-input" onchange="onUmYearFilterChange()" style="padding:4px 8px; font-weight:700; border-color:var(--primary); min-height:34px;">
+                        <option value="ALL" selected>Semua Jenis</option>
+                        <option value="Dosen">Dosen</option>
+                        <option value="Tendik">Tendik</option>
+                      </select>
+                    </div>
+
+                    <div style="display:flex; align-items:center; gap:4px;">
+                      <label class="kp-label" for="umStatusKepFilterSelect" style="margin:0; font-weight:700; font-size:12px;">Status Pegawai:</label>
+                      <select id="umStatusKepFilterSelect" class="field-input" onchange="onUmYearFilterChange()" style="padding:4px 8px; font-weight:700; border-color:var(--primary); min-height:34px;">
+                        <option value="ALL" selected>Semua Status</option>
+                        <option value="PNS">PNS</option>
+                        <option value="PPPK">PPPK</option>
+                        <option value="Tetap Non-PNS">Tetap Non-PNS</option>
+                        <option value="Kontrak">Kontrak</option>
+                      </select>
+                    </div>
+
+                    <div style="display:flex; align-items:center; gap:4px;">
+                      <label class="kp-label" for="umUnitFilterSelect" style="margin:0; font-weight:700; font-size:12px;">Unit:</label>
+                      <select id="umUnitFilterSelect" class="field-input" onchange="onUmYearFilterChange()" style="padding:4px 8px; font-weight:700; border-color:var(--primary); min-height:34px; max-width:180px;">
+                        <option value="ALL" selected>Semua Unit</option>
+                      </select>
+                    </div>
+
+                    <button type="button" class="btn btn-outline kp-small-btn" onclick="loadUsulanMasukTmtDashboard()">🔄 Refresh</button>
+                    <button type="button" class="btn btn-outline kp-small-btn" style="color:var(--danger); border-color:var(--danger);" onclick="deleteAllUsulanMasukBulk()" title="Hapus seluruh data usulan dari database">🗑️ Hapus Data</button>
+                    <button type="button" class="btn btn-outline kp-small-btn" onclick="openEksporUsulanMasukModal()" title="Ekspor data usulan masuk ke Word, Gdocs, Excel, atau Spreadsheet">📥 Ekspor Data</button>
+                  </div>
+                </div>
+                
+                <div class="um-dashboard-body">
+                  <div class="um-chart-container">
+                    <canvas id="usulanStatusPieChart" width="220" height="220"></canvas>
+                  </div>
+                  <div class="um-stats-grid" id="usulanStatusStatsGrid">
+                    <div class="um-stat-card stat-dsdm stat-dosdm" onclick="openStatusDetailModal('Diterima DOSDM')" title="Klik untuk lihat daftar nama">
+                      <div class="um-stat-value" id="statCountDSDM">0</div>
+                      <div class="um-stat-label">Diterima DOSDM</div>
+                    </div>
+                    <div class="um-stat-card stat-siasn" onclick="openStatusDetailModal('Diajukan SIASN')" title="Klik untuk lihat daftar nama">
+                      <div class="um-stat-value" id="statCountSIASN">0</div>
+                      <div class="um-stat-label">Diajukan SIASN</div>
+                    </div>
+                    <div class="um-stat-card stat-pertek" onclick="openStatusDetailModal('TTD Pertek')" title="Klik untuk lihat daftar nama">
+                      <div class="um-stat-value" id="statCountPertek">0</div>
+                      <div class="um-stat-label">TTD Pertek</div>
+                    </div>
+                    <div class="um-stat-card stat-sk" onclick="openStatusDetailModal('SK Berhasil')" title="Klik untuk lihat daftar nama">
+                      <div class="um-stat-value" id="statCountSK">0</div>
+                      <div class="um-stat-label">SK Berhasil</div>
+                    </div>
+                    <div class="um-stat-card stat-perbaikan" onclick="openStatusDetailModal('Perbaikan')" title="Klik untuk lihat daftar nama">
+                      <div class="um-stat-value" id="statCountPerbaikan">0</div>
+                      <div class="um-stat-label">Perbaikan</div>
+                    </div>
+                    <div class="um-stat-card stat-belumbisa" onclick="openStatusDetailModal('Belum Eligible')" title="Klik untuk lihat daftar nama">
+                      <div class="um-stat-value" id="statCountBelumEligible">0</div>
+                      <div class="um-stat-label">Belum Eligible</div>
+                    </div>
+                    <div class="um-stat-card stat-pensiun" onclick="openStatusDetailModal('Pensiun')" title="Klik untuk lihat daftar nama">
+                      <div class="um-stat-value" id="statCountPensiun">0</div>
+                      <div class="um-stat-label">Pensiun</div>
+                    </div>
+                    <div class="um-stat-card stat-total" onclick="openStatusDetailModal('ALL')" title="Klik untuk lihat seluruh usulan">
+                      <div class="um-stat-value" id="statCountTotal">0</div>
+                      <div class="um-stat-label">Total Usulan</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- POP-UP MODAL DAFTAR PEGAWAI & UBAH STATUS BY DASHBOARD CLICK -->
+              <div id="umStatusDetailModal" class="um-import-card" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; z-index:99999; background:rgba(0,0,0,0.6); backdrop-filter:blur(4px); padding:20px; overflow-y:auto;">
+                <div style="max-width:960px; margin:30px auto; background:var(--surface); border-radius:16px; border:2px solid var(--primary); padding:24px; box-shadow:0 10px 40px rgba(0,0,0,0.3);">
+                  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; padding-bottom:12px; border-bottom:1px solid var(--border);">
+                    <div>
+                      <h3 style="margin:0; font-size:18px; font-weight:700; color:var(--primary);" id="umModalTitle">📋 Daftar Usulan Status: Diterima DOSDM</h3>
+                      <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">Anda dapat mencari pegawai dan langsung mengubah statusnya di bawah ini.</div>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:8px;">
+                      <button type="button" class="btn btn-outline kp-small-btn" onclick="refreshStatusDetailModal()">🔄 Refresh</button>
+                      <button type="button" class="btn btn-outline kp-small-btn" onclick="closeStatusDetailModal()">✕ Tutup</button>
+                    </div>
+                  </div>
+
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:16px;">
+                    <input type="text" id="umModalSearchInput" class="field-input" placeholder="🔍 Cari Nama, NIP, atau Unit pegawai..." onkeyup="filterStatusDetailModalRows()" style="max-width:360px;" />
+                    <div style="font-size:13px; font-weight:600; color:var(--text-muted);">
+                      Menampilkan <span id="umModalCount" style="color:var(--primary); font-weight:800;">0</span> pegawai
+                    </div>
+                  </div>
+
+                  <div style="overflow-x:auto; max-height:450px; border:1px solid var(--border); border-radius:10px;">
+                    <table class="tmt-table" id="umModalTable">
+                      <thead>
+                        <tr>
+                          <th style="width:40px;">No</th>
+                          <th>Nama Pegawai</th>
+                          <th>NIP / Unit / Jabatan</th>
+                          <th>Proyeksi Pangkat/Golongan</th>
+                          <th>TMT</th>
+                          <th>Status Saat Ini</th>
+                          <th>Ubah Status</th>
+                          <th style="width:80px; text-align:center;">Aksi</th>
+                        </tr>
+                      </thead>
+                      <tbody id="umModalTbody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              <!-- POP-UP MODAL EKSPOR DATA USULAN MASUK -->
+              <div id="umEksporModal" class="um-import-card" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; z-index:100003; background:rgba(0,0,0,0.65); backdrop-filter:blur(5px); padding:20px; overflow-y:auto;">
+                <div style="max-width:760px; margin:30px auto; background:var(--surface); border-radius:16px; border:2px solid var(--primary); padding:24px; box-shadow:0 12px 48px rgba(0,0,0,0.35);">
+                  <!-- Header -->
+                  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; padding-bottom:12px; border-bottom:1px solid var(--border);">
+                    <div style="display:flex; align-items:center; gap:10px;">
+                      <div style="width:40px; height:40px; border-radius:10px; background:rgba(37,99,235,0.12); color:var(--primary); display:flex; align-items:center; justify-content:center; font-size:20px;">
+                        📥
+                      </div>
+                      <div>
+                        <h3 style="margin:0; font-size:18px; font-weight:700; color:var(--primary);">Ekspor Data Usulan Masuk</h3>
+                        <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">Filter data usulan kenaikan pangkat lalu unduh ke Word, Gdocs, Excel, atau Spreadsheet.</div>
+                      </div>
+                    </div>
+                    <button type="button" class="btn btn-outline kp-small-btn" onclick="closeEksporUsulanMasukModal()">✕ Tutup</button>
+                  </div>
+
+                  <!-- Form Filter Ekspor -->
+                  <div style="display:flex; flex-direction:column; gap:16px;">
+                    <!-- Filter 1: Status Usulan -->
+                    <div class="um-ekspor-section">
+                      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                        <label class="kp-label" style="font-weight:700; font-size:13px; color:var(--text-main); margin:0;">
+                          1. Status Usulan:
+                        </label>
+                        <div style="display:flex; gap:6px;">
+                          <button type="button" class="btn btn-outline kp-small-btn" style="padding:2px 8px; font-size:11px;" onclick="toggleAllEksporCheckboxes('umEksporStatusGroup', true)">Pilih Semua</button>
+                          <button type="button" class="btn btn-outline kp-small-btn" style="padding:2px 8px; font-size:11px;" onclick="toggleAllEksporCheckboxes('umEksporStatusGroup', false)">Hapus Semua</button>
+                        </div>
+                      </div>
+                      <div id="umEksporStatusGroup" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:8px;">
+                        <label class="um-ekspor-check-item">
+                          <input type="checkbox" name="umEksporStatus" value="Diterima DOSDM" checked onchange="updateEksporPreviewCount()" />
+                          <span class="badge-status dsdm" style="padding:2px 8px; font-size:11px;">Diterima DOSDM</span>
+                        </label>
+                        <label class="um-ekspor-check-item">
+                          <input type="checkbox" name="umEksporStatus" value="Diajukan SIASN" checked onchange="updateEksporPreviewCount()" />
+                          <span class="badge-status siasn" style="padding:2px 8px; font-size:11px;">Diajukan SIASN</span>
+                        </label>
+                        <label class="um-ekspor-check-item">
+                          <input type="checkbox" name="umEksporStatus" value="TTD Pertek" checked onchange="updateEksporPreviewCount()" />
+                          <span class="badge-status pertek" style="padding:2px 8px; font-size:11px;">TTD Pertek</span>
+                        </label>
+                        <label class="um-ekspor-check-item">
+                          <input type="checkbox" name="umEksporStatus" value="SK Berhasil" checked onchange="updateEksporPreviewCount()" />
+                          <span class="badge-status sk" style="padding:2px 8px; font-size:11px;">SK Berhasil</span>
+                        </label>
+                        <label class="um-ekspor-check-item">
+                          <input type="checkbox" name="umEksporStatus" value="Perbaikan" checked onchange="updateEksporPreviewCount()" />
+                          <span class="badge-status perbaikan" style="padding:2px 8px; font-size:11px;">Perbaikan</span>
+                        </label>
+                        <label class="um-ekspor-check-item">
+                          <input type="checkbox" name="umEksporStatus" value="Belum Eligible" checked onchange="updateEksporPreviewCount()" />
+                          <span class="badge-status belumbisa" style="padding:2px 8px; font-size:11px;">Belum Eligible</span>
+                        </label>
+                        <label class="um-ekspor-check-item">
+                          <input type="checkbox" name="umEksporStatus" value="Pensiun" checked onchange="updateEksporPreviewCount()" />
+                          <span class="badge-status pensiun" style="padding:2px 8px; font-size:11px;">Pensiun</span>
+                        </label>
+                      </div>
+                    </div>
+
+                    <!-- Filter 2: Multi-Tahun -->
+                    <div class="um-ekspor-section">
+                      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                        <label class="kp-label" style="font-weight:700; font-size:13px; color:var(--text-main); margin:0;">
+                          2. Tahun (Multi-Tahun):
+                        </label>
+                        <div style="display:flex; gap:6px;">
+                          <button type="button" class="btn btn-outline kp-small-btn" style="padding:2px 8px; font-size:11px;" onclick="toggleAllEksporCheckboxes('umEksporYearContainer', true)">Pilih Semua</button>
+                          <button type="button" class="btn btn-outline kp-small-btn" style="padding:2px 8px; font-size:11px;" onclick="toggleAllEksporCheckboxes('umEksporYearContainer', false)">Hapus Semua</button>
+                        </div>
+                      </div>
+                      <div id="umEksporYearContainer" style="display:flex; flex-wrap:wrap; gap:8px;">
+                        <!-- Checkboxes tahun diisi dinamis dari data -->
+                      </div>
+                    </div>
+
+                    <!-- Filter 3: Jenis Pegawai & Status Kepegawaian -->
+                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px;">
+                      <div>
+                        <label class="kp-label" for="umEksporJenisSelect" style="font-weight:700; font-size:13px; color:var(--text-main); margin-bottom:6px; display:block;">
+                          3. Jenis Pegawai:
+                        </label>
+                        <select id="umEksporJenisSelect" class="field-input" onchange="updateEksporPreviewCount()" style="width:100%; box-sizing:border-box; font-weight:600;">
+                          <option value="ALL" selected>Semua Jenis (Dosen & Tendik)</option>
+                          <option value="Dosen">Hanya Dosen</option>
+                          <option value="Tendik">Hanya Tendik</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label class="kp-label" for="umEksporStatusKepSelect" style="font-weight:700; font-size:13px; color:var(--text-main); margin-bottom:6px; display:block;">
+                          Status Kepegawaian (Opsional):
+                        </label>
+                        <select id="umEksporStatusKepSelect" class="field-input" onchange="updateEksporPreviewCount()" style="width:100%; box-sizing:border-box; font-weight:600;">
+                          <option value="ALL" selected>Semua Status Kepegawaian</option>
+                          <option value="PNS">PNS</option>
+                          <option value="PPPK">PPPK</option>
+                          <option value="Tetap Non-PNS">Tetap Non-PNS</option>
+                          <option value="Kontrak">Kontrak</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <!-- Filter 4: TMT Bulan (Multi-Bulan) -->
+                    <div class="um-ekspor-section">
+                      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                        <label class="kp-label" style="font-weight:700; font-size:13px; color:var(--text-main); margin:0;">
+                          4. Bulan TMT (Multi-Bulan):
+                        </label>
+                        <div style="display:flex; gap:6px;">
+                          <button type="button" class="btn btn-outline kp-small-btn" style="padding:2px 8px; font-size:11px;" onclick="toggleAllEksporCheckboxes('umEksporMonthGroup', true)">Pilih Semua</button>
+                          <button type="button" class="btn btn-outline kp-small-btn" style="padding:2px 8px; font-size:11px;" onclick="toggleAllEksporCheckboxes('umEksporMonthGroup', false)">Hapus Semua</button>
+                        </div>
+                      </div>
+                      <div id="umEksporMonthGroup" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(105px, 1fr)); gap:6px;">
+                        <label class="um-ekspor-check-item"><input type="checkbox" name="umEksporMonth" value="Januari" checked onchange="updateEksporPreviewCount()" /> <span>Januari</span></label>
+                        <label class="um-ekspor-check-item"><input type="checkbox" name="umEksporMonth" value="Februari" checked onchange="updateEksporPreviewCount()" /> <span>Februari</span></label>
+                        <label class="um-ekspor-check-item"><input type="checkbox" name="umEksporMonth" value="Maret" checked onchange="updateEksporPreviewCount()" /> <span>Maret</span></label>
+                        <label class="um-ekspor-check-item"><input type="checkbox" name="umEksporMonth" value="April" checked onchange="updateEksporPreviewCount()" /> <span>April</span></label>
+                        <label class="um-ekspor-check-item"><input type="checkbox" name="umEksporMonth" value="Mei" checked onchange="updateEksporPreviewCount()" /> <span>Mei</span></label>
+                        <label class="um-ekspor-check-item"><input type="checkbox" name="umEksporMonth" value="Juni" checked onchange="updateEksporPreviewCount()" /> <span>Juni</span></label>
+                        <label class="um-ekspor-check-item"><input type="checkbox" name="umEksporMonth" value="Juli" checked onchange="updateEksporPreviewCount()" /> <span>Juli</span></label>
+                        <label class="um-ekspor-check-item"><input type="checkbox" name="umEksporMonth" value="Agustus" checked onchange="updateEksporPreviewCount()" /> <span>Agustus</span></label>
+                        <label class="um-ekspor-check-item"><input type="checkbox" name="umEksporMonth" value="September" checked onchange="updateEksporPreviewCount()" /> <span>September</span></label>
+                        <label class="um-ekspor-check-item"><input type="checkbox" name="umEksporMonth" value="Oktober" checked onchange="updateEksporPreviewCount()" /> <span>Oktober</span></label>
+                        <label class="um-ekspor-check-item"><input type="checkbox" name="umEksporMonth" value="November" checked onchange="updateEksporPreviewCount()" /> <span>November</span></label>
+                        <label class="um-ekspor-check-item"><input type="checkbox" name="umEksporMonth" value="Desember" checked onchange="updateEksporPreviewCount()" /> <span>Desember</span></label>
+                      </div>
+                    </div>
+
+                    <!-- Pilihan Format Ekspor -->
+                    <div class="um-ekspor-section" style="background:var(--surface-alt); border-radius:12px; padding:14px; border:1px solid var(--border);">
+                      <label class="kp-label" style="font-weight:700; font-size:13px; color:var(--text-main); margin-bottom:10px; display:block;">
+                        5. Pilihan Format Ekspor:
+                      </label>
+                      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px;">
+                        <label class="um-format-card active" id="umFormatCard_word">
+                          <input type="radio" name="umEksporFormat" value="word" checked onchange="updateEksporFormatUI()" style="display:none;" />
+                          <div class="um-format-icon">📄</div>
+                          <div class="um-format-title">Word (.docx)</div>
+                          <div class="um-format-desc">Tabel dokumen Word</div>
+                        </label>
+                        <label class="um-format-card" id="umFormatCard_gdocs">
+                          <input type="radio" name="umEksporFormat" value="gdocs" onchange="updateEksporFormatUI()" style="display:none;" />
+                          <div class="um-format-icon">🌐</div>
+                          <div class="um-format-title">Google Docs</div>
+                          <div class="um-format-desc">Buka di Google Docs</div>
+                        </label>
+                        <label class="um-format-card" id="umFormatCard_excel">
+                          <input type="radio" name="umEksporFormat" value="excel" onchange="updateEksporFormatUI()" style="display:none;" />
+                          <div class="um-format-icon">📊</div>
+                          <div class="um-format-title">Excel (.xlsx)</div>
+                          <div class="um-format-desc">Spreadsheet XLSX</div>
+                        </label>
+                        <label class="um-format-card" id="umFormatCard_spreadsheet">
+                          <input type="radio" name="umEksporFormat" value="spreadsheet" onchange="updateEksporFormatUI()" style="display:none;" />
+                          <div class="um-format-icon">📈</div>
+                          <div class="um-format-title">Spreadsheet</div>
+                          <div class="um-format-desc">Google Spreadsheet</div>
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Footer Summary & Action -->
+                  <div style="display:flex; justify-content:space-between; align-items:center; margin-top:20px; padding-top:14px; border-top:1px solid var(--border); flex-wrap:wrap; gap:12px;">
+                    <div style="font-size:13.5px; color:var(--text-main);">
+                      📊 Data terpilih: <strong id="umEksporPreviewCount" style="color:var(--primary); font-size:16px;">0</strong> usulan pegawai.
+                    </div>
+                    <div style="display:flex; align-items:center; gap:8px;">
+                      <button type="button" class="btn btn-outline kp-small-btn" onclick="closeEksporUsulanMasukModal()">Batal</button>
+                      <button type="button" id="btnSubmitEksporUsulan" class="btn btn-primary kp-small-btn" onclick="executeEksporUsulanMasuk()" style="font-weight:700; min-width:140px; display:inline-flex; align-items:center; justify-content:center; gap:6px;">
+                        <span>🚀</span> <span id="btnSubmitEksporText">Ekspor Sekarang</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- POP-UP MODAL HASIL LINK EKSPOR (GDOCS & SPREADSHEET) -->
+              <div id="umEksporLinkResultModal" class="um-ekspor-result-overlay">
+                <div class="um-ekspor-result-card" role="dialog" aria-modal="true" aria-labelledby="umEksporResultTitle">
+                  <!-- Header Modal -->
+                  <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:16px;">
+                    <div style="display:flex; align-items:center; gap:12px;">
+                      <div id="umEksporResultIconWrap" style="width:44px; height:44px; border-radius:12px; display:flex; align-items:center; justify-content:center; font-size:24px; background:rgba(37,99,235,0.12); color:#2563eb;">
+                        🌐
+                      </div>
+                      <div>
+                        <div id="umEksporResultBadge" style="display:inline-block; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; padding:2px 8px; border-radius:20px; margin-bottom:3px; background:rgba(37,99,235,0.12); color:#2563eb;">
+                          Google Docs
+                        </div>
+                        <h3 id="umEksporResultTitle" style="margin:0; font-size:17px; font-weight:700; color:var(--text-main);">
+                          Tautan Dokumen Berhasil Dibuat
+                        </h3>
+                      </div>
+                    </div>
+                    <button type="button" class="btn btn-outline kp-small-btn" onclick="closeEksporLinkResultModal()" style="padding:4px 10px; font-size:12px;">✕</button>
+                  </div>
+
+                  <!-- Ringkasan Ekspor Card -->
+                  <div style="background:var(--surface-alt); border:1px solid var(--border); border-radius:10px; padding:12px 14px; margin-bottom:16px;">
+                    <div style="font-size:12.5px; color:var(--text-main); margin-bottom:6px; display:flex; align-items:center; gap:6px;">
+                      <span>👥</span> <span>Total: <strong id="umEksporResultCount" style="color:var(--primary);">0</strong> Pegawai diekspor</span>
+                    </div>
+                    <div id="umEksporResultFilter" style="font-size:11.5px; color:var(--text-muted); line-height:1.4;">
+                      Filter: Semua Usulan
+                    </div>
+                  </div>
+
+                  <!-- Input Link Tautan & Tombol Salin -->
+                  <div style="margin-bottom:18px;">
+                    <label for="umEksporResultLinkInput" style="display:block; font-size:12px; font-weight:700; color:var(--text-main); margin-bottom:6px;">
+                      Tautan File:
+                    </label>
+                    <div style="display:flex; gap:8px;">
+                      <input type="text" id="umEksporResultLinkInput" class="field-input" readonly onclick="this.select()" style="font-size:12px; font-family:monospace; background:var(--surface-alt); width:100%; border-radius:8px;" />
+                      <button type="button" class="btn btn-outline" onclick="salinLinkEksporResult()" style="white-space:nowrap; padding:6px 14px; font-size:12.5px; font-weight:600; display:inline-flex; align-items:center; gap:5px;">
+                        <span>📋</span> <span>Salin</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Tombol Aksi Buka di Tab Baru & Cadangan -->
+                  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; border-top:1px solid var(--border); padding-top:16px;">
+                    <button type="button" id="btnUnduhManualEkspor" class="btn btn-outline kp-small-btn" style="font-size:11.5px; display:none;" onclick="triggerUnduhManualEkspor()">
+                      <span>⬇</span> <span>Unduh Cadangan</span>
+                    </button>
+                    <div style="display:flex; gap:8px; margin-left:auto;">
+                      <button type="button" class="btn btn-secondary kp-small-btn" onclick="closeEksporLinkResultModal()">
+                        Tutup
+                      </button>
+                      <a id="btnBukaLinkEkspor" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary kp-small-btn" style="display:inline-flex; align-items:center; gap:6px; font-weight:700; text-decoration:none;">
+                        <span>🌐</span> <span id="btnBukaLinkEksporText">Buka Dokumen ↗</span>
+                      </a>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- POP-UP MODAL EDIT USULAN MASUK -->
+              <div id="modalEditUsulanMasuk" class="um-import-card" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; z-index:100002; background:rgba(0,0,0,0.65); backdrop-filter:blur(5px); padding:20px; overflow-y:auto;">
+                <div style="max-width:680px; margin:40px auto; background:var(--surface); border-radius:16px; border:2px solid var(--primary); padding:24px; box-shadow:0 12px 48px rgba(0,0,0,0.35);">
+                  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; padding-bottom:12px; border-bottom:1px solid var(--border);">
+                    <div style="display:flex; align-items:center; gap:10px;">
+                      <div style="width:36px; height:36px; border-radius:8px; background:rgba(37,99,235,0.12); color:var(--primary); display:flex; align-items:center; justify-content:center; font-size:18px;">
+                        ✏️
+                      </div>
+                      <div>
+                        <h3 style="margin:0; font-size:17px; font-weight:700; color:var(--text);">Edit Data Usulan Kenaikan Pangkat</h3>
+                        <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">Perbarui rincian usulan pegawai yang telah masuk.</div>
+                      </div>
+                    </div>
+                    <button type="button" class="btn btn-outline kp-small-btn" onclick="closeEditUsulanModal()">✕ Tutup</button>
+                  </div>
+
+                  <form id="formEditUsulanMasuk" onsubmit="event.preventDefault(); saveEditUsulanModal();">
+                    <input type="hidden" id="editUmId" />
+                    <input type="hidden" id="editUmOriginalNip" />
+
+                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:14px; margin-bottom:14px;">
+                      <div>
+                        <label class="label-tech" style="font-size:11.5px; color:var(--text); margin-bottom:5px; display:block;">Nama Lengkap Pegawai *</label>
+                        <input type="text" id="editUmNama" class="field-input" placeholder="Nama Lengkap beserta Gelar" required style="width:100%; box-sizing:border-box;" />
+                      </div>
+                      <div>
+                        <label class="label-tech" style="font-size:11.5px; color:var(--text); margin-bottom:5px; display:block;">NIP Pegawai</label>
+                        <input type="text" id="editUmNip" class="field-input" placeholder="18 digit NIP" style="width:100%; box-sizing:border-box;" />
+                      </div>
+                    </div>
+
+                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:14px; margin-bottom:14px;">
+                      <div>
+                        <label class="label-tech" style="font-size:11.5px; color:var(--text); margin-bottom:5px; display:block;">Fakultas / Unit Kerja</label>
+                        <input type="text" id="editUmUnit" class="field-input" placeholder="Unit Kerja / Fakultas" style="width:100%; box-sizing:border-box;" />
+                      </div>
+                      <div>
+                        <label class="label-tech" style="font-size:11.5px; color:var(--text); margin-bottom:5px; display:block;">Jabatan Fungsional / Pelaksana</label>
+                        <input type="text" id="editUmJabatan" class="field-input" placeholder="Jabatan" style="width:100%; box-sizing:border-box;" />
+                      </div>
+                    </div>
+
+                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:14px; margin-bottom:14px;">
+                      <div>
+                        <label class="label-tech" style="font-size:11.5px; color:var(--text); margin-bottom:5px; display:block;">Jenis Pegawai</label>
+                        <select id="editUmJenisPegawai" class="field-input" style="width:100%; box-sizing:border-box;">
+                          <option value="Tendik">Tendik (Tenaga Kependidikan)</option>
+                          <option value="Dosen">Dosen</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label class="label-tech" style="font-size:11.5px; color:var(--text); margin-bottom:5px; display:block;">Status Kepegawaian</label>
+                        <select id="editUmStatusKepegawaian" class="field-input" style="width:100%; box-sizing:border-box;">
+                          <option value="PNS">PNS (Pegawai Negeri Sipil)</option>
+                          <option value="PPPK">PPPK</option>
+                          <option value="Tetap Non-PNS">Tetap Non-PNS</option>
+                          <option value="Kontrak">Kontrak</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:14px; margin-bottom:14px;">
+                      <div>
+                        <label class="label-tech" style="font-size:11.5px; color:var(--text); margin-bottom:5px; display:block;">Golongan Lama</label>
+                        <input type="text" id="editUmGolLama" class="field-input" placeholder="cth: III/b" style="width:100%; box-sizing:border-box;" />
+                      </div>
+                      <div>
+                        <label class="label-tech" style="font-size:11.5px; color:var(--text-bottom); margin-bottom:5px; display:block;">Golongan Baru (Proyeksi)</label>
+                        <input type="text" id="editUmGolBaru" class="field-input" placeholder="cth: III/c" style="width:100%; box-sizing:border-box;" />
+                      </div>
+                      <div>
+                        <label class="label-tech" style="font-size:11.5px; color:var(--text); margin-bottom:5px; display:block;">Periode TMT Usulan</label>
+                        <input type="text" id="editUmTmt" class="field-input" placeholder="cth: November 2026" style="width:100%; box-sizing:border-box;" />
+                      </div>
+                    </div>
+
+                    <div style="margin-bottom:14px;">
+                      <label class="label-tech" style="font-size:11.5px; color:var(--text); margin-bottom:5px; display:block;">Status Usulan</label>
+                      <select id="editUmStatus" class="field-input" style="width:100%; box-sizing:border-box;" onchange="handleEditUmStatusChange(this.value)">
+                        <option value="Diterima DOSDM">Diterima DOSDM</option>
+                        <option value="Diajukan SIASN">Diajukan SIASN</option>
+                        <option value="TTD Pertek">TTD Pertek</option>
+                        <option value="SK Berhasil">SK Berhasil</option>
+                        <option value="Perbaikan">Perbaikan</option>
+                        <option value="Belum Eligible">Belum Eligible</option>
+                        <option value="Pensiun">Pensiun</option>
+                      </select>
+                    </div>
+
+                    <div id="editUmKeteranganWrap" style="margin-bottom:20px;">
+                      <label class="label-tech" for="editUmKeterangan" style="font-size:11.5px; color:var(--text); margin-bottom:5px; display:flex; justify-content:space-between; align-items:center;">
+                        <span>Keterangan / Catatan Status <span id="editUmKeteranganBadge" style="display:none; font-size:10.5px; color:#d97706; font-weight:700;">(Perlu Catatan)</span></span>
+                        <span style="font-size:11px; color:var(--text-muted); font-weight:normal;">Alasan perbaikan / belum eligible</span>
+                      </label>
+                      <textarea id="editUmKeterangan" class="field-input" rows="3" placeholder="Contoh: Berkas SKP tahun 2024 belum lengkap / Masa kerja golongan kurang 3 bulan..." style="width:100%; box-sizing:border-box; resize:vertical; font-family:inherit; font-size:12.5px;"></textarea>
+                    </div>
+
+                    <div style="display:flex; justify-content:flex-end; gap:10px; padding-top:12px; border-top:1px solid var(--border);">
+                      <button type="button" class="btn btn-outline" onclick="closeEditUsulanModal()" style="padding:9px 18px; font-size:13px;">Batal</button>
+                      <button type="submit" class="btn btn-primary" style="padding:9px 20px; font-size:13px; font-weight:700;">💾 Simpan Perubahan</button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+
+              <!-- POP-UP MODAL CEPAT INPUT/EDIT KETERANGAN STATUS -->
+              <div id="modalQuickEditKeterangan" class="um-import-card" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; z-index:100004; background:rgba(0,0,0,0.65); backdrop-filter:blur(5px); padding:20px; overflow-y:auto;">
+                <div style="max-width:560px; margin:60px auto; background:var(--surface); border-radius:16px; border:2px solid var(--primary); padding:24px; box-shadow:0 12px 48px rgba(0,0,0,0.35);">
+                  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; padding-bottom:12px; border-bottom:1px solid var(--border);">
+                    <div style="display:flex; align-items:center; gap:10px;">
+                      <div style="width:36px; height:36px; border-radius:8px; background:rgba(245,158,11,0.15); color:#f59e0b; display:flex; align-items:center; justify-content:center; font-size:18px;">
+                        📝
+                      </div>
+                      <div>
+                        <h3 style="margin:0; font-size:16px; font-weight:700; color:var(--text);">Keterangan Status Usulan</h3>
+                        <div id="quickKetSubtitle" style="font-size:12px; color:var(--text-muted); margin-top:2px;">Pegawai: -</div>
+                      </div>
+                    </div>
+                    <button type="button" class="btn btn-outline kp-small-btn" onclick="closeQuickEditKeteranganModal()">✕</button>
+                  </div>
+
+                  <form id="formQuickEditKeterangan" onsubmit="event.preventDefault(); saveQuickEditKeterangan();">
+                    <input type="hidden" id="quickKetId" />
+                    <input type="hidden" id="quickKetTargetStatus" />
+
+                    <div style="margin-bottom:14px;">
+                      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                        <label class="label-tech" style="font-size:12px; color:var(--text); font-weight:700;">Status Usulan:</label>
+                        <span id="quickKetStatusBadge" class="badge-status perbaikan">Perbaikan</span>
+                      </div>
+                      <div style="font-size:12px; color:var(--text-muted); background:var(--surface-alt); padding:8px 12px; border-radius:8px; border:1px solid var(--border); line-height:1.4;">
+                        💡 Catat hal-hal yang perlu diperbaiki oleh pegawai/unit kerja, atau jelaskan syarat administratif yang belum terpenuhi sehingga usulan belum eligible.
+                      </div>
+                    </div>
+
+                    <div style="margin-bottom:20px;">
+                      <label for="quickKetTextarea" class="label-tech" style="font-size:12px; color:var(--text); margin-bottom:6px; display:block; font-weight:700;">
+                        Isi Keterangan / Catatan:
+                      </label>
+                      <textarea id="quickKetTextarea" class="field-input" rows="4" placeholder="Contoh: Berkas SKP tahun 2024 belum ditandatangani Dekan / Masa kerja dalam pangkat terakhir kurang 3 bulan..." style="width:100%; box-sizing:border-box; resize:vertical; font-family:inherit; font-size:13px;"></textarea>
+                    </div>
+
+                    <div style="display:flex; justify-content:flex-end; gap:10px; padding-top:14px; border-top:1px solid var(--border);">
+                      <button type="button" class="btn btn-outline" onclick="closeQuickEditKeteranganModal()" style="padding:8px 16px; font-size:13px;">Batal</button>
+                      <button type="submit" id="btnSaveQuickKeterangan" class="btn btn-primary" style="padding:8px 20px; font-size:13px; font-weight:700;">💾 Simpan Keterangan</button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+
+              <!-- Form Input Usulan Masuk Baru -->
+              <div class="card um-form-card" style="margin-bottom:24px; background:var(--surface-alt); border:1px solid var(--border);">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                  <h4 style="margin:0; font-size:15px; display:flex; align-items:center; gap:8px;">
+                    <span>➕ Form Input Usulan Masuk Baru</span>
+                  </h4>
+                  <button type="button" class="btn btn-outline kp-small-btn" onclick="openUmImportModal()" style="border-color:var(--primary); color:var(--primary); font-weight:700;">
+                    📥 Import Data dari Link Spreadsheet / Excel
+                  </button>
+                </div>
+
+                <form id="formInputUsulanMasuk" onsubmit="handleInputUsulanMasuk(event)">
+                  <div class="grid-2 kp-grid">
+                    <div class="stack-field autocomplete-wrap">
+                      <label class="kp-label" for="umInputNama">Nama Pegawai <span style="color:red;">*</span></label>
+                      <input type="text" id="umInputNama" class="field-input" placeholder="Contoh: Prof. Suharnomo..." required autocomplete="off" />
+                      <input type="hidden" id="umInputNip" />
+                      <div class="autocomplete-list" id="umInputNama_list"></div>
+                    </div>
+                    <div class="stack-field">
+                      <label class="kp-label" for="umInputNipDisplay">NIP Pegawai</label>
+                      <div style="display:flex; gap:8px;">
+                        <input type="text" id="umInputNipDisplay" class="field-input" style="flex:1;" placeholder="Ketik NIP atau Auto Generate..." oninput="document.getElementById('umInputNip').value=this.value;" />
+                        <button type="button" class="btn btn-outline kp-small-btn" onclick="openAutoGenerateNipModal('umInputNipDisplay', 'umInputTglLahir', 'umInputJenisPegawai', 'umInputTglMasuk')" style="border-color:var(--primary); color:var(--primary); font-weight:700; white-space:nowrap;" title="Generate NIP Otomatis (18 Digit)">
+                          ⚡ Auto NIP
+                        </button>
+                      </div>
+                    </div>
+                    <div class="stack-field">
+                      <label class="kp-label" for="umInputStatus">Status Awal <span style="color:red;">*</span></label>
+                      <select id="umInputStatus" class="field-input" required>
+                        <option value="Diterima DOSDM" selected>Diterima DOSDM</option>
+                        <option value="Diajukan SIASN">Diajukan SIASN</option>
+                        <option value="TTD Pertek">TTD Pertek</option>
+                        <option value="SK Berhasil">SK Berhasil</option>
+                        <option value="Perbaikan">Perbaikan</option>
+                        <option value="Belum Eligible">Belum Eligible</option>
+                        <option value="Pensiun">Pensiun</option>
+                      </select>
+                    </div>
+
+                    <!-- Projection Rank Indicator Banner -->
+                    <div id="umProyeksiRankWrap" class="um-proyeksi-banner" style="grid-column:1/-1; display:none;">
+                      <div class="um-proyeksi-header">
+                        <span>🎯 Proyeksi Kenaikan Pangkat / Golongan</span>
+                        <span id="umProyeksiBadge" class="cdli-badge" style="background:#059669;">Terdeteksi Otomatis</span>
+                      </div>
+                      <div class="um-proyeksi-flow">
+                        <div class="um-proyeksi-box">
+                          <div class="label">Golongan Saat Ini</div>
+                          <div class="val" id="umProyeksiGolLamaText">-</div>
+                        </div>
+                        <div class="um-proyeksi-arrow">➔</div>
+                        <div class="um-proyeksi-box highlight">
+                          <div class="label">Proyeksi Golongan Baru</div>
+                          <div class="val" id="umProyeksiGolBaruText">-</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="stack-field">
+                      <label class="kp-label" for="umInputGolLama">Golongan Saat Ini (Gol. Lama)</label>
+                      <input type="text" id="umInputGolLama" class="field-input" placeholder="Contoh: III/a..." onchange="recalculateGolBaruProjection()" />
+                    </div>
+                    <div class="stack-field">
+                      <label class="kp-label" for="umInputGolBaru">Proyeksi Golongan Baru (Gol. Baru)</label>
+                      <input type="text" id="umInputGolBaru" class="field-input" placeholder="Contoh: III/b..." />
+                    </div>
+
+                    <div class="stack-field">
+                      <label class="kp-label" for="umInputTmtBulan">TMT (Bulan &amp; Tahun) <span style="color:red;">*</span></label>
+                      <div style="display:flex; gap:8px;">
+                        <select id="umInputTmtBulan" class="field-input" style="flex:1;" required>
+                          <option value="Januari">Januari</option>
+                          <option value="Februari">Februari</option>
+                          <option value="Maret">Maret</option>
+                          <option value="April">April</option>
+                          <option value="Mei">Mei</option>
+                          <option value="Juni">Juni</option>
+                          <option value="Juli">Juli</option>
+                          <option value="Agustus">Agustus</option>
+                          <option value="September">September</option>
+                          <option value="Oktober" selected>Oktober</option>
+                          <option value="November">November</option>
+                          <option value="Desember">Desember</option>
+                        </select>
+                        <input type="number" id="umInputTmtTahun" class="field-input" style="width:110px;" min="2020" max="2035" value="2026" required />
+                      </div>
+                    </div>
+                    <div class="stack-field">
+                      <label class="kp-label" for="umInputJenisPegawai">Jenis Pegawai <span style="color:red;">*</span></label>
+                      <select id="umInputJenisPegawai" class="field-input" required>
+                        <option value="Dosen">Dosen</option>
+                        <option value="Tendik" selected>Tendik (Tenaga Kependidikan)</option>
+                      </select>
+                    </div>
+                    <div class="stack-field">
+                      <label class="kp-label" for="umInputStatusKepegawaian">Status Kepegawaian <span style="color:red;">*</span></label>
+                      <select id="umInputStatusKepegawaian" class="field-input" required>
+                        <option value="PNS" selected>PNS</option>
+                        <option value="PPPK">PPPK</option>
+                        <option value="Tetap Non-PNS">Tetap Non-PNS</option>
+                        <option value="Kontrak">Kontrak</option>
+                      </select>
+                    </div>
+                    <div class="stack-field">
+                      <label class="kp-label" for="umInputUnit">Unit / Fakultas (Opsional)</label>
+                      <input type="text" id="umInputUnit" class="field-input" placeholder="Contoh: Fakultas Ekonomi &amp; Bisnis..." />
+                    </div>
+                    <div class="stack-field">
+                      <label class="kp-label" for="umInputJabatan">Jabatan (Opsional)</label>
+                      <input type="text" id="umInputJabatan" class="field-input" placeholder="Contoh: Lektor / Dosen / Pengelola..." />
+                    </div>
+                    <div class="stack-field" style="grid-column:1/-1;">
+                      <label class="kp-label" for="umInputKeterangan">Keterangan / Catatan Status (Opsional)</label>
+                      <input type="text" id="umInputKeterangan" class="field-input" placeholder="Khususnya bila status Perbaikan / Belum Eligible (cth: Berkas SKP kurang / Masa kerja belum 2 tahun)..." />
+                    </div>
+                  </div>
+                  <div class="actions-bar" style="margin-top:16px; justify-content:flex-end;">
+                    <button type="submit" class="btn btn-primary" id="umSubmitBtn">➕ Simpan Usulan</button>
+                  </div>
+                </form>
+              </div>
+
+              <!-- MODAL / POPUP IMPORT SPREADSHEET & EXCEL MULTI-SHEET -->
+              <div id="umImportModal" class="modal-overlay" onclick="if(event.target===this) closeUmImportModal()" style="display:none; z-index:9999; align-items:center; justify-content:center; padding:20px; background:rgba(15,23,42,0.65); backdrop-filter:blur(4px);">
+                <div class="modal-box" style="max-width:960px; width:100%; max-height:90vh; overflow-y:auto; padding:24px; background:var(--surface); border-radius:16px; border:1px solid var(--border); box-shadow:0 25px 50px -12px rgba(0,0,0,0.35);">
+                  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; padding-bottom:12px; border-bottom:1px solid var(--border);">
+                    <h4 style="margin:0; font-size:16px; font-weight:700; color:var(--primary);">📥 Scraper &amp; Import Data Usulan (Link Spreadsheet / Excel Multi-Sheet)</h4>
+                    <button type="button" class="btn btn-outline kp-small-btn" onclick="closeUmImportModal()" style="font-weight:700;">✕ Tutup</button>
+                  </div>
+                  
+                  <div class="helper-text" style="margin-bottom:14px; background:var(--surface-alt); padding:12px 16px; border-radius:10px; border-left:4px solid var(--primary);">
+                    Sistem akan membaca data dengan kolom: <strong>Nama Lengkap / NIP, Unit, Jabatan, Gol lama, Status SIASN, Gol Baru, Keterangan (TMT)</strong>.<br/>
+                    <em>*Jika Unit, Jabatan, atau Gol lama kosong, sistem otomatis mencocokkan dari database SIMPEG. Jika Gol Baru kosong, sistem otomatis menghitung proyeksi pangkat berikutnya!</em>
+                  </div>
+
+                  <div class="grid-3 kp-grid" style="margin-bottom:16px;">
+                    <div class="stack-field">
+                      <label class="kp-label" for="umImportYearTarget">Target Tahun TMT <span style="color:var(--danger);">*</span></label>
+                      <select id="umImportYearTarget" class="field-input" onchange="onSelectImportSheetChange()" style="font-weight:700; border-color:var(--primary); min-height:38px;">
+                        <option value="2026" selected>Tahun 2026</option>
+                        <option value="2027">Tahun 2027</option>
+                        <option value="2028">Tahun 2028</option>
+                        <option value="2025">Tahun 2025</option>
+                        <option value="2024">Tahun 2024</option>
+                        <option value="KEEP_EXACT">Sesuai Isi File (Tanpa Ubah)</option>
+                      </select>
+                    </div>
+                    <div class="stack-field">
+                      <label class="kp-label" for="umImportJenisTarget">Jenis Pegawai Import</label>
+                      <select id="umImportJenisTarget" class="field-input" onchange="onSelectImportSheetChange()" style="font-weight:600; min-height:38px;">
+                        <option value="AUTO" selected>Auto-Detect / Sesuai File</option>
+                        <option value="Dosen">Dosen</option>
+                        <option value="Tendik">Tendik</option>
+                      </select>
+                    </div>
+                    <div class="stack-field">
+                      <label class="kp-label" for="umImportStatusKepTarget">Status Kepegawaian Import</label>
+                      <select id="umImportStatusKepTarget" class="field-input" onchange="onSelectImportSheetChange()" style="font-weight:600; min-height:38px;">
+                        <option value="AUTO" selected>Auto-Detect / Sesuai File</option>
+                        <option value="PNS">PNS</option>
+                        <option value="PPPK">PPPK</option>
+                        <option value="Tetap Non-PNS">Tetap Non-PNS</option>
+                        <option value="Kontrak">Kontrak</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="grid-2 kp-grid" style="margin-bottom:16px;">
+                    <div class="stack-field">
+                      <label class="kp-label">Upload File Excel (.xlsx / .xls)</label>
+                      <input type="file" id="umImportFileInput" accept=".xlsx, .xls, .csv" class="field-input" onchange="handleExcelFileUpload(event)" />
+                    </div>
+                    <div class="stack-field">
+                      <label class="kp-label">Atau Link Google Spreadsheet</label>
+                      <div style="display:flex; gap:8px;">
+                        <input type="url" id="umImportSheetUrl" class="field-input" placeholder="https://docs.google.com/spreadsheets/d/..." />
+                        <button type="button" class="btn btn-primary kp-small-btn" onclick="handleGoogleSheetUrlFetch()" style="white-space:nowrap;">Ambil Data</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Multi-Sheet Selector Dropdown -->
+                  <div id="umSheetSelectWrap" class="stack-field" style="display:none; margin-bottom:16px; background:var(--surface-alt); padding:16px; border-radius:12px; border:2px solid var(--primary); box-shadow:0 2px 8px rgba(0,0,0,0.05);">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                      <label class="kp-label" for="umSheetSelect" style="margin:0; font-weight:800; color:var(--primary); font-size:14px;">
+                        📄 Pilih Sheet (Tab Spreadsheet) Yang Ingin Diimport:
+                      </label>
+                      <span id="umSheetCountBadge" class="cdli-badge" style="background:var(--primary); color:#fff; font-size:12px; font-weight:700;"></span>
+                    </div>
+                    <select id="umSheetSelect" class="field-input" onchange="onSelectImportSheetChange()" style="font-weight:700; font-size:14px; padding:10px 14px; border-color:var(--primary);">
+                      <option value="">Pilih Sheet...</option>
+                    </select>
+                    <div style="font-size:12px; color:var(--text-muted); margin-top:6px; font-style:italic;">
+                      💡 *Semua sheet (tab) dalam link Google Spreadsheet / Excel terdeteksi otomatis di atas. Klik dropdown untuk beralih sheet yang ingin diimport.
+                    </div>
+                  </div>
+
+                  <!-- Import Preview Table -->
+                  <div id="umImportPreviewWrap" style="display:none; margin-top:16px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
+                      <h5 style="margin:0; font-size:14px; font-weight:700;">
+                        Pratinjau Data Sheet: <span id="umSelectedSheetName" style="color:var(--primary); font-weight:800;">-</span> (<span id="umImportRowCount">0</span> baris)
+                      </h5>
+                      <div style="display:flex; gap:8px;">
+                        <button type="button" class="btn btn-outline" style="color:var(--danger); border-color:var(--danger);" onclick="clearImportPreviewData()">🗑️ Hapus Hasil Scrape</button>
+                        <button type="button" class="btn btn-primary" id="umSubmitImportBtn" onclick="submitBulkImportData()">🚀 Import Semua Data Usulan</button>
+                      </div>
+                    </div>
+                    <div style="overflow-x:auto; max-height:350px; border:1px solid var(--border); border-radius:8px;">
+                      <table class="tmt-table" id="umImportPreviewTable">
+                        <thead>
+                          <tr>
+                            <th>No</th>
+                            <th>Nama Lengkap</th>
+                            <th>NIP</th>
+                            <th>Unit</th>
+                            <th>Jabatan</th>
+                            <th>Gol Lama</th>
+                            <th>Gol Baru (Proyeksi)</th>
+                            <th>Status SIASN</th>
+                            <th>TMT (Keterangan)</th>
+                          </tr>
+                        </thead>
+                        <tbody id="umImportPreviewTbody"></tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Display Grouped Table by TMT, Unit, or Jenis/Status -->
+              <div style="margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                <h3 style="margin:0; font-size:16px; font-weight:700; color:var(--text-main);" id="umGroupHeadingText">📅 Daftar Usulan Masuk (Dikelompokkan Berdasarkan TMT)</h3>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  <button type="button" id="umGroupBtnTmt" class="btn btn-primary kp-small-btn" onclick="setUsulanGroupMode('by_tmt')">📅 Per TMT</button>
+                  <button type="button" id="umGroupBtnUnit" class="btn btn-outline kp-small-btn" onclick="setUsulanGroupMode('by_unit')">🏢 Per Unit / Fakultas</button>
+                  <button type="button" id="umGroupBtnJenis" class="btn btn-outline kp-small-btn" onclick="setUsulanGroupMode('by_jenis_status')">👥 Per Jenis &amp; Status</button>
+                </div>
+              </div>
+
+              <div id="usulanMasukTmtContainer">
+                <div class="ce-dashboard-card cdc-empty">Memuat daftar usulan TMT...</div>
+              </div>
+
+              <div id="usulanMasukLevel1" class="ce-dashboard-grid" style="display:none; margin-top:16px;"></div>
+              <div id="usulanMasukLevel2" style="display:none; margin-top:16px;">
+                <button type="button" class="ce-dashboard-back" id="usulanMasukBackBtn">&larr; Kembali ke daftar unit</button>
+                <div id="usulanMasukLevel2List" class="ce-dashboard-list"></div>
+              </div>
+            </div>
+
+            <!-- ---------- SIAP BUAT SK (peran admin/super_admin) ---------- -->
+            <div class="tab-panel" data-tab-group-panel="kp" id="tab-siapSk">
+              <div class="helper-text" style="margin-bottom:14px;">
+                Pembuatan SK Kenaikan Pangkat khusus <strong>Pegawai Undip Non ASN</strong>. Anda dapat memilih pegawai yang siap SK atau mencari manual.
+              </div>
+
+              <!-- Sumber Data Selection -->
+              <div class="stack-field" style="margin-bottom:16px;">
+                <label style="font-weight:600; margin-bottom:6px; display:block;">Mekanisme Cari Data Pegawai</label>
+                <div style="display:flex; gap:20px; align-items:center;">
+                  <label style="display:flex; align-items:center; gap:8px; font-weight:500; cursor:pointer;">
+                    <input type="radio" name="skKp_modeSearch" value="usulan" checked onchange="toggleSkKpSearchMode('usulan')" />
+                    Pilih dari Daftar Siap SK
+                  </label>
+                  <label style="display:flex; align-items:center; gap:8px; font-weight:500; cursor:pointer;">
+                    <input type="radio" name="skKp_modeSearch" value="manual" onchange="toggleSkKpSearchMode('manual')" />
+                    Cari Manual Pegawai Non-ASN
+                  </label>
+                </div>
+              </div>
+
+              <!-- Search Input: Usulan vs Manual -->
+              <div id="skKp_usulanWrap" class="stack-field" style="margin-bottom:16px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:4px;">
+                  <label class="kp-label" style="margin:0;">Pilih Pegawai dari Daftar Siap SK</label>
+                  <button type="button" class="btn btn-outline kp-small-btn" onclick="loadSkKpUsulanList()">🔄 Refresh</button>
+                </div>
+                <select id="skKp_usulanSelect" class="field-input" onchange="onSelectSkKpUsulan()">
+                  <option value="">Memuat daftar pegawai siap SK...</option>
+                </select>
+                <div class="helper-text" id="skKp_usulanInfo" style="display:none; margin-top:4px;"></div>
+              </div>
+
+              <div id="skKp_manualWrap" class="stack-field autocomplete-wrap" style="display:none; margin-bottom:16px;">
+                <label class="kp-label">Cari Nama / NIP Pegawai Non-ASN</label>
+                <input type="text" id="skKp_manualInput" class="field-input" placeholder="Ketik NIP atau Nama Pegawai Undip Non ASN..." autocomplete="off" />
+                <input type="hidden" id="skKp_manualNip" />
+                <div class="autocomplete-list" id="skKp_manualList"></div>
+              </div>
+
+              <!-- Sub-menu / Jenis SK KP -->
+              <div class="stack-field" style="margin-bottom:16px;">
+                <label style="font-weight:600; margin-bottom:6px; display:block;">Pilihan Sub-menu / Jenis SK Kenaikan Pangkat</label>
+                <select id="skKp_subLayanan" class="field-input" onchange="onSubLayananChangeSkKp()">
+                  <option value="SK KP Dosen Pegawai Tetap Undip NON ASN">SK KP Dosen Pegawai Tetap Undip NON ASN</option>
+                  <option value="SK KP Tendik Pegawai Tetap Undip NON ASN">SK KP Tendik Pegawai Tetap Undip NON ASN</option>
+                  <option value="AK Konversi Tahunan">AK Konversi Tahunan</option>
+                  <option value="AK Konversi Kumulatif">AK Konversi Kumulatif</option>
+                </select>
+              </div>
+
+              <!-- Template Selection -->
+              <div class="stack-field" style="margin-bottom: 16px;">
+                <label style="font-weight:600; margin-bottom:6px; display:block;">Pilih Tipe & Template SK Kenaikan Pangkat</label>
+                <div style="display:flex; gap:16px; margin-bottom:8px;">
+                  <label style="display:flex; align-items:center; gap:6px; font-weight:500; font-size:13px; cursor:pointer;">
+                    <input type="radio" name="skKp_templateSelectType" value="gdocs" checked onchange="filterServiceTemplates('skKp_templateSelect', 'gdocs')"> Google Docs (GDocs)
+                  </label>
+                  <label style="display:flex; align-items:center; gap:6px; font-weight:500; font-size:13px; cursor:pointer;">
+                    <input type="radio" name="skKp_templateSelectType" value="docx" onchange="filterServiceTemplates('skKp_templateSelect', 'docx')"> Microsoft Word (.docx)
+                  </label>
+                </div>
+                <select id="skKp_templateSelect" class="field-input" required onchange="onSelectSkKpTemplate()"></select>
+              </div>
+
+              <!-- Dynamic Fields Container -->
+              <div id="skKp_dynamicContainer" style="display:none; margin-top:20px; background:var(--surface-alt); padding:16px; border-radius:8px; border:1px solid var(--border);">
+                <h4 style="margin-top:0; margin-bottom:12px; font-size:15px;">📋 Isian Dynamic Form Template SK Kenaikan Pangkat</h4>
+                <div class="grid-2 kp-grid" id="skKp_dynamicFields"></div>
+              </div>
+
+              <!-- Action Button -->
+              <div class="actions-bar" style="margin-top:20px; display:flex; gap:12px;">
+                <button type="button" class="btn btn-outline" id="skKp_previewBtn" style="flex:1; justify-content:center; padding:12px 24px; font-size:15px; font-weight:700;">
+                  👁️ Preview SK Kenaikan Pangkat
+                </button>
+                <button type="button" class="btn btn-primary" id="skKp_generateBtn" style="flex:1; justify-content:center; padding:12px 24px; font-size:15px; font-weight:700;">
+                  🚀 Generate &amp; Terbitkan SK Kenaikan Pangkat
+                </button>
+              </div>
+            </div>
+
+            <!-- ---------- APPROVAL SK (peran admin/super_admin ber-subrole) ---------- -->
+            <div class="tab-panel" data-tab-group-panel="kp" id="tab-approvalSk">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                <div class="helper-text" style="margin:0;">Daftar SK yang sedang menunggu persetujuan Anda sesuai dengan jenjang jabatan approval Anda. Anda wajib mencentang checkbox untuk menyetujui.</div>
+                <button type="button" class="btn btn-outline kp-small-btn" onclick="loadApprovalSkQueue()">🔄 Refresh</button>
+              </div>
+              <div id="approvalSkList" class="ce-dashboard-list"></div>
+            </div>
+
+            <!-- ---------- UPLOAD FINAL SK (peran admin/super_admin) ---------- -->
+            <div class="tab-panel" data-tab-group-panel="kp" id="tab-uploadSk">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                <div class="helper-text" style="margin:0;">Unggah PDF SK yang telah dicap basah dan ditandatangani oleh pejabat berwenang untuk menyelesaikan alur SK.</div>
+                <button type="button" class="btn btn-outline kp-small-btn" onclick="loadUploadSkList()">🔄 Refresh</button>
+              </div>
+              <div id="uploadSkList" class="ce-dashboard-list"></div>
+            </div>
+          </div>
+        </div>
