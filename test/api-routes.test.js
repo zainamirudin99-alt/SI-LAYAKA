@@ -257,7 +257,7 @@ describe("NextAuth v5 + Supabase Cross-Tab Auth Integration", () => {
   it("konfigurasi NextAuth v5 menggunakan HttpOnly SameSite=Lax JWT cookie, trustHost, dan SSR hydration", () => {
     const root = path.resolve(__dirname, "..");
     const authSrc = fs.readFileSync(path.join(root, "src", "auth.ts"), "utf8");
-    const pageSrc = fs.readFileSync(path.join(root, "src", "app", "page.tsx"), "utf8");
+    const pageSrc = fs.readFileSync(path.join(root, "src", "app", "[[...slug]]", "page.tsx"), "utf8");
     const rpcRouteSrc = fs.readFileSync(path.join(root, "src", "app", "api", "rpc", "route.ts"), "utf8");
     const bridgeRouteSrc = fs.readFileSync(
       path.join(root, "src", "app", "api", "auth", "session-bridge", "route.ts"),
@@ -273,5 +273,84 @@ describe("NextAuth v5 + Supabase Cross-Tab Auth Integration", () => {
     assert.match(pageSrc, /getServerSilayakaSession/);
     assert.match(rpcRouteSrc, /getServerSilayakaSession/);
     assert.match(bridgeRouteSrc, /no-store/);
+  });
+});
+
+describe("Canonical Next.js App Router Menu & Submenu Routes", () => {
+  const routes = require("../src/lib/routes.ts");
+
+  it("semua 33 definisi rute memiliki path unik, view valid, dan dapat di-resolve", () => {
+    const seen = new Set();
+    assert.ok(routes.SILAYAKA_ROUTES.length >= 30);
+    for (const r of routes.SILAYAKA_ROUTES) {
+      assert.ok(r.path.startsWith("/"), `Path harus diawali /: ${r.path}`);
+      assert.ok(!seen.has(r.path), `Duplikat path terdeteksi: ${r.path}`);
+      seen.add(r.path);
+      assert.strictEqual(routes.resolveRouteByPath(r.path)?.path, r.path);
+    }
+  });
+
+  it("mendukung alias legacy, trailing slash, dan mengembalikan null untuk rute tak dikenal", () => {
+    assert.strictEqual(routes.resolveRouteByPath("/")?.path, "/profil");
+    assert.strictEqual(routes.resolveRouteByPath("/profil-saya/")?.path, "/profil");
+    assert.strictEqual(routes.resolveRouteByPath("/dashboard-utama")?.path, "/dashboard");
+    assert.strictEqual(routes.resolveRouteByPath("/kontrak/atasan")?.path, "/kontrak/review-bawahan");
+    assert.strictEqual(routes.resolveRouteByPath("/jas/rename")?.path, "/jas/ubah-nama");
+    assert.strictEqual(routes.resolveRouteByPath("/halaman-tidak-ada"), null);
+  });
+
+  it("menegakkan RBAC per role dan sub_role pada setiap rute", () => {
+    const rPeran = routes.resolveRouteByPath("/peran-akun");
+    const rApproval = routes.resolveRouteByPath("/kenaikan-pangkat/approval-sk");
+    const rStatusUser = routes.resolveRouteByPath("/kenaikan-pangkat/status-usulan");
+    const rKontrakUser = routes.resolveRouteByPath("/kontrak/usulan-saya");
+    const rKontrakBuat = routes.resolveRouteByPath("/kontrak/buat");
+
+    assert.strictEqual(routes.canAccessRoute(rPeran, { role: "admin" }), false);
+    assert.strictEqual(routes.canAccessRoute(rPeran, { role: "super_admin" }), true);
+    assert.strictEqual(routes.canAccessRoute(rApproval, { role: "admin", sub_role: null }), false);
+    assert.strictEqual(routes.canAccessRoute(rApproval, { role: "admin", sub_role: "ketua_tim" }), true);
+    assert.strictEqual(routes.canAccessRoute(rStatusUser, { role: "user" }), true);
+    assert.strictEqual(routes.canAccessRoute(rStatusUser, { role: "admin" }), false);
+    assert.strictEqual(routes.canAccessRoute(rKontrakUser, { role: "normal" }), true);
+    assert.strictEqual(routes.canAccessRoute(rKontrakBuat, { role: "normal" }), false);
+
+    const fallback = routes.resolveAuthorizedRoute("/peran-akun", { role: "user" });
+    assert.strictEqual(fallback.authorized, false);
+    assert.strictEqual(fallback.route.path, "/profil");
+  });
+
+  it("buildBreadcrumbs membangun hierarki 2 level (menu tunggal) dan 3 level (submenu)", () => {
+    const single = routes.buildBreadcrumbs(routes.resolveRouteByPath("/dashboard"));
+    assert.deepStrictEqual(single, [
+      { label: "SI-LAYAKA", href: "/profil", current: false },
+      { label: "Dashboard", href: "/dashboard", current: true },
+    ]);
+
+    const nested = routes.buildBreadcrumbs(routes.resolveRouteByPath("/kenaikan-pangkat/usulan-masuk"));
+    assert.deepStrictEqual(nested, [
+      { label: "SI-LAYAKA", href: "/profil", current: false },
+      { label: "Kenaikan Pangkat", href: "/kenaikan-pangkat", current: false },
+      { label: "Usulan Masuk", href: "/kenaikan-pangkat/usulan-masuk", current: true },
+    ]);
+  });
+
+  it("resolveRouteByViewAndSub memetakan pasangan view + tab ke path kanonis", () => {
+    assert.strictEqual(
+      routes.resolveRouteByViewAndSub("kenaikan-pangkat", "tab-usulanMasuk").path,
+      "/kenaikan-pangkat/usulan-masuk"
+    );
+    assert.strictEqual(
+      routes.resolveRouteByViewAndSub("kontrak", "review").path,
+      "/kontrak/review"
+    );
+    assert.strictEqual(
+      routes.resolveRouteByViewAndSub("buat-sk", "usulan-masuk").path,
+      "/buat-sk/usulan-masuk"
+    );
+    assert.strictEqual(
+      routes.resolveRouteByViewAndSub("jas", "download").path,
+      "/jas/unduh-berkas"
+    );
   });
 });

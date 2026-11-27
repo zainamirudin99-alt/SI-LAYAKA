@@ -2,35 +2,54 @@
 
 import React from "react";
 import { BookOpen, LogOut, Menu, User } from "lucide-react";
+import { buildBreadcrumbs, type SilayakaRoute } from "@/lib/routes";
 
 type LegacyWindow = Window & {
   toggleSidebarMenu?: (forceState?: boolean) => void;
   openAppGuideModal?: () => void;
-  navigateToProfilSaya?: () => void;
+  navigateToProfilSaya?: (e?: React.MouseEvent) => void;
+  __SILAYAKA_APPLY_ROUTE__?: (path: string, opts?: { replace?: boolean }) => void;
 };
 
-export function TopbarHeader() {
-  return (
-    <header className="topbar">
-      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-        <button
-          type="button"
-          className="btn btn-secondary sidebar-toggle-btn"
-          id="sidebarToggleBtn"
-          aria-controls="appSidebar"
-          aria-label="Buka Menu Navigasi"
-          title="Buka Menu Navigasi"
-          onClick={() => (window as LegacyWindow).toggleSidebarMenu?.()}
-          style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}
-        >
-          <Menu size={18} strokeWidth={2.2} aria-hidden="true" />
-        </button>
-        <div>
-          <h2 id="topbarTitle">Profil Saya</h2>
-          <div className="breadcrumb">Sistem Layanan Administrasi Kepegawaian</div>
-        </div>
-      </div>
+interface TopbarHeaderProps {
+  activeRoute: SilayakaRoute;
+}
 
+function isModifiedClick(e: React.MouseEvent): boolean {
+  return e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0;
+}
+
+function TopbarBreadcrumbs({ activeRoute }: { activeRoute: SilayakaRoute }) {
+  const crumbs = buildBreadcrumbs(activeRoute);
+
+  return (
+    <nav className="breadcrumb" aria-label="Breadcrumbs">
+      <ol>
+        {crumbs.map((crumb) => (
+          <li key={crumb.href + crumb.label}>
+            <a
+              href={crumb.href}
+              aria-current={crumb.current ? "page" : undefined}
+              onClick={(e) => {
+                if (isModifiedClick(e)) return;
+                e.preventDefault();
+                if (!crumb.current) {
+                  (window as LegacyWindow).__SILAYAKA_APPLY_ROUTE__?.(crumb.href);
+                }
+              }}
+            >
+              {crumb.label}
+            </a>
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
+}
+
+const TopbarActions = React.memo(
+  function TopbarActions() {
+    return (
       <div className="topbar-actions">
         <div className="topbar-controls-group">
           <button
@@ -63,17 +82,14 @@ export function TopbarHeader() {
         <div className="topbar-profile-divider" />
 
         <div className="topbar-user-profile">
-          <div
+          <a
+            href="/profil"
             className="user-chip topbar-user-chip"
             id="topbarUserChipBtn"
-            role="button"
-            tabIndex={0}
-            onClick={() => (window as LegacyWindow).navigateToProfilSaya?.()}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                (window as LegacyWindow).navigateToProfilSaya?.();
-              }
+            onClick={(e) => {
+              if (isModifiedClick(e)) return;
+              e.preventDefault();
+              (window as LegacyWindow).navigateToProfilSaya?.(e);
             }}
             title="Klik untuk membuka Profil Saya"
             style={{ cursor: "pointer" }}
@@ -104,7 +120,7 @@ export function TopbarHeader() {
                 -
               </span>
             </div>
-          </div>
+          </a>
           <button
             type="button"
             id="logoutBtn"
@@ -117,6 +133,34 @@ export function TopbarHeader() {
           </button>
         </div>
       </div>
+    );
+  },
+  () => true
+);
+
+export function TopbarHeader({ activeRoute }: TopbarHeaderProps) {
+  return (
+    <header className="topbar">
+      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+        <button
+          type="button"
+          className="btn btn-secondary sidebar-toggle-btn"
+          id="sidebarToggleBtn"
+          aria-controls="appSidebar"
+          aria-label="Buka Menu Navigasi"
+          title="Buka Menu Navigasi"
+          onClick={() => (window as LegacyWindow).toggleSidebarMenu?.()}
+          style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+        >
+          <Menu size={18} strokeWidth={2.2} aria-hidden="true" />
+        </button>
+        <div>
+          <h2 id="topbarTitle">{activeRoute.title}</h2>
+          <TopbarBreadcrumbs activeRoute={activeRoute} />
+        </div>
+      </div>
+
+      <TopbarActions />
     </header>
   );
 }

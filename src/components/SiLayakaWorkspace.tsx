@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import type { Session } from "next-auth";
 import { SessionProvider, signIn, signOut, useSession } from "next-auth/react";
 import { LoginScreen } from "@/components/auth/LoginScreen";
@@ -14,12 +14,22 @@ import {
 } from "@/components/views/DomainViewPanels";
 import type { InitialSilayakaSession } from "@/server/auth-session";
 import { AUTH_ERROR_MESSAGES, resolveAuthErrorMessage } from "@/lib/auth-errors";
+import {
+  canAccessRoute,
+  DEFAULT_ROUTE,
+  resolveRouteByPath,
+  resolveRouteByViewAndSub,
+  SILAYAKA_ROUTES,
+  type SilayakaRoute,
+} from "@/lib/routes";
 
 interface SiLayakaWorkspaceProps {
   logosHtml: string;
   views: ViewSliceItem[];
   legacyModalsHtml: string;
   initialSession: InitialSilayakaSession | null;
+  initialRoute: SilayakaRoute;
+  requestedPath: string;
 }
 
 interface NextAuthBridgeApi {
@@ -54,11 +64,29 @@ interface NextAuthBridgeApi {
   errorMessages: Record<string, string>;
 }
 
+interface SilayakaRouterBridge {
+  initialRoute: SilayakaRoute;
+  requestedPath: string;
+  routes: readonly SilayakaRoute[];
+  resolveByPath: (pathname: string) => SilayakaRoute | null;
+  resolveByView: (view: string, subKey?: string | null) => SilayakaRoute;
+  canAccess: (
+    route: SilayakaRoute,
+    user?: { role?: string | null; sub_role?: string | null } | null
+  ) => boolean;
+  syncUrl: (route: SilayakaRoute | null | undefined, opts?: { replace?: boolean }) => void;
+}
+
 declare global {
   interface Window {
     __SILAYAKA_INITIAL_SESSION__?: InitialSilayakaSession | null;
     __SILAYAKA_NEXTAUTH__?: NextAuthBridgeApi;
     __SILAYAKA_ON_SESSION_CHANGE__?: (status: string, session: Session | null) => void;
+    __SILAYAKA_ROUTER__?: SilayakaRouterBridge;
+    __SILAYAKA_APPLY_ROUTE__?: (
+      pathname: string,
+      opts?: { replace?: boolean; fromPopState?: boolean; fromInit?: boolean }
+    ) => void;
   }
 }
 
@@ -214,7 +242,11 @@ export function SiLayakaWorkspace({
   views,
   legacyModalsHtml,
   initialSession,
+  initialRoute,
+  requestedPath,
 }: SiLayakaWorkspaceProps) {
+  const [activeRoute, setActiveRoute] = useState<SilayakaRoute>(initialRoute || DEFAULT_ROUTE);
+
   const nextAuthInitialSession = useMemo<Session | null>(() => {
     if (!initialSession) return null;
     return {
@@ -233,6 +265,42 @@ export function SiLayakaWorkspace({
   useEffect(() => {
     window.__SILAYAKA_INITIAL_SESSION__ = initialSession;
     window.__SILAYAKA_NEXTAUTH__ = createNextAuthBridge();
+    window.__SILAYAKA_ROUTER__ = {
+      initialRoute: initialRoute || DEFAULT_ROUTE,
+      requestedPath: requestedPath || "/",
+      routes: SILAYAKA_ROUTES,
+      resolveByPath: resolveRouteByPath,
+      resolveByView: resolveRouteByViewAndSub,
+      canAccess: canAccessRoute,
+      syncUrl(route, opts = {}) {
+        const target = route || DEFAULT_ROUTE;
+        setActiveRoute((prev) => (prev.path === target.path ? prev : target));
+        if (typeof document !== "undefined" && target.pageTitle) {
+          document.title = target.pageTitle;
+        }
+        if (typeof window !== "undefined" && window.history) {
+          const currentPath = window.location.pathname;
+          if (currentPath !== target.path) {
+            const state = { silayakaPath: target.path };
+            if (opts.replace) {
+              window.history.replaceState(state, "", target.path);
+            } else {
+              window.history.pushState(state, "", target.path);
+            }
+          }
+        }
+      },
+    };
+
+    const handlePopState = () => {
+      if (typeof window.__SILAYAKA_APPLY_ROUTE__ === "function") {
+        window.__SILAYAKA_APPLY_ROUTE__(window.location.pathname, {
+          fromPopState: true,
+          replace: true,
+        });
+      }
+    };
+    window.addEventListener("popstate", handlePopState);
 
     // 1. Boot SI-LAYAKA business & state runtime immediately (zero CDN block)
     void loadScriptDeferred("/si-layaka-client.js").catch((err) => {
@@ -255,7 +323,11 @@ export function SiLayakaWorkspace({
     void loadScriptDeferred(
       "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"
     ).catch((err) => console.warn("[SI-LAYAKA] XLSX library skipped:", err));
-  }, [initialSession]);
+
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, [initialSession, initialRoute, requestedPath]);
 
   const isInitiallyAuthenticated = Boolean(initialSession?.token && initialSession?.user?.nip);
 
@@ -277,9 +349,9 @@ export function SiLayakaWorkspace({
       {/* Native React/Next.js App Shell (Sidebar + Topbar + 11 Modular Domain View Slices) */}
       <div id="appShell" style={isInitiallyAuthenticated ? { display: "block" } : undefined}>
         <div className="app-layout">
-          <SidebarNav />
+          <SidebarNav initialRoute={initialRoute || DEFAULT_ROUTE} />
           <main className="main-content">
-            <TopbarHeader />
+            <TopbarHeader activeRoute={activeRoute} />
             <DomainViewPanels views={views} />
           </main>
         </div>
