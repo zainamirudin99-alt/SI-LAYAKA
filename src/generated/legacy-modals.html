@@ -977,3 +977,60 @@
       </div>
     </div>
   </div>
+
+  <!-- 5B. Native Dialog: Permohonan Izin Ubah Atasan Langsung (Tendik) -->
+  <dialog id="modalRequestUbahAtasan" class="atasan-native-dialog" aria-labelledby="reqUbahAtasanTitle">
+    <div class="atasan-dialog-head">
+      <h1 id="reqUbahAtasanTitle" class="atasan-dialog-title">Permohonan Izin Ubah Atasan Langsung</h1>
+      <button type="button" class="atasan-dialog-close" aria-label="Tutup dialog" onclick="tutupModalRequestUbahAtasan()">&times;</button>
+    </div>
+    <div class="atasan-dialog-body">
+      <div class="atasan-dialog-info">
+        Untuk mengubah nama Atasan Langsung (Tendik), diperlukan izin dari <strong>Admin atau Super Admin</strong>. Setelah izin diberikan, Anda akan menerima pop-up notifikasi untuk mencari dan memilih nama Atasan Langsung yang benar.
+      </div>
+      <div id="reqUbahAtasan_currentInfo" class="atasan-dialog-summary"></div>
+      <div class="stack-field" style="margin-bottom:0;">
+        <label for="reqUbahAtasan_alasan" class="atasan-dialog-label">Alasan Perubahan (Opsional)</label>
+        <textarea id="reqUbahAtasan_alasan" class="atasan-dialog-textarea" rows="3" maxlength="400" placeholder="Contoh: Mutasi / pindah sub-unit, atau atasan langsung saat ini sudah berganti..."></textarea>
+      </div>
+    </div>
+    <div class="atasan-dialog-actions">
+      <button type="button" class="btn btn-secondary" onclick="tutupModalRequestUbahAtasan()">Batal</button>
+      <button type="button" id="btnKirimIzinUbahAtasan" class="btn btn-primary" autofocus onclick="kirimPermohonanIzinUbahAtasan()">Ajukan Izin ke Admin</button>
+    </div>
+  </dialog>
+
+  <!-- 5C. Native Dialog: Pop-up Notifikasi Izin / Persetujuan Ubah Atasan Langsung -->
+  <dialog id="modalNotifAtasanKontrak" class="atasan-native-dialog" aria-labelledby="notifAtasanTitle">
+    <div class="atasan-dialog-head">
+      <h1 id="notifAtasanTitle" class="atasan-dialog-title">Notifikasi Perizinan Atasan Langsung</h1>
+      <button type="button" class="atasan-dialog-close" aria-label="Tutup notifikasi" onclick="tutupModalNotifAtasanKontrak()">&times;</button>
+    </div>
+    <div class="atasan-dialog-body">
+      <div id="notifAtasanBadge" class="atasan-notif-pill">Disetujui Admin</div>
+      <p id="notifAtasanBody" class="atasan-notif-text"></p>
+      <div id="notifAtasanDetail" class="atasan-dialog-summary" style="display:none;"></div>
+    </div>
+    <div class="atasan-dialog-actions">
+      <button type="button" id="notifAtasanPrimaryBtn" class="btn btn-primary" autofocus onclick="konfirmasiModalNotifAtasanKontrak()">Lanjutkan</button>
+    </div>
+  </dialog>
+
+  <!-- 5D. Native Dialog: Tolak Permohonan Ubah Atasan (Admin/Super Admin) -->
+  <dialog id="modalAdminTolakAtasan" class="atasan-native-dialog" aria-labelledby="tolakAtasanTitle">
+    <div class="atasan-dialog-head">
+      <h1 id="tolakAtasanTitle" class="atasan-dialog-title">Tolak Permohonan Perubahan Atasan</h1>
+      <button type="button" class="atasan-dialog-close" aria-label="Tutup dialog" onclick="tutupModalAdminTolakAtasan()">&times;</button>
+    </div>
+    <div class="atasan-dialog-body">
+      <div id="tolakAtasan_targetSummary" class="atasan-dialog-summary"></div>
+      <div class="stack-field" style="margin-bottom:0;">
+        <label for="tolakAtasan_catatan" class="atasan-dialog-label">Catatan Penolakan (Opsional)</label>
+        <textarea id="tolakAtasan_catatan" class="atasan-dialog-textarea" rows="3" maxlength="300" placeholder="Tuliskan alasan penolakan atau arahan bagi pengusul..."></textarea>
+      </div>
+    </div>
+    <div class="atasan-dialog-actions">
+      <button type="button" class="btn btn-secondary" autofocus onclick="tutupModalAdminTolakAtasan()">Batal</button>
+      <button type="button" id="btnKonfirmasiTolakAtasan" class="btn btn-outline eval-btn-danger" onclick="konfirmasiAdminTolakAtasan()">Konfirmasi Tolak</button>
+    </div>
+  </dialog>

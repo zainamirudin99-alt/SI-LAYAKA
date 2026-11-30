@@ -5252,4 +5252,818 @@
       border-color: GrayText !important;
     }
   }
+
+  /* ==========================================================================
+     UBAH ATASAN LANGSUNG TENDIK (2-TAHAP PERIZINAN ADMIN / SUPER ADMIN)
+     ========================================================================== */
+  .atasan-auto-card {
+    --atasan-surface: #ffffff;
+    --atasan-surface-alt: #f8fafc;
+    --atasan-border: #cbd5e1;
+    --atasan-text: #0f172a;
+    --atasan-muted: #475569;
+    --atasan-accent: #1d4ed8;
+  }
+  body.theme-dark .atasan-auto-card {
+    --atasan-surface: #0f172a;
+    --atasan-surface-alt: #1e293b;
+    --atasan-border: #334155;
+    --atasan-text: #f1f5f9;
+    --atasan-muted: #cbd5e1;
+    --atasan-accent: #60a5fa;
+    background: #111827 !important;
+    border-color: #334155 !important;
+  }
+  .atasan-auto-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .atasan-auto-head-right {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .atasan-mode-badge {
+    display: inline-flex;
+    align-items: center;
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 999px;
+    line-height: 1.3;
+    background: #e0f2fe;
+    color: #0369a1;
+    border: 1px solid #bae6fd;
+  }
+  .atasan-mode-badge[data-mode="pending"] {
+    background: #fef3c7;
+    color: #92400e;
+    border-color: #fcd34d;
+  }
+  .atasan-mode-badge[data-mode="permitted"] {
+    background: #dbeafe;
+    color: #1d4ed8;
+    border-color: #93c5fd;
+  }
+  .atasan-mode-badge[data-mode="approved"] {
+    background: #dcfce7;
+    color: #166534;
+    border-color: #86efac;
+  }
+  body.theme-dark .atasan-mode-badge {
+    background: #0c4a6e;
+    color: #bae6fd;
+    border-color: #0284c7;
+  }
+  body.theme-dark .atasan-mode-badge[data-mode="pending"] {
+    background: #451a03;
+    color: #fde68a;
+    border-color: #b45309;
+  }
+  body.theme-dark .atasan-mode-badge[data-mode="permitted"] {
+    background: #1e3a8a;
+    color: #dbeafe;
+    border-color: #3b82f6;
+  }
+  body.theme-dark .atasan-mode-badge[data-mode="approved"] {
+    background: #052e16;
+    color: #bbf7d0;
+    border-color: #16a34a;
+  }
+
+  .atasan-ubah-toggle-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 12px 5px 9px;
+    border-radius: 999px;
+    border: 1.5px solid var(--atasan-border, #cbd5e1);
+    background: var(--atasan-surface, #ffffff);
+    cursor: pointer;
+    user-select: none;
+    margin: 0 !important;
+    transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+  }
+  .atasan-ubah-toggle-wrap:hover {
+    border-color: var(--atasan-accent, #1d4ed8);
+  }
+  .atasan-ubah-toggle-wrap:has(input:checked) {
+    border-color: #2563eb;
+    background: #eff6ff;
+  }
+  body.theme-dark .atasan-ubah-toggle-wrap:has(input:checked) {
+    border-color: #60a5fa;
+    background: #172554;
+  }
+  .atasan-ubah-toggle-text {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--atasan-text, #0f172a);
+    white-space: nowrap;
+  }
+  .atasan-readonly-display {
+    background: var(--atasan-surface, #ffffff) !important;
+    color: var(--atasan-text, #0f172a) !important;
+    -webkit-text-fill-color: var(--atasan-text, #0f172a) !important;
+    border-color: var(--atasan-border, #cbd5e1) !important;
+    font-weight: 700;
+    cursor: not-allowed;
+  }
+  .atasan-meta-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--atasan-muted, #475569);
+    background: var(--atasan-surface, #ffffff);
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--atasan-border, #e2e8f0);
+  }
+
+  .atasan-status-box {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 12px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1.5px solid #cbd5e1;
+    border-left-width: 4px;
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+  .atasan-status-box[data-tone="warning"] {
+    background: #fffbeb;
+    border-color: #f59e0b;
+    color: #78350f;
+  }
+  .atasan-status-box[data-tone="info"] {
+    background: #eff6ff;
+    border-color: #3b82f6;
+    color: #1e3a8a;
+  }
+  .atasan-status-box[data-tone="success"] {
+    background: #f0fdf4;
+    border-color: #16a34a;
+    color: #14532d;
+  }
+  .atasan-status-box[data-tone="danger"] {
+    background: #fef2f2;
+    border-color: #dc2626;
+    color: #7f1d1d;
+  }
+  body.theme-dark .atasan-status-box[data-tone="warning"] {
+    background: #291a05;
+    border-color: #d97706;
+    color: #fde68a;
+  }
+  body.theme-dark .atasan-status-box[data-tone="info"] {
+    background: #0f2342;
+    border-color: #3b82f6;
+    color: #dbeafe;
+  }
+  body.theme-dark .atasan-status-box[data-tone="success"] {
+    background: #062415;
+    border-color: #22c55e;
+    color: #bbf7d0;
+  }
+  body.theme-dark .atasan-status-box[data-tone="danger"] {
+    background: #2d0b0e;
+    border-color: #ef4444;
+    color: #fecaca;
+  }
+  .atasan-status-content {
+    flex: 1 1 260px;
+  }
+  .atasan-status-title {
+    font-weight: 800;
+    font-size: 13px;
+    margin-bottom: 3px;
+  }
+  .atasan-status-desc {
+    font-size: 12.5px;
+  }
+  .atasan-status-note {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px dashed currentColor;
+    font-size: 12px;
+  }
+  .atasan-status-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .atasan-tendik-search-wrap {
+    margin-top: 12px;
+    padding: 14px;
+    border-radius: 10px;
+    border: 1.5px solid #3b82f6;
+    background: var(--atasan-surface, #ffffff);
+  }
+  .atasan-search-label {
+    display: block;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--atasan-accent, #1d4ed8);
+    margin-bottom: 6px;
+  }
+  .atasan-search-item {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    width: 100%;
+    text-align: left;
+    padding: 10px 12px;
+    border: none;
+    border-bottom: 1px solid #e2e8f0;
+    background: #ffffff;
+    color: #0f172a;
+    cursor: pointer;
+    gap: 2px;
+  }
+  .atasan-search-item:hover,
+  .atasan-search-item:focus-visible {
+    background: #eff6ff;
+    outline: none;
+  }
+  .atasan-search-item-name {
+    font-weight: 700;
+    font-size: 13px;
+  }
+  .atasan-search-item-meta {
+    font-size: 11.5px;
+    color: #475569;
+  }
+  .atasan-search-empty {
+    padding: 10px 12px;
+    font-size: 12px;
+    color: #475569;
+    background: #ffffff;
+  }
+  body.theme-dark .atasan-search-item {
+    background: #0f172a;
+    color: #f1f5f9;
+    border-bottom-color: #334155;
+  }
+  body.theme-dark .atasan-search-item:hover,
+  body.theme-dark .atasan-search-item:focus-visible {
+    background: #1e3a8a;
+  }
+  body.theme-dark .atasan-search-item-meta,
+  body.theme-dark .atasan-search-empty {
+    color: #cbd5e1;
+    background: #0f172a;
+  }
+
+  .atasan-candidate-card {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 12px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1.5px solid #22c55e;
+    background: #f0fdf4;
+    color: #14532d;
+  }
+  body.theme-dark .atasan-candidate-card {
+    background: #062415;
+    border-color: #22c55e;
+    color: #bbf7d0;
+  }
+  .atasan-candidate-eyebrow {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    opacity: 0.85;
+  }
+  .atasan-candidate-name {
+    font-size: 14px;
+    font-weight: 800;
+    margin-top: 2px;
+  }
+  .atasan-candidate-meta {
+    font-size: 12px;
+    margin-top: 2px;
+  }
+  .atasan-submit-change-btn {
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  /* ==========================================================================
+     ADMIN / SUPER ADMIN PANEL: PERIZINAN UBAH ATASAN DI REVIEW USULAN UNIT
+     ========================================================================== */
+  .atasan-admin-panel {
+    background: #ffffff;
+    border: 1.5px solid #cbd5e1;
+    border-radius: 12px;
+    padding: 16px 18px;
+    margin-bottom: 18px;
+  }
+  body.theme-dark .atasan-admin-panel {
+    background: #0f172a;
+    border-color: #334155;
+  }
+  .atasan-admin-panel-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid #e2e8f0;
+    margin-bottom: 12px;
+  }
+  body.theme-dark .atasan-admin-panel-head {
+    border-bottom-color: #1e293b;
+  }
+  .atasan-admin-panel-title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 14px;
+    font-weight: 800;
+    color: #0f172a;
+  }
+  body.theme-dark .atasan-admin-panel-title {
+    color: #f1f5f9;
+  }
+  .atasan-admin-panel-sub {
+    font-size: 12px;
+    color: #475569;
+    margin-top: 3px;
+  }
+  body.theme-dark .atasan-admin-panel-sub {
+    color: #cbd5e1;
+  }
+  .atasan-count-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+    background: #f1f5f9;
+    color: #475569;
+    border: 1px solid #cbd5e1;
+  }
+  .atasan-count-pill[data-count="has"] {
+    background: #fef3c7;
+    color: #92400e;
+    border-color: #f59e0b;
+  }
+  body.theme-dark .atasan-count-pill {
+    background: #1e293b;
+    color: #cbd5e1;
+    border-color: #475569;
+  }
+  body.theme-dark .atasan-count-pill[data-count="has"] {
+    background: #451a03;
+    color: #fde68a;
+    border-color: #d97706;
+  }
+  .atasan-admin-panel-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .atasan-filter-group {
+    display: inline-flex;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #f8fafc;
+  }
+  body.theme-dark .atasan-filter-group {
+    border-color: #334155;
+    background: #1e293b;
+  }
+  .atasan-filter-btn {
+    padding: 6px 11px;
+    font-size: 12px;
+    font-weight: 700;
+    border: none;
+    background: transparent;
+    color: #475569;
+    cursor: pointer;
+  }
+  .atasan-filter-btn.active {
+    background: #1d4ed8;
+    color: #ffffff;
+  }
+  body.theme-dark .atasan-filter-btn {
+    color: #cbd5e1;
+  }
+  body.theme-dark .atasan-filter-btn.active {
+    background: #2563eb;
+    color: #ffffff;
+  }
+
+  .atasan-admin-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .atasan-empty-state {
+    padding: 14px;
+    text-align: center;
+    font-size: 12.5px;
+    color: #475569;
+    background: #f8fafc;
+    border: 1px dashed #cbd5e1;
+    border-radius: 10px;
+  }
+  body.theme-dark .atasan-empty-state {
+    background: #1e293b;
+    border-color: #475569;
+    color: #cbd5e1;
+  }
+  .atasan-admin-item {
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    padding: 13px 15px;
+    background: #f8fafc;
+  }
+  body.theme-dark .atasan-admin-item {
+    background: #111827;
+    border-color: #334155;
+  }
+  .atasan-admin-item-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .atasan-admin-emp-name {
+    font-size: 13.5px;
+    font-weight: 800;
+    color: #0f172a;
+  }
+  body.theme-dark .atasan-admin-emp-name {
+    color: #f8fafc;
+  }
+  .atasan-admin-emp-nip {
+    font-weight: 600;
+    font-size: 12px;
+    color: #475569;
+  }
+  body.theme-dark .atasan-admin-emp-nip {
+    color: #cbd5e1;
+  }
+  .atasan-admin-emp-unit {
+    font-size: 12px;
+    color: #475569;
+    margin-top: 2px;
+  }
+  body.theme-dark .atasan-admin-emp-unit {
+    color: #cbd5e1;
+  }
+  .atasan-stage-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+    border: 1px solid transparent;
+  }
+  .atasan-stage-pill.stage-pending-1 {
+    background: #fef3c7;
+    color: #92400e;
+    border-color: #f59e0b;
+  }
+  .atasan-stage-pill.stage-permitted {
+    background: #dbeafe;
+    color: #1d4ed8;
+    border-color: #60a5fa;
+  }
+  .atasan-stage-pill.stage-pending-2 {
+    background: #ffedd5;
+    color: #9a3412;
+    border-color: #fb923c;
+  }
+  .atasan-stage-pill.stage-approved {
+    background: #dcfce7;
+    color: #166534;
+    border-color: #4ade80;
+  }
+  .atasan-stage-pill.stage-rejected {
+    background: #fee2e2;
+    color: #991b1b;
+    border-color: #f87171;
+  }
+  body.theme-dark .atasan-stage-pill.stage-pending-1 {
+    background: #451a03;
+    color: #fde68a;
+    border-color: #d97706;
+  }
+  body.theme-dark .atasan-stage-pill.stage-permitted {
+    background: #1e3a8a;
+    color: #dbeafe;
+    border-color: #3b82f6;
+  }
+  body.theme-dark .atasan-stage-pill.stage-pending-2 {
+    background: #431407;
+    color: #fed7aa;
+    border-color: #ea580c;
+  }
+  body.theme-dark .atasan-stage-pill.stage-approved {
+    background: #052e16;
+    color: #bbf7d0;
+    border-color: #16a34a;
+  }
+  body.theme-dark .atasan-stage-pill.stage-rejected {
+    background: #450a0a;
+    color: #fecaca;
+    border-color: #dc2626;
+  }
+
+  .atasan-compare-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 10px;
+  }
+  .atasan-compare-box {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 9px 11px;
+  }
+  .atasan-compare-box.atasan-compare-new {
+    background: #eff6ff;
+    border-color: #93c5fd;
+  }
+  body.theme-dark .atasan-compare-box {
+    background: #0f172a;
+    border-color: #334155;
+  }
+  body.theme-dark .atasan-compare-box.atasan-compare-new {
+    background: #0f2342;
+    border-color: #3b82f6;
+  }
+  .atasan-compare-eyebrow {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #475569;
+  }
+  body.theme-dark .atasan-compare-eyebrow {
+    color: #94a3b8;
+  }
+  .atasan-compare-name {
+    font-size: 13px;
+    font-weight: 700;
+    color: #0f172a;
+    margin-top: 2px;
+  }
+  body.theme-dark .atasan-compare-name {
+    color: #f8fafc;
+  }
+  .atasan-compare-meta {
+    font-size: 12px;
+    color: #475569;
+    margin-top: 2px;
+  }
+  body.theme-dark .atasan-compare-meta {
+    color: #cbd5e1;
+  }
+  .atasan-admin-item-actions {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid #e2e8f0;
+  }
+  body.theme-dark .atasan-admin-item-actions {
+    border-top-color: #1e293b;
+  }
+
+  /* ==========================================================================
+     NATIVE <dialog> MODALS (PERIZINAN & NOTIFIKASI UBAH ATASAN LANGSUNG)
+     ========================================================================== */
+  dialog.atasan-native-dialog {
+    padding: 0;
+    border: 1px solid #cbd5e1;
+    border-radius: 14px;
+    width: min(520px, calc(100vw - 32px));
+    max-width: 520px;
+    background: #ffffff;
+    color: #0f172a;
+    box-shadow: 0 24px 48px rgba(15, 23, 42, 0.28);
+    overflow: hidden;
+  }
+  dialog.atasan-native-dialog:modal {
+    overscroll-behavior: contain;
+    max-height: min(90dvh, 720px);
+  }
+  dialog.atasan-native-dialog[open] {
+    display: flex;
+    flex-direction: column;
+  }
+  dialog.atasan-native-dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+    background: rgba(15, 23, 42, 0.58);
+    backdrop-filter: blur(4px);
+  }
+  body.theme-dark dialog.atasan-native-dialog {
+    background: #0f172a;
+    color: #f1f5f9;
+    border-color: #334155;
+    box-shadow: 0 24px 48px rgba(0, 0, 0, 0.65);
+  }
+  .atasan-dialog-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 16px 20px;
+    border-bottom: 1px solid #e2e8f0;
+    background: #f8fafc;
+  }
+  body.theme-dark .atasan-dialog-head {
+    background: #1e293b;
+    border-bottom-color: #334155;
+  }
+  .atasan-dialog-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 800;
+    color: #0f172a;
+    line-height: 1.3;
+  }
+  body.theme-dark .atasan-dialog-title {
+    color: #f8fafc;
+  }
+  .atasan-dialog-close {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #0f172a;
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .atasan-dialog-close:hover {
+    background: #f1f5f9;
+  }
+  body.theme-dark .atasan-dialog-close {
+    background: #0f172a;
+    color: #f1f5f9;
+    border-color: #475569;
+  }
+  body.theme-dark .atasan-dialog-close:hover {
+    background: #334155;
+  }
+  .atasan-dialog-body {
+    padding: 18px 20px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .atasan-dialog-info {
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    border-radius: 10px;
+    padding: 12px 14px;
+    font-size: 13px;
+    line-height: 1.55;
+    color: #1e3a8a;
+  }
+  body.theme-dark .atasan-dialog-info {
+    background: #0f2342;
+    border-color: #2563eb;
+    color: #dbeafe;
+  }
+  .atasan-dialog-summary {
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    padding: 11px 14px;
+    font-size: 12.5px;
+    color: #0f172a;
+  }
+  body.theme-dark .atasan-dialog-summary {
+    background: #1e293b;
+    border-color: #334155;
+    color: #f1f5f9;
+  }
+  .atasan-dialog-label {
+    display: block;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #0f172a;
+    margin-bottom: 6px;
+  }
+  body.theme-dark .atasan-dialog-label {
+    color: #f1f5f9;
+  }
+  .atasan-dialog-textarea {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1.5px solid #cbd5e1;
+    background: #ffffff;
+    color: #0f172a;
+    font-family: inherit;
+    font-size: 13px;
+    resize: vertical;
+  }
+  body.theme-dark .atasan-dialog-textarea {
+    background: #1e293b;
+    border-color: #475569;
+    color: #f8fafc;
+  }
+  .atasan-notif-pill {
+    display: inline-flex;
+    align-self: flex-start;
+    align-items: center;
+    padding: 4px 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 800;
+    background: #dbeafe;
+    color: #1d4ed8;
+    border: 1px solid #93c5fd;
+  }
+  .atasan-notif-pill[data-tone="success"] {
+    background: #dcfce7;
+    color: #166534;
+    border-color: #86efac;
+  }
+  body.theme-dark .atasan-notif-pill {
+    background: #1e3a8a;
+    color: #dbeafe;
+    border-color: #3b82f6;
+  }
+  body.theme-dark .atasan-notif-pill[data-tone="success"] {
+    background: #052e16;
+    color: #bbf7d0;
+    border-color: #22c55e;
+  }
+  .atasan-notif-text {
+    margin: 0;
+    font-size: 13.5px;
+    line-height: 1.6;
+    color: #0f172a;
+  }
+  body.theme-dark .atasan-notif-text {
+    color: #f1f5f9;
+  }
+  .atasan-dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    padding: 14px 20px;
+    border-top: 1px solid #e2e8f0;
+    background: #f8fafc;
+  }
+  body.theme-dark .atasan-dialog-actions {
+    background: #1e293b;
+    border-top-color: #334155;
+  }
+
+  @media (forced-colors: active) {
+    .atasan-ubah-toggle-wrap:has(input:checked),
+    .atasan-mode-badge,
+    .atasan-stage-pill,
+    dialog.atasan-native-dialog {
+      border: 2px solid CanvasText;
+    }
+    .atasan-filter-btn.active {
+      background: Highlight;
+      color: HighlightText;
+    }
+  }
 </style>

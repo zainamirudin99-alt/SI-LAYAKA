@@ -816,3 +816,184 @@ describe("Kelola Akses Mandiri Jenis Usulan Kontrak & Evaluasi/SKP UI Polish", (
     assert.match(legacyCss, /\.kontrak-native-switch/);
   });
 });
+
+describe("Alur 2-Tahap Perizinan Ubah Atasan Langsung (Tendik Kontrak)", () => {
+  const fs = require("fs");
+  const path = require("path");
+
+  it("state machine 2-tahap transitionAtasanChangeRequest menangani approve/reject tahap 1 dan tahap 2 dengan akurat", () => {
+    const { transitionAtasanChangeRequest } = rpcHandler._internals;
+    assert.strictEqual(typeof transitionAtasanChangeRequest, "function");
+
+    const baseStage1 = {
+      id: "UA-199508100225011002-1",
+      nip: "199508100225011002",
+      nama: "Hamy Dwi Kurniawan",
+      atasan_awal_nip: "H.7.198705102021042001",
+      atasan_awal_nama: "Mona Martinasari, S.T.",
+      status: "pending_edit_permission",
+      edit_notified: false,
+      final_notified: false,
+    };
+
+    // Tahap 1: Admin izinkan ubah atasan -> edit_permitted, edit_notified=false agar pop-up muncul di pengusul
+    const t1Ok = transitionAtasanChangeRequest(baseStage1, "approve_edit", {
+      reviewerNip: "198001012005011001",
+      reviewerNama: "Admin SDM",
+    });
+    assert.strictEqual(t1Ok.ok, true);
+    assert.strictEqual(t1Ok.record.status, "edit_permitted");
+    assert.strictEqual(t1Ok.record.edit_notified, false);
+
+    // Tahap 1 ditolak -> edit_rejected dengan catatan
+    const t1Rej = transitionAtasanChangeRequest(baseStage1, "reject_edit", {
+      reviewerNip: "198001012005011001",
+      reviewerNama: "Admin SDM",
+      catatan: "Atasan otomatis sudah sesuai struktur unit.",
+    });
+    assert.strictEqual(t1Rej.ok, true);
+    assert.strictEqual(t1Rej.record.status, "edit_rejected");
+    assert.strictEqual(t1Rej.record.catatan_admin, "Atasan otomatis sudah sesuai struktur unit.");
+
+    // Tidak boleh approve_change langsung dari Tahap 1
+    const invalidJump = transitionAtasanChangeRequest(baseStage1, "approve_change", {
+      reviewerNip: "198001012005011001",
+      reviewerNama: "Admin SDM",
+    });
+    assert.strictEqual(invalidJump.ok, false);
+
+    // Tahap 2: Pengusul sudah memilih atasan baru -> pending_change_approval
+    const baseStage2 = Object.assign({}, t1Ok.record, {
+      status: "pending_change_approval",
+      atasan_baru_nip: "197901012005011002",
+      atasan_baru_nama: "Dr. Budi Santoso",
+      atasan_baru_unit: "Direktorat OSDM",
+      atasan_baru_jabatan: "Manajer Layanan Kepegawaian",
+    });
+
+    // Tahap 2 disetujui -> change_approved, final_notified=false agar pop-up lanjut pengusulan muncul
+    const t2Ok = transitionAtasanChangeRequest(baseStage2, "approve_change", {
+      reviewerNip: "198001012005011001",
+      reviewerNama: "Super Admin",
+    });
+    assert.strictEqual(t2Ok.ok, true);
+    assert.strictEqual(t2Ok.record.status, "change_approved");
+    assert.strictEqual(t2Ok.record.final_notified, false);
+
+    // Tahap 2 ditolak -> kembali ke edit_permitted agar pengusul dapat memilih ulang
+    const t2Rej = transitionAtasanChangeRequest(baseStage2, "reject_change", {
+      reviewerNip: "198001012005011001",
+      reviewerNama: "Admin SDM",
+      catatan: "Mohon pilih Kepala Bagian terkait.",
+    });
+    assert.strictEqual(t2Rej.ok, true);
+    assert.strictEqual(t2Rej.record.status, "edit_permitted");
+    assert.strictEqual(t2Rej.record.catatan_admin, "Mohon pilih Kepala Bagian terkait.");
+
+    // Aksi tidak dikenal ditolak
+    const unknownAct = transitionAtasanChangeRequest(baseStage1, "unknown_action", {});
+    assert.strictEqual(unknownAct.ok, false);
+  });
+
+  it("validateAtasanChangeBeforeSubmit memblokir pengajuan saat izin belum tuntas dan menerapkan atasan baru saat disetujui", () => {
+    const { validateAtasanChangeBeforeSubmit } = rpcHandler._internals;
+    assert.strictEqual(typeof validateAtasanChangeBeforeSubmit, "function");
+
+    // Default (belum pernah mengajukan ubah atasan) -> boleh lanjut pakai atasan otomatis
+    assert.deepStrictEqual(validateAtasanChangeBeforeSubmit(null), { allowed: true, overrideAtasan: null });
+    assert.deepStrictEqual(validateAtasanChangeBeforeSubmit({ status: "edit_rejected" }), { allowed: true, overrideAtasan: null });
+    assert.deepStrictEqual(validateAtasanChangeBeforeSubmit({ status: "consumed" }), { allowed: true, overrideAtasan: null });
+
+    // Status menunggu / belum tuntas -> wajib diblokir
+    for (const blockedStatus of ["pending_edit_permission", "edit_permitted", "pending_change_approval"]) {
+      const res = validateAtasanChangeBeforeSubmit({ status: blockedStatus });
+      assert.strictEqual(res.allowed, false, `Status ${blockedStatus} wajib memblokir submit`);
+      assert.ok(String(res.message || "").length > 10);
+    }
+
+    // Tahap 2 disetujui -> diizinkan lanjut + override atasan baru dari DB
+    const okRes = validateAtasanChangeBeforeSubmit({
+      status: "change_approved",
+      atasan_baru_nip: "197901012005011002",
+      atasan_baru_nama: "Dr. Budi Santoso",
+      atasan_baru_unit: "Direktorat OSDM",
+      atasan_baru_jabatan: "Manajer OSDM",
+    });
+    assert.strictEqual(okRes.allowed, true);
+    assert.deepStrictEqual(okRes.overrideAtasan, {
+      nip: "197901012005011002",
+      nama: "Dr. Budi Santoso",
+      unit: "Direktorat OSDM",
+      jabatan: "Manajer OSDM",
+    });
+  });
+
+  it("RBAC menolak akun normal mengakses RPC daftar/keputusan permohonan ubah atasan admin", async () => {
+    const { signToken } = rpcHandler._internals;
+    const normalToken = signToken({ nip: "199508100225011002", nama: "Pegawai Tendik", role: "normal" });
+
+    for (const call of [
+      { method: "getDaftarPermohonanUbahAtasanKontrak", params: [normalToken] },
+      { method: "putuskanIzinUbahAtasanKontrak", params: [normalToken, "199508100225011002", "approve_edit", ""] },
+    ]) {
+      const ctx = createMockReqRes({ method: "POST", body: call });
+      await rpcHandler(ctx.req, ctx.res);
+      const out = ctx.result().payload;
+      assert.strictEqual(out.success, false, `${call.method} wajib menolak role normal`);
+      assert.match(String(out.message || ""), /hak akses|akses ditolak|admin|izin|role/i);
+    }
+  });
+
+  it("UI sinkron: toggle Tendik, panel Admin di Review Usulan Unit, native <dialog>, CSS, dan client RPC lengkap", () => {
+    const root = path.resolve(__dirname, "..");
+    const kontrakHtml = fs.readFileSync(path.join(root, "src", "generated", "views", "view-kontrak.html"), "utf8");
+    const modalsHtml = fs.readFileSync(path.join(root, "src", "generated", "legacy-modals.html"), "utf8");
+    const legacyCss = fs.readFileSync(path.join(root, "src", "styles", "silayaka-legacy.css"), "utf8");
+    const clientJs = fs.readFileSync(path.join(root, "public", "si-layaka-client.js"), "utf8");
+
+    // Tendik toggle & search UI
+    assert.match(kontrakHtml, /type="checkbox"\s+switch\s+id="kontrakUser_toggleUbahAtasan"/);
+    assert.match(kontrakHtml, /id="kontrakUser_atasanModeBadge"/);
+    assert.match(kontrakHtml, /id="kontrakUser_atasanChangeStatusBox"/);
+    assert.match(kontrakHtml, /id="kontrakUser_tendikAtasanSearchWrap"/);
+    assert.match(kontrakHtml, /id="kontrakUser_btnAjukanPerubahanAtasan"/);
+
+    // Admin panel di Review Usulan (Unit)
+    assert.match(kontrakHtml, /id="adminAtasanChangePanel"/);
+    assert.match(kontrakHtml, /id="adminAtasanChangeCountBadge"/);
+    assert.match(kontrakHtml, /id="adminAtasanChangeList"/);
+
+    // Keseimbangan tag <div> pada view-kontrak.html
+    const openDivs = (kontrakHtml.match(/<div[\s>]/g) || []).length;
+    const closeDivs = (kontrakHtml.match(/<\/div>/g) || []).length;
+    assert.strictEqual(openDivs, closeDivs, `Tag <div> tidak seimbang di view-kontrak.html (${openDivs} vs ${closeDivs})`);
+
+    // Native <dialog> modals tanpa redundant role="dialog"/aria-modal
+    for (const dlgId of ["modalRequestUbahAtasan", "modalNotifAtasanKontrak", "modalAdminTolakAtasan"]) {
+      const m = modalsHtml.match(new RegExp(`<dialog[^>]*id="${dlgId}"[^>]*>`));
+      assert.ok(m, `Native <dialog id="${dlgId}"> wajib ada di legacy-modals.html`);
+      assert.doesNotMatch(m[0], /role="dialog"|aria-modal/, `Native <dialog id="${dlgId}"> tidak boleh memakai role="dialog" atau aria-modal`);
+    }
+
+    // CSS native dialog scroll containment & :has() toggle state
+    assert.match(legacyCss, /dialog\.atasan-native-dialog:modal[\s\S]*?overscroll-behavior:\s*contain/);
+    assert.match(legacyCss, /dialog\.atasan-native-dialog\[open\]/);
+    assert.match(legacyCss, /dialog\.atasan-native-dialog::backdrop[\s\S]*?overscroll-behavior:\s*contain/);
+    assert.match(legacyCss, /\.atasan-ubah-toggle-wrap:has\(input:checked\)/);
+
+    // Client JS RPC hooks
+    for (const fn of [
+      "getStatusUbahAtasanKontrakSaya",
+      "ajukanIzinUbahAtasanKontrak",
+      "ajukanPerubahanAtasanKontrak",
+      "batalkanUbahAtasanKontrak",
+      "tandaiNotifUbahAtasanDibaca",
+      "getDaftarPermohonanUbahAtasanKontrak",
+      "putuskanIzinUbahAtasanKontrak",
+      "applyTendikAtasanChangeState_",
+      "loadAdminAtasanChangeRequests",
+    ]) {
+      assert.ok(clientJs.includes(fn), `public/si-layaka-client.js wajib memuat ${fn}`);
+    }
+  });
+});

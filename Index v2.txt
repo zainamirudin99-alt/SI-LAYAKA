@@ -3096,6 +3096,32 @@
                    </button>
                  </div>
                </div>
+
+               <!-- PANEL PERMOHONAN IZIN & PERUBAHAN ATASAN LANGSUNG TENDIK (Admin/Superadmin) -->
+               <div id="adminAtasanChangePanel" class="atasan-admin-panel">
+                 <div class="atasan-admin-panel-head">
+                   <div>
+                     <div class="atasan-admin-panel-title">
+                       <span>🔄 Permohonan Izin &amp; Perubahan Atasan Langsung (Tendik)</span>
+                       <span id="adminAtasanChangeCountBadge" class="atasan-count-pill" data-count="0">0 Menunggu</span>
+                     </div>
+                     <div class="atasan-admin-panel-sub">
+                       Kelola perizinan ubah nama Atasan Langsung (Tahap 1) dan persetujuan Atasan Langsung baru (Tahap 2) sebelum pengusul memulai proses pengusulan kontrak.
+                     </div>
+                   </div>
+                   <div class="atasan-admin-panel-controls">
+                     <div class="atasan-filter-group" role="group" aria-label="Filter permohonan atasan">
+                       <button type="button" id="btnFilterAtasanPending" class="atasan-filter-btn active" onclick="setFilterAdminAtasanChange('pending')">Menunggu Tindakan</button>
+                       <button type="button" id="btnFilterAtasanAll" class="atasan-filter-btn" onclick="setFilterAdminAtasanChange('all')">Semua Riwayat</button>
+                     </div>
+                     <button type="button" class="btn btn-outline kp-small-btn" onclick="loadAdminAtasanChangeRequests()">🔄 Refresh</button>
+                   </div>
+                 </div>
+                 <div id="adminAtasanChangeList" class="atasan-admin-list">
+                   <div class="atasan-empty-state">Memuat daftar permohonan perubahan atasan...</div>
+                 </div>
+               </div>
+
                <div id="kontrakReviewUnitList" class="ce-dashboard-list"></div>
             </div>
             <div id="kontrakReviewListState" style="display:none;">
@@ -3211,14 +3237,20 @@
                    </div>
 
                     <!-- ATASAN LANGSUNG OTOMATIS (TENDIK) & SELECTOR (DOSEN) -->
-                    <div class="stack-field grid-full" id="kontrakUser_atasanAutoNotice" style="display:none; background:var(--surface-alt, #f8fafc); border:1.5px solid #cbd5e1; border-radius:10px; padding:16px; margin-top:8px; margin-bottom:8px;">
-                      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                    <div class="stack-field grid-full atasan-auto-card" id="kontrakUser_atasanAutoNotice" style="display:none; background:var(--surface-alt, #f8fafc); border:1.5px solid #cbd5e1; border-radius:10px; padding:16px; margin-top:8px; margin-bottom:8px;">
+                      <div class="atasan-auto-head">
                         <label style="font-weight:700; color:var(--text, #1e293b); font-size:13.5px; display:flex; align-items:center; gap:6px; margin:0;">
                           <span>Atasan Langsung (Penilai Evaluasi Kinerja)</span>
                         </label>
-                        <span style="font-size:11.5px; background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; border-radius:6px; padding:3px 8px; font-weight:600; display:flex; align-items:center; gap:4px;">
-                          Otomatis Sistem (Terkunci)
-                        </span>
+                        <div class="atasan-auto-head-right">
+                          <span id="kontrakUser_atasanModeBadge" class="atasan-mode-badge" data-mode="auto">
+                            Otomatis Sistem (Terkunci)
+                          </span>
+                          <label for="kontrakUser_toggleUbahAtasan" class="atasan-ubah-toggle-wrap" title="Ajukan izin ubah nama Atasan Langsung ke Admin / Super Admin">
+                            <input type="checkbox" switch id="kontrakUser_toggleUbahAtasan" class="kontrak-native-switch" onchange="onToggleUbahAtasanTendik(this)" />
+                            <span id="kontrakUser_toggleUbahAtasanLabel" class="atasan-ubah-toggle-text">Ubah Atasan</span>
+                          </label>
+                        </div>
                       </div>
 
                       <!-- Loading State -->
@@ -3229,8 +3261,8 @@
 
                       <!-- Found Atasan State -->
                       <div id="kontrakUser_atasanFoundCard" style="display:none;">
-                        <input type="text" id="kontrakUser_atasanDisplay" class="field-input" readonly style="background:#ffffff; color:#0f172a; font-weight:700; cursor:not-allowed; border:1.5px solid #cbd5e1; width:100%; box-sizing:border-box; margin-bottom:8px;" value="" />
-                        <div style="display:flex; flex-wrap:wrap; gap:12px; font-size:12px; color:#475569; background:#ffffff; border:1px solid #e2e8f0; border-radius:6px; padding:8px 12px;">
+                        <input type="text" id="kontrakUser_atasanDisplay" class="field-input atasan-readonly-display" readonly value="" />
+                        <div class="atasan-meta-strip">
                           <div><strong>NIP:</strong> <span id="kontrakUser_atasanNipTxt">-</span></div>
                           <div><strong>Unit / Prodi:</strong> <span id="kontrakUser_atasanProdiTxt">-</span></div>
                           <div id="kontrakUser_atasanTutamTxtWrap" style="display:none;"><strong>Jabatan / Tutam:</strong> <span id="kontrakUser_atasanTutamTxt">-</span></div>
@@ -3242,11 +3274,34 @@
                         <div style="font-weight:700; margin-bottom:2px; display:flex; align-items:center; gap:6px;">
                           <span>Atasan Langsung Belum Terdaftar</span>
                         </div>
-                        <div id="kontrakUser_atasanErrorMsg">Atasan Langsung untuk Unit Kerja / Prodi Anda belum terdaftar di sistem. Silakan hubungi Administrator Kepegawaian untuk mendaftarkan Atasan Langsung Anda.</div>
+                        <div id="kontrakUser_atasanErrorMsg">Atasan Langsung untuk Unit Kerja / Prodi Anda belum terdaftar di sistem. Silakan aktifkan toggle Ubah Atasan untuk meminta izin memilih Atasan Langsung, atau hubungi Administrator Kepegawaian.</div>
                       </div>
 
-                      <div style="font-size:11.5px; color:#64748b; margin-top:8px;">
-                        * Ditentukan otomatis oleh sistem berdasarkan kecocokan unit kerja (unit_es_iv) Anda dan tidak dapat diubah manual.
+                      <!-- Status Permohonan Izin / Persetujuan Ubah Atasan -->
+                      <div id="kontrakUser_atasanChangeStatusBox" class="atasan-status-box" role="status" aria-live="polite" style="display:none;"></div>
+
+                      <!-- Pencarian Atasan Langsung Baru (Aktif setelah Admin/Superadmin memberi izin Tahap 1) -->
+                      <div id="kontrakUser_tendikAtasanSearchWrap" class="atasan-tendik-search-wrap autocomplete-wrap" style="display:none;">
+                        <label for="kontrakUser_tendikAtasanSearch" class="atasan-search-label">
+                          Cari &amp; Pilih Nama Atasan Langsung yang Benar
+                        </label>
+                        <input type="text" id="kontrakUser_tendikAtasanSearch" class="field-input" placeholder="Ketik minimal 2 huruf nama atau NIP Atasan Langsung..." autocomplete="off" />
+                        <div id="kontrakUser_tendikAtasanSearchList" class="autocomplete-list" style="display:none;"></div>
+
+                        <div id="kontrakUser_tendikAtasanCandidateCard" class="atasan-candidate-card" style="display:none;">
+                          <div class="atasan-candidate-info">
+                            <div class="atasan-candidate-eyebrow">Atasan Langsung Baru Terpilih</div>
+                            <div id="kontrakUser_tendikAtasanCandidateName" class="atasan-candidate-name">-</div>
+                            <div id="kontrakUser_tendikAtasanCandidateMeta" class="atasan-candidate-meta">-</div>
+                          </div>
+                          <button type="button" id="kontrakUser_btnAjukanPerubahanAtasan" class="btn btn-primary atasan-submit-change-btn" onclick="submitPerubahanAtasanTendik()">
+                            Ajukan Persetujuan ke Admin
+                          </button>
+                        </div>
+                      </div>
+
+                      <div id="kontrakUser_atasanFootNote" style="font-size:11.5px; color:var(--text-muted, #64748b); margin-top:8px;">
+                        * Ditentukan otomatis oleh sistem berdasarkan kecocokan unit kerja (unit_es_iv) Anda. Jika nama atasan tidak sesuai, aktifkan toggle <strong>Ubah Atasan</strong> untuk meminta izin Admin / Super Admin.
                       </div>
                     </div>
                    <div class="stack-field autocomplete-wrap grid-full" id="kontrakUser_atasanWrap" style="display:none; background:var(--surface-alt); border:1px solid var(--primary); border-radius:10px; padding:14px; margin-top:8px; margin-bottom:8px;">
@@ -5069,6 +5124,63 @@
       </div>
     </div>
   </div>
+
+  <!-- 5B. Native Dialog: Permohonan Izin Ubah Atasan Langsung (Tendik) -->
+  <dialog id="modalRequestUbahAtasan" class="atasan-native-dialog" aria-labelledby="reqUbahAtasanTitle">
+    <div class="atasan-dialog-head">
+      <h1 id="reqUbahAtasanTitle" class="atasan-dialog-title">Permohonan Izin Ubah Atasan Langsung</h1>
+      <button type="button" class="atasan-dialog-close" aria-label="Tutup dialog" onclick="tutupModalRequestUbahAtasan()">&times;</button>
+    </div>
+    <div class="atasan-dialog-body">
+      <div class="atasan-dialog-info">
+        Untuk mengubah nama Atasan Langsung (Tendik), diperlukan izin dari <strong>Admin atau Super Admin</strong>. Setelah izin diberikan, Anda akan menerima pop-up notifikasi untuk mencari dan memilih nama Atasan Langsung yang benar.
+      </div>
+      <div id="reqUbahAtasan_currentInfo" class="atasan-dialog-summary"></div>
+      <div class="stack-field" style="margin-bottom:0;">
+        <label for="reqUbahAtasan_alasan" class="atasan-dialog-label">Alasan Perubahan (Opsional)</label>
+        <textarea id="reqUbahAtasan_alasan" class="atasan-dialog-textarea" rows="3" maxlength="400" placeholder="Contoh: Mutasi / pindah sub-unit, atau atasan langsung saat ini sudah berganti..."></textarea>
+      </div>
+    </div>
+    <div class="atasan-dialog-actions">
+      <button type="button" class="btn btn-secondary" onclick="tutupModalRequestUbahAtasan()">Batal</button>
+      <button type="button" id="btnKirimIzinUbahAtasan" class="btn btn-primary" autofocus onclick="kirimPermohonanIzinUbahAtasan()">Ajukan Izin ke Admin</button>
+    </div>
+  </dialog>
+
+  <!-- 5C. Native Dialog: Pop-up Notifikasi Izin / Persetujuan Ubah Atasan Langsung -->
+  <dialog id="modalNotifAtasanKontrak" class="atasan-native-dialog" aria-labelledby="notifAtasanTitle">
+    <div class="atasan-dialog-head">
+      <h1 id="notifAtasanTitle" class="atasan-dialog-title">Notifikasi Perizinan Atasan Langsung</h1>
+      <button type="button" class="atasan-dialog-close" aria-label="Tutup notifikasi" onclick="tutupModalNotifAtasanKontrak()">&times;</button>
+    </div>
+    <div class="atasan-dialog-body">
+      <div id="notifAtasanBadge" class="atasan-notif-pill">Disetujui Admin</div>
+      <p id="notifAtasanBody" class="atasan-notif-text"></p>
+      <div id="notifAtasanDetail" class="atasan-dialog-summary" style="display:none;"></div>
+    </div>
+    <div class="atasan-dialog-actions">
+      <button type="button" id="notifAtasanPrimaryBtn" class="btn btn-primary" autofocus onclick="konfirmasiModalNotifAtasanKontrak()">Lanjutkan</button>
+    </div>
+  </dialog>
+
+  <!-- 5D. Native Dialog: Tolak Permohonan Ubah Atasan (Admin/Super Admin) -->
+  <dialog id="modalAdminTolakAtasan" class="atasan-native-dialog" aria-labelledby="tolakAtasanTitle">
+    <div class="atasan-dialog-head">
+      <h1 id="tolakAtasanTitle" class="atasan-dialog-title">Tolak Permohonan Perubahan Atasan</h1>
+      <button type="button" class="atasan-dialog-close" aria-label="Tutup dialog" onclick="tutupModalAdminTolakAtasan()">&times;</button>
+    </div>
+    <div class="atasan-dialog-body">
+      <div id="tolakAtasan_targetSummary" class="atasan-dialog-summary"></div>
+      <div class="stack-field" style="margin-bottom:0;">
+        <label for="tolakAtasan_catatan" class="atasan-dialog-label">Catatan Penolakan (Opsional)</label>
+        <textarea id="tolakAtasan_catatan" class="atasan-dialog-textarea" rows="3" maxlength="300" placeholder="Tuliskan alasan penolakan atau arahan bagi pengusul..."></textarea>
+      </div>
+    </div>
+    <div class="atasan-dialog-actions">
+      <button type="button" class="btn btn-secondary" autofocus onclick="tutupModalAdminTolakAtasan()">Batal</button>
+      <button type="button" id="btnKonfirmasiTolakAtasan" class="btn btn-outline eval-btn-danger" onclick="konfirmasiAdminTolakAtasan()">Konfirmasi Tolak</button>
+    </div>
+  </dialog>
 
   <!-- 6. Modal Pratinjau Dokumen Evaluasi & SKP (Read-Only untuk Akun Normal) -->
   <div id="modalReadOnlyDocViewer" class="guide-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="roDocViewerTitle" style="display:none; z-index:999999;" onclick="if(event.target===this)tutupModalReadOnlyDocViewer()">
