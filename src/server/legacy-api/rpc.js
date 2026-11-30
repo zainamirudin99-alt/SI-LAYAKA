@@ -389,6 +389,7 @@ async function listAllAtasanChangeRequests(dbInstance) {
     pending_edit_permission: 2,
     edit_permitted: 3,
     change_approved: 4,
+    change_rejected: 5,
     edit_rejected: 5,
     consumed: 6,
     cancelled: 7
@@ -412,6 +413,7 @@ function transitionAtasanChangeRequest(record, action, meta = {}) {
   const reviewerNip = String(meta.reviewerNip || '').trim();
   const reviewerNama = String(meta.reviewerNama || '').trim();
   const catatan = String(meta.catatan || '').trim();
+  const isDosenReq = String(record.kategori || '').toLowerCase() === 'dosen';
   const next = Object.assign({}, record, {
     updated_at: nowIso,
     reviewed_by: reviewerNip,
@@ -457,10 +459,11 @@ function transitionAtasanChangeRequest(record, action, meta = {}) {
     next.status = 'change_approved';
     next.final_notified = false;
     next.catatan_admin = catatan;
+    const prefixLabel = isDosenReq ? 'Pilihan Atasan Langsung (Dosen)' : 'Perubahan Atasan Langsung';
     return {
       ok: true,
       record: next,
-      message: `Perubahan Atasan Langsung ${record.nama || record.nip} menjadi ${record.atasan_baru_nama || record.atasan_baru_nip} disetujui. Pengusul dapat melanjutkan pengusulan.`
+      message: `${prefixLabel} ${record.nama || record.nip} (${record.atasan_baru_nama || record.atasan_baru_nip}) disetujui. Pengusul dapat melanjutkan pengusulan.`
     };
   }
 
@@ -468,22 +471,55 @@ function transitionAtasanChangeRequest(record, action, meta = {}) {
     if (record.status !== 'pending_change_approval') {
       return { ok: false, message: 'Permohonan tidak berada pada tahap menunggu persetujuan atasan baru.' };
     }
-    next.status = 'edit_permitted';
+    next.status = isDosenReq ? 'change_rejected' : 'edit_permitted';
     next.edit_notified = true;
-    next.catatan_admin = catatan || 'Atasan baru yang dipilih belum disetujui. Silakan pilih kembali Atasan Langsung yang sesuai.';
+    next.final_notified = false;
+    next.catatan_admin = catatan || 'Atasan yang dipilih belum disetujui. Silakan pilih kembali Atasan Langsung yang sesuai.';
     return {
       ok: true,
       record: next,
-      message: `Perubahan atasan baru untuk ${record.nama || record.nip} ditolak. Pengusul dapat memilih ulang atasan langsung.`
+      message: `Pilihan atasan untuk ${record.nama || record.nip} ditolak. Pengusul dapat memilih ulang atasan langsung.`
     };
   }
 
   return { ok: false, message: `Aksi persetujuan "${action}" tidak dikenal.` };
 }
 
-function validateAtasanChangeBeforeSubmit(changeReq) {
-  if (!changeReq || !changeReq.status) return { allowed: true, overrideAtasan: null };
-  const st = changeReq.status;
+function validateAtasanChangeBeforeSubmit(changeReq, opts = {}) {
+  const isDosen = Boolean(opts && opts.isDosen);
+  const st = (changeReq && changeReq.status) ? String(changeReq.status) : '';
+
+  if (isDosen) {
+    if (st === 'change_approved' && String(changeReq.atasan_baru_nip || '').trim()) {
+      return {
+        allowed: true,
+        overrideAtasan: {
+          nip: String(changeReq.atasan_baru_nip).trim(),
+          nama: String(changeReq.atasan_baru_nama || '').trim(),
+          unit: String(changeReq.atasan_baru_unit || '').trim(),
+          jabatan: String(changeReq.atasan_baru_jabatan || '').trim()
+        }
+      };
+    }
+    if (st === 'pending_change_approval') {
+      return {
+        allowed: false,
+        message: 'Pilihan Atasan Langsung Anda masih menunggu persetujuan Admin / Super Admin di menu Review Usulan (Unit). Proses pengusulan baru dapat dilanjutkan setelah disetujui.'
+      };
+    }
+    if (st === 'change_rejected' || st === 'edit_rejected') {
+      return {
+        allowed: false,
+        message: 'Pilihan Atasan Langsung sebelumnya ditolak oleh Admin / Super Admin. Silakan cari dan ajukan kembali Atasan Langsung yang sesuai.'
+      };
+    }
+    return {
+      allowed: false,
+      message: 'Untuk pengusulan kontrak Dosen, Anda wajib memilih Atasan Langsung dan memperoleh persetujuan Admin / Super Admin terlebih dahulu sebelum melanjutkan proses pengusulan.'
+    };
+  }
+
+  if (!st) return { allowed: true, overrideAtasan: null };
   if (st === 'pending_edit_permission') {
     return {
       allowed: false,
@@ -6798,6 +6834,7 @@ const methods = {
     const nowIso = new Date().toISOString();
     const record = {
       id: `UA-${targetNip}-${Date.now()}`,
+      kategori: 'Tendik',
       nip: targetNip,
       nama: String(p.nama || emp?.nama_lengkap || emp?.nama || decoded.nama || targetNip).trim(),
       unit: String(p.unit || emp?.unit_es_ii || '').trim(),
@@ -6872,6 +6909,63 @@ const methods = {
       success: true,
       request: updated,
       message: `Perubahan Atasan Langsung ke ${updated.atasan_baru_nama} telah diajukan ke Admin / Super Admin. Tunggu persetujuan sebelum memulai pengusulan kontrak.`
+    };
+  },
+
+  async ajukanPersetujuanAtasanDosenKontrak(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const role = decoded.role || 'normal';
+    const db = getDb();
+    const p = payload || {};
+
+    const targetNip = (['admin', 'super_admin', 'user'].includes(role) && String(p.nip || '').trim())
+      ? String(p.nip).trim()
+      : String(decoded.nip || '').trim();
+    if (!targetNip) return { success: false, message: 'NIP pengusul tidak ditemukan.' };
+
+    const atasanBaruNip = String(p.atasan_baru_nip || '').trim();
+    const atasanBaruNama = String(p.atasan_baru_nama || '').trim();
+    if (!atasanBaruNip || !atasanBaruNama) {
+      return { success: false, message: 'Silakan cari dan pilih nama Atasan Langsung terlebih dahulu.' };
+    }
+    if (atasanBaruNip === targetNip) {
+      return { success: false, message: 'Atasan Langsung tidak boleh sama dengan NIP pengusul sendiri.' };
+    }
+
+    const [emp, atEmp] = await Promise.all([
+      findEmployeeByNip(targetNip),
+      findEmployeeByNip(atasanBaruNip)
+    ]);
+    const nowIso = new Date().toISOString();
+    const record = {
+      id: `UA-DOSEN-${targetNip}-${Date.now()}`,
+      kategori: 'Dosen',
+      nip: targetNip,
+      nama: String(p.nama || emp?.nama_lengkap || emp?.nama || decoded.nama || targetNip).trim(),
+      unit: String(p.unit || emp?.unit_es_ii || '').trim(),
+      unit_es_iv: String(p.unit_es_iv || emp?.unit_es_iv || '').trim(),
+      atasan_awal_nip: '',
+      atasan_awal_nama: '',
+      atasan_baru_nip: atasanBaruNip,
+      atasan_baru_nama: atasanBaruNama || atEmp?.nama_lengkap || atEmp?.nama || atasanBaruNip,
+      atasan_baru_unit: String(p.atasan_baru_unit || atEmp?.unit_es_ii || '').trim(),
+      atasan_baru_jabatan: String(p.atasan_baru_jabatan || atEmp?.jabatan || '').trim(),
+      alasan: String(p.alasan || '').trim().slice(0, 400),
+      catatan_admin: '',
+      status: 'pending_change_approval',
+      edit_notified: true,
+      final_notified: false,
+      created_at: nowIso,
+      updated_at: nowIso,
+      diajukan_oleh_nip: String(decoded.nip || targetNip)
+    };
+
+    await saveAtasanChangeRequest(db, record, decoded.nip);
+    return {
+      success: true,
+      request: record,
+      message: `Pilihan Atasan Langsung (${record.atasan_baru_nama}) telah dikirim ke Admin / Super Admin untuk disetujui sebelum Anda dapat melanjutkan pengusulan kontrak.`
     };
   },
 
@@ -11534,19 +11628,17 @@ const methods = {
     let unitEsIv = '';
     let approvedAtasanChangeReq = null;
 
-    // Validasi server-side terhadap permohonan izin & perubahan Atasan Langsung (khusus Tendik)
-    if (!isDosen) {
-      const activeChangeReq = await getAtasanChangeRequestByNip(db, targetNip);
-      const gateCheck = validateAtasanChangeBeforeSubmit(activeChangeReq);
-      if (!gateCheck.allowed) {
-        return { success: false, message: gateCheck.message };
-      }
-      if (gateCheck.overrideAtasan) {
-        approvedAtasanChangeReq = activeChangeReq;
-        atasanNip = gateCheck.overrideAtasan.nip;
-        atasanNama = gateCheck.overrideAtasan.nama || atasanNip;
-        atasanTutam = gateCheck.overrideAtasan.jabatan || '';
-      }
+    // Validasi server-side terhadap permohonan izin & persetujuan Atasan Langsung (Tendik & Dosen)
+    const activeChangeReq = await getAtasanChangeRequestByNip(db, targetNip);
+    const gateCheck = validateAtasanChangeBeforeSubmit(activeChangeReq, { isDosen });
+    if (!gateCheck.allowed) {
+      return { success: false, message: gateCheck.message };
+    }
+    if (gateCheck.overrideAtasan) {
+      approvedAtasanChangeReq = activeChangeReq;
+      atasanNip = gateCheck.overrideAtasan.nip;
+      atasanNama = gateCheck.overrideAtasan.nama || atasanNip;
+      atasanTutam = gateCheck.overrideAtasan.jabatan || '';
     }
 
     if (atasanNip) {

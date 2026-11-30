@@ -1022,4 +1022,78 @@ describe("Alur 2-Tahap Perizinan Ubah Atasan Langsung (Tendik Kontrak)", () => {
     assert.ok(rpcMatch, "getUsulanKontrakSaya wajib ada di rpc.js");
     assert.match(rpcMatch[0], /if\s*\(!data\)\s*return\s*\{\s*success:\s*true,\s*usulan:\s*null\s*\}/);
   });
+
+  it("alur persetujuan Atasan Langsung Dosen mewajibkan approval Admin/Super Admin sebelum lanjut dan sinkron di UI/RPC", () => {
+    const { transitionAtasanChangeRequest, validateAtasanChangeBeforeSubmit } = rpcHandler._internals;
+    const root = path.resolve(__dirname, "..");
+    const kontrakHtml = fs.readFileSync(path.join(root, "src", "generated", "views", "view-kontrak.html"), "utf8");
+    const clientJs = fs.readFileSync(path.join(root, "public", "si-layaka-client.js"), "utf8");
+    const legacyCss = fs.readFileSync(path.join(root, "src", "styles", "silayaka-legacy.css"), "utf8");
+
+    // 1. Dosen belum memilih / belum disetujui -> wajib diblokir
+    const blockedEmpty = validateAtasanChangeBeforeSubmit(null, { isDosen: true });
+    assert.strictEqual(blockedEmpty.allowed, false);
+    assert.match(String(blockedEmpty.message || ""), /Dosen.*persetujuan Admin/i);
+
+    // 2. Dosen sudah mengajukan pilihan -> pending_change_approval -> masih diblokir
+    const dosenReq = {
+      id: "UA-DOSEN-199108040126091014-1",
+      kategori: "Dosen",
+      nip: "199108040126091014",
+      nama: "Dr. Dino Budi Prakoso",
+      atasan_baru_nip: "197501012000031001",
+      atasan_baru_nama: "Prof. Dr. Ketua Departemen",
+      atasan_baru_unit: "Fakultas Teknik",
+      atasan_baru_jabatan: "Ketua Departemen",
+      status: "pending_change_approval",
+      edit_notified: true,
+      final_notified: false,
+    };
+    assert.strictEqual(validateAtasanChangeBeforeSubmit(dosenReq, { isDosen: true }).allowed, false);
+
+    // 3. Admin/Super Admin menolak -> status change_rejected (bukan edit_permitted Tendik), tetap diblokir
+    const rej = transitionAtasanChangeRequest(dosenReq, "reject_change", {
+      reviewerNip: "198001012005011001",
+      reviewerNama: "Admin SDM",
+      catatan: "Mohon pilih Ketua Prodi S1.",
+    });
+    assert.strictEqual(rej.ok, true);
+    assert.strictEqual(rej.record.status, "change_rejected");
+    assert.strictEqual(validateAtasanChangeBeforeSubmit(rej.record, { isDosen: true }).allowed, false);
+
+    // 4. Admin/Super Admin menyetujui -> status change_approved -> diizinkan submit + override atasan dari DB
+    const appr = transitionAtasanChangeRequest(dosenReq, "approve_change", {
+      reviewerNip: "198001012005011001",
+      reviewerNama: "Super Admin",
+    });
+    assert.strictEqual(appr.ok, true);
+    assert.strictEqual(appr.record.status, "change_approved");
+    assert.strictEqual(appr.record.final_notified, false);
+
+    const allowedDosen = validateAtasanChangeBeforeSubmit(appr.record, { isDosen: true });
+    assert.strictEqual(allowedDosen.allowed, true);
+    assert.deepStrictEqual(allowedDosen.overrideAtasan, {
+      nip: "197501012000031001",
+      nama: "Prof. Dr. Ketua Departemen",
+      unit: "Fakultas Teknik",
+      jabatan: "Ketua Departemen",
+    });
+
+    // 5. Sinkronisasi UI & RPC Dosen
+    assert.match(kontrakHtml, /id="kontrakUser_dosenAtasanModeBadge"/);
+    assert.match(kontrakHtml, /id="kontrakUser_dosenAtasanCandidateCard"/);
+    assert.match(kontrakHtml, /id="kontrakUser_btnAjukanAtasanDosen"/);
+    assert.match(kontrakHtml, /id="kontrakUser_dosenAtasanApprovedCard"/);
+    assert.match(kontrakHtml, /id="kontrakUser_dosenAtasanStatusBox"/);
+    assert.match(clientJs, /ajukanPersetujuanAtasanDosenKontrak/);
+    assert.match(clientJs, /applyDosenAtasanChangeState_/);
+    assert.match(clientJs, /submitPilihanAtasanDosen/);
+    assert.match(legacyCss, /\.atasan-dosen-card/);
+    assert.match(legacyCss, /\.atasan-kat-pill\[data-kat="dosen"\]/);
+
+    // Keseimbangan tag <div> pada view-kontrak.html tetap utuh
+    const openDivs = (kontrakHtml.match(/<div[\s>]/g) || []).length;
+    const closeDivs = (kontrakHtml.match(/<\/div>/g) || []).length;
+    assert.strictEqual(openDivs, closeDivs, `Tag <div> tidak seimbang (${openDivs} vs ${closeDivs})`);
+  });
 });

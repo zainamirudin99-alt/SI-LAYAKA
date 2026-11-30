@@ -13339,16 +13339,15 @@ function onKontrakUserLayananChange() {
   }
 
   if (isTendik) {
+    window._dosenAtasanChangeBlocksSubmit = false;
     loadAtasanLangsungOtomatisTendik();
   } else if (isDosen && isAlurBertahap) {
     window._tendikAtasanChangeBlocksSubmit = false;
-    const atasanNipVal = document.getElementById('kontrakUser_atasanNip')?.value;
-    if (btnSubmit) {
-      if (!atasanNipVal || window._kontrakJenisUsulanNoneActive) btnSubmit.setAttribute('disabled', 'disabled');
-      else btnSubmit.removeAttribute('disabled');
-    }
+    bindAtasanLangsungSearch();
+    loadStatusAtasanDosenKontrak();
   } else {
     window._tendikAtasanChangeBlocksSubmit = false;
+    window._dosenAtasanChangeBlocksSubmit = false;
     if (btnSubmit) {
       if (window._kontrakJenisUsulanNoneActive) btnSubmit.setAttribute('disabled', 'disabled');
       else btnSubmit.removeAttribute('disabled');
@@ -13749,6 +13748,9 @@ async function acknowledgeNotifAtasanKontrak_(stage) {
     if (stage === 'final') window._tendikAtasanChangeReq.final_notified = true;
     else window._tendikAtasanChangeReq.edit_notified = true;
   }
+  if (window._dosenAtasanChangeReq && stage === 'final') {
+    window._dosenAtasanChangeReq.final_notified = true;
+  }
   try {
     await rpc('tandaiNotifUbahAtasanDibaca', [SESSION.token, stage, userNip]);
   } catch (err) {
@@ -13784,17 +13786,24 @@ function tampilkanModalNotifAtasanKontrak_(stage, req) {
     }
     if (primaryBtn) primaryBtn.textContent = 'Cari Nama Atasan Langsung';
   } else {
-    if (titleEl) titleEl.textContent = 'Perubahan Atasan Langsung Disetujui';
+    const isDosenNotif = String(req?.kategori || '').toLowerCase() === 'dosen';
+    if (titleEl) {
+      titleEl.textContent = isDosenNotif
+        ? 'Atasan Langsung Disetujui Admin'
+        : 'Perubahan Atasan Langsung Disetujui';
+    }
     if (badgeEl) {
       badgeEl.textContent = 'Siap Melanjutkan Pengusulan Kontrak';
       badgeEl.dataset.tone = 'success';
     }
     if (bodyEl) {
-      bodyEl.textContent = 'Admin / Super Admin telah menyetujui perubahan Atasan Langsung Anda. Anda sekarang dapat melanjutkan proses pengusulan kontrak.';
+      bodyEl.textContent = isDosenNotif
+        ? 'Admin / Super Admin telah menyetujui pilihan Atasan Langsung Anda. Anda sekarang dapat melanjutkan proses pengusulan kontrak.'
+        : 'Admin / Super Admin telah menyetujui perubahan Atasan Langsung Anda. Anda sekarang dapat melanjutkan proses pengusulan kontrak.';
     }
     if (detailEl) {
       detailEl.innerHTML = `
-        <div><strong>Atasan Langsung Baru:</strong> ${escapeHtml(req?.atasan_baru_nama || '-')}</div>
+        <div><strong>Atasan Langsung Disetujui:</strong> ${escapeHtml(req?.atasan_baru_nama || '-')}</div>
         <div style="margin-top:3px;"><strong>NIP:</strong> ${escapeHtml(req?.atasan_baru_nip || '-')}${req?.atasan_baru_unit ? ' &bull; ' + escapeHtml(req.atasan_baru_unit) : ''}</div>
       `;
       detailEl.style.display = 'block';
@@ -14121,6 +14130,30 @@ async function loadAtasanLangsungOtomatisTendik() {
   }
 }
 
+window._dosenAtasanChangeReq = null;
+window._dosenAtasanCandidate = null;
+window._dosenAtasanChangeBlocksSubmit = false;
+window._lastDosenAtasanStatusAutoCheck = 0;
+
+function bindDosenAtasanFocusAutoCheck_() {
+  if (window._dosenAtasanFocusBound) return;
+  window._dosenAtasanFocusBound = true;
+  const triggerCheck = () => {
+    const wrapEl = document.getElementById('kontrakUser_atasanWrap');
+    if (!wrapEl || wrapEl.style.display === 'none') return;
+    const st = window._dosenAtasanChangeReq?.status || '';
+    if (st !== 'pending_change_approval') return;
+    const now = Date.now();
+    if (now - (window._lastDosenAtasanStatusAutoCheck || 0) < 4000) return;
+    window._lastDosenAtasanStatusAutoCheck = now;
+    refreshStatusAtasanDosen(null, { silent: true });
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') triggerCheck();
+  });
+  window.addEventListener('focus', triggerCheck);
+}
+
 function bindAtasanLangsungSearch() {
   const input = document.getElementById('kontrakUser_atasanSearch');
   const listEl = document.getElementById('kontrakUser_atasanSearchList');
@@ -14137,44 +14170,311 @@ function bindAtasanLangsungSearch() {
     }
     atasanSearchTimer = setTimeout(async () => {
       try {
+        listEl.innerHTML = '<div class="atasan-search-empty">Mencari data pegawai...</div>';
+        listEl.style.display = 'block';
         const res = await rpc('searchAtasanLangsung', [SESSION.token, q]);
-        if (res && res.success && res.data && res.data.length > 0) {
-          listEl.innerHTML = res.data.map(at => `
-            <div class="autocomplete-item" style="padding:10px; cursor:pointer; border-bottom:1px solid #eee;" onclick="pilihAtasanLangsung('${escapeHtml(at.nip)}', '${escapeHtml(at.nama)}', '${escapeHtml(at.unit)}')">
-              <strong>${escapeHtml(at.nama)}</strong>
-              <div style="font-size:12px; color:#666;">NIP: ${escapeHtml(at.nip)} &bull; ${escapeHtml(at.unit)}</div>
-            </div>
-          `).join('');
+        if (res && res.success && Array.isArray(res.data) && res.data.length > 0) {
+          const ownNip = (document.getElementById('kontrakUser_nip')?.value || SESSION.user?.nip || '').trim();
+          const filtered = res.data.filter(at => String(at.nip || '').trim() !== ownNip);
+          if (filtered.length === 0) {
+            listEl.innerHTML = '<div class="atasan-search-empty">Tidak ditemukan pegawai lain yang sesuai.</div>';
+            return;
+          }
+          listEl.innerHTML = filtered.map(at => {
+            const sNip = escapeHtml(at.nip || '').replace(/'/g, "\\'");
+            const sNama = escapeHtml(at.nama || '').replace(/'/g, "\\'");
+            const sUnit = escapeHtml(at.unit || '').replace(/'/g, "\\'");
+            const sJab = escapeHtml(at.jabatan || '').replace(/'/g, "\\'");
+            return `
+              <button type="button" class="atasan-search-item" onclick="pilihAtasanLangsung('${sNip}', '${sNama}', '${sUnit}', '${sJab}')">
+                <span class="atasan-search-item-name">${escapeHtml(at.nama || '-')}</span>
+                <span class="atasan-search-item-meta">NIP: ${escapeHtml(at.nip || '-')}${at.unit ? ' &bull; ' + escapeHtml(at.unit) : ''}${at.jabatan ? ' &bull; ' + escapeHtml(at.jabatan) : ''}</span>
+              </button>
+            `;
+          }).join('');
           listEl.style.display = 'block';
         } else {
-          listEl.innerHTML = '<div style="padding:10px; color:#999; font-size:12px;">Tidak ditemukan pegawai dengan NIP/Nama tersebut.</div>';
+          listEl.innerHTML = '<div class="atasan-search-empty">Tidak ditemukan pegawai dengan NIP atau Nama tersebut.</div>';
           listEl.style.display = 'block';
         }
       } catch (err) {
         console.warn('searchAtasanLangsung error:', err);
+        listEl.innerHTML = `<div class="atasan-search-empty">Gagal mencari pegawai: ${escapeHtml(err.message || err)}</div>`;
       }
     }, 250);
   });
 }
 
-function pilihAtasanLangsung(nip, nama, unit) {
-  const nipEl = document.getElementById('kontrakUser_atasanNip');
-  const namaEl = document.getElementById('kontrakUser_atasanNama');
+function pilihAtasanLangsung(nip, nama, unit, jabatan) {
+  window._dosenAtasanCandidate = { nip, nama, unit: unit || '', jabatan: jabatan || '' };
   const searchEl = document.getElementById('kontrakUser_atasanSearch');
   const listEl = document.getElementById('kontrakUser_atasanSearchList');
-  if (nipEl) nipEl.value = nip;
-  if (namaEl) namaEl.value = nama;
-  if (searchEl) searchEl.value = `${nama} (${nip})`;
+  const candCard = document.getElementById('kontrakUser_dosenAtasanCandidateCard');
+  const candName = document.getElementById('kontrakUser_dosenAtasanCandidateName');
+  const candMeta = document.getElementById('kontrakUser_dosenAtasanCandidateMeta');
+
+  if (searchEl) searchEl.value = `${nama} (NIP: ${nip})`;
   if (listEl) listEl.style.display = 'none';
-  
+  if (candName) candName.textContent = nama || nip;
+  if (candMeta) {
+    const parts = [`NIP: ${nip}`];
+    if (unit) parts.push(unit);
+    if (jabatan) parts.push(jabatan);
+    candMeta.textContent = parts.join(' • ');
+  }
+  if (candCard) candCard.style.display = 'flex';
+
+  // Tetap kunci submit hingga pilihan disetujui Admin / Super Admin
+  window._dosenAtasanChangeBlocksSubmit = true;
+  const btnSubmit = document.getElementById('kontrakUser_submitBtn') || document.querySelector('#kontrakUserForm button[type="submit"]');
+  if (btnSubmit) btnSubmit.setAttribute('disabled', 'disabled');
+}
+
+async function loadStatusAtasanDosenKontrak() {
+  const wrapEl = document.getElementById('kontrakUser_atasanWrap');
+  if (!wrapEl) return;
+
+  const loadingEl = document.getElementById('kontrakUser_dosenAtasanLoading');
+  const searchBlock = document.getElementById('kontrakUser_dosenAtasanSearchBlock');
+  const approvedCard = document.getElementById('kontrakUser_dosenAtasanApprovedCard');
+  const statusBox = document.getElementById('kontrakUser_dosenAtasanStatusBox');
+
+  bindDosenAtasanFocusAutoCheck_();
+
+  if (loadingEl) loadingEl.style.display = 'block';
+  if (searchBlock) searchBlock.style.display = 'none';
+  if (approvedCard) approvedCard.style.display = 'none';
+  if (statusBox) statusBox.style.display = 'none';
+
+  const userNip = (document.getElementById('kontrakUser_nip')?.value || SESSION.user?.nip || SESSION.nip || '').trim();
+  try {
+    const res = await rpc('getStatusUbahAtasanKontrakSaya', [SESSION.token, userNip]);
+    if (loadingEl) loadingEl.style.display = 'none';
+    applyDosenAtasanChangeState_(res && res.success ? (res.request || null) : null);
+  } catch (err) {
+    console.warn('loadStatusAtasanDosenKontrak:', err?.message || err);
+    if (loadingEl) loadingEl.style.display = 'none';
+    applyDosenAtasanChangeState_(null);
+  }
+}
+
+async function submitPilihanAtasanDosen() {
+  const cand = window._dosenAtasanCandidate;
+  if (!cand || !cand.nip) {
+    showToast('warning', 'Silakan cari dan pilih nama Atasan Langsung terlebih dahulu.');
+    return;
+  }
+  const btn = document.getElementById('kontrakUser_btnAjukanAtasanDosen');
+  const userNip = (document.getElementById('kontrakUser_nip')?.value || SESSION.user?.nip || SESSION.nip || '').trim();
+  const userNama = (document.getElementById('kontrakUser_nama')?.value || SESSION.user?.nama || '').trim();
+  const userUnit = (document.getElementById('kontrakUser_unit')?.value || '').trim();
+
+  if (btn) setBtnLoading(btn, true, 'Mengirim...');
+  try {
+    const res = await rpc('ajukanPersetujuanAtasanDosenKontrak', [SESSION.token, {
+      nip: userNip,
+      nama: userNama,
+      unit: userUnit,
+      atasan_baru_nip: cand.nip,
+      atasan_baru_nama: cand.nama,
+      atasan_baru_unit: cand.unit || '',
+      atasan_baru_jabatan: cand.jabatan || ''
+    }]);
+    if (btn) setBtnLoading(btn, false, 'Ajukan Persetujuan ke Admin');
+    if (res && res.success) {
+      window._dosenAtasanCandidate = null;
+      showToast('success', res.message || 'Pilihan Atasan Langsung berhasil dikirim ke Admin / Super Admin.');
+      applyDosenAtasanChangeState_(res.request || null);
+    } else {
+      showToast('error', res?.message || 'Gagal mengajukan persetujuan Atasan Langsung.');
+    }
+  } catch (err) {
+    if (btn) setBtnLoading(btn, false, 'Ajukan Persetujuan ke Admin');
+    showToast('error', 'Terjadi kesalahan: ' + (err.message || err));
+  }
+}
+
+async function refreshStatusAtasanDosen(btnEl, opts) {
+  const silent = Boolean(opts && opts.silent);
+  const origText = btnEl ? btnEl.textContent : '';
+  if (btnEl) setBtnLoading(btnEl, true, 'Memeriksa...');
+  const userNip = (document.getElementById('kontrakUser_nip')?.value || SESSION.user?.nip || SESSION.nip || '').trim();
+  try {
+    const res = await rpc('getStatusUbahAtasanKontrakSaya', [SESSION.token, userNip]);
+    if (btnEl) setBtnLoading(btnEl, false, origText);
+    if (res && res.success) {
+      const prevStatus = window._dosenAtasanChangeReq?.status || '';
+      const nextReq = res.request || null;
+      applyDosenAtasanChangeState_(nextReq);
+      if (!silent && (nextReq?.status || '') === prevStatus) {
+        showToast('info', 'Status pilihan Atasan Langsung masih menunggu persetujuan Admin / Super Admin.');
+      }
+    }
+  } catch (err) {
+    if (btnEl) setBtnLoading(btnEl, false, origText);
+    if (!silent) showToast('error', 'Gagal memeriksa status: ' + (err.message || err));
+  }
+}
+
+async function batalkanPilihanAtasanDosen(btnEl) {
+  const origText = btnEl ? btnEl.textContent : '';
+  if (btnEl) setBtnLoading(btnEl, true, 'Membatalkan...');
+  const userNip = (document.getElementById('kontrakUser_nip')?.value || SESSION.user?.nip || SESSION.nip || '').trim();
+  try {
+    const res = await rpc('batalkanUbahAtasanKontrak', [SESSION.token, userNip]);
+    if (btnEl) setBtnLoading(btnEl, false, origText);
+    if (res && res.success) {
+      window._dosenAtasanCandidate = null;
+      showToast('info', 'Pilihan Atasan Langsung dibatalkan. Silakan cari dan ajukan kembali Atasan Langsung Anda.');
+      applyDosenAtasanChangeState_(null);
+    } else {
+      showToast('error', res?.message || 'Gagal membatalkan pilihan Atasan Langsung.');
+    }
+  } catch (err) {
+    if (btnEl) setBtnLoading(btnEl, false, origText);
+    showToast('error', 'Terjadi kesalahan: ' + (err.message || err));
+  }
+}
+
+function applyDosenAtasanChangeState_(req) {
+  window._dosenAtasanChangeReq = req || null;
+  const badgeEl = document.getElementById('kontrakUser_dosenAtasanModeBadge');
+  const searchBlock = document.getElementById('kontrakUser_dosenAtasanSearchBlock');
+  const searchInput = document.getElementById('kontrakUser_atasanSearch');
+  const searchList = document.getElementById('kontrakUser_atasanSearchList');
+  const candCard = document.getElementById('kontrakUser_dosenAtasanCandidateCard');
+  const approvedCard = document.getElementById('kontrakUser_dosenAtasanApprovedCard');
+  const displayEl = document.getElementById('kontrakUser_dosenAtasanDisplay');
+  const nipTxt = document.getElementById('kontrakUser_dosenAtasanNipTxt');
+  const unitTxt = document.getElementById('kontrakUser_dosenAtasanUnitTxt');
+  const jabWrap = document.getElementById('kontrakUser_dosenAtasanJabWrap');
+  const jabTxt = document.getElementById('kontrakUser_dosenAtasanJabTxt');
+  const statusBox = document.getElementById('kontrakUser_dosenAtasanStatusBox');
+  const hiddenNip = document.getElementById('kontrakUser_atasanNip');
+  const hiddenNama = document.getElementById('kontrakUser_atasanNama');
   const selDiv = document.getElementById('kontrakUser_atasanSelected');
-  if (selDiv) {
-    selDiv.innerHTML = `✅ Atasan Langsung Terpilih: <strong>${escapeHtml(nama)}</strong> (NIP: ${escapeHtml(nip)}) - ${escapeHtml(unit)}`;
-    selDiv.style.display = 'block';
+  const btnSubmit = document.getElementById('kontrakUser_submitBtn') || document.querySelector('#kontrakUserForm button[type="submit"]');
+
+  if (searchList) searchList.style.display = 'none';
+  if (selDiv) selDiv.style.display = 'none';
+
+  const st = req?.status || '';
+
+  if (st === 'pending_change_approval') {
+    if (badgeEl) {
+      badgeEl.dataset.mode = 'pending';
+      badgeEl.textContent = 'Menunggu Persetujuan Admin';
+    }
+    if (searchBlock) searchBlock.style.display = 'none';
+    if (approvedCard) approvedCard.style.display = 'none';
+    if (hiddenNip) hiddenNip.value = '';
+    if (hiddenNama) hiddenNama.value = '';
+    if (statusBox) {
+      statusBox.dataset.tone = 'warning';
+      statusBox.innerHTML = `
+        <div class="atasan-status-content">
+          <div class="atasan-status-title">Menunggu Persetujuan Atasan Langsung (Admin / Super Admin)</div>
+          <div class="atasan-status-desc">
+            Pilihan Anda: <strong>${escapeHtml(req.atasan_baru_nama || '-')}</strong> (NIP: ${escapeHtml(req.atasan_baru_nip || '-')}).
+            Permohonan sedang ditinjau pada menu <em>Review Usulan (Unit)</em>. Proses pengusulan kontrak dapat dilanjutkan setelah disetujui.
+          </div>
+        </div>
+        <div class="atasan-status-actions">
+          <button type="button" class="btn btn-outline kp-small-btn" onclick="refreshStatusAtasanDosen(this)">Cek Status</button>
+          <button type="button" class="btn btn-outline kp-small-btn" onclick="batalkanPilihanAtasanDosen(this)">Batalkan / Ganti</button>
+        </div>
+      `;
+      statusBox.style.display = 'flex';
+    }
+    window._dosenAtasanChangeBlocksSubmit = true;
+    if (btnSubmit) btnSubmit.setAttribute('disabled', 'disabled');
+    return;
   }
 
-  const btnSubmit = document.getElementById('kontrakUser_submitBtn') || document.querySelector('#kontrakUserForm button[type="submit"]');
-  if (btnSubmit && !window._kontrakJenisUsulanNoneActive) btnSubmit.removeAttribute('disabled');
+  if (st === 'change_approved' && String(req.atasan_baru_nip || '').trim()) {
+    const approvedNama = req.atasan_baru_nama || req.atasan_baru_nip;
+    if (badgeEl) {
+      badgeEl.dataset.mode = 'approved';
+      badgeEl.textContent = 'Disetujui Admin (Siap Mengusul)';
+    }
+    if (searchBlock) searchBlock.style.display = 'none';
+    if (displayEl) displayEl.value = `${approvedNama} (NIP: ${req.atasan_baru_nip})`;
+    if (nipTxt) nipTxt.textContent = req.atasan_baru_nip || '-';
+    if (unitTxt) unitTxt.textContent = req.atasan_baru_unit || '-';
+    if (jabWrap && jabTxt) {
+      if (req.atasan_baru_jabatan) {
+        jabTxt.textContent = req.atasan_baru_jabatan;
+        jabWrap.style.display = 'inline-block';
+      } else {
+        jabWrap.style.display = 'none';
+      }
+    }
+    if (approvedCard) approvedCard.style.display = 'block';
+    if (hiddenNip) hiddenNip.value = req.atasan_baru_nip;
+    if (hiddenNama) hiddenNama.value = approvedNama;
+    if (statusBox) {
+      statusBox.dataset.tone = 'success';
+      statusBox.innerHTML = `
+        <div class="atasan-status-content">
+          <div class="atasan-status-title">Atasan Langsung Disetujui Admin / Super Admin</div>
+          <div class="atasan-status-desc">Pilihan Atasan Langsung <strong>${escapeHtml(approvedNama)}</strong> telah disetujui. Anda dapat melanjutkan proses pengusulan kontrak sekarang.</div>
+        </div>
+        <div class="atasan-status-actions">
+          <button type="button" class="btn btn-outline kp-small-btn" onclick="batalkanPilihanAtasanDosen(this)">Ganti Atasan</button>
+        </div>
+      `;
+      statusBox.style.display = 'flex';
+    }
+    window._dosenAtasanChangeBlocksSubmit = false;
+    if (btnSubmit && !window._kontrakJenisUsulanNoneActive) {
+      btnSubmit.removeAttribute('disabled');
+    }
+    if (!req.final_notified) {
+      tampilkanModalNotifAtasanKontrak_('final', Object.assign({ kategori: 'Dosen' }, req));
+    }
+    return;
+  }
+
+  // Belum mengajukan atau ditolak oleh Admin -> tampilkan kotak pencarian & kunci submit
+  if (approvedCard) approvedCard.style.display = 'none';
+  if (searchBlock) searchBlock.style.display = 'block';
+  if (hiddenNip) hiddenNip.value = '';
+  if (hiddenNama) hiddenNama.value = '';
+  if (!window._dosenAtasanCandidate) {
+    if (candCard) candCard.style.display = 'none';
+    if (searchInput) searchInput.value = '';
+  }
+
+  if ((st === 'change_rejected' || st === 'edit_rejected') && statusBox) {
+    if (badgeEl) {
+      badgeEl.dataset.mode = 'pending';
+      badgeEl.textContent = 'Perlu Pilih Ulang';
+    }
+    const catatanHtml = req.catatan_admin
+      ? `<div class="atasan-status-note"><strong>Catatan Admin:</strong> ${escapeHtml(req.catatan_admin)}</div>`
+      : '';
+    statusBox.dataset.tone = 'danger';
+    statusBox.innerHTML = `
+      <div class="atasan-status-content">
+        <div class="atasan-status-title">Pilihan Atasan Langsung Belum Disetujui Admin / Super Admin</div>
+        <div class="atasan-status-desc">Silakan cari dan ajukan kembali nama Atasan Langsung yang sesuai agar dapat melanjutkan pengusulan kontrak.</div>
+        ${catatanHtml}
+      </div>
+    `;
+    statusBox.style.display = 'flex';
+  } else {
+    if (badgeEl) {
+      badgeEl.dataset.mode = 'auto';
+      badgeEl.textContent = 'Wajib Persetujuan Admin';
+    }
+    if (statusBox) {
+      statusBox.style.display = 'none';
+      statusBox.innerHTML = '';
+    }
+  }
+
+  window._dosenAtasanChangeBlocksSubmit = true;
+  if (btnSubmit) btnSubmit.setAttribute('disabled', 'disabled');
 }
 
 // Check medical keywords
@@ -14371,8 +14671,14 @@ async function submitUsulanKontrak(e) {
       _isSubmittingUsulanKontrak = false;
       return;
     }
+    if (isDosen && isAlurBertahap && window._dosenAtasanChangeBlocksSubmit) {
+      showToast('error', 'Pilihan Atasan Langsung (Dosen) wajib diajukan dan disetujui Admin / Super Admin terlebih dahulu sebelum melanjutkan pengusulan.');
+      setBtnLoading(btn, false, 'Ajukan Usulan');
+      _isSubmittingUsulanKontrak = false;
+      return;
+    }
     if (isDosen && isAlurBertahap && !atasan_nip) {
-      showToast('error', 'Silakan cari dan pilih Atasan Langsung (Penilai Evaluasi Kinerja) terlebih dahulu.');
+      showToast('error', 'Silakan cari, pilih, dan ajukan persetujuan Atasan Langsung (Penilai Evaluasi Kinerja) ke Admin / Super Admin terlebih dahulu.');
       setBtnLoading(btn, false, 'Ajukan Usulan');
       _isSubmittingUsulanKontrak = false;
       return;
@@ -14448,6 +14754,11 @@ async function submitUsulanKontrak(e) {
         window._tendikAtasanCandidate = null;
         window._tendikAtasanChangeBlocksSubmit = false;
         applyTendikAtasanChangeState_(null);
+      } else if (isDosen && isAlurBertahap) {
+        window._dosenAtasanChangeReq = null;
+        window._dosenAtasanCandidate = null;
+        window._dosenAtasanChangeBlocksSubmit = true;
+        applyDosenAtasanChangeState_(null);
       }
       showToast('success', res.message || 'Usulan berhasil diajukan.');
       const tabStatus = document.getElementById('tabBtnKontrakUserStatus');
@@ -17304,6 +17615,10 @@ function renderAdminAtasanChangeList() {
   listEl.innerHTML = items.map(r => {
     const safeNip = escapeHtml(r.nip || '').replace(/'/g, "\\'");
     const safeNama = escapeHtml(r.nama || r.nip || '').replace(/'/g, "\\'");
+    const isDosenItem = String(r.kategori || '').toLowerCase() === 'dosen';
+    const katPillHtml = isDosenItem
+      ? '<span class="atasan-kat-pill" data-kat="dosen">Dosen</span>'
+      : '<span class="atasan-kat-pill" data-kat="tendik">Tendik</span>';
     let pillClass = 'atasan-stage-pill';
     let pillText = r.status;
     let bodyDetail = '';
@@ -17334,21 +17649,31 @@ function renderAdminAtasanChangeList() {
       `;
     } else if (r.status === 'pending_change_approval') {
       pillClass += ' stage-pending-2';
-      pillText = 'Tahap 2: Mohon Persetujuan Atasan Baru';
-      bodyDetail = `
-        <div class="atasan-compare-row">
-          <div class="atasan-compare-box">
-            <div class="atasan-compare-eyebrow">Atasan Awal</div>
-            <div class="atasan-compare-name">${escapeHtml(r.atasan_awal_nama || 'Belum terdeteksi')}</div>
-            <div class="atasan-compare-meta">NIP: ${escapeHtml(r.atasan_awal_nip || '-')}</div>
+      pillText = isDosenItem ? 'Dosen: Mohon Persetujuan Atasan Langsung' : 'Tahap 2: Mohon Persetujuan Atasan Baru';
+      bodyDetail = isDosenItem
+        ? `
+          <div class="atasan-compare-row">
+            <div class="atasan-compare-box atasan-compare-new">
+              <div class="atasan-compare-eyebrow">Atasan Langsung Dipilih (Dosen)</div>
+              <div class="atasan-compare-name">${escapeHtml(r.atasan_baru_nama || '-')}</div>
+              <div class="atasan-compare-meta">NIP: ${escapeHtml(r.atasan_baru_nip || '-')}${r.atasan_baru_unit ? ' &bull; ' + escapeHtml(r.atasan_baru_unit) : ''}${r.atasan_baru_jabatan ? ' &bull; ' + escapeHtml(r.atasan_baru_jabatan) : ''}</div>
+            </div>
           </div>
-          <div class="atasan-compare-box atasan-compare-new">
-            <div class="atasan-compare-eyebrow">Atasan Baru Diajukan</div>
-            <div class="atasan-compare-name">${escapeHtml(r.atasan_baru_nama || '-')}</div>
-            <div class="atasan-compare-meta">NIP: ${escapeHtml(r.atasan_baru_nip || '-')}${r.atasan_baru_unit ? ' &bull; ' + escapeHtml(r.atasan_baru_unit) : ''}</div>
+        `
+        : `
+          <div class="atasan-compare-row">
+            <div class="atasan-compare-box">
+              <div class="atasan-compare-eyebrow">Atasan Awal</div>
+              <div class="atasan-compare-name">${escapeHtml(r.atasan_awal_nama || 'Belum terdeteksi')}</div>
+              <div class="atasan-compare-meta">NIP: ${escapeHtml(r.atasan_awal_nip || '-')}</div>
+            </div>
+            <div class="atasan-compare-box atasan-compare-new">
+              <div class="atasan-compare-eyebrow">Atasan Baru Diajukan</div>
+              <div class="atasan-compare-name">${escapeHtml(r.atasan_baru_nama || '-')}</div>
+              <div class="atasan-compare-meta">NIP: ${escapeHtml(r.atasan_baru_nip || '-')}${r.atasan_baru_unit ? ' &bull; ' + escapeHtml(r.atasan_baru_unit) : ''}</div>
+            </div>
           </div>
-        </div>
-      `;
+        `;
       actionsHtml = `
         <button type="button" class="btn btn-primary kp-small-btn eval-btn-submit" onclick="adminDecideAtasanChange('${safeNip}', 'approve_change', this)">✅ Setujui &amp; Izinkan Lanjut</button>
         <button type="button" class="btn btn-outline kp-small-btn eval-btn-warning" onclick="bukaModalAdminTolakAtasan('${safeNip}', '${safeNama}', 'reject_change')">↩️ Tolak (Pilih Ulang)</button>
@@ -17359,9 +17684,9 @@ function renderAdminAtasanChangeList() {
       bodyDetail = `
         <div class="atasan-compare-meta"><strong>Atasan Disetujui:</strong> ${escapeHtml(r.atasan_baru_nama || '-')} (NIP: ${escapeHtml(r.atasan_baru_nip || '-')})</div>
       `;
-    } else if (r.status === 'edit_rejected') {
+    } else if (r.status === 'edit_rejected' || r.status === 'change_rejected') {
       pillClass += ' stage-rejected';
-      pillText = 'Ditolak Admin';
+      pillText = r.status === 'change_rejected' ? 'Ditolak Admin (Pilih Ulang)' : 'Ditolak Admin';
       bodyDetail = r.catatan_admin ? `<div class="atasan-compare-meta"><strong>Catatan:</strong> ${escapeHtml(r.catatan_admin)}</div>` : '';
     }
 
@@ -17369,7 +17694,7 @@ function renderAdminAtasanChangeList() {
       <div class="atasan-admin-item">
         <div class="atasan-admin-item-top">
           <div>
-            <div class="atasan-admin-emp-name">${escapeHtml(r.nama || '-')} <span class="atasan-admin-emp-nip">(${escapeHtml(r.nip || '-')})</span></div>
+            <div class="atasan-admin-emp-name">${katPillHtml} ${escapeHtml(r.nama || '-')} <span class="atasan-admin-emp-nip">(${escapeHtml(r.nip || '-')})</span></div>
             <div class="atasan-admin-emp-unit">${escapeHtml(r.unit || '-')} ${r.unit_es_iv ? '&bull; ' + escapeHtml(r.unit_es_iv) : ''}</div>
           </div>
           <span class="${pillClass}">${pillText}</span>

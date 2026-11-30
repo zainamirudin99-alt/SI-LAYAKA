@@ -3102,11 +3102,11 @@
                  <div class="atasan-admin-panel-head">
                    <div>
                      <div class="atasan-admin-panel-title">
-                       <span>🔄 Permohonan Izin &amp; Perubahan Atasan Langsung (Tendik)</span>
+                       <span>🔄 Permohonan Izin &amp; Persetujuan Atasan Langsung (Tendik &amp; Dosen)</span>
                        <span id="adminAtasanChangeCountBadge" class="atasan-count-pill" data-count="0">0 Menunggu</span>
                      </div>
                      <div class="atasan-admin-panel-sub">
-                       Kelola perizinan ubah nama Atasan Langsung (Tahap 1) dan persetujuan Atasan Langsung baru (Tahap 2) sebelum pengusul memulai proses pengusulan kontrak.
+                       Kelola perizinan ubah Atasan Langsung (Tendik) serta persetujuan pilihan Atasan Langsung (Tendik &amp; Dosen) sebelum pengusul melanjutkan proses pengusulan kontrak.
                      </div>
                    </div>
                    <div class="atasan-admin-panel-controls">
@@ -3304,17 +3304,55 @@
                         * Ditentukan otomatis oleh sistem berdasarkan kecocokan unit kerja (unit_es_iv) Anda. Jika nama atasan tidak sesuai, aktifkan toggle <strong>Ubah Atasan</strong> untuk meminta izin Admin / Super Admin.
                       </div>
                     </div>
-                   <div class="stack-field autocomplete-wrap grid-full" id="kontrakUser_atasanWrap" style="display:none; background:var(--surface-alt); border:1px solid var(--primary); border-radius:10px; padding:14px; margin-top:8px; margin-bottom:8px;">
-                     <label style="font-weight:700; color:var(--primary); display:flex; align-items:center; gap:6px;">
-                       <span>👔 Cari &amp; Pilih Atasan Langsung (Penilai Evaluasi Kinerja)</span>
-                       <span style="color:red;">*</span>
-                     </label>
-                     <input type="text" id="kontrakUser_atasanSearch" class="field-input" placeholder="Ketik NIP atau Nama Atasan Langsung..." autocomplete="off" />
+                   <div class="stack-field autocomplete-wrap grid-full atasan-dosen-card" id="kontrakUser_atasanWrap" style="display:none;">
+                     <div class="atasan-auto-head">
+                       <label for="kontrakUser_atasanSearch" class="atasan-dosen-title">
+                         <span>👔 Cari &amp; Pilih Atasan Langsung (Penilai Evaluasi Kinerja)</span>
+                         <span class="atasan-req-mark" aria-hidden="true">*</span>
+                       </label>
+                       <span id="kontrakUser_dosenAtasanModeBadge" class="atasan-mode-badge" data-mode="auto">
+                         Wajib Persetujuan Admin
+                       </span>
+                     </div>
+
+                     <div id="kontrakUser_dosenAtasanLoading" style="display:none; color:var(--atasan-muted, #64748b); font-size:13px; padding:8px 0;">
+                       <span style="display:inline-block; width:14px; height:14px; border:2px solid #cbd5e1; border-top-color:#3b82f6; border-radius:50%; animation:spin 0.8s linear infinite; vertical-align:middle; margin-right:6px;"></span>
+                       Memeriksa status persetujuan Atasan Langsung...
+                     </div>
+
+                     <div id="kontrakUser_dosenAtasanApprovedCard" style="display:none;">
+                       <input type="text" id="kontrakUser_dosenAtasanDisplay" class="field-input atasan-readonly-display" readonly value="" />
+                       <div class="atasan-meta-strip">
+                         <div><strong>NIP:</strong> <span id="kontrakUser_dosenAtasanNipTxt">-</span></div>
+                         <div><strong>Unit / Prodi:</strong> <span id="kontrakUser_dosenAtasanUnitTxt">-</span></div>
+                         <div id="kontrakUser_dosenAtasanJabWrap" style="display:none;"><strong>Jabatan:</strong> <span id="kontrakUser_dosenAtasanJabTxt">-</span></div>
+                       </div>
+                     </div>
+
+                     <div id="kontrakUser_dosenAtasanStatusBox" class="atasan-status-box" role="status" aria-live="polite" style="display:none;"></div>
+
+                     <div id="kontrakUser_dosenAtasanSearchBlock" class="atasan-dosen-search-block">
+                       <input type="text" id="kontrakUser_atasanSearch" class="field-input" placeholder="Ketik minimal 2 huruf NIP atau Nama Atasan Langsung..." autocomplete="off" />
+                       <div id="kontrakUser_atasanSearchList" class="autocomplete-list" style="display:none;"></div>
+                       <div id="kontrakUser_atasanSelected" style="display:none;"></div>
+
+                       <div id="kontrakUser_dosenAtasanCandidateCard" class="atasan-candidate-card" style="display:none;">
+                         <div class="atasan-candidate-info">
+                           <div class="atasan-candidate-eyebrow">Atasan Langsung Dipilih (Belum Disetujui Admin)</div>
+                           <div id="kontrakUser_dosenAtasanCandidateName" class="atasan-candidate-name">-</div>
+                           <div id="kontrakUser_dosenAtasanCandidateMeta" class="atasan-candidate-meta">-</div>
+                         </div>
+                         <button type="button" id="kontrakUser_btnAjukanAtasanDosen" class="btn btn-primary atasan-submit-change-btn" onclick="submitPilihanAtasanDosen()">
+                           Ajukan Persetujuan ke Admin
+                         </button>
+                       </div>
+                     </div>
+
                      <input type="hidden" id="kontrakUser_atasanNip" />
                      <input type="hidden" id="kontrakUser_atasanNama" />
-                     <div id="kontrakUser_atasanSearchList" class="autocomplete-list" style="display:none;"></div>
-                     <div id="kontrakUser_atasanSelected" style="margin-top:8px; font-weight:600; color:var(--success); display:none;"></div>
-                     <div class="helper-text" style="margin-top:4px;">Wajib dicari dan dipilih agar usulan kontrak diteruskan langsung ke akun Atasan Langsung untuk penilaian evaluasi kinerja.</div>
+                     <div class="atasan-dosen-helper">
+                       Cari dan pilih Atasan Langsung, lalu ajukan persetujuan ke <strong>Admin / Super Admin</strong>. Proses pengusulan kontrak dapat dilanjutkan setelah pilihan Atasan Langsung disetujui.
+                     </div>
                    </div>
                  </div>
 

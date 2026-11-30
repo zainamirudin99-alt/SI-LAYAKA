@@ -6054,6 +6054,89 @@
     border-top-color: #334155;
   }
 
+  .atasan-dosen-card {
+    --atasan-surface: #ffffff;
+    --atasan-surface-alt: #f8fafc;
+    --atasan-border: #93c5fd;
+    --atasan-text: #0f172a;
+    --atasan-muted: #475569;
+    --atasan-accent: #1d4ed8;
+    background: #f8fafc;
+    border: 1.5px solid #93c5fd;
+    border-radius: 12px;
+    padding: 16px;
+    margin-top: 8px;
+    margin-bottom: 8px;
+  }
+  body.theme-dark .atasan-dosen-card {
+    --atasan-surface: #0f172a;
+    --atasan-surface-alt: #1e293b;
+    --atasan-border: #334155;
+    --atasan-text: #f1f5f9;
+    --atasan-muted: #cbd5e1;
+    --atasan-accent: #93c5fd;
+    background: #111827;
+    border-color: #334155;
+  }
+  .atasan-dosen-title {
+    font-weight: 700;
+    color: var(--atasan-accent, #1d4ed8);
+    font-size: 13.5px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 !important;
+  }
+  .atasan-req-mark {
+    color: #dc2626;
+    font-weight: 800;
+  }
+  body.theme-dark .atasan-req-mark {
+    color: #f87171;
+  }
+  .atasan-dosen-search-block {
+    position: relative;
+    margin-top: 4px;
+  }
+  .atasan-dosen-helper {
+    font-size: 11.5px;
+    color: var(--atasan-muted, #475569);
+    margin-top: 8px;
+    line-height: 1.5;
+  }
+  .atasan-kat-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    vertical-align: middle;
+    margin-right: 4px;
+    border: 1px solid transparent;
+  }
+  .atasan-kat-pill[data-kat="dosen"] {
+    background: #ede9fe;
+    color: #5b21b6;
+    border-color: #c4b5fd;
+  }
+  .atasan-kat-pill[data-kat="tendik"] {
+    background: #e0f2fe;
+    color: #0369a1;
+    border-color: #bae6fd;
+  }
+  body.theme-dark .atasan-kat-pill[data-kat="dosen"] {
+    background: #2e1065;
+    color: #ddd6fe;
+    border-color: #7c3aed;
+  }
+  body.theme-dark .atasan-kat-pill[data-kat="tendik"] {
+    background: #0c4a6e;
+    color: #bae6fd;
+    border-color: #0284c7;
+  }
+
   .proposal-status-card {
     margin-top: 14px;
     border: 1px solid var(--border, #cbd5e1) !important;
@@ -6072,6 +6155,8 @@
     .atasan-ubah-toggle-wrap:has(input:checked),
     .atasan-mode-badge,
     .atasan-stage-pill,
+    .atasan-kat-pill,
+    .atasan-dosen-card,
     dialog.atasan-native-dialog {
       border: 2px solid CanvasText;
     }
