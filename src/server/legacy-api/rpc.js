@@ -492,6 +492,219 @@ async function findEmployeeByNip(inputNip) {
   return null;
 }
 
+const _pimpinanTableCacheByDb = new WeakMap();
+const PIMPINAN_TABLE_CACHE_TTL_MS = 60 * 1000;
+
+function isSkTutamJenis(jenisSk) {
+  return /sk\s*tutam/i.test(String(jenisSk || '').trim());
+}
+
+function normalizeUnitMatchKey(val) {
+  return String(val || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function formatPimpinanJabatan(pm, fallbackUnit = '') {
+  if (!pm) return '';
+  const nama = String(pm.nama_pimpinan || '').trim();
+  if (nama) return nama;
+  const kat = String(pm.kategori_pimpinan || '').trim();
+  const unit = String(pm.unit_es_ii || fallbackUnit || '').trim();
+  if (!kat) return '';
+  if (unit && !kat.toLowerCase().includes(unit.toLowerCase())) {
+    return `${kat} ${unit}`;
+  }
+  return kat;
+}
+
+async function lookupPimpinanByUnit(db, unitEsIi) {
+  const trimmed = String(unitEsIi || '').trim();
+  if (!db || !trimmed) return null;
+
+  try {
+    const { data: exact } = await db
+      .from('pimpinan')
+      .select('nama_pimpinan, kategori_pimpinan, unit_es_ii')
+      .eq('unit_es_ii', trimmed)
+      .maybeSingle();
+    if (exact) return exact;
+  } catch (err) {
+    console.warn('[lookupPimpinanByUnit] exact query warning:', err?.message || err);
+  }
+
+  let allRows = null;
+  const cachedEntry = _pimpinanTableCacheByDb.get(db);
+  if (cachedEntry && (Date.now() - cachedEntry.ts) < PIMPINAN_TABLE_CACHE_TTL_MS) {
+    allRows = cachedEntry.rows;
+  } else {
+    try {
+      const { data } = await db
+        .from('pimpinan')
+        .select('nama_pimpinan, kategori_pimpinan, unit_es_ii');
+      allRows = Array.isArray(data) ? data : [];
+      if (allRows.length > 0) {
+        _pimpinanTableCacheByDb.set(db, { ts: Date.now(), rows: allRows });
+      }
+    } catch (err) {
+      console.warn('[lookupPimpinanByUnit] fallback list warning:', err?.message || err);
+      allRows = [];
+    }
+  }
+
+  const targetNorm = normalizeUnitMatchKey(trimmed);
+  if (!targetNorm || !Array.isArray(allRows) || allRows.length === 0) return null;
+
+  const exactNorm = allRows.find(r => normalizeUnitMatchKey(r.unit_es_ii) === targetNorm);
+  if (exactNorm) return exactNorm;
+
+  let bestPartial = null;
+  let bestLen = 0;
+  for (const r of allRows) {
+    const rowNorm = normalizeUnitMatchKey(r.unit_es_ii);
+    if (rowNorm.length < 5) continue;
+    if (targetNorm.includes(rowNorm) || rowNorm.includes(targetNorm)) {
+      if (rowNorm.length > bestLen) {
+        bestLen = rowNorm.length;
+        bestPartial = r;
+      }
+    }
+  }
+  return bestPartial;
+}
+
+async function resolvePimpinanForContext(db, rawCtx, opts = {}) {
+  if (!rawCtx || typeof rawCtx !== 'object') return null;
+  const {
+    jenisSk = '',
+    emp = null,
+    pejabatList = null,
+    forceResolve = false,
+    lookupEmployee = null
+  } = opts;
+
+  const useKategoriResolve = isSkTutamJenis(jenisSk);
+
+  const unitCandidates = [];
+  const pushUnit = (v) => {
+    const s = String(v || '').trim();
+    if (s && !unitCandidates.includes(s)) unitCandidates.push(s);
+  };
+  pushUnit(rawCtx.unit_es_ii);
+  pushUnit(emp && emp.unit_es_ii);
+  pushUnit(rawCtx.unit_kerja);
+  pushUnit(rawCtx.unit);
+  pushUnit(rawCtx.unit_kerja_asal);
+  pushUnit(rawCtx.unit_asal);
+  pushUnit(rawCtx.fakultas);
+  if (Array.isArray(pejabatList) && pejabatList[0]) {
+    pushUnit(pejabatList[0].unit_es_ii);
+    pushUnit(pejabatList[0].unit_kerja);
+  }
+
+  let pm = null;
+  let resolvedUnit = unitCandidates[0] || '';
+
+  for (const candidate of unitCandidates) {
+    const found = await lookupPimpinanByUnit(db, candidate);
+    if (found) {
+      pm = found;
+      resolvedUnit = String(found.unit_es_ii || candidate).trim();
+      break;
+    }
+  }
+
+  // Fallback: cari unit_es_ii pegawai dari data_utama (mis. Surat Tugas tanpa kolom {{unit_es_ii}})
+  if (!pm) {
+    const nipCandidates = [];
+    const pushNip = (v) => {
+      const s = String(v || '').trim();
+      if (s && !nipCandidates.includes(s)) nipCandidates.push(s);
+    };
+    pushNip(rawCtx.nip);
+    pushNip(rawCtx.nip_pegawai);
+    pushNip(rawCtx.nppu);
+    pushNip(emp && emp.nip);
+    if (Array.isArray(pejabatList) && pejabatList[0]) {
+      pushNip(pejabatList[0].nip);
+    }
+
+    let empUnitFromDb = '';
+    for (const nipVal of nipCandidates) {
+      try {
+        let empRow = null;
+        if (typeof lookupEmployee === 'function') {
+          empRow = await lookupEmployee(nipVal);
+        } else if (db) {
+          const { data } = await db.from('data_utama').select('unit_es_ii').eq('nip', nipVal).maybeSingle();
+          empRow = data;
+          if (!empRow && nipVal.startsWith(CONFIG.NIP_IGNORED_PREFIX)) {
+            const stripped = nipVal.substring(CONFIG.NIP_IGNORED_PREFIX.length);
+            const { data: d2 } = await db.from('data_utama').select('unit_es_ii').eq('nip', stripped).maybeSingle();
+            empRow = d2;
+          }
+        }
+        if (empRow && empRow.unit_es_ii) {
+          empUnitFromDb = String(empRow.unit_es_ii).trim();
+          break;
+        }
+      } catch (err) {
+        console.warn('[resolvePimpinanForContext] lookup data_utama by NIP warning:', err?.message || err);
+      }
+    }
+
+    if (!empUnitFromDb && db) {
+      const namaCand = String(rawCtx.nama_lengkap || rawCtx.nama || rawCtx.nama_pegawai || '').trim();
+      if (namaCand) {
+        try {
+          const { data } = await db.from('data_utama').select('unit_es_ii').eq('nama_lengkap', namaCand).maybeSingle();
+          if (data && data.unit_es_ii) empUnitFromDb = String(data.unit_es_ii).trim();
+        } catch (err) {
+          console.warn('[resolvePimpinanForContext] lookup data_utama by nama warning:', err?.message || err);
+        }
+      }
+    }
+
+    if (empUnitFromDb) {
+      if (!resolvedUnit) resolvedUnit = empUnitFromDb;
+      const found = await lookupPimpinanByUnit(db, empUnitFromDb);
+      if (found) {
+        pm = found;
+        resolvedUnit = String(found.unit_es_ii || empUnitFromDb).trim();
+      }
+    }
+  }
+
+  if (!pm) return null;
+
+  const namaPimpinan = formatPimpinanJabatan(pm, resolvedUnit);
+  const kategoriPimpinan = String(pm.kategori_pimpinan || '').trim();
+  const resolvedPimpinan = useKategoriResolve
+    ? (CONFIG.PIMPINAN_KATEGORI_RESOLVE[kategoriPimpinan] || kategoriPimpinan || namaPimpinan || '')
+    : namaPimpinan;
+
+  if (resolvedUnit && !String(rawCtx.unit_es_ii || '').trim()) {
+    rawCtx.unit_es_ii = resolvedUnit;
+  }
+  if (resolvedPimpinan && (forceResolve || !String(rawCtx.pimpinan || '').trim())) {
+    rawCtx.pimpinan = resolvedPimpinan;
+  }
+  if (namaPimpinan && (forceResolve || !String(rawCtx.nama_pimpinan || '').trim())) {
+    rawCtx.nama_pimpinan = namaPimpinan;
+  }
+  if (namaPimpinan && (forceResolve || !String(rawCtx.pimpinan_unit || '').trim())) {
+    rawCtx.pimpinan_unit = namaPimpinan;
+  }
+  if (kategoriPimpinan && (forceResolve || !String(rawCtx.kategori_pimpinan || '').trim())) {
+    rawCtx.kategori_pimpinan = kategoriPimpinan;
+  }
+
+  return {
+    unit_es_ii: resolvedUnit,
+    nama_pimpinan: namaPimpinan,
+    kategori_pimpinan: kategoriPimpinan,
+    pimpinan: resolvedPimpinan
+  };
+}
+
 async function getUserRole(nip) {
   const cleanNip = String(nip || '').trim();
   if (!cleanNip) return { role: 'normal', sub_role: null, status_kepegawaian: null };
@@ -5050,18 +5263,19 @@ const methods = {
     const [token, unitEsIi] = extractArgs(args);
     verifyToken(token);
     const db = getDb();
-    const { data, error } = await db
-      .from('pimpinan')
-      .select('nama_pimpinan, kategori_pimpinan, unit_es_ii')
-      .eq('unit_es_ii', String(unitEsIi || '').trim())
-      .maybeSingle();
-    if (error) throw error;
-    // Resolve nilai placeholder {{pimpinan}} dari mapping kategori
+    const data = await lookupPimpinanByUnit(db, unitEsIi);
+    // Resolve nilai placeholder {{pimpinan}} dari mapping kategori (untuk SK Tutam)
     let resolvedPimpinan = data?.kategori_pimpinan || '';
     if (resolvedPimpinan && CONFIG.PIMPINAN_KATEGORI_RESOLVE[resolvedPimpinan]) {
       resolvedPimpinan = CONFIG.PIMPINAN_KATEGORI_RESOLVE[resolvedPimpinan];
     }
-    return { success: true, data: data ? { ...data, pimpinan_resolved: resolvedPimpinan } : null };
+    if (!resolvedPimpinan && data) {
+      resolvedPimpinan = formatPimpinanJabatan(data, unitEsIi);
+    }
+    return {
+      success: true,
+      data: data ? { ...data, pimpinan_resolved: resolvedPimpinan, pimpinan_unit: formatPimpinanJabatan(data, unitEsIi) } : null
+    };
   },
 
   /** Ambil semua entri jenis_tutam untuk dropdown dan auto-resolve {{nama_jabatan}} */
@@ -5514,19 +5728,12 @@ const methods = {
     // 2. Mulai build dataCtx dari form_data
     const rawCtx = { ...(form_data || {}) };
 
-    // Auto-resolve {{pimpinan}} dan {{nama_pimpinan}} dari tabel pimpinan
-    if (rawCtx.unit_es_ii) {
-      try {
-        const { data: pm } = await db.from('pimpinan')
-          .select('nama_pimpinan, kategori_pimpinan')
-          .eq('unit_es_ii', String(rawCtx.unit_es_ii).trim())
-          .maybeSingle();
-        if (pm) {
-          rawCtx.nama_pimpinan = pm.nama_pimpinan || '';
-          rawCtx.pimpinan = CONFIG.PIMPINAN_KATEGORI_RESOLVE[pm.kategori_pimpinan] || pm.kategori_pimpinan || pm.nama_pimpinan || '';
-        }
-      } catch (_) {}
-    }
+    // Auto-resolve {{pimpinan}} dan {{nama_pimpinan}} dari tabel pimpinan (via unit_es_ii atau data_utama by NIP)
+    await resolvePimpinanForContext(db, rawCtx, {
+      jenisSk: jenis_sk,
+      pejabatList: pejabat_dilantik,
+      forceResolve: true
+    });
 
     if (rawCtx.jenis_tutam) {
       try {
@@ -5740,18 +5947,11 @@ const methods = {
 
     const rawCtx = { ...(form_data || {}) };
 
-    if (rawCtx.unit_es_ii) {
-      try {
-        const { data: pm } = await db.from('pimpinan')
-          .select('nama_pimpinan, kategori_pimpinan')
-          .eq('unit_es_ii', String(rawCtx.unit_es_ii).trim())
-          .maybeSingle();
-        if (pm) {
-          rawCtx.nama_pimpinan = pm.nama_pimpinan || '';
-          rawCtx.pimpinan = CONFIG.PIMPINAN_KATEGORI_RESOLVE[pm.kategori_pimpinan] || pm.kategori_pimpinan || pm.nama_pimpinan || '';
-        }
-      } catch (_) {}
-    }
+    await resolvePimpinanForContext(db, rawCtx, {
+      jenisSk: jenis_sk,
+      pejabatList: pejabat_dilantik,
+      forceResolve: true
+    });
 
     if (rawCtx.jenis_tutam) {
       try {
@@ -8082,9 +8282,12 @@ const methods = {
       masa_kerja_kp_baru_bulan: row.masa_kerja_kp_baru_bulan || '0',
       tanggal_lahir: emp?.tgl_lhr || '',
       tempat_lahir: emp?.tmp_lhr || '',
+      unit_es_ii: emp?.unit_es_ii || row.unit || '',
       today: new Date(),
       tanggal_sk: new Date()
     };
+
+    await resolvePimpinanForContext(db, dataCtx, { emp, forceResolve: false });
 
     if (isDocxTemplate) {
       const templateBuffer = await downloadTemplateBuffer(tmplRow.file_id);
@@ -8369,6 +8572,12 @@ const methods = {
       ...formData
     };
 
+    await resolvePimpinanForContext(db, rawDataCtx, {
+      jenisSk: subLayanan || 'SK KP Non-ASN',
+      emp,
+      forceResolve: false
+    });
+
     const dataCtx = processDataCtxFormatting(rawDataCtx, false);
 
     let resultOutput = {};
@@ -8642,6 +8851,12 @@ const methods = {
       ...formattedFormData
     };
 
+    await resolvePimpinanForContext(db, rawDataCtx, {
+      jenisSk: `SK Pensiun ${jenisPensiun || ''}`,
+      emp,
+      forceResolve: false
+    });
+
     const isDpcp = String(tmpl.nama_layanan || tmpl.jenis_layanan || tmpl.nama || '').toUpperCase().includes('DPCP');
     const dataCtx = processDataCtxFormatting(rawDataCtx, isDpcp);
 
@@ -8788,6 +9003,12 @@ const methods = {
       ...formData
     };
 
+    await resolvePimpinanForContext(db, rawDataCtx, {
+      jenisSk: subLayanan || 'SK KP Non-ASN',
+      emp,
+      forceResolve: false
+    });
+
     const dataCtx = processDataCtxFormatting(rawDataCtx, false);
 
     if (tmpl.tipe === 'docx' || tmpl.file_id?.endsWith('.docx')) {
@@ -8899,6 +9120,12 @@ const methods = {
       tgl_generate: tglSekarang,
       ...formattedFormData
     };
+
+    await resolvePimpinanForContext(db, rawDataCtx, {
+      jenisSk: `SK Pensiun ${jenisPensiun || ''}`,
+      emp,
+      forceResolve: false
+    });
 
     const isDpcp = String(tmpl.nama_layanan || tmpl.jenis_layanan || tmpl.nama || '').toUpperCase().includes('DPCP');
     const dataCtx = processDataCtxFormatting(rawDataCtx, isDpcp);
@@ -9773,7 +10000,12 @@ const methods = {
     }
 
     // Render template
-    const renderedBuffer = docxRenderTemplate(templateBuffer, dataContext || {});
+    const renderCtx = { ...(dataContext || {}) };
+    await resolvePimpinanForContext(db, renderCtx, {
+      jenisSk: tmpl.sub_menu || tmpl.judul || '',
+      forceResolve: false
+    });
+    const renderedBuffer = docxRenderTemplate(templateBuffer, renderCtx);
 
     // Aturan khusus Kontrak: role normal/user → hasilkan PDF via GAS converter
     const mustPdf = !!isKontrak && ['normal', 'user'].includes(role);
@@ -9832,7 +10064,12 @@ const methods = {
       return { success: false, message: 'Gagal mengunduh file template dari storage: ' + err.message };
     }
 
-    const renderedBuffer = docxRenderTemplate(templateBuffer, dataContext || {});
+    const renderCtx = { ...(dataContext || {}) };
+    await resolvePimpinanForContext(db, renderCtx, {
+      jenisSk: tmpl.sub_menu || tmpl.judul || '',
+      forceResolve: false
+    });
+    const renderedBuffer = docxRenderTemplate(templateBuffer, renderCtx);
     return {
       success: true,
       base64: renderedBuffer.toString('base64'),
@@ -12732,6 +12969,7 @@ const methods = {
 
       // Susun dataContext dari data usulan dan data pegawai
       const dataCtx = buildKontrakDataContext(usulan, usulan.form_data, empData);
+      await resolvePimpinanForContext(db, dataCtx, { emp: empData, forceResolve: false });
 
       const renderedBuffer = docxRenderTemplate(templateBuffer, dataCtx);
 
@@ -12793,6 +13031,7 @@ const methods = {
 
     // === JALUR GDOCS (existing flow) ===
     const dataCtx = buildKontrakDataContext(usulan, usulan.form_data, empData);
+    await resolvePimpinanForContext(db, dataCtx, { emp: empData, forceResolve: false });
     const cleanFormData = Object.assign({}, empData, usulan.form_data || {}, dataCtx);
 
     const gasUrl = process.env.GOOGLE_SCRIPT_URL;
@@ -13510,6 +13749,13 @@ const methods = {
             }
           }
         }
+        if (entry.dataContext && typeof entry.dataContext === 'object') {
+          await resolvePimpinanForContext(db, entry.dataContext, {
+            jenisSk: enrichedPayload.subLayanan || enrichedPayload.layanan || '',
+            emp: employee,
+            forceResolve: false
+          });
+        }
       }));
     }
 
@@ -13653,6 +13899,13 @@ const methods = {
               entry.dataContext = processDataCtxFormatting(rawDataCtx, isDpcp);
             }
           }
+        }
+        if (entry.dataContext && typeof entry.dataContext === 'object') {
+          await resolvePimpinanForContext(db, entry.dataContext, {
+            jenisSk: enrichedPayload.subLayanan || enrichedPayload.layanan || '',
+            emp: employee,
+            forceResolve: false
+          });
         }
       }));
     }
@@ -14086,6 +14339,7 @@ const methods = {
       : actualFormData;
 
     const dataCtx = buildKontrakDataContext(null, mergedFormData, employee);
+    await resolvePimpinanForContext(db, dataCtx, { emp: employee, forceResolve: false });
     const isDocx = (tipe === 'docx') || (tmpl && tmpl.tipe === 'docx');
 
     if (isDocx && tmpl) {
@@ -14373,6 +14627,7 @@ const methods = {
       : actualFormData;
 
     const dataCtx = buildKontrakDataContext(null, mergedFormData, employee);
+    await resolvePimpinanForContext(db, dataCtx, { emp: employee, forceResolve: false });
     const isDocx = (tipe === 'docx') || (tmpl && tmpl.tipe === 'docx');
 
     if (isDocx && tmpl) {
@@ -14590,6 +14845,12 @@ const methods = {
     } else {
       dataCtx = buildKontrakDataContext(null, firstEntry.formData, employee);
     }
+
+    await resolvePimpinanForContext(db, dataCtx, {
+      jenisSk: subLayanan || layanan || '',
+      emp: employee,
+      forceResolve: false
+    });
     
     let templateBuffer;
     try {
@@ -14685,6 +14946,12 @@ const methods = {
     } else {
       dataCtx = buildKontrakDataContext(null, firstEntry.formData, employee);
     }
+
+    await resolvePimpinanForContext(db, dataCtx, {
+      jenisSk: subLayanan || layanan || '',
+      emp: employee,
+      forceResolve: false
+    });
     
     let templateBuffer;
     try {
@@ -16013,6 +16280,11 @@ module.exports._internals = {
   buildReadOnlyDocumentLinks,
   sanitizeUsulanForNormalUser,
   sanitizePostgrestValue,
+  isSkTutamJenis,
+  lookupPimpinanByUnit,
+  formatPimpinanJabatan,
+  resolvePimpinanForContext,
+  docxRenderTemplate,
   signToken,
   verifyToken,
   authenticate: (nip, password) => methods.login([nip, password]),

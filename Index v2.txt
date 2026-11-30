@@ -3495,8 +3495,8 @@
                       <input type="hidden" id="usulSk_jumlahMahasiswa" value="0" />
                     </div>
                     <div class="stack-field">
-                      <label class="kp-label">Jumlah Mahasiswa Aktif (PDDIKTI)</label>
-                      <input type="text" id="usulSk_jumlahMahasiswaDisplay" class="field-input" placeholder="Otomatis terisi setelah memilih prodi" readonly style="background:var(--surface);font-weight:700;" />
+                      <label class="kp-label" for="usulSk_jumlahMahasiswaDisplay">Jumlah Mahasiswa Aktif (PDDIKTI)</label>
+                      <input type="text" id="usulSk_jumlahMahasiswaDisplay" class="field-input pddikti-readonly-input" placeholder="Otomatis terisi setelah memilih prodi" readonly />
                     </div>
                   </div>
                   <!-- Status alert box untuk syarat >= 100 mahasiswa -->

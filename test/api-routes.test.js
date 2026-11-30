@@ -497,3 +497,203 @@ describe("Global Loading & Error State Coverage (Pages, Features & Actions)", ()
     }
   });
 });
+
+describe("Placeholder {{pimpinan}} Resolution & PDDIKTI Contrast Regression", () => {
+  const fs = require("fs");
+  const path = require("path");
+  const PizZip = require("pizzip");
+
+  function createMockSupabase(tables) {
+    return {
+      from(tableName) {
+        const rows = Array.isArray(tables[tableName]) ? tables[tableName] : [];
+        let filtered = rows.slice();
+        const builder = {
+          select() {
+            return builder;
+          },
+          eq(col, val) {
+            filtered = filtered.filter((r) => String(r[col] ?? "") === String(val ?? ""));
+            return builder;
+          },
+          async maybeSingle() {
+            return { data: filtered[0] || null, error: null };
+          },
+          then(resolve, reject) {
+            return Promise.resolve({ data: filtered, error: null }).then(resolve, reject);
+          },
+        };
+        return builder;
+      },
+    };
+  }
+
+  function createMinimalDocx(paragraphText) {
+    const zip = new PizZip();
+    zip.file(
+      "[Content_Types].xml",
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+        '<Default Extension="xml" ContentType="application/xml"/>' +
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
+        "</Types>"
+    );
+    zip.file(
+      "_rels/.rels",
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
+        "</Relationships>"
+    );
+    zip.file(
+      "word/document.xml",
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+        `<w:body><w:p><w:r><w:t>${paragraphText}</w:t></w:r></w:p></w:body>` +
+        "</w:document>"
+    );
+    return zip.generate({ type: "nodebuffer" });
+  }
+
+  it("Surat Tugas Prof. Faisal (FEB) me-resolve {{pimpinan}} ke Dekan Fakultas Ekonomika dan Bisnis walau form tanpa unit_es_ii", async () => {
+    const { resolvePimpinanForContext, docxRenderTemplate } = rpcHandler._internals;
+    const mockDb = createMockSupabase({
+      data_utama: [
+        {
+          nip: "197109042001121001",
+          nama_lengkap: "Prof. Faisal, S.E., M.Si., Ph.D.",
+          unit_es_ii: "Fakultas Ekonomika dan Bisnis",
+        },
+      ],
+      pimpinan: [
+        {
+          unit_es_ii: "Fakultas Ekonomika dan Bisnis",
+          nama_pimpinan: "Dekan Fakultas Ekonomika dan Bisnis",
+          kategori_pimpinan: "Dekan",
+        },
+      ],
+    });
+
+    // Kasus 1: form_data Surat Tugas tidak memiliki field unit_es_ii (hanya nip & nama)
+    const rawCtx = {
+      nip: "197109042001121001",
+      nama_lengkap: "Prof. Faisal, S.E., M.Si., Ph.D.",
+    };
+    const res = await resolvePimpinanForContext(mockDb, rawCtx, {
+      jenisSk: "Surat Tugas",
+      forceResolve: true,
+    });
+
+    assert.ok(res);
+    assert.strictEqual(rawCtx.unit_es_ii, "Fakultas Ekonomika dan Bisnis");
+    assert.strictEqual(rawCtx.pimpinan, "Dekan Fakultas Ekonomika dan Bisnis");
+    assert.strictEqual(rawCtx.nama_pimpinan, "Dekan Fakultas Ekonomika dan Bisnis");
+
+    // Verifikasi hasil render DOCX aktual untuk placeholder Tembusan {{pimpinan}}
+    const tmplBuf = createMinimalDocx("Tembusan: 1. {{pimpinan}};");
+    const renderedBuf = docxRenderTemplate(tmplBuf, rawCtx);
+    const renderedXml = new PizZip(renderedBuf).file("word/document.xml").asText();
+    assert.ok(
+      renderedXml.includes("1. Dekan Fakultas Ekonomika dan Bisnis;"),
+      `Output DOCX tidak memuat pimpinan yang diharapkan: ${renderedXml}`
+    );
+  });
+
+  it("lookup pimpinan toleran terhadap perbedaan huruf besar/kecil dan spasi ganda pada unit_es_ii", async () => {
+    const { resolvePimpinanForContext } = rpcHandler._internals;
+    const mockDb = createMockSupabase({
+      pimpinan: [
+        {
+          unit_es_ii: "Fakultas Ekonomika dan Bisnis",
+          nama_pimpinan: "Dekan Fakultas Ekonomika dan Bisnis",
+          kategori_pimpinan: "Dekan",
+        },
+      ],
+    });
+
+    const rawCtx = { unit_es_ii: "  FAKULTAS  EKONOMIKA DAN BISNIS  " };
+    await resolvePimpinanForContext(mockDb, rawCtx, {
+      jenisSk: "Surat PLT",
+      forceResolve: true,
+    });
+    assert.strictEqual(rawCtx.pimpinan, "Dekan Fakultas Ekonomika dan Bisnis");
+  });
+
+  it("SK Tutam tetap mempertahankan mapping PIMPINAN_KATEGORI_RESOLVE (tidak merusak alur SK Tutam)", async () => {
+    const { resolvePimpinanForContext, isSkTutamJenis } = rpcHandler._internals;
+    assert.strictEqual(isSkTutamJenis("SK Tutam Dekan Wadek"), true);
+    assert.strictEqual(isSkTutamJenis("SK Tutam Sekprodi"), true);
+    assert.strictEqual(isSkTutamJenis("Surat Tugas"), false);
+    assert.strictEqual(isSkTutamJenis("SK CPTU"), false);
+
+    const mockDb = createMockSupabase({
+      pimpinan: [
+        {
+          unit_es_ii: "Fakultas Ekonomika dan Bisnis",
+          nama_pimpinan: "Dekan Fakultas Ekonomika dan Bisnis",
+          kategori_pimpinan: "Dekan",
+        },
+      ],
+    });
+
+    const rawCtx = { unit_es_ii: "Fakultas Ekonomika dan Bisnis" };
+    await resolvePimpinanForContext(mockDb, rawCtx, {
+      jenisSk: "SK Tutam Dekan Wadek",
+      forceResolve: true,
+    });
+    assert.strictEqual(rawCtx.pimpinan, "Pertimbangan Senat Akademik");
+    assert.strictEqual(rawCtx.nama_pimpinan, "Dekan Fakultas Ekonomika dan Bisnis");
+  });
+
+  it("template non-Tutam lain (KP/Pensiun/Kontrak) mengisi {{pimpinan}} otomatis tanpa menimpa override manual", async () => {
+    const { resolvePimpinanForContext } = rpcHandler._internals;
+    const mockDb = createMockSupabase({
+      pimpinan: [
+        {
+          unit_es_ii: "Sekolah Vokasi",
+          nama_pimpinan: "",
+          kategori_pimpinan: "Dekan",
+        },
+      ],
+    });
+
+    // Fallback kombinasi kategori + unit jika nama_pimpinan kosong
+    const ctxAuto = { unit_es_ii: "Sekolah Vokasi" };
+    await resolvePimpinanForContext(mockDb, ctxAuto, {
+      jenisSk: "SK KP Non-ASN",
+      forceResolve: false,
+    });
+    assert.strictEqual(ctxAuto.pimpinan, "Dekan Sekolah Vokasi");
+
+    // Override manual tidak tertimpa bila forceResolve: false
+    const ctxManual = { unit_es_ii: "Sekolah Vokasi", pimpinan: "Wakil Rektor Sumber Daya" };
+    await resolvePimpinanForContext(mockDb, ctxManual, {
+      jenisSk: "SK Pensiun BUP",
+      forceResolve: false,
+    });
+    assert.strictEqual(ctxManual.pimpinan, "Wakil Rektor Sumber Daya");
+  });
+
+  it("kolom Jumlah Mahasiswa Aktif PDDIKTI menggunakan kelas kontras tinggi Light/Dark tanpa inline conflict", () => {
+    const root = path.resolve(__dirname, "..");
+    const viewHtml = fs.readFileSync(path.join(root, "src", "generated", "views", "view-buat-sk.html"), "utf8");
+    const legacyCss = fs.readFileSync(path.join(root, "src", "styles", "silayaka-legacy.css"), "utf8");
+    const clientJs = fs.readFileSync(path.join(root, "public", "si-layaka-client.js"), "utf8");
+
+    assert.match(viewHtml, /id="usulSk_jumlahMahasiswaDisplay"[^>]*class="field-input pddikti-readonly-input"/);
+    assert.ok(
+      !/id="usulSk_jumlahMahasiswaDisplay"[^>]*background:var\(--surface\)/.test(viewHtml),
+      "Inline background:var(--surface) tidak boleh ada pada #usulSk_jumlahMahasiswaDisplay"
+    );
+    assert.match(legacyCss, /--pddikti-ro-bg-light:\s*#e8eef7/);
+    assert.match(legacyCss, /--pddikti-ro-text-light:\s*#0f172a/);
+    assert.match(legacyCss, /--pddikti-ro-bg-dark:\s*#0f1d36/);
+    assert.match(legacyCss, /--pddikti-ro-text-dark:\s*#f8fafc/);
+    assert.match(legacyCss, /@media\s*\(forced-colors:\s*active\)/);
+    assert.match(legacyCss, /\.pddikti-alert-pass/);
+    assert.match(legacyCss, /\.pddikti-alert-fail/);
+    assert.match(clientJs, /BUAT_SK\.selectedEmpUnit\s*=/);
+    assert.match(clientJs, /pddikti-alert-pass/);
+  });
+});

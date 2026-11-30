@@ -19132,6 +19132,7 @@ function loadStatusUsulanPensiunSaya() {
 // ================================================================
 const BUAT_SK = {
   jenisSk: null, templateId: null, unitEsIi: null,
+  selectedEmpUnit: null, selectedEmpNip: null,
   pimpinanInfo: null, placeholders: [],
   pejabatDilantik: [], pejabatDiberhentikan: [],
   searchTimer: null, empSearchTimer: null,
@@ -19600,11 +19601,13 @@ function usulSkSelectProdi(prodi, jenjang, jmlMhs) {
   if (dispJml) dispJml.value = `${jmlMhs.toLocaleString('id-ID')} Mahasiswa Aktif`;
 
   if (alertBox) {
+    alertBox.classList.remove('pddikti-alert-pass', 'pddikti-alert-fail');
+    alertBox.style.background = '';
+    alertBox.style.border = '';
+    alertBox.style.color = '';
     if (jmlMhs < 100) {
       alertBox.style.display = 'block';
-      alertBox.style.background = 'rgba(239, 68, 68, 0.12)';
-      alertBox.style.border = '1px solid rgba(239, 68, 68, 0.35)';
-      alertBox.style.color = '#dc2626';
+      alertBox.classList.add('pddikti-alert-fail');
       alertBox.innerHTML = `<strong>⚠️ Belum Memenuhi Syarat:</strong> Jumlah mahasiswa aktif pada <u>${escHtml(prodi)} (${escHtml(jenjang)})</u> adalah <strong>${jmlMhs} mahasiswa</strong> (kurang dari 100). Sesuai ketentuan, SK Tutam Sekprodi belum bisa diajukan.`;
       if (submitBtn) {
         submitBtn.disabled = true;
@@ -19614,9 +19617,7 @@ function usulSkSelectProdi(prodi, jenjang, jmlMhs) {
       }
     } else {
       alertBox.style.display = 'block';
-      alertBox.style.background = 'rgba(16, 185, 129, 0.12)';
-      alertBox.style.border = '1px solid rgba(16, 185, 129, 0.35)';
-      alertBox.style.color = '#059669';
+      alertBox.classList.add('pddikti-alert-pass');
       alertBox.innerHTML = `<strong>✅ Memenuhi Syarat:</strong> Jumlah mahasiswa aktif pada <u>${escHtml(prodi)} (${escHtml(jenjang)})</u> adalah <strong>${jmlMhs.toLocaleString('id-ID')} mahasiswa</strong> (memenuhi syarat minimal 100 mahasiswa).`;
       if (submitBtn) {
         submitBtn.disabled = false;
@@ -19967,8 +19968,14 @@ async function buatSkJenisChange() {
     const tipeTemplate = document.getElementById('buatSk_tipeTemplate')?.value || 'docx';
     BUAT_SK.jenisSk = jenis;
     BUAT_SK.tipeTemplate = tipeTemplate;
+    BUAT_SK.unitEsIi = null;
+    BUAT_SK.pimpinanInfo = null;
+    BUAT_SK.selectedEmpUnit = null;
+    BUAT_SK.selectedEmpNip = null;
     BUAT_SK.pejabatDilantik = []; BUAT_SK.pejabatDiberhentikan = [];
     buatSkRenderTabelDilantik(); buatSkRenderTabelDiberhentikan();
+    const pimpBadgeEl = document.getElementById('buatSk_pimpinanBadge');
+    if (pimpBadgeEl) pimpBadgeEl.style.display = 'none';
 
     const hideAll = ['tipeWrap','noTemplateAlert','templateWrap','strukturalWrap','unitWrap','searchEmpWrap','dynamicFormWrap','loopWrap','actionBar'];
     hideAll.forEach(id => { const el = document.getElementById('buatSk_' + id); if (el) el.style.display = 'none'; });
@@ -20633,6 +20640,10 @@ function buatSkAutoFillFormFromEmp(emp) {
   const empJab  = emp.jabatan || '';
   const empUnit = emp.unit_es_ii || emp.unit || '';
 
+  // Simpan unit_es_ii & nip pegawai terpilih agar {{pimpinan}} tetap bisa di-resolve meski template tidak memiliki kolom {{unit_es_ii}}
+  BUAT_SK.selectedEmpUnit = empUnit || null;
+  BUAT_SK.selectedEmpNip  = empNip || null;
+
   const isEmpCptu = ['SK CPTU', 'SPMT CPTU', 'SK CPTU Bayangan', 'SK Bayangan CPTU'].includes(BUAT_SK.jenisSk) || (BUAT_SK.jenisSk && BUAT_SK.jenisSk.includes('CPTU'));
 
   const mapVal = {
@@ -21040,8 +21051,16 @@ async function buatSkGenerate(btnEl) {
     form_data.mk_bulan  = bln;
   }
 
-  if (BUAT_SK.unitEsIi) form_data.unit_es_ii = BUAT_SK.unitEsIi;
-  if (BUAT_SK.pimpinanInfo) {
+  if (BUAT_SK.unitEsIi) {
+    form_data.unit_es_ii = BUAT_SK.unitEsIi;
+  } else if (!form_data.unit_es_ii && BUAT_SK.selectedEmpUnit) {
+    form_data.unit_es_ii = BUAT_SK.selectedEmpUnit;
+  }
+  if (!form_data.nip && BUAT_SK.selectedEmpNip) {
+    form_data.nip = BUAT_SK.selectedEmpNip;
+  }
+  const isTutamJenis = /sk\s*tutam/i.test(jenisSk || '');
+  if (BUAT_SK.pimpinanInfo && isTutamJenis) {
     form_data.pimpinan      = BUAT_SK.pimpinanInfo.pimpinan_resolved || '';
     form_data.nama_pimpinan = BUAT_SK.pimpinanInfo.nama_pimpinan || '';
   }
@@ -21081,7 +21100,7 @@ async function buatSkGenerate(btnEl) {
       try {
         await rpc('saveSkGenerated', [SESSION.token, {
           jenis_sk: jenisSk, template_id: templateId,
-          unit_es_ii: BUAT_SK.unitEsIi, form_data,
+          unit_es_ii: BUAT_SK.unitEsIi || form_data.unit_es_ii || BUAT_SK.selectedEmpUnit || null, form_data,
           pejabat_dilantik: BUAT_SK.pejabatDilantik,
           pejabat_diberhentikan: BUAT_SK.pejabatDiberhentikan,
           output_type: 'gdocs',
@@ -21105,7 +21124,7 @@ async function buatSkGenerate(btnEl) {
       try {
         await rpc('saveSkGenerated', [SESSION.token, {
           jenis_sk: jenisSk, template_id: templateId,
-          unit_es_ii: BUAT_SK.unitEsIi, form_data,
+          unit_es_ii: BUAT_SK.unitEsIi || form_data.unit_es_ii || BUAT_SK.selectedEmpUnit || null, form_data,
           pejabat_dilantik: BUAT_SK.pejabatDilantik,
           pejabat_diberhentikan: BUAT_SK.pejabatDiberhentikan,
           output_type: 'docx'
@@ -21155,8 +21174,16 @@ async function buatSkPreview(btnEl) {
     form_data.mk_bulan = bln;
   }
 
-  if (BUAT_SK.unitEsIi) form_data.unit_es_ii = BUAT_SK.unitEsIi;
-  if (BUAT_SK.pimpinanInfo) {
+  if (BUAT_SK.unitEsIi) {
+    form_data.unit_es_ii = BUAT_SK.unitEsIi;
+  } else if (!form_data.unit_es_ii && BUAT_SK.selectedEmpUnit) {
+    form_data.unit_es_ii = BUAT_SK.selectedEmpUnit;
+  }
+  if (!form_data.nip && BUAT_SK.selectedEmpNip) {
+    form_data.nip = BUAT_SK.selectedEmpNip;
+  }
+  const isTutamJenisPreview = /sk\s*tutam/i.test(jenisSk || '');
+  if (BUAT_SK.pimpinanInfo && isTutamJenisPreview) {
     form_data.pimpinan      = BUAT_SK.pimpinanInfo.pimpinan_resolved || '';
     form_data.nama_pimpinan = BUAT_SK.pimpinanInfo.nama_pimpinan || '';
   }
@@ -21196,6 +21223,7 @@ async function buatSkPreview(btnEl) {
 }
 function buatSkReset() {
   BUAT_SK.jenisSk = null; BUAT_SK.templateId = null; BUAT_SK.unitEsIi = null;
+  BUAT_SK.selectedEmpUnit = null; BUAT_SK.selectedEmpNip = null;
   BUAT_SK.pimpinanInfo = null; BUAT_SK.placeholders = [];
   BUAT_SK.pejabatDilantik = []; BUAT_SK.pejabatDiberhentikan = [];
   document.getElementById('buatSk_jenisSk').value = '';
@@ -21911,7 +21939,7 @@ async function cptuExecuteBatchGenerate() {
     const form_data = Object.assign({}, row);
     // Automatic / Sistem Placeholders
     if (BUAT_SK.unitEsIi && !form_data.unit_es_ii) form_data.unit_es_ii = BUAT_SK.unitEsIi;
-    if (BUAT_SK.pimpinanInfo) {
+    if (BUAT_SK.pimpinanInfo && /sk\s*tutam/i.test(jenisSk || '')) {
       form_data.pimpinan = BUAT_SK.pimpinanInfo.pimpinan_resolved || '';
       form_data.nama_pimpinan = BUAT_SK.pimpinanInfo.nama_pimpinan || '';
     }
