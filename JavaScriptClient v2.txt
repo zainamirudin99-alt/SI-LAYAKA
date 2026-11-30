@@ -10587,6 +10587,92 @@ function loadKontrakAksesKategoriList() {
 
   // Muat status toggle Alur Pengusulan Dosen seperti Tendik
   loadStatusAlurDosenTendik_();
+
+  // Muat status toggle Pilihan Jenis Usulan Kontrak (Pembaruan Kontrak & Usulan Baru)
+  loadPengaturanJenisUsulanKontrak_();
+}
+
+function updateJenisUsulanAdminBadge_(pembaruanAktif, baruAktif) {
+  const badge = document.getElementById('badgeStatusJenisUsulan');
+  if (!badge) return;
+  if (pembaruanAktif && baruAktif) {
+    badge.textContent = 'Keduanya Aktif';
+    badge.dataset.state = 'all';
+  } else if (pembaruanAktif) {
+    badge.textContent = 'Hanya Pembaruan';
+    badge.dataset.state = 'partial';
+  } else if (baruAktif) {
+    badge.textContent = 'Hanya Usulan Baru';
+    badge.dataset.state = 'partial';
+  } else {
+    badge.textContent = 'Keduanya Nonaktif';
+    badge.dataset.state = 'none';
+  }
+}
+
+function syncSwitchLabelState_(spanEl, isAktif) {
+  if (!spanEl) return;
+  spanEl.textContent = isAktif ? 'Aktif' : 'Nonaktif';
+  spanEl.dataset.active = isAktif ? 'true' : 'false';
+}
+
+async function loadPengaturanJenisUsulanKontrak_() {
+  const cbPembaruan = document.getElementById('toggleJenisUsulanPembaruan');
+  const cbBaru = document.getElementById('toggleJenisUsulanBaru');
+  const lblPembaruan = document.getElementById('labelJenisUsulanPembaruan');
+  const lblBaru = document.getElementById('labelJenisUsulanBaru');
+  if (!cbPembaruan || !cbBaru) return;
+
+  try {
+    const res = await rpc('getPengaturanJenisUsulanKontrak', [SESSION.token]);
+    const pembaruanAktif = res && res.pembaruan_aktif !== undefined ? !!res.pembaruan_aktif : true;
+    const baruAktif = res && res.usulan_baru_aktif !== undefined ? !!res.usulan_baru_aktif : true;
+    window._kontrakJenisUsulanCfg = { pembaruan_aktif: pembaruanAktif, usulan_baru_aktif: baruAktif };
+    cbPembaruan.checked = pembaruanAktif;
+    cbBaru.checked = baruAktif;
+    syncSwitchLabelState_(lblPembaruan, pembaruanAktif);
+    syncSwitchLabelState_(lblBaru, baruAktif);
+    updateJenisUsulanAdminBadge_(pembaruanAktif, baruAktif);
+  } catch (e) {
+    console.warn('loadPengaturanJenisUsulanKontrak_ error:', e);
+  }
+
+  const bindToggle = (cb, span, jenisKey) => {
+    if (cb._hasJenisUsulanListener) return;
+    cb._hasJenisUsulanListener = true;
+    cb.addEventListener('change', async () => {
+      const nextVal = cb.checked;
+      syncSwitchLabelState_(span, nextVal);
+      updateJenisUsulanAdminBadge_(cbPembaruan.checked, cbBaru.checked);
+      try {
+        const res = await rpc('setPengaturanJenisUsulanKontrak', [SESSION.token, jenisKey, nextVal]);
+        if (res && res.success) {
+          const pAktif = res.pembaruan_aktif !== undefined ? !!res.pembaruan_aktif : cbPembaruan.checked;
+          const bAktif = res.usulan_baru_aktif !== undefined ? !!res.usulan_baru_aktif : cbBaru.checked;
+          window._kontrakJenisUsulanCfg = { pembaruan_aktif: pAktif, usulan_baru_aktif: bAktif };
+          cbPembaruan.checked = pAktif;
+          cbBaru.checked = bAktif;
+          syncSwitchLabelState_(lblPembaruan, pAktif);
+          syncSwitchLabelState_(lblBaru, bAktif);
+          updateJenisUsulanAdminBadge_(pAktif, bAktif);
+          showToast('success', res.message || 'Pengaturan jenis usulan kontrak berhasil disimpan.');
+        } else {
+          cb.checked = !nextVal;
+          syncSwitchLabelState_(span, !nextVal);
+          updateJenisUsulanAdminBadge_(cbPembaruan.checked, cbBaru.checked);
+          showToast('error', res?.message || 'Gagal mengubah pengaturan jenis usulan kontrak.');
+        }
+      } catch (err) {
+        cb.checked = !nextVal;
+        syncSwitchLabelState_(span, !nextVal);
+        updateJenisUsulanAdminBadge_(cbPembaruan.checked, cbBaru.checked);
+        showToast('error', 'Gagal menghubungi server: ' + (err.message || err));
+      }
+    });
+  };
+
+  bindToggle(cbPembaruan, lblPembaruan, 'pembaruan');
+  bindToggle(cbBaru, lblBaru, 'baru');
 }
 
 /** Mengelola toggle Alur Pengusulan Dosen seperti Tendik (dengan review Atasan Langsung manual) */
@@ -12984,6 +13070,72 @@ async function initKontrakViewForUser() {
   }
 }
 
+async function loadAndApplyJenisUsulanKontrakForForm_() {
+  let cfg = { pembaruan_aktif: true, usulan_baru_aktif: true };
+  try {
+    const res = await rpc('getPengaturanJenisUsulanKontrak', [SESSION.token]);
+    if (res && res.success) {
+      cfg = {
+        pembaruan_aktif: res.pembaruan_aktif !== undefined ? !!res.pembaruan_aktif : true,
+        usulan_baru_aktif: res.usulan_baru_aktif !== undefined ? !!res.usulan_baru_aktif : true
+      };
+    }
+  } catch (err) {
+    console.warn('[loadAndApplyJenisUsulanKontrakForForm_] warning:', err?.message || err);
+  }
+  applyJenisUsulanKontrakConfig_(cfg);
+  return cfg;
+}
+
+function applyJenisUsulanKontrakConfig_(cfg) {
+  const safeCfg = {
+    pembaruan_aktif: cfg && cfg.pembaruan_aktif !== undefined ? !!cfg.pembaruan_aktif : true,
+    usulan_baru_aktif: cfg && cfg.usulan_baru_aktif !== undefined ? !!cfg.usulan_baru_aktif : true
+  };
+  window._kontrakJenisUsulanCfg = safeCfg;
+  window._kontrakJenisUsulanNoneActive = (!safeCfg.pembaruan_aktif && !safeCfg.usulan_baru_aktif);
+
+  const selectEl = document.getElementById('kontrakUser_jenisUsulan');
+  const noticeEl = document.getElementById('kontrakUser_jenisUsulanNotice');
+  const btnSubmit = document.getElementById('kontrakUser_submitBtn') || document.querySelector('#kontrakUserForm button[type="submit"]');
+  if (!selectEl) return;
+
+  const prevVal = selectEl.value;
+  const opts = [];
+  if (safeCfg.pembaruan_aktif) opts.push({ value: 'Pembaruan Kontrak', label: 'Pembaruan Kontrak' });
+  if (safeCfg.usulan_baru_aktif) opts.push({ value: 'Baru', label: 'Usulan Baru' });
+
+  if (opts.length === 0) {
+    selectEl.innerHTML = '<option value="">Pengajuan kontrak sedang dinonaktifkan oleh Admin</option>';
+    selectEl.value = '';
+    selectEl.disabled = true;
+    if (noticeEl) {
+      noticeEl.textContent = 'Seluruh pilihan jenis usulan kontrak (Pembaruan Kontrak & Usulan Baru) sedang dinonaktifkan oleh Admin.';
+      noticeEl.dataset.tone = 'danger';
+      noticeEl.style.display = 'block';
+    }
+    if (btnSubmit) btnSubmit.setAttribute('disabled', 'disabled');
+  } else {
+    selectEl.disabled = false;
+    selectEl.innerHTML = opts.map(o => `<option value="${o.value}">${o.label}</option>`).join('');
+    const stillValid = opts.some(o => o.value === prevVal);
+    selectEl.value = stillValid ? prevVal : opts[0].value;
+
+    if (noticeEl) {
+      if (opts.length === 1) {
+        noticeEl.textContent = `Saat ini hanya jenis usulan "${opts[0].label}" yang diaktifkan oleh Admin.`;
+        noticeEl.dataset.tone = 'info';
+        noticeEl.style.display = 'block';
+      } else {
+        noticeEl.textContent = '';
+        noticeEl.style.display = 'none';
+      }
+    }
+  }
+
+  toggleEvaluasiKinerjaUser();
+}
+
 async function openKontrakUserNewForm() {
   const statusState = document.getElementById('kontrakUserStatusState');
   const formState = document.getElementById('kontrakUserFormState');
@@ -12993,7 +13145,10 @@ async function openKontrakUserNewForm() {
   if (btnBack) btnBack.style.display = 'inline-block';
 
   try {
-    const resAlur = await rpc('getAlurPengusulanDosen', [SESSION.token]);
+    const [resAlur] = await Promise.all([
+      rpc('getAlurPengusulanDosen', [SESSION.token]).catch(() => null),
+      loadAndApplyJenisUsulanKontrakForForm_()
+    ]);
     window._alurDosenTendikAktif = !!(resAlur && resAlur.aktif);
   } catch (_) {}
 
@@ -13046,11 +13201,14 @@ function onKontrakUserLayananChange() {
   } else if (isDosen && isAlurBertahap) {
     const atasanNipVal = document.getElementById('kontrakUser_atasanNip')?.value;
     if (btnSubmit) {
-      if (!atasanNipVal) btnSubmit.setAttribute('disabled', 'disabled');
+      if (!atasanNipVal || window._kontrakJenisUsulanNoneActive) btnSubmit.setAttribute('disabled', 'disabled');
       else btnSubmit.removeAttribute('disabled');
     }
   } else {
-    if (btnSubmit) btnSubmit.removeAttribute('disabled');
+    if (btnSubmit) {
+      if (window._kontrakJenisUsulanNoneActive) btnSubmit.setAttribute('disabled', 'disabled');
+      else btnSubmit.removeAttribute('disabled');
+    }
   }
 
   // Tampilkan/sembunyikan berkas awal
@@ -13199,7 +13357,7 @@ async function loadAtasanLangsungOtomatisTendik() {
       if (hiddenNama) hiddenNama.value = atNama;
 
       if (foundCard) foundCard.style.display = 'block';
-      if (btnSubmit) btnSubmit.removeAttribute('disabled');
+      if (btnSubmit && !window._kontrakJenisUsulanNoneActive) btnSubmit.removeAttribute('disabled');
     } else {
       const msg = (res && res.message) ? res.message : 'Atasan Langsung belum ditemukan untuk unit kerja Anda. Silakan hubungi Administrator Kepegawaian.';
       if (errorMsg) errorMsg.textContent = msg;
@@ -13271,7 +13429,7 @@ function pilihAtasanLangsung(nip, nama, unit) {
   }
 
   const btnSubmit = document.getElementById('kontrakUser_submitBtn') || document.querySelector('#kontrakUserForm button[type="submit"]');
-  if (btnSubmit) btnSubmit.removeAttribute('disabled');
+  if (btnSubmit && !window._kontrakJenisUsulanNoneActive) btnSubmit.removeAttribute('disabled');
 }
 
 // Check medical keywords
@@ -13434,7 +13592,14 @@ async function submitUsulanKontrak(e) {
     const unit = document.getElementById('kontrakUser_unit').value;
     const email = document.getElementById('kontrakUser_email').value;
     const tahun = document.getElementById('kontrakUser_tahun').value;
-    const jenis_usulan = document.getElementById('kontrakUser_jenisUsulan')?.value || 'Pembaruan Kontrak';
+    const jenisSelectEl = document.getElementById('kontrakUser_jenisUsulan');
+    const jenis_usulan = jenisSelectEl ? jenisSelectEl.value : 'Pembaruan Kontrak';
+    if (!jenis_usulan || window._kontrakJenisUsulanNoneActive) {
+      showToast('error', 'Pilihan jenis usulan kontrak saat ini sedang dinonaktifkan oleh Admin.');
+      setBtnLoading(btn, false, 'Ajukan Usulan');
+      _isSubmittingUsulanKontrak = false;
+      return;
+    }
     const evaluasi_kinerja = (jenis_usulan === 'Pembaruan Kontrak' || jenis_usulan === 'Pembaruan' || jenis_usulan === 'Perpanjangan') ? (document.getElementById('kontrakUser_evaluasiKinerja')?.value || '') : '';
     const layanan = document.getElementById('kontrakUser_layanan').value;
     const sub_menu = document.getElementById('kontrakUser_subMenu').value;
@@ -13506,7 +13671,7 @@ async function submitUsulanKontrak(e) {
       tahun,
       tahun_evaluasi: tahun,
       atasan_nip, atasan_nama,
-      jenis_usulan: isAlurBertahap ? 'Pembaruan Kontrak' : jenis_usulan,
+      jenis_usulan: jenis_usulan || 'Pembaruan Kontrak',
       evaluasi_kinerja, layanan, sub_menu,
       ktp_url, kk_url, pas_foto_url, ijazah_transkrip_url, surat_pengantar_url,
       surat_lamaran_url, keterangan_sehat_url, sim_ab_url, str_aktif_url, hasil_kerja_url,
@@ -13894,6 +14059,7 @@ function handleUsulanKontrakSayaResult(res) {
   if (!res.usulan) {
     window.currentUsulanSaya = null;
     formState.style.display = 'block';
+    loadAndApplyJenisUsulanKontrakForForm_();
     populateKontrakUserFormProfile();
     toggleEvaluasiKinerjaUser();
     onKontrakUserLayananChange();
@@ -14803,8 +14969,9 @@ async function openModalEvaluasiTkk(usulanId) {
     ];
 
     const filesHtml = LAMP_KEYS.filter(f => u[f.key]).map(f => `
-      <a href="${escapeHtml(u[f.key])}" target="_blank" rel="noopener" style="text-decoration:none; display:inline-flex; align-items:center; gap:4px; background:#fff; border:1px solid #cbd5e1; padding:4px 10px; border-radius:6px; font-size:12px; color:#2563eb; font-weight:600;">
-        ${escapeHtml(f.label)}
+      <a href="${escapeHtml(u[f.key])}" target="_blank" rel="noopener" class="eval-file-chip">
+        <span>📎</span>
+        <span>${escapeHtml(f.label)}</span>
       </a>
     `).join('');
 
@@ -14816,13 +14983,13 @@ async function openModalEvaluasiTkk(usulanId) {
     if (isCompletedStatus) {
       if (isUnlockedModal) {
         lockBannerHtml = `
-          <div style="margin-top:12px; background:#eff6ff; border:1px solid #bfdbfe; border-left:4px solid #2563eb; padding:10px 14px; border-radius:8px; font-size:13px; color:#1e40af; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
-            <div style="display:flex; align-items:center; gap:8px;">
-              <span style="font-size:18px;">🔓</span>
+          <div class="eval-lock-banner eval-lock-open">
+            <div class="eval-lock-banner-text">
+              <span aria-hidden="true">🔓</span>
               <div><strong>Kunci Penilaian Terbuka:</strong> Atasan Langsung atau Admin dapat mengubah kriteria evaluasi kinerja dan dokumen SKP usulan ini. Silakan sesuaikan penilaian lalu simpan kembali.</div>
             </div>
             ${isAdminUser ? `
-              <button type="button" class="btn btn-outline kp-small-btn" onclick="adminSetKunciPenilaianAtasan('${u.id}', '${escapeHtml(u.nama || '')}', false)" style="color:#dc2626; border-color:#dc2626; font-weight:700; background:#fff;">
+              <button type="button" class="btn btn-outline kp-small-btn eval-btn-danger" onclick="adminSetKunciPenilaianAtasan('${u.id}', '${escapeHtml(u.nama || '')}', false)">
                 🔒 Tutup Kunci
               </button>
             ` : ''}
@@ -14830,13 +14997,13 @@ async function openModalEvaluasiTkk(usulanId) {
         `;
       } else {
         lockBannerHtml = `
-          <div style="margin-top:12px; background:#fffbeb; border:1px solid #fde68a; border-left:4px solid #f59e0b; padding:10px 14px; border-radius:8px; font-size:13px; color:#92400e; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
-            <div style="display:flex; align-items:center; gap:8px;">
-              <span style="font-size:18px;">🔒</span>
+          <div class="eval-lock-banner eval-lock-closed">
+            <div class="eval-lock-banner-text">
+              <span aria-hidden="true">🔒</span>
               <div><strong>Penilaian Terkunci (${escapeHtml(u.status)}):</strong> Usulan telah dinilai/divalidasi. Untuk mengubah penilaian, buka kunci penilaian terlebih dahulu.</div>
             </div>
             ${isAdminUser ? `
-              <button type="button" class="btn btn-outline kp-small-btn" onclick="adminSetKunciPenilaianAtasan('${u.id}', '${escapeHtml(u.nama || '')}', true)" style="color:#d97706; border-color:#d97706; font-weight:700; background:#fff;">
+              <button type="button" class="btn btn-outline kp-small-btn eval-btn-warning" onclick="adminSetKunciPenilaianAtasan('${u.id}', '${escapeHtml(u.nama || '')}', true)">
                 🔓 Buka Kunci Penilaian
               </button>
             ` : ''}
@@ -14846,17 +15013,17 @@ async function openModalEvaluasiTkk(usulanId) {
     }
 
     infoEl.innerHTML = `
-      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:10px; font-size:13px; margin-bottom:12px;">
-        <div><strong>Nama Pegawai:</strong> ${escapeHtml(u.nama || '-')}</div>
-        <div><strong>NIP Pegawai:</strong> ${escapeHtml(u.nip || '-')}</div>
-        <div><strong>Unit Kerja:</strong> ${escapeHtml(u.unit || '-')}</div>
-        <div><strong>Jabatan:</strong> ${escapeHtml(u.jabatan || u.form_data?.jabatan || '-')}</div>
-        <div><strong>Atasan Langsung:</strong> ${escapeHtml(at.nama_lengkap || at.nama || u.atasan_nama || '-')}</div>
+      <div class="eval-meta-grid">
+        <div class="eval-meta-item"><span class="eval-meta-label">Nama Pegawai</span><span class="eval-meta-val">${escapeHtml(u.nama || '-')}</span></div>
+        <div class="eval-meta-item"><span class="eval-meta-label">NIP Pegawai</span><span class="eval-meta-val eval-meta-mono">${escapeHtml(u.nip || '-')}</span></div>
+        <div class="eval-meta-item"><span class="eval-meta-label">Unit Kerja</span><span class="eval-meta-val">${escapeHtml(u.unit || '-')}</span></div>
+        <div class="eval-meta-item"><span class="eval-meta-label">Jabatan</span><span class="eval-meta-val">${escapeHtml(u.jabatan || u.form_data?.jabatan || '-')}</span></div>
+        <div class="eval-meta-item"><span class="eval-meta-label">Atasan Langsung</span><span class="eval-meta-val">${escapeHtml(at.nama_lengkap || at.nama || u.atasan_nama || '-')}</span></div>
       </div>
-      <div style="font-size:12.5px; margin-top:8px;">
-        <strong>Berkas Lampiran Pengusul:</strong>
-        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:6px;">
-          ${filesHtml || '<span style="color:#94a3b8;">Tidak ada berkas lampiran terunggah.</span>'}
+      <div class="eval-files-section">
+        <div class="eval-files-label">Berkas Lampiran Pengusul:</div>
+        <div class="eval-files-wrap">
+          ${filesHtml || '<span class="eval-files-empty">Tidak ada berkas lampiran terunggah.</span>'}
         </div>
       </div>
       ${lockBannerHtml}
@@ -14974,16 +15141,18 @@ function switchEvalModalStep(step) {
     if (step2Cont) step2Cont.style.display = 'block';
 
     if (badge1) {
-      badge1.style.background = '#10b981';
-      badge1.style.borderColor = '#10b981';
-      badge1.style.color = '#fff';
-      badge1.innerHTML = '<span style="background:rgba(255,255,255,0.3); width:20px; height:20px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:11px;">✓</span> <span>Evaluasi Kinerja</span>';
+      badge1.classList.remove('eval-step-active');
+      badge1.classList.add('eval-step-done');
+      badge1.setAttribute('aria-current', 'false');
+      badge1.style.cssText = '';
+      badge1.innerHTML = '<span class="eval-step-num">✓</span> <span>Evaluasi Kinerja</span>';
     }
     if (badge2) {
-      badge2.style.background = 'var(--primary, #2563eb)';
-      badge2.style.border = '1px solid var(--primary, #2563eb)';
-      badge2.style.color = '#fff';
-      badge2.innerHTML = '<span style="background:rgba(255,255,255,0.25); width:20px; height:20px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:11px;">2</span> <span>Sasaran Kinerja Pegawai (SKP)</span>';
+      badge2.classList.remove('eval-step-disabled');
+      badge2.classList.add('eval-step-active');
+      badge2.setAttribute('aria-current', 'step');
+      badge2.style.cssText = '';
+      badge2.innerHTML = '<span class="eval-step-num">2</span> <span>Sasaran Kinerja Pegawai (SKP)</span>';
     }
 
     hitungTotalSkorEvaluasiTkk();
@@ -14997,10 +15166,15 @@ function switchEvalModalStep(step) {
     if (step2Cont) step2Cont.style.display = 'none';
 
     if (badge1) {
-      badge1.style.background = 'var(--primary, #2563eb)';
-      badge1.style.border = '1px solid var(--primary, #2563eb)';
-      badge1.style.color = '#fff';
-      badge1.innerHTML = '<span style="background:rgba(255,255,255,0.25); width:20px; height:20px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:11px;">1</span> <span>Evaluasi Kinerja (7 Kriteria)</span>';
+      badge1.classList.remove('eval-step-done');
+      badge1.classList.add('eval-step-active');
+      badge1.setAttribute('aria-current', 'step');
+      badge1.style.cssText = '';
+      badge1.innerHTML = '<span class="eval-step-num">1</span> <span>Evaluasi Kinerja (7 Kriteria)</span>';
+    }
+    if (badge2) {
+      badge2.classList.remove('eval-step-active');
+      badge2.setAttribute('aria-current', 'false');
     }
     hitungTotalSkorEvaluasiTkk();
     if (modalBox) modalBox.scrollTop = 0;
@@ -15257,13 +15431,11 @@ function hitungTotalSkorEvaluasiTkk() {
 
     // 2. Nonaktifkan langkah 2 (SKP) pada Stepper Header
     if (badge2) {
-      badge2.style.cursor = 'not-allowed';
-      badge2.style.opacity = '0.55';
-      badge2.style.background = '#f1f5f9';
-      badge2.style.border = '1px dashed #cbd5e1';
-      badge2.style.color = '#94a3b8';
+      badge2.classList.remove('eval-step-active');
+      badge2.classList.add('eval-step-disabled');
+      badge2.style.cssText = '';
       badge2.title = 'Langkah SKP dinonaktifkan karena hasil evaluasi Tidak Diperbarui / Tidak Direkomendasikan.';
-      badge2.innerHTML = '<span style="background:#e2e8f0; color:#94a3b8; width:20px; height:20px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:11px;">✕</span> <span style="text-decoration:line-through;">Sasaran Kinerja Pegawai (SKP)</span> <span style="font-size:10.5px; font-weight:700; color:#dc2626; background:#fee2e2; padding:1px 6px; border-radius:4px; margin-left:2px;">Dinonaktifkan</span>';
+      badge2.innerHTML = '<span class="eval-step-num">✕</span> <span style="text-decoration:line-through;">Sasaran Kinerja Pegawai (SKP)</span> <span class="eval-step-disabled-tag">Dinonaktifkan</span>';
     }
     if (arrowEl) {
       arrowEl.style.opacity = '0.35';
@@ -15272,9 +15444,11 @@ function hitungTotalSkorEvaluasiTkk() {
     // 3. Ubah tombol aksi utama di Langkah 1 menjadi "Simpan & Kirim Usulan ke Admin Kepegawaian"
     if (btnAction) {
       btnAction.innerHTML = 'Simpan &amp; Kirim Usulan ke Admin Kepegawaian &rarr;';
-      btnAction.style.background = '#059669';
-      btnAction.style.borderColor = '#059669';
-      btnAction.style.boxShadow = '0 4px 14px rgba(5,150,105,0.25)';
+      btnAction.classList.remove('eval-btn-primary');
+      btnAction.classList.add('eval-btn-submit');
+      btnAction.style.background = '';
+      btnAction.style.borderColor = '';
+      btnAction.style.boxShadow = '';
       btnAction.title = 'Langsung simpan evaluasi dan kirim ke Admin Kepegawaian (tanpa membuat dokumen SKP)';
       btnAction.onclick = simpanEvaluasiDanKirimLangsungKeAdmin;
     }
@@ -15287,10 +15461,10 @@ function hitungTotalSkorEvaluasiTkk() {
       if (step1Cont) step1Cont.style.display = 'block';
       if (step2Cont) step2Cont.style.display = 'none';
       if (badge1) {
-        badge1.style.background = 'var(--primary, #2563eb)';
-        badge1.style.border = '1px solid var(--primary, #2563eb)';
-        badge1.style.color = '#fff';
-        badge1.innerHTML = '<span style="background:rgba(255,255,255,0.25); width:20px; height:20px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:11px;">1</span> <span>Evaluasi Kinerja (7 Kriteria)</span>';
+        badge1.classList.remove('eval-step-done');
+        badge1.classList.add('eval-step-active');
+        badge1.style.cssText = '';
+        badge1.innerHTML = '<span class="eval-step-num">1</span> <span>Evaluasi Kinerja (7 Kriteria)</span>';
       }
     }
   } else {
@@ -15301,13 +15475,10 @@ function hitungTotalSkorEvaluasiTkk() {
       const step2Cont = document.getElementById('evalTkk_step2Container');
       const isOnStep2 = step2Cont && step2Cont.style.display !== 'none';
       if (!isOnStep2) {
-        badge2.style.cursor = 'pointer';
-        badge2.style.opacity = '1';
-        badge2.style.background = 'var(--surface, #fff)';
-        badge2.style.border = '1px solid var(--border, #cbd5e1)';
-        badge2.style.color = 'var(--text-muted, #64748b)';
+        badge2.classList.remove('eval-step-disabled', 'eval-step-active');
+        badge2.style.cssText = '';
         badge2.title = 'Sasaran Kinerja Pegawai (SKP)';
-        badge2.innerHTML = '<span style="background:#e2e8f0; color:#475569; width:20px; height:20px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:11px;">2</span> <span>Sasaran Kinerja Pegawai (SKP)</span>';
+        badge2.innerHTML = '<span class="eval-step-num">2</span> <span>Sasaran Kinerja Pegawai (SKP)</span>';
       }
     }
     if (arrowEl) {
@@ -15316,9 +15487,11 @@ function hitungTotalSkorEvaluasiTkk() {
 
     if (btnAction && !btnAction.hasAttribute('data-loading')) {
       btnAction.innerHTML = 'Generate Form Evaluasi &amp; Lanjut ke SKP &rarr;';
-      btnAction.style.background = '#2563eb';
-      btnAction.style.borderColor = '#2563eb';
-      btnAction.style.boxShadow = '0 4px 14px rgba(37,99,235,0.25)';
+      btnAction.classList.remove('eval-btn-submit');
+      btnAction.classList.add('eval-btn-primary');
+      btnAction.style.background = '';
+      btnAction.style.borderColor = '';
+      btnAction.style.boxShadow = '';
       btnAction.title = 'Simpan formulir evaluasi dan lanjut mengisi SKP';
       btnAction.onclick = generateEvaluasiDanLanjutKeSkp;
     }
@@ -22128,168 +22301,170 @@ function renderSkpFormHtml(u, atasanParam = null) {
       ];
 
   return `
-    <div class="kontrak-form-wrap" style="padding:18px; background:var(--surface); border:1px solid var(--border); border-radius:12px; box-shadow:0 2px 10px rgba(0,0,0,0.03);">
-      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid var(--border); padding-bottom:12px; margin-bottom:18px; flex-wrap:wrap; gap:10px;">
+    <div class="kontrak-form-wrap skp-form-shell">
+      <div class="skp-form-header">
         <div>
-          <h3 style="margin:0; color:var(--text); font-size:16px; font-weight:800; display:flex; align-items:center; gap:8px;">
+          <h3 class="skp-form-title">
             <span>Formulir Sasaran Kinerja Pegawai (SKP)</span>
           </h3>
-          <div style="font-size:12px; color:var(--text-muted); margin-top:3px;">
+          <div class="skp-form-subtitle">
             Lengkapi data sasaran kinerja pegawai. Data identitas pegawai dan atasan langsung telah terisi otomatis dan terkunci.
           </div>
         </div>
-        ${u.skp_dibuat ? '<span class="badge" style="background:#059669; color:#fff; padding:4px 10px; border-radius:6px; font-size:11px; font-weight:700;">SKP Pernah Dibuat</span>' : ''}
+        ${u.skp_dibuat ? '<span class="badge skp-done-badge">SKP Pernah Dibuat</span>' : ''}
       </div>
 
       <!-- 1. PERIODE & TANGGAL PENILAIAN -->
-      <div style="background:var(--surface-alt, #f8fafc); border:1px solid var(--border, #e2e8f0); border-radius:10px; padding:16px; margin-bottom:18px;">
-        <h4 style="margin-top:0; margin-bottom:12px; color:var(--primary, #2563eb); font-size:13.5px; font-weight:700;">
-          1. Periode &amp; Tanggal Penilaian
-        </h4>
-        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:12px;">
+      <div class="skp-section-card skp-section-accent">
+        <div class="skp-section-head">
+          <h4 class="skp-section-title">
+            1. Periode &amp; Tanggal Penilaian
+          </h4>
+        </div>
+        <div class="skp-grid-periode">
           <div class="stack-field">
-            <label style="font-size:11.5px; font-weight:700;">1. BULAN AWAL {{bulan_awal_penilaian | upper}} <span style="color:red;">*</span></label>
-            <select id="skp_blnAwal_${u.id}" class="kontrak-select-dark" onchange="onSkpPeriodeChange('${u.id}')" style="width:100%;">
+            <label for="skp_blnAwal_${u.id}" class="skp-field-label">1. BULAN AWAL {{bulan_awal_penilaian | upper}} <span class="skp-req">*</span></label>
+            <select id="skp_blnAwal_${u.id}" class="kontrak-select-dark skp-editable-field" onchange="onSkpPeriodeChange('${u.id}')">
               ${SKP_BULAN_LIST.map(b => `<option value="${b}" ${b.toLowerCase() === blnAwalSel.toLowerCase() ? 'selected' : ''}>${b.toUpperCase()}</option>`).join('')}
             </select>
           </div>
           <div class="stack-field">
-            <label style="font-size:11.5px; font-weight:700;">2. HARI AKHIR {{hari_akhir_penilaian}} <span style="color:red;">*</span></label>
-            <select id="skp_hariAkhir_${u.id}" class="kontrak-select-dark" onchange="onSkpHariAkhirChange('${u.id}')" style="width:100%; font-weight:700; color:var(--primary, #2563eb);">
+            <label for="skp_hariAkhir_${u.id}" class="skp-field-label">2. HARI AKHIR {{hari_akhir_penilaian}} <span class="skp-req">*</span></label>
+            <select id="skp_hariAkhir_${u.id}" class="kontrak-select-dark skp-editable-field skp-day-select" onchange="onSkpHariAkhirChange('${u.id}')">
               ${Array.from({length: 31}, (_, i) => i + 1).map(d => `<option value="${d}" ${d === Number(lastDay) ? 'selected' : ''}>${d}</option>`).join('')}
             </select>
           </div>
           <div class="stack-field">
-            <label style="font-size:11.5px; font-weight:700;">3. BULAN AKHIR {{bulan_akhir_penilaian | upper}} <span style="color:red;">*</span></label>
-            <select id="skp_blnAkhir_${u.id}" class="kontrak-select-dark" onchange="onSkpPeriodeChange('${u.id}')" style="width:100%;">
+            <label for="skp_blnAkhir_${u.id}" class="skp-field-label">3. BULAN AKHIR {{bulan_akhir_penilaian | upper}} <span class="skp-req">*</span></label>
+            <select id="skp_blnAkhir_${u.id}" class="kontrak-select-dark skp-editable-field" onchange="onSkpPeriodeChange('${u.id}')">
               ${SKP_BULAN_LIST.map(b => `<option value="${b}" ${b.toLowerCase() === blnAkhirSel.toLowerCase() ? 'selected' : ''}>${b.toUpperCase()}</option>`).join('')}
             </select>
           </div>
           <div class="stack-field">
-            <label style="font-size:11.5px; font-weight:700;">4. TAHUN PENILAIAN {{tahun_penilaian}} <span style="color:red;">*</span></label>
-            <select id="skp_thnPenilaian_${u.id}" class="kontrak-select-dark" onchange="onSkpPeriodeChange('${u.id}')" style="width:100%;">
+            <label for="skp_thnPenilaian_${u.id}" class="skp-field-label">4. TAHUN PENILAIAN {{tahun_penilaian}} <span class="skp-req">*</span></label>
+            <select id="skp_thnPenilaian_${u.id}" class="kontrak-select-dark skp-editable-field" onchange="onSkpPeriodeChange('${u.id}')">
               ${[thnSekarang - 2, thnSekarang - 1, thnSekarang, thnSekarang + 1, thnSekarang + 2].map(y => `<option value="${y}" ${y === thnSekarang ? 'selected' : ''}>${y}</option>`).join('')}
             </select>
           </div>
           <div class="stack-field">
-            <label style="font-size:11.5px; font-weight:700;">34. TANGGAL BUAT {{tgl_buat}} (Sistem)</label>
-            <input type="text" id="skp_tglBuat_${u.id}" class="field-input-dark" value="${tglBuatStr}" readonly disabled style="background:#f1f5f9; font-weight:600; cursor:not-allowed;" />
+            <label for="skp_tglBuat_${u.id}" class="skp-field-label">34. TANGGAL BUAT {{tgl_buat}} (Sistem)</label>
+            <input type="text" id="skp_tglBuat_${u.id}" class="field-input-dark skp-readonly-field" value="${tglBuatStr}" readonly disabled />
           </div>
         </div>
-        <div id="skp_periodeBadge_${u.id}" style="font-size:12px; font-weight:700; color:#0284c7; margin-top:10px;">
+        <div id="skp_periodeBadge_${u.id}" class="skp-periode-pill">
           📅 Periode Penilaian: 1 ${blnAwalSel.toUpperCase()} s.d ${lastDay} ${blnAkhirSel.toUpperCase()} ${thnSekarang}
         </div>
       </div>
 
       <!-- 2. DATA PEGAWAI YANG DINILAI -->
-      <div style="background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:16px; margin-bottom:18px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:6px;">
-          <h4 style="margin:0; color:var(--primary, #2563eb); font-size:13.5px; font-weight:700;">
+      <div class="skp-section-card">
+        <div class="skp-section-head">
+          <h4 class="skp-section-title">
             2. Pegawai yang Dinilai (Pengusul)
           </h4>
-          <span style="font-size:11.5px; color:#059669; font-weight:600;">🔒 Otomatis Mengikuti Berkas Pengusul</span>
+          <span class="skp-lock-pill">🔒 Otomatis Mengikuti Berkas Pengusul</span>
         </div>
-        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:12px;">
+        <div class="skp-grid-meta">
           <div class="stack-field">
-            <label style="font-size:11.5px; font-weight:700;">5. NAMA LENGKAP {{nama_lengkap}}</label>
-            <input type="text" id="skp_nama_${u.id}" class="field-input-dark" value="${escapeHtml(pegNama)}" readonly disabled style="background:#f1f5f9; cursor:not-allowed; font-weight:600;" />
+            <label for="skp_nama_${u.id}" class="skp-field-label">5. NAMA LENGKAP {{nama_lengkap}}</label>
+            <input type="text" id="skp_nama_${u.id}" class="field-input-dark skp-readonly-field skp-fw-bold" value="${escapeHtml(pegNama)}" readonly disabled />
           </div>
           <div class="stack-field">
-            <label style="font-size:11.5px; font-weight:700;">6. NIP {{nip}}</label>
-            <input type="text" id="skp_nip_${u.id}" class="field-input-dark" value="${escapeHtml(pegNip)}" readonly disabled style="background:#f1f5f9; cursor:not-allowed;" />
+            <label for="skp_nip_${u.id}" class="skp-field-label">6. NIP {{nip}}</label>
+            <input type="text" id="skp_nip_${u.id}" class="field-input-dark skp-readonly-field" value="${escapeHtml(pegNip)}" readonly disabled />
           </div>
           <div class="stack-field">
-            <label style="font-size:11.5px; font-weight:700;">7. PANGKAT {{pangkat}}</label>
-            <input type="text" id="skp_pangkat_${u.id}" class="field-input-dark" value="${escapeHtml(pegPangkat)}" readonly disabled style="background:#f1f5f9; cursor:not-allowed;" />
+            <label for="skp_pangkat_${u.id}" class="skp-field-label">7. PANGKAT {{pangkat}}</label>
+            <input type="text" id="skp_pangkat_${u.id}" class="field-input-dark skp-readonly-field" value="${escapeHtml(pegPangkat)}" readonly disabled />
           </div>
           <div class="stack-field">
-            <label style="font-size:11.5px; font-weight:700;">8. GOLONGAN {{golongan}}</label>
-            <input type="text" id="skp_golongan_${u.id}" class="field-input-dark" value="${escapeHtml(pegGol)}" readonly disabled style="background:#f1f5f9; cursor:not-allowed;" />
+            <label for="skp_golongan_${u.id}" class="skp-field-label">8. GOLONGAN {{golongan}}</label>
+            <input type="text" id="skp_golongan_${u.id}" class="field-input-dark skp-readonly-field" value="${escapeHtml(pegGol)}" readonly disabled />
           </div>
           <div class="stack-field">
-            <label style="font-size:11.5px; font-weight:700;">9. JABATAN {{jabatan}}</label>
-            <input type="text" id="skp_jabatan_${u.id}" class="field-input-dark" value="${escapeHtml(pegJabatan)}" readonly disabled style="background:#f1f5f9; cursor:not-allowed;" />
+            <label for="skp_jabatan_${u.id}" class="skp-field-label">9. JABATAN {{jabatan}}</label>
+            <input type="text" id="skp_jabatan_${u.id}" class="field-input-dark skp-readonly-field" value="${escapeHtml(pegJabatan)}" readonly disabled />
           </div>
           <div class="stack-field">
-            <label style="font-size:11.5px; font-weight:700;">10. UNIT KERJA {{unit_es_ii}}</label>
-            <input type="text" id="skp_unit_${u.id}" class="field-input-dark" value="${escapeHtml(pegUnit)}" readonly disabled style="background:#f1f5f9; cursor:not-allowed;" />
+            <label for="skp_unit_${u.id}" class="skp-field-label">10. UNIT KERJA {{unit_es_ii}}</label>
+            <input type="text" id="skp_unit_${u.id}" class="field-input-dark skp-readonly-field" value="${escapeHtml(pegUnit)}" readonly disabled />
           </div>
         </div>
       </div>
 
       <!-- 3. DATA ATASAN LANGSUNG -->
-      <div style="background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:16px; margin-bottom:18px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:6px;">
-          <h4 style="margin:0; color:var(--primary, #2563eb); font-size:13.5px; font-weight:700;">
+      <div class="skp-section-card">
+        <div class="skp-section-head">
+          <h4 class="skp-section-title">
             3. Pejabat Penilai Kinerja (Atasan Langsung)
           </h4>
-          <span style="font-size:11.5px; color:#059669; font-weight:600;">🔒 Otomatis Mengikuti Atasan Penilai</span>
+          <span class="skp-lock-pill">🔒 Otomatis Mengikuti Atasan Penilai</span>
         </div>
-        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:12px;">
+        <div class="skp-grid-meta">
           <div class="stack-field">
-            <label style="font-size:11.5px; font-weight:700;">11. NAMA ATASAN {{nama_lengkap_atasan_langsung}}</label>
-            <input type="text" id="skp_namaAtasan_${u.id}" class="field-input-dark" value="${escapeHtml(atNama)}" readonly disabled style="background:#f1f5f9; cursor:not-allowed; font-weight:600;" />
+            <label for="skp_namaAtasan_${u.id}" class="skp-field-label">11. NAMA ATASAN {{nama_lengkap_atasan_langsung}}</label>
+            <input type="text" id="skp_namaAtasan_${u.id}" class="field-input-dark skp-readonly-field skp-fw-bold" value="${escapeHtml(atNama)}" readonly disabled />
           </div>
           <div class="stack-field">
-            <label style="font-size:11.5px; font-weight:700;">12. NIP ATASAN {{nip_atasan_langsung}}</label>
-            <input type="text" id="skp_nipAtasan_${u.id}" class="field-input-dark" value="${escapeHtml(atNip)}" readonly disabled style="background:#f1f5f9; cursor:not-allowed;" />
+            <label for="skp_nipAtasan_${u.id}" class="skp-field-label">12. NIP ATASAN {{nip_atasan_langsung}}</label>
+            <input type="text" id="skp_nipAtasan_${u.id}" class="field-input-dark skp-readonly-field" value="${escapeHtml(atNip)}" readonly disabled />
           </div>
           <div class="stack-field">
-            <label style="font-size:11.5px; font-weight:700;">13. PANGKAT ATASAN {{pangkat_atasan_langsung}}</label>
-            <input type="text" id="skp_pangkatAtasan_${u.id}" class="field-input-dark" value="${escapeHtml(atPangkat)}" readonly disabled style="background:#f1f5f9; cursor:not-allowed;" />
+            <label for="skp_pangkatAtasan_${u.id}" class="skp-field-label">13. PANGKAT ATASAN {{pangkat_atasan_langsung}}</label>
+            <input type="text" id="skp_pangkatAtasan_${u.id}" class="field-input-dark skp-readonly-field" value="${escapeHtml(atPangkat)}" readonly disabled />
           </div>
           <div class="stack-field">
-            <label style="font-size:11.5px; font-weight:700;">14. GOLONGAN ATASAN {{golongan_atasan_langsung}}</label>
-            <input type="text" id="skp_golonganAtasan_${u.id}" class="field-input-dark" value="${escapeHtml(atGol)}" readonly disabled style="background:#f1f5f9; cursor:not-allowed;" />
+            <label for="skp_golonganAtasan_${u.id}" class="skp-field-label">14. GOLONGAN ATASAN {{golongan_atasan_langsung}}</label>
+            <input type="text" id="skp_golonganAtasan_${u.id}" class="field-input-dark skp-readonly-field" value="${escapeHtml(atGol)}" readonly disabled />
           </div>
           <div class="stack-field">
-            <label style="font-size:11.5px; font-weight:700;">15. TUGAS TAMBAHAN (TUTAM) {{tutam_atasan_langsung}}</label>
-            <input type="text" id="skp_tutamAtasan_${u.id}" class="field-input-dark" placeholder="Ketik tugas tambahan jika ada..." value="${escapeHtml(atTutam)}" />
+            <label for="skp_tutamAtasan_${u.id}" class="skp-field-label">15. TUGAS TAMBAHAN (TUTAM) {{tutam_atasan_langsung}}</label>
+            <input type="text" id="skp_tutamAtasan_${u.id}" class="field-input-dark skp-editable-field" placeholder="Ketik tugas tambahan jika ada..." value="${escapeHtml(atTutam)}" />
           </div>
           <div class="stack-field">
-            <label style="font-size:11.5px; font-weight:700;">16. UNIT KERJA ATASAN {{unit_es_ii_atasan_langsung}}</label>
-            <input type="text" id="skp_unitAtasan_${u.id}" class="field-input-dark" value="${escapeHtml(atUnit)}" readonly disabled style="background:#f1f5f9; cursor:not-allowed;" />
+            <label for="skp_unitAtasan_${u.id}" class="skp-field-label">16. UNIT KERJA ATASAN {{unit_es_ii_atasan_langsung}}</label>
+            <input type="text" id="skp_unitAtasan_${u.id}" class="field-input-dark skp-readonly-field" value="${escapeHtml(atUnit)}" readonly disabled />
           </div>
         </div>
       </div>
 
       <!-- 4. HASIL KERJA UTAMA (LOOPING ROWS) -->
-      <div style="background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:16px; margin-bottom:18px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
+      <div class="skp-section-card">
+        <div class="skp-section-head">
           <div>
-            <h4 style="margin:0; color:var(--primary, #2563eb); font-size:13.5px; font-weight:700;">
+            <h4 class="skp-section-title">
               4. Hasil Kerja Utama (Looping: {{#hasil_kerja_utama}})
             </h4>
-            <div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">
+            <div class="skp-section-vars">
               Variables: {{no}}, {{nama_hasil_kerja_utama}}, {{ukuran_keberhasilan_hasil_kerja_utama}}
             </div>
           </div>
-          <button type="button" class="btn btn-outline" style="font-size:12px; padding:5px 12px; font-weight:600;" onclick="addSkpHkuRow('${u.id}')">
+          <button type="button" class="btn btn-outline skp-add-row-btn" onclick="addSkpHkuRow('${u.id}')">
             ➕ Tambah Hasil Kerja Utama
           </button>
         </div>
-        <div style="overflow-x:auto;">
-          <table id="skp_tableHku_${u.id}" style="width:100%; border-collapse:collapse; font-size:12.5px;">
+        <div class="skp-table-wrap">
+          <table id="skp_tableHku_${u.id}" class="skp-data-table">
             <thead>
-              <tr style="background:var(--surface-alt, #f8fafc); border-bottom:2px solid var(--border);">
-                <th style="padding:8px 10px; width:45px; text-align:center;">No</th>
-                <th style="padding:8px 10px; text-align:left;">Rencana Hasil Kerja Utama {{nama_hasil_kerja_utama}}</th>
-                <th style="padding:8px 10px; text-align:left;">Ukuran Keberhasilan / Indikator {{ukuran_keberhasilan_hasil_kerja_utama}}</th>
-                <th style="padding:8px 10px; width:50px; text-align:center;">Aksi</th>
+              <tr>
+                <th class="skp-col-no">No</th>
+                <th>Rencana Hasil Kerja Utama {{nama_hasil_kerja_utama}}</th>
+                <th>Ukuran Keberhasilan / Indikator {{ukuran_keberhasilan_hasil_kerja_utama}}</th>
+                <th class="skp-col-act">Aksi</th>
               </tr>
             </thead>
             <tbody>
               ${defUtama.map((item, idx) => `
-                <tr style="border-bottom:1px solid var(--border);">
-                  <td class="skp-hku-no" style="padding:8px; text-align:center; font-weight:700;">${idx + 1}</td>
-                  <td style="padding:8px;">
-                    <textarea class="field-input-dark skp-hku-nama" rows="2" placeholder="Nama hasil kerja utama...">${escapeHtml(item.nama_hasil_kerja_utama || '')}</textarea>
+                <tr>
+                  <td class="skp-hku-no skp-cell-no">${idx + 1}</td>
+                  <td>
+                    <textarea class="field-input-dark skp-editable-field skp-hku-nama" rows="2" placeholder="Nama hasil kerja utama...">${escapeHtml(item.nama_hasil_kerja_utama || '')}</textarea>
                   </td>
-                  <td style="padding:8px;">
-                    <textarea class="field-input-dark skp-hku-ukuran" rows="2" placeholder="Ukuran keberhasilan / indikator...">${escapeHtml(item.ukuran_keberhasilan_hasil_kerja_utama || '')}</textarea>
+                  <td>
+                    <textarea class="field-input-dark skp-editable-field skp-hku-ukuran" rows="2" placeholder="Ukuran keberhasilan / indikator...">${escapeHtml(item.ukuran_keberhasilan_hasil_kerja_utama || '')}</textarea>
                   </td>
-                  <td style="padding:8px; text-align:center;">
-                    <button type="button" class="btn btn-outline" style="color:#ef4444; border-color:#fca5a5; padding:4px 8px; font-size:12px;" onclick="removeSkpRow(this, '${u.id}', 'hku')">🗑️</button>
+                  <td class="skp-cell-act">
+                    <button type="button" class="btn btn-outline skp-row-del-btn" aria-label="Hapus baris hasil kerja utama" onclick="removeSkpRow(this, '${u.id}', 'hku')">🗑️</button>
                   </td>
                 </tr>
               `).join('')}
@@ -22299,42 +22474,42 @@ function renderSkpFormHtml(u, atasanParam = null) {
       </div>
 
       <!-- 5. HASIL KERJA TAMBAHAN (LOOPING ROWS) -->
-      <div style="background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:16px; margin-bottom:18px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
+      <div class="skp-section-card">
+        <div class="skp-section-head">
           <div>
-            <h4 style="margin:0; color:var(--primary, #2563eb); font-size:13.5px; font-weight:700;">
+            <h4 class="skp-section-title">
               5. Hasil Kerja Tambahan (Looping: {{#hasil_kerja_tambahan}})
             </h4>
-            <div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">
+            <div class="skp-section-vars">
               Variables: {{no}}, {{nama_hasil_kerja_tambahan}}, {{ukuran_keberhasilan_hasil_kerja_tambahan}}
             </div>
           </div>
-          <button type="button" class="btn btn-outline" style="font-size:12px; padding:5px 12px; font-weight:600;" onclick="addSkpHktRow('${u.id}')">
+          <button type="button" class="btn btn-outline skp-add-row-btn" onclick="addSkpHktRow('${u.id}')">
             ➕ Tambah Hasil Kerja Tambahan
           </button>
         </div>
-        <div style="overflow-x:auto;">
-          <table id="skp_tableHkt_${u.id}" style="width:100%; border-collapse:collapse; font-size:12.5px;">
+        <div class="skp-table-wrap">
+          <table id="skp_tableHkt_${u.id}" class="skp-data-table">
             <thead>
-              <tr style="background:var(--surface-alt, #f8fafc); border-bottom:2px solid var(--border);">
-                <th style="padding:8px 10px; width:45px; text-align:center;">No</th>
-                <th style="padding:8px 10px; text-align:left;">Rencana Hasil Kerja Tambahan {{nama_hasil_kerja_tambahan}}</th>
-                <th style="padding:8px 10px; text-align:left;">Ukuran Keberhasilan / Indikator {{ukuran_keberhasilan_hasil_kerja_tambahan}}</th>
-                <th style="padding:8px 10px; width:50px; text-align:center;">Aksi</th>
+              <tr>
+                <th class="skp-col-no">No</th>
+                <th>Rencana Hasil Kerja Tambahan {{nama_hasil_kerja_tambahan}}</th>
+                <th>Ukuran Keberhasilan / Indikator {{ukuran_keberhasilan_hasil_kerja_tambahan}}</th>
+                <th class="skp-col-act">Aksi</th>
               </tr>
             </thead>
             <tbody>
               ${defTambahan.map((item, idx) => `
-                <tr style="border-bottom:1px solid var(--border);">
-                  <td class="skp-hkt-no" style="padding:8px; text-align:center; font-weight:700;">${idx + 1}</td>
-                  <td style="padding:8px;">
-                    <textarea class="field-input-dark skp-hkt-nama" rows="2" placeholder="Nama hasil kerja tambahan...">${escapeHtml(item.nama_hasil_kerja_tambahan || '')}</textarea>
+                <tr>
+                  <td class="skp-hkt-no skp-cell-no">${idx + 1}</td>
+                  <td>
+                    <textarea class="field-input-dark skp-editable-field skp-hkt-nama" rows="2" placeholder="Nama hasil kerja tambahan...">${escapeHtml(item.nama_hasil_kerja_tambahan || '')}</textarea>
                   </td>
-                  <td style="padding:8px;">
-                    <textarea class="field-input-dark skp-hkt-ukuran" rows="2" placeholder="Ukuran keberhasilan / indikator...">${escapeHtml(item.ukuran_keberhasilan_hasil_kerja_tambahan || '')}</textarea>
+                  <td>
+                    <textarea class="field-input-dark skp-editable-field skp-hkt-ukuran" rows="2" placeholder="Ukuran keberhasilan / indikator...">${escapeHtml(item.ukuran_keberhasilan_hasil_kerja_tambahan || '')}</textarea>
                   </td>
-                  <td style="padding:8px; text-align:center;">
-                    <button type="button" class="btn btn-outline" style="color:#ef4444; border-color:#fca5a5; padding:4px 8px; font-size:12px;" onclick="removeSkpRow(this, '${u.id}', 'hkt')">🗑️</button>
+                  <td class="skp-cell-act">
+                    <button type="button" class="btn btn-outline skp-row-del-btn" aria-label="Hapus baris hasil kerja tambahan" onclick="removeSkpRow(this, '${u.id}', 'hkt')">🗑️</button>
                   </td>
                 </tr>
               `).join('')}
@@ -22344,45 +22519,47 @@ function renderSkpFormHtml(u, atasanParam = null) {
       </div>
 
       <!-- 6. PERILAKU KERJA (7 CORE VALUES BerAKHLAK) -->
-      <div style="background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:16px; margin-bottom:18px;">
-        <h4 style="margin-top:0; margin-bottom:12px; color:var(--primary, #2563eb); font-size:13.5px; font-weight:700;">
-          6. Perilaku Kerja — Ekspektasi Khusus Pimpinan (BerAKHLAK)
-        </h4>
-        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap:12px;">
-          <div class="stack-field">
-            <label style="font-size:11.5px; font-weight:700;">27. Berorientasi Pelayanan {{berorientasi_pelayanan}}</label>
-            <textarea id="skp_ekspPelayanan_${u.id}" class="field-input-dark" rows="2">${escapeHtml(saved.berorientasi_pelayanan || saved.ekspektasi_berorientasi_pelayanan || 'Memahami dan memenuhi kebutuhan penerima layanan dengan ramah, cekatan, dan solutif')}</textarea>
+      <div class="skp-section-card">
+        <div class="skp-section-head">
+          <h4 class="skp-section-title">
+            6. Perilaku Kerja — Ekspektasi Khusus Pimpinan (BerAKHLAK)
+          </h4>
+        </div>
+        <div class="skp-berakhlak-grid">
+          <div class="stack-field skp-berakhlak-item">
+            <label for="skp_ekspPelayanan_${u.id}" class="skp-field-label">27. Berorientasi Pelayanan {{berorientasi_pelayanan}}</label>
+            <textarea id="skp_ekspPelayanan_${u.id}" class="field-input-dark skp-editable-field" rows="2">${escapeHtml(saved.berorientasi_pelayanan || saved.ekspektasi_berorientasi_pelayanan || 'Memahami dan memenuhi kebutuhan penerima layanan dengan ramah, cekatan, dan solutif')}</textarea>
           </div>
-          <div class="stack-field">
-            <label style="font-size:11.5px; font-weight:700;">28. Akuntabel {{akuntabel}}</label>
-            <textarea id="skp_ekspAkuntabel_${u.id}" class="field-input-dark" rows="2">${escapeHtml(saved.akuntabel || saved.ekspektasi_akuntabel || 'Melaksanakan tugas dengan jujur, bertanggung jawab, cermat, disiplin, dan berintegritas tinggi')}</textarea>
+          <div class="stack-field skp-berakhlak-item">
+            <label for="skp_ekspAkuntabel_${u.id}" class="skp-field-label">28. Akuntabel {{akuntabel}}</label>
+            <textarea id="skp_ekspAkuntabel_${u.id}" class="field-input-dark skp-editable-field" rows="2">${escapeHtml(saved.akuntabel || saved.ekspektasi_akuntabel || 'Melaksanakan tugas dengan jujur, bertanggung jawab, cermat, disiplin, dan berintegritas tinggi')}</textarea>
           </div>
-          <div class="stack-field">
-            <label style="font-size:11.5px; font-weight:700;">29. Kompeten {{kompeten}}</label>
-            <textarea id="skp_ekspKompeten_${u.id}" class="field-input-dark" rows="2">${escapeHtml(saved.kompeten || saved.ekspektasi_kompeten || 'Meningkatkan kompetensi diri dan membantu orang lain belajar serta menyelesaikan tugas kualitas terbaik')}</textarea>
+          <div class="stack-field skp-berakhlak-item">
+            <label for="skp_ekspKompeten_${u.id}" class="skp-field-label">29. Kompeten {{kompeten}}</label>
+            <textarea id="skp_ekspKompeten_${u.id}" class="field-input-dark skp-editable-field" rows="2">${escapeHtml(saved.kompeten || saved.ekspektasi_kompeten || 'Meningkatkan kompetensi diri dan membantu orang lain belajar serta menyelesaikan tugas kualitas terbaik')}</textarea>
           </div>
-          <div class="stack-field">
-            <label style="font-size:11.5px; font-weight:700;">30. Harmonis {{harmonis}}</label>
-            <textarea id="skp_ekspHarmonis_${u.id}" class="field-input-dark" rows="2">${escapeHtml(saved.harmonis || saved.ekspektasi_harmonis || 'Menghargai setiap orang apapun latar belakangnya serta membangun lingkungan kerja yang kondusif')}</textarea>
+          <div class="stack-field skp-berakhlak-item">
+            <label for="skp_ekspHarmonis_${u.id}" class="skp-field-label">30. Harmonis {{harmonis}}</label>
+            <textarea id="skp_ekspHarmonis_${u.id}" class="field-input-dark skp-editable-field" rows="2">${escapeHtml(saved.harmonis || saved.ekspektasi_harmonis || 'Menghargai setiap orang apapun latar belakangnya serta membangun lingkungan kerja yang kondusif')}</textarea>
           </div>
-          <div class="stack-field">
-            <label style="font-size:11.5px; font-weight:700;">31. Loyal {{loyal}}</label>
-            <textarea id="skp_ekspLoyal_${u.id}" class="field-input-dark" rows="2">${escapeHtml(saved.loyal || saved.ekspektasi_loyal || 'Memegang teguh ideologi Pancasila, UUD 1945, setia pada NKRI serta menjaga rahasia jabatan dan negara')}</textarea>
+          <div class="stack-field skp-berakhlak-item">
+            <label for="skp_ekspLoyal_${u.id}" class="skp-field-label">31. Loyal {{loyal}}</label>
+            <textarea id="skp_ekspLoyal_${u.id}" class="field-input-dark skp-editable-field" rows="2">${escapeHtml(saved.loyal || saved.ekspektasi_loyal || 'Memegang teguh ideologi Pancasila, UUD 1945, setia pada NKRI serta menjaga rahasia jabatan dan negara')}</textarea>
           </div>
-          <div class="stack-field">
-            <label style="font-size:11.5px; font-weight:700;">32. Adaptif {{adaptif}}</label>
-            <textarea id="skp_ekspAdaptif_${u.id}" class="field-input-dark" rows="2">${escapeHtml(saved.adaptif || saved.ekspektasi_adaptif || 'Cepat menyesuaikan diri menghadapi perubahan, terus berinovasi dan mengembangkan kreativitas')}</textarea>
+          <div class="stack-field skp-berakhlak-item">
+            <label for="skp_ekspAdaptif_${u.id}" class="skp-field-label">32. Adaptif {{adaptif}}</label>
+            <textarea id="skp_ekspAdaptif_${u.id}" class="field-input-dark skp-editable-field" rows="2">${escapeHtml(saved.adaptif || saved.ekspektasi_adaptif || 'Cepat menyesuaikan diri menghadapi perubahan, terus berinovasi dan mengembangkan kreativitas')}</textarea>
           </div>
-          <div class="stack-field" style="grid-column: 1 / -1;">
-            <label style="font-size:11.5px; font-weight:700;">33. Kolaboratif {{kolaboratif}}</label>
-            <textarea id="skp_ekspKolaboratif_${u.id}" class="field-input-dark" rows="2">${escapeHtml(saved.kolaboratif || saved.ekspektasi_kolaboratif || 'Memberi kesempatan berbagai pihak untuk berkontribusi dan menggerakkan pemanfaatan sumber daya bersama')}</textarea>
+          <div class="stack-field skp-berakhlak-item skp-berakhlak-full">
+            <label for="skp_ekspKolaboratif_${u.id}" class="skp-field-label">33. Kolaboratif {{kolaboratif}}</label>
+            <textarea id="skp_ekspKolaboratif_${u.id}" class="field-input-dark skp-editable-field" rows="2">${escapeHtml(saved.kolaboratif || saved.ekspektasi_kolaboratif || 'Memberi kesempatan berbagai pihak untuk berkontribusi dan menggerakkan pemanfaatan sumber daya bersama')}</textarea>
           </div>
         </div>
       </div>
 
       <!-- 7. PILIH TEMPLATE SASARAN KINERJA PEGAWAI -->
-      <div class="stack-field" style="margin-top:16px; margin-bottom:12px;">
-        <label style="font-weight:700; margin-bottom:6px; display:block; font-size:12.5px;">PILIH TEMPLATE SASARAN KINERJA PEGAWAI (SKP)</label>
+      <div class="skp-section-card skp-template-card">
+        <label class="eval-template-label">PILIH TEMPLATE SASARAN KINERJA PEGAWAI (SKP)</label>
         <div id="skp_tplSelectorWrap_${u.id}"></div>
       </div>
     </div>
@@ -22394,17 +22571,16 @@ function addSkpHkuRow(usulanId, nama = '', ukuran = '') {
   if (!tbody) return;
   const count = tbody.querySelectorAll('tr').length + 1;
   const tr = document.createElement('tr');
-  tr.style.borderBottom = '1px solid var(--border)';
   tr.innerHTML = `
-    <td class="skp-hku-no" style="padding:8px; text-align:center; font-weight:700;">${count}</td>
-    <td style="padding:8px;">
-      <textarea class="field-input-dark skp-hku-nama" rows="2" placeholder="Nama hasil kerja utama...">${escapeHtml(nama)}</textarea>
+    <td class="skp-hku-no skp-cell-no">${count}</td>
+    <td>
+      <textarea class="field-input-dark skp-editable-field skp-hku-nama" rows="2" placeholder="Nama hasil kerja utama...">${escapeHtml(nama)}</textarea>
     </td>
-    <td style="padding:8px;">
-      <textarea class="field-input-dark skp-hku-ukuran" rows="2" placeholder="Ukuran keberhasilan / target...">${escapeHtml(ukuran)}</textarea>
+    <td>
+      <textarea class="field-input-dark skp-editable-field skp-hku-ukuran" rows="2" placeholder="Ukuran keberhasilan / target...">${escapeHtml(ukuran)}</textarea>
     </td>
-    <td style="padding:8px; text-align:center;">
-      <button type="button" class="btn btn-outline" style="color:#ef4444; border-color:#fca5a5; padding:4px 8px; font-size:12px;" onclick="removeSkpRow(this, '${usulanId}', 'hku')">🗑️</button>
+    <td class="skp-cell-act">
+      <button type="button" class="btn btn-outline skp-row-del-btn" aria-label="Hapus baris hasil kerja utama" onclick="removeSkpRow(this, '${usulanId}', 'hku')">🗑️</button>
     </td>
   `;
   tbody.appendChild(tr);
@@ -22415,17 +22591,16 @@ function addSkpHktRow(usulanId, nama = '', ukuran = '') {
   if (!tbody) return;
   const count = tbody.querySelectorAll('tr').length + 1;
   const tr = document.createElement('tr');
-  tr.style.borderBottom = '1px solid var(--border)';
   tr.innerHTML = `
-    <td class="skp-hkt-no" style="padding:8px; text-align:center; font-weight:700;">${count}</td>
-    <td style="padding:8px;">
-      <textarea class="field-input-dark skp-hkt-nama" rows="2" placeholder="Nama hasil kerja tambahan...">${escapeHtml(nama)}</textarea>
+    <td class="skp-hkt-no skp-cell-no">${count}</td>
+    <td>
+      <textarea class="field-input-dark skp-editable-field skp-hkt-nama" rows="2" placeholder="Nama hasil kerja tambahan...">${escapeHtml(nama)}</textarea>
     </td>
-    <td style="padding:8px;">
-      <textarea class="field-input-dark skp-hkt-ukuran" rows="2" placeholder="Ukuran keberhasilan / target...">${escapeHtml(ukuran)}</textarea>
+    <td>
+      <textarea class="field-input-dark skp-editable-field skp-hkt-ukuran" rows="2" placeholder="Ukuran keberhasilan / target...">${escapeHtml(ukuran)}</textarea>
     </td>
-    <td style="padding:8px; text-align:center;">
-      <button type="button" class="btn btn-outline" style="color:#ef4444; border-color:#fca5a5; padding:4px 8px; font-size:12px;" onclick="removeSkpRow(this, '${usulanId}', 'hkt')">🗑️</button>
+    <td class="skp-cell-act">
+      <button type="button" class="btn btn-outline skp-row-del-btn" aria-label="Hapus baris hasil kerja tambahan" onclick="removeSkpRow(this, '${usulanId}', 'hkt')">🗑️</button>
     </td>
   `;
   tbody.appendChild(tr);
@@ -22458,16 +22633,16 @@ function renderTemplateSelectorForEvaluasi(layanan, subMenu, wrapId) {
   const radioName = 'evalTkk_templateSelectType';
 
   wrap.innerHTML = `
-    <div style="margin-bottom:4px; text-align:left;">
-      <div style="display:flex; gap:16px; margin-bottom:8px;">
-        <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
-          <input type="radio" name="${radioName}" value="docx" /> Microsoft Word (.docx)
+    <div class="eval-tpl-picker">
+      <div class="eval-tpl-radio-group">
+        <label class="eval-tpl-radio-pill">
+          <input type="radio" name="${radioName}" value="docx" /> <span>Microsoft Word (.docx)</span>
         </label>
-        <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
-          <input type="radio" name="${radioName}" value="gdocs" checked /> Google Docs (GDocs)
+        <label class="eval-tpl-radio-pill">
+          <input type="radio" name="${radioName}" value="gdocs" checked /> <span>Google Docs (GDocs)</span>
         </label>
       </div>
-      <select id="${selectId}" class="field-input" style="width:100%;" required></select>
+      <select id="${selectId}" class="field-input eval-tpl-select" required></select>
     </div>
   `;
 
@@ -22524,16 +22699,16 @@ function renderTemplateSelectorForSkp(layanan, subMenu, wrapId, usulanId) {
   const radioName = 'skp_templateSelectType_' + usulanId;
 
   wrap.innerHTML = `
-    <div style="margin-bottom:12px; text-align:left;">
-      <div style="display:flex; gap:16px; margin-bottom:8px;">
-        <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
-          <input type="radio" name="${radioName}" value="docx" /> Microsoft Word (.docx)
+    <div class="eval-tpl-picker">
+      <div class="eval-tpl-radio-group">
+        <label class="eval-tpl-radio-pill">
+          <input type="radio" name="${radioName}" value="docx" /> <span>Microsoft Word (.docx)</span>
         </label>
-        <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
-          <input type="radio" name="${radioName}" value="gdocs" checked /> Google Docs (GDocs)
+        <label class="eval-tpl-radio-pill">
+          <input type="radio" name="${radioName}" value="gdocs" checked /> <span>Google Docs (GDocs)</span>
         </label>
       </div>
-      <select id="${selectId}" class="field-input" style="width:100%;" required></select>
+      <select id="${selectId}" class="field-input eval-tpl-select" required></select>
     </div>
   `;
 

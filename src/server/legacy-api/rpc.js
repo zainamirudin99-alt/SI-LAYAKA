@@ -217,6 +217,71 @@ async function setSystemSetting(key, value, diubahOleh = '') {
   }
 }
 
+const KONTRAK_JENIS_USULAN_SETTING_KEYS = {
+  pembaruan: 'KONTRAK_JENIS_PEMBARUAN_AKTIF',
+  baru: 'KONTRAK_JENIS_BARU_AKTIF'
+};
+
+function parseBoolSetting(raw, defaultVal = true) {
+  if (raw === undefined || raw === null || raw === '') return defaultVal;
+  if (typeof raw === 'boolean') return raw;
+  const s = String(raw).trim().toLowerCase();
+  if (s === 'false' || s === '0' || s === 'no' || s === 'off') return false;
+  if (s === 'true' || s === '1' || s === 'yes' || s === 'on') return true;
+  return defaultVal;
+}
+
+function normalizeKontrakJenisUsulanKey(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'baru' || s === 'usulan baru' || s === 'usulan_baru') return 'baru';
+  return 'pembaruan';
+}
+
+async function getKontrakJenisUsulanSettings(dbInstance = null) {
+  const keys = [KONTRAK_JENIS_USULAN_SETTING_KEYS.pembaruan, KONTRAK_JENIS_USULAN_SETTING_KEYS.baru];
+  const fromDb = {};
+  let dbReadOk = false;
+
+  try {
+    const db = dbInstance || getDb();
+    const { data: rows, error } = await db
+      .from('system_settings')
+      .select('key, value')
+      .in('key', keys);
+    if (!error && Array.isArray(rows)) {
+      dbReadOk = true;
+      rows.forEach(r => {
+        if (r && r.key) {
+          fromDb[r.key] = r.value;
+          MEMORY_SYSTEM_SETTINGS[r.key] = r.value;
+        }
+      });
+    }
+  } catch (e) {
+    console.warn('[rpc] getKontrakJenisUsulanSettings db warning:', e?.message || e);
+  }
+
+  const rawPembaruan = dbReadOk && (KONTRAK_JENIS_USULAN_SETTING_KEYS.pembaruan in fromDb)
+    ? fromDb[KONTRAK_JENIS_USULAN_SETTING_KEYS.pembaruan]
+    : MEMORY_SYSTEM_SETTINGS[KONTRAK_JENIS_USULAN_SETTING_KEYS.pembaruan];
+  const rawBaru = dbReadOk && (KONTRAK_JENIS_USULAN_SETTING_KEYS.baru in fromDb)
+    ? fromDb[KONTRAK_JENIS_USULAN_SETTING_KEYS.baru]
+    : MEMORY_SYSTEM_SETTINGS[KONTRAK_JENIS_USULAN_SETTING_KEYS.baru];
+
+  return {
+    pembaruan_aktif: parseBoolSetting(rawPembaruan, true),
+    usulan_baru_aktif: parseBoolSetting(rawBaru, true)
+  };
+}
+
+function isJenisUsulanKontrakDiizinkan(jenisUsulan, settings) {
+  const key = normalizeKontrakJenisUsulanKey(jenisUsulan);
+  const label = key === 'baru' ? 'Usulan Baru' : 'Pembaruan Kontrak';
+  const cfg = settings || { pembaruan_aktif: true, usulan_baru_aktif: true };
+  const allowed = key === 'baru' ? !!cfg.usulan_baru_aktif : !!cfg.pembaruan_aktif;
+  return { allowed, key, label };
+}
+
 // ----------------------------------------------------------------
 // KONFIGURASI (sama dengan config.gs)
 // ----------------------------------------------------------------
@@ -6413,6 +6478,50 @@ const methods = {
     };
   },
 
+  async getPengaturanJenisUsulanKontrak(args) {
+    const [token] = extractArgs(args);
+    verifyToken(token);
+    const cfg = await getKontrakJenisUsulanSettings(getDb());
+    return {
+      success: true,
+      pembaruan_aktif: cfg.pembaruan_aktif,
+      usulan_baru_aktif: cfg.usulan_baru_aktif
+    };
+  },
+
+  async setPengaturanJenisUsulanKontrak(args) {
+    const [token, jenisOrObj, aktifArg] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+
+    if (jenisOrObj && typeof jenisOrObj === 'object') {
+      if (jenisOrObj.pembaruan_aktif !== undefined) {
+        await setSystemSetting(KONTRAK_JENIS_USULAN_SETTING_KEYS.pembaruan, String(!!jenisOrObj.pembaruan_aktif), decoded.nip);
+      }
+      if (jenisOrObj.usulan_baru_aktif !== undefined) {
+        await setSystemSetting(KONTRAK_JENIS_USULAN_SETTING_KEYS.baru, String(!!jenisOrObj.usulan_baru_aktif), decoded.nip);
+      }
+      const cfg = await getKontrakJenisUsulanSettings(getDb());
+      return {
+        success: true,
+        ...cfg,
+        message: 'Pengaturan pilihan jenis usulan kontrak berhasil disimpan.'
+      };
+    }
+
+    const key = normalizeKontrakJenisUsulanKey(jenisOrObj);
+    const isAktif = !!aktifArg;
+    const settingKey = KONTRAK_JENIS_USULAN_SETTING_KEYS[key];
+    const label = key === 'baru' ? 'Usulan Baru' : 'Pembaruan Kontrak (Perpanjangan)';
+
+    await setSystemSetting(settingKey, String(isAktif), decoded.nip);
+    const cfg = await getKontrakJenisUsulanSettings(getDb());
+    return {
+      success: true,
+      ...cfg,
+      message: `Pilihan "${label}" berhasil ${isAktif ? 'diaktifkan' : 'dinonaktifkan'}.`
+    };
+  },
+
   async getLatestSavedGenerateData(args) {
     const [token, nip] = extractArgs(args);
     verifyToken(token);
@@ -10118,6 +10227,16 @@ const methods = {
     if (!nip || !nama) return { success: false, message: 'Data pegawai (NIP/Nama) wajib diisi.' };
     if (!email) return { success: false, message: 'Email wajib diisi.' };
     if (!tahun && !payload?.tahun_evaluasi) return { success: false, message: 'Tahun evaluasi / kontrak wajib diisi.' };
+
+    // Validasi server-side terhadap pengaturan Kelola Akses Mandiri (Pembaruan Kontrak / Usulan Baru)
+    const jenisUsulanCfg = await getKontrakJenisUsulanSettings(db);
+    const jenisCheck = isJenisUsulanKontrakDiizinkan(jenis_usulan, jenisUsulanCfg);
+    if (!jenisCheck.allowed) {
+      return {
+        success: false,
+        message: `Pilihan jenis usulan "${jenisCheck.label}" saat ini sedang dinonaktifkan oleh Admin.`
+      };
+    }
     if (!ktpUrl && !ktpBase64) return { success: false, message: 'Link Google Drive KTP wajib diisi.' };
     if (!kkUrl && !kkBase64) return { success: false, message: 'Link Google Drive KK wajib diisi.' };
     if (!pasFotoUrl && !pasFotoBase64) return { success: false, message: 'Link Google Drive Pas Foto wajib diisi.' };
@@ -10945,6 +11064,17 @@ const methods = {
     const targetLayanan = isDosen ? 'Kontrak Dosen' : 'Kontrak Tendik';
     const labelPegawai = isDosen ? 'Dosen' : 'Tenaga Kependidikan';
 
+    // Validasi server-side terhadap pengaturan Kelola Akses Mandiri (Pembaruan Kontrak / Usulan Baru)
+    const jenisUsulanCfg = await getKontrakJenisUsulanSettings(db);
+    const jenisCheck = isJenisUsulanKontrakDiizinkan(jenis_usulan, jenisUsulanCfg);
+    if (!jenisCheck.allowed) {
+      return {
+        success: false,
+        message: `Pilihan jenis usulan "${jenisCheck.label}" saat ini sedang dinonaktifkan oleh Admin.`
+      };
+    }
+    const resolvedJenisUsulan = jenisCheck.key === 'baru' ? 'Baru' : 'Pembaruan Kontrak';
+
     const rlCheck = checkRateLimit(`submit_tendik:${targetNip}`, 20, 60 * 1000);
     if (!rlCheck.allowed) {
       return { success: false, message: 'Terlalu banyak pengajuan dalam waktu singkat. Silakan tunggu 1 menit sebelum mencoba lagi.' };
@@ -11071,7 +11201,7 @@ const methods = {
       unit: String(unit || emp?.unit_es_ii || '').trim(),
       email: String(email || emp?.email || '').trim(),
       tahun: targetTahun,
-      jenis_usulan: 'Pembaruan Kontrak',
+      jenis_usulan: resolvedJenisUsulan,
       evaluasi_kinerja: String(evaluasi_kinerja || '').trim(),
       layanan: targetLayanan,
       sub_menu: String(sub_menu || effectiveStatus || 'Tenaga Profesional').trim(),
@@ -16285,6 +16415,9 @@ module.exports._internals = {
   formatPimpinanJabatan,
   resolvePimpinanForContext,
   docxRenderTemplate,
+  getKontrakJenisUsulanSettings,
+  isJenisUsulanKontrakDiizinkan,
+  normalizeKontrakJenisUsulanKey,
   signToken,
   verifyToken,
   authenticate: (nip, password) => methods.login([nip, password]),

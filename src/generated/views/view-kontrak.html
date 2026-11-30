@@ -58,6 +58,41 @@
                   </div>
                 </div>
               </div>
+
+              <!-- SEKSI KHUSUS: PENGATURAN PILIHAN JENIS USULAN KONTRAK (PEMBARUAN & USULAN BARU) -->
+              <div id="kontrakJenisUsulanSettingsSection" style="margin-top:24px; padding-top:18px; border-top:1.5px dashed var(--border, #e2e8f0);">
+                <div style="margin-bottom:8px;">
+                  <div style="font-weight:700; font-size:15px; color:var(--text, #0f172a); display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <span>📋 Pilihan Jenis Usulan Kontrak Pegawai</span>
+                    <span id="badgeStatusJenisUsulan" class="kontrak-akses-status-pill">Memuat...</span>
+                  </div>
+                  <div class="helper-text" style="margin-top:4px; max-width:680px;">
+                    Aktifkan atau nonaktifkan pilihan pada dropdown <strong>Jenis Usulan</strong> di form Pengajuan Usulan Kontrak akun normal/pegawai. Pilihan yang dinonaktifkan otomatis disembunyikan dan ditolak oleh server.
+                  </div>
+                </div>
+                <div class="ce-dashboard-list" style="margin-top:10px;">
+                  <div class="ce-dashboard-list-item" style="cursor:default; display:flex; justify-content:space-between; align-items:center; gap:12px;">
+                    <div>
+                      <div class="cdli-name" style="font-weight:600;">Pembaruan Kontrak (Perpanjangan)</div>
+                      <div style="font-size:12px; color:var(--text-muted, #64748b);">Izinkan pegawai mengajukan perpanjangan/pembaruan kontrak kerja</div>
+                    </div>
+                    <label for="toggleJenisUsulanPembaruan" class="kontrak-switch-label">
+                      <input type="checkbox" switch id="toggleJenisUsulanPembaruan" class="kontrak-native-switch" checked />
+                      <span id="labelJenisUsulanPembaruan" class="kontrak-switch-state">Aktif</span>
+                    </label>
+                  </div>
+                  <div class="ce-dashboard-list-item" style="cursor:default; display:flex; justify-content:space-between; align-items:center; gap:12px;">
+                    <div>
+                      <div class="cdli-name" style="font-weight:600;">Usulan Baru</div>
+                      <div style="font-size:12px; color:var(--text-muted, #64748b);">Izinkan pengajuan usulan kontrak baru melalui form pengajuan mandiri</div>
+                    </div>
+                    <label for="toggleJenisUsulanBaru" class="kontrak-switch-label">
+                      <input type="checkbox" switch id="toggleJenisUsulanBaru" class="kontrak-native-switch" checked />
+                      <span id="labelJenisUsulanBaru" class="kontrak-switch-state">Aktif</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <!-- STATE 2: pilih jenis kontrak spesifik -->
@@ -351,11 +386,12 @@
                       <input type="text" id="kontrakUser_tahun" class="field-input" placeholder="2026" />
                     </div>
                    <div class="stack-field">
-                     <label>Jenis Usulan</label>
-                     <select id="kontrakUser_jenisUsulan" class="field-input" onchange="toggleEvaluasiKinerjaUser()" required>
+                     <label for="kontrakUser_jenisUsulan">Jenis Usulan</label>
+                     <select id="kontrakUser_jenisUsulan" class="field-input" onchange="toggleEvaluasiKinerjaUser()" aria-describedby="kontrakUser_jenisUsulanNotice" required>
                        <option value="Pembaruan Kontrak" selected>Pembaruan Kontrak</option>
                        <option value="Baru">Usulan Baru</option>
                      </select>
+                     <div id="kontrakUser_jenisUsulanNotice" role="status" aria-live="polite" class="kontrak-jenis-usulan-notice" style="display:none;"></div>
                    </div>
                    <div class="stack-field" id="kontrakUser_evaluasiWrap">
                      <label>Evaluasi Kinerja Tahun Sebelumnya</label>

@@ -697,3 +697,122 @@ describe("Placeholder {{pimpinan}} Resolution & PDDIKTI Contrast Regression", ()
     assert.match(clientJs, /pddikti-alert-pass/);
   });
 });
+
+describe("Kelola Akses Mandiri Jenis Usulan Kontrak & Evaluasi/SKP UI Polish", () => {
+  const fs = require("fs");
+  const path = require("path");
+
+  function createSettingsMockDb(rows) {
+    return {
+      from(tableName) {
+        assert.strictEqual(tableName, "system_settings");
+        let list = Array.isArray(rows) ? rows.slice() : [];
+        const builder = {
+          select() {
+            return builder;
+          },
+          in(col, vals) {
+            list = list.filter((r) => vals.includes(r[col]));
+            return builder;
+          },
+          then(resolve, reject) {
+            return Promise.resolve({ data: list, error: null }).then(resolve, reject);
+          },
+        };
+        return builder;
+      },
+    };
+  }
+
+  it("default pengaturan jenis usulan kontrak mengaktifkan Pembaruan Kontrak dan Usulan Baru, serta membaca nilai DB dengan akurat", async () => {
+    const {
+      getKontrakJenisUsulanSettings,
+      isJenisUsulanKontrakDiizinkan,
+      normalizeKontrakJenisUsulanKey,
+    } = rpcHandler._internals;
+
+    assert.strictEqual(normalizeKontrakJenisUsulanKey("Baru"), "baru");
+    assert.strictEqual(normalizeKontrakJenisUsulanKey("Usulan Baru"), "baru");
+    assert.strictEqual(normalizeKontrakJenisUsulanKey("Pembaruan Kontrak"), "pembaruan");
+    assert.strictEqual(normalizeKontrakJenisUsulanKey("Perpanjangan"), "pembaruan");
+
+    // Default saat belum pernah diubah di DB: keduanya aktif
+    const defCfg = await getKontrakJenisUsulanSettings(createSettingsMockDb([]));
+    assert.strictEqual(defCfg.pembaruan_aktif, true);
+    assert.strictEqual(defCfg.usulan_baru_aktif, true);
+
+    // Saat Admin menonaktifkan Usulan Baru di DB
+    const onlyPembaruan = await getKontrakJenisUsulanSettings(
+      createSettingsMockDb([
+        { key: "KONTRAK_JENIS_PEMBARUAN_AKTIF", value: "true" },
+        { key: "KONTRAK_JENIS_BARU_AKTIF", value: "false" },
+      ])
+    );
+    assert.strictEqual(onlyPembaruan.pembaruan_aktif, true);
+    assert.strictEqual(onlyPembaruan.usulan_baru_aktif, false);
+    assert.strictEqual(isJenisUsulanKontrakDiizinkan("Pembaruan Kontrak", onlyPembaruan).allowed, true);
+    assert.strictEqual(isJenisUsulanKontrakDiizinkan("Baru", onlyPembaruan).allowed, false);
+
+    // Saat Admin menonaktifkan Pembaruan Kontrak dan hanya membuka Usulan Baru
+    const onlyBaru = await getKontrakJenisUsulanSettings(
+      createSettingsMockDb([
+        { key: "KONTRAK_JENIS_PEMBARUAN_AKTIF", value: "false" },
+        { key: "KONTRAK_JENIS_BARU_AKTIF", value: "true" },
+      ])
+    );
+    assert.strictEqual(isJenisUsulanKontrakDiizinkan("Pembaruan Kontrak", onlyBaru).allowed, false);
+    assert.strictEqual(isJenisUsulanKontrakDiizinkan("Baru", onlyBaru).allowed, true);
+  });
+
+  it("RPC setPengaturanJenisUsulanKontrak menolak akun non-admin (RBAC admin/super_admin)", async () => {
+    const { signToken } = rpcHandler._internals;
+    const normalToken = signToken({ nip: "199508100225011002", nama: "Pegawai Biasa", role: "normal" });
+    const ctx = createMockReqRes({
+      method: "POST",
+      body: { method: "setPengaturanJenisUsulanKontrak", params: [normalToken, "baru", false] },
+    });
+    await rpcHandler(ctx.req, ctx.res);
+    const out = ctx.result().payload;
+    assert.strictEqual(out.success, false);
+    assert.match(String(out.message || ""), /hak akses|akses ditolak|admin|izin|role/i);
+  });
+
+  it("UI Kelola Akses Mandiri, dropdown Jenis Usulan, dan modal Evaluasi/SKP sinkron tanpa menghapus konten atau ID", () => {
+    const root = path.resolve(__dirname, "..");
+    const kontrakHtml = fs.readFileSync(path.join(root, "src", "generated", "views", "view-kontrak.html"), "utf8");
+    const modalsHtml = fs.readFileSync(path.join(root, "src", "generated", "legacy-modals.html"), "utf8");
+    const legacyCss = fs.readFileSync(path.join(root, "src", "styles", "silayaka-legacy.css"), "utf8");
+    const clientJs = fs.readFileSync(path.join(root, "public", "si-layaka-client.js"), "utf8");
+
+    // Kelola Akses Mandiri & Form Pengajuan Kontrak
+    assert.match(kontrakHtml, /id="kontrakJenisUsulanSettingsSection"/);
+    assert.match(kontrakHtml, /type="checkbox"\s+switch\s+id="toggleJenisUsulanPembaruan"/);
+    assert.match(kontrakHtml, /type="checkbox"\s+switch\s+id="toggleJenisUsulanBaru"/);
+    assert.match(kontrakHtml, /id="kontrakUser_jenisUsulan"/);
+    assert.match(kontrakHtml, /id="kontrakUser_jenisUsulanNotice"/);
+    assert.match(clientJs, /getPengaturanJenisUsulanKontrak/);
+    assert.match(clientJs, /setPengaturanJenisUsulanKontrak/);
+    assert.match(clientJs, /applyJenisUsulanKontrakConfig_/);
+
+    // Modal Evaluasi Kinerja & SKP (Atasan Langsung)
+    assert.match(modalsHtml, /id="modalEvaluasiTkk"[^>]*role="dialog"[^>]*aria-modal="true"/);
+    assert.match(modalsHtml, /<button[^>]*id="evalTkk_stepBadge1"/);
+    assert.match(modalsHtml, /<button[^>]*id="evalTkk_stepBadge2"/);
+    for (let i = 1; i <= 7; i++) {
+      assert.ok(modalsHtml.includes(`name="eval_p${i}"`), `Kriteria eval_p${i} harus tetap ada`);
+    }
+    assert.match(modalsHtml, /id="evalTkkSignaturePad"/);
+    assert.match(modalsHtml, /id="evalTkk_totalSkorDisplay"/);
+    assert.match(modalsHtml, /id="evalTkk_rekomendasiDisplay"/);
+    assert.match(modalsHtml, /id="evalTkk_skpSection"/);
+    assert.match(modalsHtml, /id="btnGenerateLanjutSkp"/);
+    assert.match(modalsHtml, /id="btnValidasiEvaluasiTkk"/);
+
+    // Design system CSS tokens & interactive :has() highlighting
+    assert.match(legacyCss, /\.eval-skp-modal\s+\.eval-skp-dialog/);
+    assert.match(legacyCss, /\.eval-radio-card:has\(input\[value="1"\]:checked\)/);
+    assert.match(legacyCss, /\.skp-form-shell\s+\.skp-editable-field/);
+    assert.match(legacyCss, /\.skp-form-shell\s+\.skp-readonly-field/);
+    assert.match(legacyCss, /\.kontrak-native-switch/);
+  });
+});

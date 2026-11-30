@@ -2851,6 +2851,41 @@
                   </div>
                 </div>
               </div>
+
+              <!-- SEKSI KHUSUS: PENGATURAN PILIHAN JENIS USULAN KONTRAK (PEMBARUAN & USULAN BARU) -->
+              <div id="kontrakJenisUsulanSettingsSection" style="margin-top:24px; padding-top:18px; border-top:1.5px dashed var(--border, #e2e8f0);">
+                <div style="margin-bottom:8px;">
+                  <div style="font-weight:700; font-size:15px; color:var(--text, #0f172a); display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <span>📋 Pilihan Jenis Usulan Kontrak Pegawai</span>
+                    <span id="badgeStatusJenisUsulan" class="kontrak-akses-status-pill">Memuat...</span>
+                  </div>
+                  <div class="helper-text" style="margin-top:4px; max-width:680px;">
+                    Aktifkan atau nonaktifkan pilihan pada dropdown <strong>Jenis Usulan</strong> di form Pengajuan Usulan Kontrak akun normal/pegawai. Pilihan yang dinonaktifkan otomatis disembunyikan dan ditolak oleh server.
+                  </div>
+                </div>
+                <div class="ce-dashboard-list" style="margin-top:10px;">
+                  <div class="ce-dashboard-list-item" style="cursor:default; display:flex; justify-content:space-between; align-items:center; gap:12px;">
+                    <div>
+                      <div class="cdli-name" style="font-weight:600;">Pembaruan Kontrak (Perpanjangan)</div>
+                      <div style="font-size:12px; color:var(--text-muted, #64748b);">Izinkan pegawai mengajukan perpanjangan/pembaruan kontrak kerja</div>
+                    </div>
+                    <label for="toggleJenisUsulanPembaruan" class="kontrak-switch-label">
+                      <input type="checkbox" switch id="toggleJenisUsulanPembaruan" class="kontrak-native-switch" checked />
+                      <span id="labelJenisUsulanPembaruan" class="kontrak-switch-state">Aktif</span>
+                    </label>
+                  </div>
+                  <div class="ce-dashboard-list-item" style="cursor:default; display:flex; justify-content:space-between; align-items:center; gap:12px;">
+                    <div>
+                      <div class="cdli-name" style="font-weight:600;">Usulan Baru</div>
+                      <div style="font-size:12px; color:var(--text-muted, #64748b);">Izinkan pengajuan usulan kontrak baru melalui form pengajuan mandiri</div>
+                    </div>
+                    <label for="toggleJenisUsulanBaru" class="kontrak-switch-label">
+                      <input type="checkbox" switch id="toggleJenisUsulanBaru" class="kontrak-native-switch" checked />
+                      <span id="labelJenisUsulanBaru" class="kontrak-switch-state">Aktif</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <!-- STATE 2: pilih jenis kontrak spesifik -->
@@ -3144,11 +3179,12 @@
                       <input type="text" id="kontrakUser_tahun" class="field-input" placeholder="2026" />
                     </div>
                    <div class="stack-field">
-                     <label>Jenis Usulan</label>
-                     <select id="kontrakUser_jenisUsulan" class="field-input" onchange="toggleEvaluasiKinerjaUser()" required>
+                     <label for="kontrakUser_jenisUsulan">Jenis Usulan</label>
+                     <select id="kontrakUser_jenisUsulan" class="field-input" onchange="toggleEvaluasiKinerjaUser()" aria-describedby="kontrakUser_jenisUsulanNotice" required>
                        <option value="Pembaruan Kontrak" selected>Pembaruan Kontrak</option>
                        <option value="Baru">Usulan Baru</option>
                      </select>
+                     <div id="kontrakUser_jenisUsulanNotice" role="status" aria-live="polite" class="kontrak-jenis-usulan-notice" style="display:none;"></div>
                    </div>
                    <div class="stack-field" id="kontrakUser_evaluasiWrap">
                      <label>Evaluasi Kinerja Tahun Sebelumnya</label>
@@ -4182,45 +4218,43 @@
   </div>
 
   <!-- ======================= MODAL EVALUASI KINERJA TKK (7 KRITERIA) ======================= -->
-  <div class="modal-overlay" id="modalEvaluasiTkk" style="display:none; z-index:9990;">
-    <div class="modal-box" style="max-width:980px; width:95%; max-height:92vh; overflow-y:auto;">
-      <div class="modal-header" style="position:sticky; top:0; background:var(--surface); z-index:10; border-bottom:1px solid var(--border); padding:14px 20px;">
-        <strong style="font-size:16px; color:var(--text); display:flex; align-items:center; gap:8px;">
+  <div class="modal-overlay eval-skp-modal" id="modalEvaluasiTkk" role="dialog" aria-modal="true" aria-labelledby="evalTkk_modalTitle" style="display:none; z-index:9990;">
+    <div class="modal-box eval-skp-dialog">
+      <div class="modal-header eval-skp-header">
+        <strong id="evalTkk_modalTitle" class="eval-skp-title">
           <span>Formulir Evaluasi Kinerja &amp; Sasaran Kinerja Pegawai (SKP)</span>
         </strong>
-        <div style="display:flex; align-items:center; gap:8px;">
+        <div class="eval-skp-header-actions">
           <button type="button" class="btn btn-outline kp-small-btn" onclick="refreshActiveModalEvaluasiTkk()" title="Refresh Data Modal">🔄 Refresh</button>
-          <button type="button" class="btn btn-secondary" onclick="tutupModalEvaluasiTkk()" style="padding:4px 10px; font-size:13px;">&times; Tutup</button>
+          <button type="button" class="btn btn-secondary eval-skp-close-btn" onclick="tutupModalEvaluasiTkk()">&times; Tutup</button>
         </div>
       </div>
 
       <!-- STEPPER WIZARD INDICATOR -->
-      <div style="background:var(--surface-alt, #f8fafc); border-bottom:1px solid var(--border, #e2e8f0); padding:12px 24px;">
-        <div style="display:flex; align-items:center; justify-content:center; gap:16px; max-width:640px; margin:0 auto; flex-wrap:wrap;">
-          <div id="evalTkk_stepBadge1" onclick="switchEvalModalStep(1)" style="cursor:pointer; display:flex; align-items:center; gap:8px; padding:6px 14px; border-radius:8px; background:var(--primary,#2563eb); color:#fff; font-weight:700; font-size:13px; transition:all 0.2s;">
-            <span style="background:rgba(255,255,255,0.25); width:20px; height:20px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:11px;">1</span>
+      <nav class="eval-skp-stepper" aria-label="Tahapan Pengisian Evaluasi dan SKP">
+        <div class="eval-skp-stepper-track">
+          <button type="button" id="evalTkk_stepBadge1" class="eval-step-pill eval-step-active" onclick="switchEvalModalStep(1)">
+            <span class="eval-step-num">1</span>
             <span>Evaluasi Kinerja (7 Kriteria)</span>
-          </div>
-          <div id="evalTkk_stepArrow" style="color:var(--text-muted,#94a3b8); font-weight:700; transition:all 0.2s;">&rarr;</div>
-          <div id="evalTkk_stepBadge2" onclick="switchEvalModalStep(2)" style="cursor:pointer; display:flex; align-items:center; gap:8px; padding:6px 14px; border-radius:8px; background:var(--surface,#fff); border:1px solid var(--border,#cbd5e1); color:var(--text-muted,#64748b); font-weight:700; font-size:13px; transition:all 0.2s;">
-            <span style="background:#e2e8f0; color:#475569; width:20px; height:20px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:11px;">2</span>
+          </button>
+          <div id="evalTkk_stepArrow" class="eval-step-arrow" aria-hidden="true">&rarr;</div>
+          <button type="button" id="evalTkk_stepBadge2" class="eval-step-pill" onclick="switchEvalModalStep(2)">
+            <span class="eval-step-num">2</span>
             <span>Sasaran Kinerja Pegawai (SKP)</span>
-          </div>
+          </button>
         </div>
-      </div>
+      </nav>
 
-      <div class="modal-body" style="padding:20px 24px;">
+      <div class="modal-body eval-skp-body">
         <!-- ======================= STEP 1: FORM EVALUASI KINERJA ======================= -->
         <div id="evalTkk_step1Container">
-          <div id="evalTkkPegawaiInfo" style="background:var(--surface-alt); border:1px solid var(--border); border-radius:10px; padding:16px; margin-bottom:20px;"></div>
-          
+          <div id="evalTkkPegawaiInfo" class="eval-pegawai-card"></div>
+
           <!-- Banner Informasi Acuan Penilaian & Batas Waktu (Pengganti Nomor Surat) -->
-          <div style="background:#eff6ff; border-left:4px solid #2563eb; border-radius:8px; padding:14px 18px; margin-bottom:20px; box-shadow:0 1px 3px rgba(0,0,0,0.05);">
-            <div style="display:flex; align-items:flex-start; gap:12px;">
-              <span style="font-size:20px; line-height:1.2;">ℹ️</span>
-              <div style="font-size:13.5px; color:#1e3a8a; line-height:1.6;">
-                Tenaga kependidikan kontrak di unit Anda telah mengajukan hasil kerja dan lamaran pembaruan kontrak. Mohon berikan evaluasi kinerja yang bersangkutan (dapat didiskusikan terlebih dahulu dengan pimpinan unit). Gunakan Tabel Rujukan sebagai acuan penilaian. Batas waktu penilaian akan berakhir <strong id="evalTkk_batasWaktuDisplay" style="color:#1d4ed8; text-decoration:underline;">diinformasikan kemudian</strong>.
-              </div>
+          <div class="eval-info-banner">
+            <span class="eval-banner-icon" aria-hidden="true">ℹ️</span>
+            <div class="eval-banner-text">
+              Tenaga kependidikan kontrak di unit Anda telah mengajukan hasil kerja dan lamaran pembaruan kontrak. Mohon berikan evaluasi kinerja yang bersangkutan (dapat didiskusikan terlebih dahulu dengan pimpinan unit). Gunakan Tabel Rujukan sebagai acuan penilaian. Batas waktu penilaian akan berakhir <strong id="evalTkk_batasWaktuDisplay" class="eval-deadline-highlight">diinformasikan kemudian</strong>.
             </div>
           </div>
 
@@ -4230,40 +4264,38 @@
           <input type="hidden" id="evalTkk_keputusanOtomatis" value="diperbarui" />
 
           <!-- SEKSI KRITERIA & SKOR -->
-          <div id="evalTkk_kriteriaSection">
-            <h4 style="margin-top:10px; margin-bottom:12px; border-bottom:2px solid var(--primary); padding-bottom:6px; color:var(--primary);">
+          <div id="evalTkk_kriteriaSection" class="eval-section-card">
+            <h4 class="eval-section-heading">
               A. Penilaian 7 Kriteria Kinerja
             </h4>
 
-            <div class="table-responsive" style="overflow-x:auto; margin-bottom:20px;">
-              <table class="table-list" style="width:100%; text-align:left; border-collapse:collapse;">
+            <div class="table-responsive eval-criteria-table-wrap">
+              <table class="table-list eval-criteria-table">
                 <thead>
-                  <tr style="background:var(--surface-alt);">
-                    <th style="width:45px; padding:10px; text-align:center;">Poin</th>
-                    <th style="width:230px; padding:10px;">Kriteria</th>
-                    <th style="padding:10px;">Nilai &amp; Keterangan Rubrik Acuan</th>
+                  <tr>
+                    <th class="eval-col-poin">Poin</th>
+                    <th class="eval-col-kriteria">Kriteria</th>
+                    <th>Nilai &amp; Keterangan Rubrik Acuan</th>
                   </tr>
                 </thead>
                 <tbody>
                   <!-- a. Orientasi Pelayanan -->
                   <tr>
-                    <td style="text-align:center; padding:12px 10px; font-weight:700; color:var(--text); vertical-align:top;">a</td>
-                    <td style="padding:12px 10px; vertical-align:top;">
-                      <strong style="color:var(--text); font-size:14px;">Orientasi Pelayanan</strong>
-                    </td>
-                    <td style="padding:10px;">
-                      <div style="display:flex; flex-direction:column; gap:6px;">
-                        <label style="display:flex; align-items:flex-start; gap:10px; padding:8px 12px; border-radius:6px; background:var(--surface); border:1px solid var(--border); cursor:pointer; font-size:13px;">
-                          <input type="radio" name="eval_p1" value="1" onchange="hitungTotalSkorEvaluasiTkk()" style="margin-top:3px;" />
-                          <span><strong style="color:#ef4444;">1</strong> &mdash; Kinerja di bawah target (kurang dari 70%).</span>
+                    <td class="eval-cell-poin"><span class="eval-point-badge">a</span></td>
+                    <td class="eval-cell-kriteria"><strong class="eval-criteria-name">Orientasi Pelayanan</strong></td>
+                    <td class="eval-cell-rubrik">
+                      <div class="eval-radio-stack">
+                        <label class="eval-radio-card">
+                          <input type="radio" name="eval_p1" value="1" onchange="hitungTotalSkorEvaluasiTkk()" />
+                          <span><strong class="eval-score-tag eval-score-1">1</strong> &mdash; Kinerja di bawah target (kurang dari 70%).</span>
                         </label>
-                        <label style="display:flex; align-items:flex-start; gap:10px; padding:8px 12px; border-radius:6px; background:var(--surface); border:1px solid var(--border); cursor:pointer; font-size:13px;">
-                          <input type="radio" name="eval_p1" value="2" onchange="hitungTotalSkorEvaluasiTkk()" checked style="margin-top:3px;" />
-                          <span><strong style="color:#2563eb;">2</strong> &mdash; Kinerja mencapai target dengan baik (70%–85%).</span>
+                        <label class="eval-radio-card">
+                          <input type="radio" name="eval_p1" value="2" onchange="hitungTotalSkorEvaluasiTkk()" checked />
+                          <span><strong class="eval-score-tag eval-score-2">2</strong> &mdash; Kinerja mencapai target dengan baik (70%–85%).</span>
                         </label>
-                        <label style="display:flex; align-items:flex-start; gap:10px; padding:8px 12px; border-radius:6px; background:var(--surface); border:1px solid var(--border); cursor:pointer; font-size:13px;">
-                          <input type="radio" name="eval_p1" value="3" onchange="hitungTotalSkorEvaluasiTkk()" style="margin-top:3px;" />
-                          <span><strong style="color:#10b981;">3</strong> &mdash; Kinerja mencapai target dengan sangat baik (85%–100%).</span>
+                        <label class="eval-radio-card">
+                          <input type="radio" name="eval_p1" value="3" onchange="hitungTotalSkorEvaluasiTkk()" />
+                          <span><strong class="eval-score-tag eval-score-3">3</strong> &mdash; Kinerja mencapai target dengan sangat baik (85%–100%).</span>
                         </label>
                       </div>
                     </td>
@@ -4271,23 +4303,21 @@
 
                   <!-- b. Inisiatif Kerja -->
                   <tr>
-                    <td style="text-align:center; padding:12px 10px; font-weight:700; color:var(--text); vertical-align:top;">b</td>
-                    <td style="padding:12px 10px; vertical-align:top;">
-                      <strong style="color:var(--text); font-size:14px;">Inisiatif Kerja</strong>
-                    </td>
-                    <td style="padding:10px;">
-                      <div style="display:flex; flex-direction:column; gap:6px;">
-                        <label style="display:flex; align-items:flex-start; gap:10px; padding:8px 12px; border-radius:6px; background:var(--surface); border:1px solid var(--border); cursor:pointer; font-size:13px;">
-                          <input type="radio" name="eval_p2" value="1" onchange="hitungTotalSkorEvaluasiTkk()" style="margin-top:3px;" />
-                          <span><strong style="color:#ef4444;">1</strong> &mdash; Pasif; selalu memerlukan instruksi/teguran untuk bekerja.</span>
+                    <td class="eval-cell-poin"><span class="eval-point-badge">b</span></td>
+                    <td class="eval-cell-kriteria"><strong class="eval-criteria-name">Inisiatif Kerja</strong></td>
+                    <td class="eval-cell-rubrik">
+                      <div class="eval-radio-stack">
+                        <label class="eval-radio-card">
+                          <input type="radio" name="eval_p2" value="1" onchange="hitungTotalSkorEvaluasiTkk()" />
+                          <span><strong class="eval-score-tag eval-score-1">1</strong> &mdash; Pasif; selalu memerlukan instruksi/teguran untuk bekerja.</span>
                         </label>
-                        <label style="display:flex; align-items:flex-start; gap:10px; padding:8px 12px; border-radius:6px; background:var(--surface); border:1px solid var(--border); cursor:pointer; font-size:13px;">
-                          <input type="radio" name="eval_p2" value="2" onchange="hitungTotalSkorEvaluasiTkk()" checked style="margin-top:3px;" />
-                          <span><strong style="color:#2563eb;">2</strong> &mdash; Cukup proaktif; masih perlu sesekali diinstruksikan dan kurang bertindak saat ragu.</span>
+                        <label class="eval-radio-card">
+                          <input type="radio" name="eval_p2" value="2" onchange="hitungTotalSkorEvaluasiTkk()" checked />
+                          <span><strong class="eval-score-tag eval-score-2">2</strong> &mdash; Cukup proaktif; masih perlu sesekali diinstruksikan dan kurang bertindak saat ragu.</span>
                         </label>
-                        <label style="display:flex; align-items:flex-start; gap:10px; padding:8px 12px; border-radius:6px; background:var(--surface); border:1px solid var(--border); cursor:pointer; font-size:13px;">
-                          <input type="radio" name="eval_p2" value="3" onchange="hitungTotalSkorEvaluasiTkk()" style="margin-top:3px;" />
-                          <span><strong style="color:#10b981;">3</strong> &mdash; Proaktif; mandiri tanpa perlu diingatkan dan aktif berkoordinasi.</span>
+                        <label class="eval-radio-card">
+                          <input type="radio" name="eval_p2" value="3" onchange="hitungTotalSkorEvaluasiTkk()" />
+                          <span><strong class="eval-score-tag eval-score-3">3</strong> &mdash; Proaktif; mandiri tanpa perlu diingatkan dan aktif berkoordinasi.</span>
                         </label>
                       </div>
                     </td>
@@ -4295,23 +4325,21 @@
 
                   <!-- c. Komitmen -->
                   <tr>
-                    <td style="text-align:center; padding:12px 10px; font-weight:700; color:var(--text); vertical-align:top;">c</td>
-                    <td style="padding:12px 10px; vertical-align:top;">
-                      <strong style="color:var(--text); font-size:14px;">Komitmen</strong>
-                    </td>
-                    <td style="padding:10px;">
-                      <div style="display:flex; flex-direction:column; gap:6px;">
-                        <label style="display:flex; align-items:flex-start; gap:10px; padding:8px 12px; border-radius:6px; background:var(--surface); border:1px solid var(--border); cursor:pointer; font-size:13px;">
-                          <input type="radio" name="eval_p3" value="1" onchange="hitungTotalSkorEvaluasiTkk()" style="margin-top:3px;" />
-                          <span><strong style="color:#ef4444;">1</strong> &mdash; Rendah; tidak termotivasi dan kurang bersemangat saat bekerja.</span>
+                    <td class="eval-cell-poin"><span class="eval-point-badge">c</span></td>
+                    <td class="eval-cell-kriteria"><strong class="eval-criteria-name">Komitmen</strong></td>
+                    <td class="eval-cell-rubrik">
+                      <div class="eval-radio-stack">
+                        <label class="eval-radio-card">
+                          <input type="radio" name="eval_p3" value="1" onchange="hitungTotalSkorEvaluasiTkk()" />
+                          <span><strong class="eval-score-tag eval-score-1">1</strong> &mdash; Rendah; tidak termotivasi dan kurang bersemangat saat bekerja.</span>
                         </label>
-                        <label style="display:flex; align-items:flex-start; gap:10px; padding:8px 12px; border-radius:6px; background:var(--surface); border:1px solid var(--border); cursor:pointer; font-size:13px;">
-                          <input type="radio" name="eval_p3" value="2" onchange="hitungTotalSkorEvaluasiTkk()" checked style="margin-top:3px;" />
-                          <span><strong style="color:#2563eb;">2</strong> &mdash; Cukup; motivasi dan semangat kerja fluktuatif.</span>
+                        <label class="eval-radio-card">
+                          <input type="radio" name="eval_p3" value="2" onchange="hitungTotalSkorEvaluasiTkk()" checked />
+                          <span><strong class="eval-score-tag eval-score-2">2</strong> &mdash; Cukup; motivasi dan semangat kerja fluktuatif.</span>
                         </label>
-                        <label style="display:flex; align-items:flex-start; gap:10px; padding:8px 12px; border-radius:6px; background:var(--surface); border:1px solid var(--border); cursor:pointer; font-size:13px;">
-                          <input type="radio" name="eval_p3" value="3" onchange="hitungTotalSkorEvaluasiTkk()" style="margin-top:3px;" />
-                          <span><strong style="color:#10b981;">3</strong> &mdash; Tinggi; selalu termotivasi dan bersemangat dalam bekerja.</span>
+                        <label class="eval-radio-card">
+                          <input type="radio" name="eval_p3" value="3" onchange="hitungTotalSkorEvaluasiTkk()" />
+                          <span><strong class="eval-score-tag eval-score-3">3</strong> &mdash; Tinggi; selalu termotivasi dan bersemangat dalam bekerja.</span>
                         </label>
                       </div>
                     </td>
@@ -4319,23 +4347,21 @@
 
                   <!-- d. Kerjasama -->
                   <tr>
-                    <td style="text-align:center; padding:12px 10px; font-weight:700; color:var(--text); vertical-align:top;">d</td>
-                    <td style="padding:12px 10px; vertical-align:top;">
-                      <strong style="color:var(--text); font-size:14px;">Kerjasama</strong>
-                    </td>
-                    <td style="padding:10px;">
-                      <div style="display:flex; flex-direction:column; gap:6px;">
-                        <label style="display:flex; align-items:flex-start; gap:10px; padding:8px 12px; border-radius:6px; background:var(--surface); border:1px solid var(--border); cursor:pointer; font-size:13px;">
-                          <input type="radio" name="eval_p4" value="1" onchange="hitungTotalSkorEvaluasiTkk()" style="margin-top:3px;" />
-                          <span><strong style="color:#ef4444;">1</strong> &mdash; Sulit bekerjasama, enggan membantu, dan memiliki hambatan komunikasi.</span>
+                    <td class="eval-cell-poin"><span class="eval-point-badge">d</span></td>
+                    <td class="eval-cell-kriteria"><strong class="eval-criteria-name">Kerjasama</strong></td>
+                    <td class="eval-cell-rubrik">
+                      <div class="eval-radio-stack">
+                        <label class="eval-radio-card">
+                          <input type="radio" name="eval_p4" value="1" onchange="hitungTotalSkorEvaluasiTkk()" />
+                          <span><strong class="eval-score-tag eval-score-1">1</strong> &mdash; Sulit bekerjasama, enggan membantu, dan memiliki hambatan komunikasi.</span>
                         </label>
-                        <label style="display:flex; align-items:flex-start; gap:10px; padding:8px 12px; border-radius:6px; background:var(--surface); border:1px solid var(--border); cursor:pointer; font-size:13px;">
-                          <input type="radio" name="eval_p4" value="2" onchange="hitungTotalSkorEvaluasiTkk()" checked style="margin-top:3px;" />
-                          <span><strong style="color:#2563eb;">2</strong> &mdash; Cukup kooperatif; mau membantu jika diminta dan cukup komunikatif.</span>
+                        <label class="eval-radio-card">
+                          <input type="radio" name="eval_p4" value="2" onchange="hitungTotalSkorEvaluasiTkk()" checked />
+                          <span><strong class="eval-score-tag eval-score-2">2</strong> &mdash; Cukup kooperatif; mau membantu jika diminta dan cukup komunikatif.</span>
                         </label>
-                        <label style="display:flex; align-items:flex-start; gap:10px; padding:8px 12px; border-radius:6px; background:var(--surface); border:1px solid var(--border); cursor:pointer; font-size:13px;">
-                          <input type="radio" name="eval_p4" value="3" onchange="hitungTotalSkorEvaluasiTkk()" style="margin-top:3px;" />
-                          <span><strong style="color:#10b981;">3</strong> &mdash; Sangat kooperatif; sigap membantu tanpa diminta dan ramah dalam berelasi.</span>
+                        <label class="eval-radio-card">
+                          <input type="radio" name="eval_p4" value="3" onchange="hitungTotalSkorEvaluasiTkk()" />
+                          <span><strong class="eval-score-tag eval-score-3">3</strong> &mdash; Sangat kooperatif; sigap membantu tanpa diminta dan ramah dalam berelasi.</span>
                         </label>
                       </div>
                     </td>
@@ -4343,23 +4369,21 @@
 
                   <!-- e. Kehadiran -->
                   <tr>
-                    <td style="text-align:center; padding:12px 10px; font-weight:700; color:var(--text); vertical-align:top;">e</td>
-                    <td style="padding:12px 10px; vertical-align:top;">
-                      <strong style="color:var(--text); font-size:14px;">Kehadiran</strong>
-                    </td>
-                    <td style="padding:10px;">
-                      <div style="display:flex; flex-direction:column; gap:6px;">
-                        <label style="display:flex; align-items:flex-start; gap:10px; padding:8px 12px; border-radius:6px; background:var(--surface); border:1px solid var(--border); cursor:pointer; font-size:13px;">
-                          <input type="radio" name="eval_p5" value="1" onchange="hitungTotalSkorEvaluasiTkk()" style="margin-top:3px;" />
-                          <span><strong style="color:#ef4444;">1</strong> &mdash; Disiplin rendah; sering terlambat atau meninggalkan jam kerja.</span>
+                    <td class="eval-cell-poin"><span class="eval-point-badge">e</span></td>
+                    <td class="eval-cell-kriteria"><strong class="eval-criteria-name">Kehadiran</strong></td>
+                    <td class="eval-cell-rubrik">
+                      <div class="eval-radio-stack">
+                        <label class="eval-radio-card">
+                          <input type="radio" name="eval_p5" value="1" onchange="hitungTotalSkorEvaluasiTkk()" />
+                          <span><strong class="eval-score-tag eval-score-1">1</strong> &mdash; Disiplin rendah; sering terlambat atau meninggalkan jam kerja.</span>
                         </label>
-                        <label style="display:flex; align-items:flex-start; gap:10px; padding:8px 12px; border-radius:6px; background:var(--surface); border:1px solid var(--border); cursor:pointer; font-size:13px;">
-                          <input type="radio" name="eval_p5" value="2" onchange="hitungTotalSkorEvaluasiTkk()" checked style="margin-top:3px;" />
-                          <span><strong style="color:#2563eb;">2</strong> &mdash; Disiplin cukup; jarang terlambat atau absen.</span>
+                        <label class="eval-radio-card">
+                          <input type="radio" name="eval_p5" value="2" onchange="hitungTotalSkorEvaluasiTkk()" checked />
+                          <span><strong class="eval-score-tag eval-score-2">2</strong> &mdash; Disiplin cukup; jarang terlambat atau absen.</span>
                         </label>
-                        <label style="display:flex; align-items:flex-start; gap:10px; padding:8px 12px; border-radius:6px; background:var(--surface); border:1px solid var(--border); cursor:pointer; font-size:13px;">
-                          <input type="radio" name="eval_p5" value="3" onchange="hitungTotalSkorEvaluasiTkk()" style="margin-top:3px;" />
-                          <span><strong style="color:#10b981;">3</strong> &mdash; Disiplin tinggi; selalu tepat waktu dan tidak pernah absen.</span>
+                        <label class="eval-radio-card">
+                          <input type="radio" name="eval_p5" value="3" onchange="hitungTotalSkorEvaluasiTkk()" />
+                          <span><strong class="eval-score-tag eval-score-3">3</strong> &mdash; Disiplin tinggi; selalu tepat waktu dan tidak pernah absen.</span>
                         </label>
                       </div>
                     </td>
@@ -4367,23 +4391,21 @@
 
                   <!-- f. Disiplin -->
                   <tr>
-                    <td style="text-align:center; padding:12px 10px; font-weight:700; color:var(--text); vertical-align:top;">f</td>
-                    <td style="padding:12px 10px; vertical-align:top;">
-                      <strong style="color:var(--text); font-size:14px;">Disiplin</strong>
-                    </td>
-                    <td style="padding:10px;">
-                      <div style="display:flex; flex-direction:column; gap:6px;">
-                        <label style="display:flex; align-items:flex-start; gap:10px; padding:8px 12px; border-radius:6px; background:var(--surface); border:1px solid var(--border); cursor:pointer; font-size:13px;">
-                          <input type="radio" name="eval_p6" value="1" onchange="hitungTotalSkorEvaluasiTkk()" style="margin-top:3px;" />
-                          <span><strong style="color:#ef4444;">1</strong> &mdash; Kurang taat aturan; beberapa kali melakukan pelanggaran ringan.</span>
+                    <td class="eval-cell-poin"><span class="eval-point-badge">f</span></td>
+                    <td class="eval-cell-kriteria"><strong class="eval-criteria-name">Disiplin</strong></td>
+                    <td class="eval-cell-rubrik">
+                      <div class="eval-radio-stack">
+                        <label class="eval-radio-card">
+                          <input type="radio" name="eval_p6" value="1" onchange="hitungTotalSkorEvaluasiTkk()" />
+                          <span><strong class="eval-score-tag eval-score-1">1</strong> &mdash; Kurang taat aturan; beberapa kali melakukan pelanggaran ringan.</span>
                         </label>
-                        <label style="display:flex; align-items:flex-start; gap:10px; padding:8px 12px; border-radius:6px; background:var(--surface); border:1px solid var(--border); cursor:pointer; font-size:13px;">
-                          <input type="radio" name="eval_p6" value="2" onchange="hitungTotalSkorEvaluasiTkk()" checked style="margin-top:3px;" />
-                          <span><strong style="color:#2563eb;">2</strong> &mdash; Cukup taat aturan; pernah melakukan pelanggaran ringan.</span>
+                        <label class="eval-radio-card">
+                          <input type="radio" name="eval_p6" value="2" onchange="hitungTotalSkorEvaluasiTkk()" checked />
+                          <span><strong class="eval-score-tag eval-score-2">2</strong> &mdash; Cukup taat aturan; pernah melakukan pelanggaran ringan.</span>
                         </label>
-                        <label style="display:flex; align-items:flex-start; gap:10px; padding:8px 12px; border-radius:6px; background:var(--surface); border:1px solid var(--border); cursor:pointer; font-size:13px;">
-                          <input type="radio" name="eval_p6" value="3" onchange="hitungTotalSkorEvaluasiTkk()" style="margin-top:3px;" />
-                          <span><strong style="color:#10b981;">3</strong> &mdash; Sangat taat aturan; tidak pernah melakukan pelanggaran.</span>
+                        <label class="eval-radio-card">
+                          <input type="radio" name="eval_p6" value="3" onchange="hitungTotalSkorEvaluasiTkk()" />
+                          <span><strong class="eval-score-tag eval-score-3">3</strong> &mdash; Sangat taat aturan; tidak pernah melakukan pelanggaran.</span>
                         </label>
                       </div>
                     </td>
@@ -4391,23 +4413,21 @@
 
                   <!-- g. Kesesuaian Hasil Kerja dengan Tupoksi -->
                   <tr>
-                    <td style="text-align:center; padding:12px 10px; font-weight:700; color:var(--text); vertical-align:top;">g</td>
-                    <td style="padding:12px 10px; vertical-align:top;">
-                      <strong style="color:var(--text); font-size:14px;">Kesesuaian Hasil Kerja dengan Tupoksi</strong>
-                    </td>
-                    <td style="padding:10px;">
-                      <div style="display:flex; flex-direction:column; gap:6px;">
-                        <label style="display:flex; align-items:flex-start; gap:10px; padding:8px 12px; border-radius:6px; background:var(--surface); border:1px solid var(--border); cursor:pointer; font-size:13px;">
-                          <input type="radio" name="eval_p7" value="1" onchange="hitungTotalSkorEvaluasiTkk()" style="margin-top:3px;" />
-                          <span><strong style="color:#ef4444;">1</strong> &mdash; Hasil kerja di bawah standar mutu dan target unit.</span>
+                    <td class="eval-cell-poin"><span class="eval-point-badge">g</span></td>
+                    <td class="eval-cell-kriteria"><strong class="eval-criteria-name">Kesesuaian Hasil Kerja dengan Tupoksi</strong></td>
+                    <td class="eval-cell-rubrik">
+                      <div class="eval-radio-stack">
+                        <label class="eval-radio-card">
+                          <input type="radio" name="eval_p7" value="1" onchange="hitungTotalSkorEvaluasiTkk()" />
+                          <span><strong class="eval-score-tag eval-score-1">1</strong> &mdash; Hasil kerja di bawah standar mutu dan target unit.</span>
                         </label>
-                        <label style="display:flex; align-items:flex-start; gap:10px; padding:8px 12px; border-radius:6px; background:var(--surface); border:1px solid var(--border); cursor:pointer; font-size:13px;">
-                          <input type="radio" name="eval_p7" value="2" onchange="hitungTotalSkorEvaluasiTkk()" checked style="margin-top:3px;" />
-                          <span><strong style="color:#2563eb;">2</strong> &mdash; Hasil kerja sesuai dengan standar mutu dan target unit.</span>
+                        <label class="eval-radio-card">
+                          <input type="radio" name="eval_p7" value="2" onchange="hitungTotalSkorEvaluasiTkk()" checked />
+                          <span><strong class="eval-score-tag eval-score-2">2</strong> &mdash; Hasil kerja sesuai dengan standar mutu dan target unit.</span>
                         </label>
-                        <label style="display:flex; align-items:flex-start; gap:10px; padding:8px 12px; border-radius:6px; background:var(--surface); border:1px solid var(--border); cursor:pointer; font-size:13px;">
-                          <input type="radio" name="eval_p7" value="3" onchange="hitungTotalSkorEvaluasiTkk()" style="margin-top:3px;" />
-                          <span><strong style="color:#10b981;">3</strong> &mdash; Hasil kerja melampaui standar mutu dan target unit.</span>
+                        <label class="eval-radio-card">
+                          <input type="radio" name="eval_p7" value="3" onchange="hitungTotalSkorEvaluasiTkk()" />
+                          <span><strong class="eval-score-tag eval-score-3">3</strong> &mdash; Hasil kerja melampaui standar mutu dan target unit.</span>
                         </label>
                       </div>
                     </td>
@@ -4418,47 +4438,47 @@
             </div>
 
             <!-- Total Skor & Rekomendasi Box (Murni dari 7 Kriteria) -->
-            <div style="background:var(--surface-alt); border:2px solid var(--primary); border-radius:12px; padding:18px; margin-bottom:20px;">
-              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
-                <div>
-                  <div style="font-size:13px; font-weight:600; color:var(--text-muted);">TOTAL SKOR KINERJA (MAKSIMAL 21):</div>
-                  <div id="evalTkk_totalSkorDisplay" style="font-size:24px; font-weight:800; color:var(--primary);">14 / 21</div>
+            <div class="eval-summary-card" aria-live="polite">
+              <div class="eval-summary-inner">
+                <div class="eval-summary-metric">
+                  <div class="eval-summary-label">TOTAL SKOR KINERJA (MAKSIMAL 21):</div>
+                  <div id="evalTkk_totalSkorDisplay" class="eval-summary-score">14 / 21</div>
                 </div>
-                <div style="text-align:right;">
-                  <div style="font-size:13px; font-weight:600; color:var(--text-muted);">REKOMENDASI ATASAN LANGSUNG:</div>
-                  <div id="evalTkk_rekomendasiDisplay" style="font-size:16px; font-weight:700; color:#16a34a;">Diperbarui Kontrak s.d. 31 Desember 2027</div>
+                <div class="eval-summary-rec">
+                  <div class="eval-summary-label">REKOMENDASI ATASAN LANGSUNG:</div>
+                  <div id="evalTkk_rekomendasiDisplay" class="eval-summary-rec-text">Diperbarui Kontrak s.d. 31 Desember 2027</div>
                 </div>
               </div>
             </div>
 
             <!-- Notice jika rekomendasi Tidak Diperbarui / Tidak Direkomendasikan -->
-            <div id="evalTkk_tidakDiperbaruiNotice" style="display:none; background:#fef2f2; border:1px solid #fecaca; border-left:4px solid #ef4444; border-radius:8px; padding:12px 16px; margin-bottom:20px; font-size:13px; color:#991b1b; line-height:1.5;">
-              <div style="font-weight:700; display:flex; align-items:center; gap:6px; margin-bottom:4px;">
-                <span>⚠️</span> <span>Rekomendasi Tidak Diperbarui (Tidak Direkomendasikan)</span>
+            <div id="evalTkk_tidakDiperbaruiNotice" class="eval-danger-notice" style="display:none;">
+              <div class="eval-danger-notice-title">
+                <span aria-hidden="true">⚠️</span> <span>Rekomendasi Tidak Diperbarui (Tidak Direkomendasikan)</span>
               </div>
               <div>Karena hasil penilaian kinerja di bawah standar kelayakan (skor &lt; 14 atau terdapat kriteria bernilai 1 / kurang dari 70%), tahap pembuatan <strong>Sasaran Kinerja Pegawai (SKP) dinonaktifkan</strong>. Anda dapat langsung menyimpan dan mengirimkan hasil evaluasi kinerja bertanda tangan ini ke <strong>Admin Kepegawaian</strong> melalui tombol aksi di bawah.</div>
             </div>
           </div> <!-- End evalTkk_kriteriaSection -->
 
           <!-- SEKSI TANDA TANGAN ATASAN LANGSUNG -->
-          <div id="evalTkk_signatureSection">
-            <h4 style="margin-top:10px; margin-bottom:12px; border-bottom:2px solid var(--primary); padding-bottom:6px; color:var(--primary);">
+          <div id="evalTkk_signatureSection" class="eval-section-card">
+            <h4 class="eval-section-heading">
               B. Tanda Tangan Atasan Langsung (Penilai)
             </h4>
-            <div style="margin-bottom:20px;">
-              <div class="helper-text" style="margin-bottom:8px;">Bubuhkan tanda tangan Anda menggunakan mouse atau layar sentuh pada kotak di bawah:</div>
-              <div style="display:inline-block; border:2px dashed #94a3b8; border-radius:8px; background:#fff; position:relative;">
+            <div class="eval-sig-body">
+              <div class="helper-text eval-sig-helper">Bubuhkan tanda tangan Anda menggunakan mouse atau layar sentuh pada kotak di bawah:</div>
+              <div class="eval-sig-pad-frame">
                 <canvas id="evalTkkSignaturePad" width="420" height="160" style="touch-action:none; cursor:crosshair; display:block;"></canvas>
               </div>
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-top:10px; flex-wrap:wrap; gap:10px;">
-                <button type="button" class="btn btn-secondary" onclick="clearEvalTkkSignature()" style="padding:6px 14px; font-size:12px; display:inline-flex; align-items:center; gap:6px; border-radius:6px;">
+              <div class="eval-sig-toolbar">
+                <button type="button" class="btn btn-secondary eval-sig-clear-btn" onclick="clearEvalTkkSignature()">
                   Hapus / Ulangi Tanda Tangan
                 </button>
-                <div style="display:inline-flex; align-items:center; gap:8px; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:6px; padding:4px 10px;">
-                  <label for="evalTkk_lineWidthSelect" style="font-size:12px; font-weight:600; color:#334155; margin:0; white-space:nowrap;">
+                <div class="eval-sig-stroke-wrap">
+                  <label for="evalTkk_lineWidthSelect" class="eval-sig-stroke-label">
                     Ketebalan Goresan:
                   </label>
-                  <select id="evalTkk_lineWidthSelect" onchange="changeEvalTkkLineWidth(this.value)" style="padding:3px 8px; font-size:12px; font-weight:600; border:1px solid #94a3b8; border-radius:4px; background:#ffffff; color:#0f172a; cursor:pointer; height:28px;">
+                  <select id="evalTkk_lineWidthSelect" class="eval-sig-stroke-select" onchange="changeEvalTkkLineWidth(this.value)">
                     <option value="0.5">0.5 (Sangat Tipis)</option>
                     <option value="1.0">1.0</option>
                     <option value="1.5">1.5</option>
@@ -4472,40 +4492,40 @@
                   </select>
                 </div>
               </div>
-              <div style="font-size:11.5px; color:#64748b; margin-top:5px;">
+              <div class="eval-sig-caption">
                 Tanda tangan diposisikan rapi satu garis lurus di atas teks nama penandatangan dengan ketebalan proporsional.
               </div>
             </div>
           </div> <!-- End evalTkk_signatureSection -->
 
           <!-- SEKSI PILIH TEMPLATE EVALUASI KINERJA -->
-          <div id="evalTkk_templateSection" style="margin-top:16px; margin-bottom:20px; background:var(--surface-alt, #f8fafc); border:1px solid var(--border, #cbd5e1); border-radius:10px; padding:16px;">
-            <label style="font-weight:700; margin-bottom:8px; display:block; font-size:12.5px; color:var(--text, #0f172a);">
+          <div id="evalTkk_templateSection" class="eval-section-card eval-template-card">
+            <label class="eval-template-label">
               PILIH TEMPLATE FORMULIR EVALUASI KINERJA
             </label>
             <div id="evalTkk_tplSelectorWrap"></div>
-            <div id="evalTkk_templateHintBox" style="font-size:12px; color:#475569; margin-top:8px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; padding:8px 12px; display:flex; align-items:center; gap:8px;">
-              <span style="color:#2563eb; font-size:14px;">ℹ️</span>
+            <div id="evalTkk_templateHintBox" class="eval-template-hint">
+              <span aria-hidden="true">ℹ️</span>
               <span id="evalTkk_templateHintText">Format dokumen mengikuti template yang dipilih (Microsoft Word atau Google Docs) dan akan langsung terbuka di tab baru.</span>
             </div>
           </div>
 
           <!-- BARIS TOMBOL AKSI LANGKAH 1 -->
-          <div style="display:flex; justify-content:space-between; align-items:center; border-top:1px solid var(--border); padding-top:16px; flex-wrap:wrap; gap:12px;">
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <div class="eval-action-bar">
+            <div class="eval-action-group">
               <button type="button" class="btn btn-secondary" onclick="tutupModalEvaluasiTkk()">Batal</button>
-              <button type="button" class="btn btn-outline" id="btnHapusUsulanBawahan" onclick="hapusUsulanBawahanTkk()" style="border-color:#ef4444; color:#dc2626; background:#fff5f5; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
+              <button type="button" class="btn btn-outline eval-btn-danger" id="btnHapusUsulanBawahan" onclick="hapusUsulanBawahanTkk()">
                 Hapus Usulan
               </button>
             </div>
-            <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
-              <button type="button" class="btn btn-outline" onclick="previewDocxEvaluasiTkk()" style="font-weight:600; display:inline-flex; align-items:center; gap:6px;">
+            <div class="eval-action-group">
+              <button type="button" class="btn btn-outline eval-btn-preview" onclick="previewDocxEvaluasiTkk()">
                 Preview Evaluasi
               </button>
-              <button type="button" class="btn btn-outline" onclick="bukaModalPerbaikanBerkasTkk()" style="border-color:#f59e0b; color:#b45309; background:#fffbeb; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
+              <button type="button" class="btn btn-outline eval-btn-warning" onclick="bukaModalPerbaikanBerkasTkk()">
                 Perbaikan
               </button>
-              <button type="button" id="btnGenerateLanjutSkp" class="btn btn-primary" onclick="generateEvaluasiDanLanjutKeSkp()" style="font-weight:700; background:#2563eb; border-color:#2563eb; box-shadow:0 4px 14px rgba(37,99,235,0.25); display:inline-flex; align-items:center; gap:8px; padding:10px 18px;">
+              <button type="button" id="btnGenerateLanjutSkp" class="btn btn-primary eval-btn-primary" onclick="generateEvaluasiDanLanjutKeSkp()">
                 Generate Form Evaluasi &amp; Lanjut ke SKP &rarr;
               </button>
             </div>
@@ -4515,46 +4535,44 @@
         <!-- ======================= STEP 2: FORM SASARAN KINERJA PEGAWAI (SKP 33 VARIABEL) ======================= -->
         <div id="evalTkk_step2Container" style="display:none;">
           <!-- BANNER HASIL EVALUASI LANGKAH 1 -->
-          <div style="background:#ecfdf5; border:1px solid #6ee7b7; border-radius:10px; padding:14px 18px; margin-bottom:18px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
-            <div style="display:flex; align-items:center; gap:10px;">
-              <div>
-                <div style="font-weight:800; color:#065f46; font-size:14px;">Formulir Evaluasi Kinerja Siap!</div>
-                <div style="font-size:12.5px; color:#047857; margin-top:2px;">
-                  Total Skor: <strong id="step2_skorEvaluasiBadge">14 / 21</strong> &bull; Rekomendasi: <strong id="step2_rekomendasiBadge">Diperbarui Kontrak</strong>. Silakan lengkapi sasaran kinerja pegawai (SKP) di bawah ini.
-                </div>
+          <div class="eval-success-banner">
+            <div class="eval-success-banner-body">
+              <div class="eval-success-banner-title">Formulir Evaluasi Kinerja Siap!</div>
+              <div class="eval-success-banner-sub">
+                Total Skor: <strong id="step2_skorEvaluasiBadge">14 / 21</strong> &bull; Rekomendasi: <strong id="step2_rekomendasiBadge">Diperbarui Kontrak</strong>. Silakan lengkapi sasaran kinerja pegawai (SKP) di bawah ini.
               </div>
             </div>
-            <button type="button" class="btn btn-outline" onclick="previewDocxEvaluasiTkk()" style="font-size:12px; padding:4px 10px; background:#fff; font-weight:600;">
+            <button type="button" class="btn btn-outline eval-success-banner-btn" onclick="previewDocxEvaluasiTkk()">
               Lihat Dokumen Evaluasi
             </button>
           </div>
 
           <!-- Informasi Alur SKP & Evaluasi Kinerja -->
-          <div style="background:linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%); border:1px solid #bfdbfe; border-left:4px solid #2563eb; border-radius:10px; padding:14px 18px; margin-bottom:18px; display:flex; align-items:flex-start; gap:12px; box-shadow:0 2px 6px rgba(37,99,235,0.06);">
-            <div style="width:34px; height:34px; border-radius:50%; background:#dbeafe; color:#1d4ed8; display:flex; align-items:center; justify-content:center; font-size:17px; flex-shrink:0; margin-top:2px;">ℹ️</div>
-            <div style="font-size:13px; color:#1e293b; line-height:1.6;">
+          <div class="eval-info-banner">
+            <span class="eval-banner-icon" aria-hidden="true">ℹ️</span>
+            <div class="eval-banner-text">
               <strong>Evaluasi Kinerja telah berhasil dibuat</strong> sebagai pertimbangan perpanjangan kontrak. Mohon lengkapi <strong>Sasaran Kinerja Pegawai (SKP)</strong> untuk tahun depan di bawah ini. SKP dan Evaluasi Kinerja akan terkirim secara otomatis kepada admin untuk ditinjau serta divalidasi oleh Rektor dan Wakil Rektor guna penerbitan perjanjian kerja secara otomatis.
             </div>
           </div>
 
           <!-- CONTAINER FORM SKP 33 VARIABEL -->
-          <div id="evalTkk_skpSection" style="margin-bottom:20px;"></div>
+          <div id="evalTkk_skpSection" class="eval-skp-container"></div>
 
           <!-- BARIS TOMBOL AKSI LANGKAH 2 -->
-          <div style="display:flex; justify-content:space-between; align-items:center; border-top:1px solid var(--border); padding-top:16px; margin-top:20px; flex-wrap:wrap; gap:12px;">
-            <div>
-              <button type="button" class="btn btn-secondary" onclick="switchEvalModalStep(1)" style="font-weight:600; display:inline-flex; align-items:center; gap:6px;">
+          <div class="eval-action-bar">
+            <div class="eval-action-group">
+              <button type="button" class="btn btn-secondary eval-btn-back" onclick="switchEvalModalStep(1)">
                 <span>&larr;</span> Kembali ke Form Evaluasi
               </button>
             </div>
-            <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
-              <button type="button" class="btn btn-outline" onclick="previewSkpTendikModal()" style="font-weight:600; display:inline-flex; align-items:center; gap:6px;">
+            <div class="eval-action-group">
+              <button type="button" class="btn btn-outline eval-btn-preview" onclick="previewSkpTendikModal()">
                 Preview Dokumen SKP
               </button>
-              <button type="button" id="btnBuatDokumenSkpModal" class="btn btn-primary" onclick="buatDokumenSkpModal()" style="font-weight:700; background:#2563eb; border-color:#2563eb; box-shadow:0 4px 14px rgba(37,99,235,0.25); display:inline-flex; align-items:center; gap:6px;">
+              <button type="button" id="btnBuatDokumenSkpModal" class="btn btn-primary eval-btn-primary" onclick="buatDokumenSkpModal()">
                 Buat Dokumen SKP
               </button>
-              <button type="button" id="btnValidasiEvaluasiTkk" class="btn btn-primary" onclick="validasiDanKirimEvaluasiTkk()" style="font-weight:700; background:#059669; border-color:#059669; box-shadow:0 4px 14px rgba(5,150,105,0.25); padding:10px 22px; font-size:14px; display:inline-flex; align-items:center; gap:8px;">
+              <button type="button" id="btnValidasiEvaluasiTkk" class="btn btn-primary eval-btn-submit" onclick="validasiDanKirimEvaluasiTkk()">
                 Simpan &amp; Kirim Usulan ke Admin Kepegawaian
               </button>
             </div>
