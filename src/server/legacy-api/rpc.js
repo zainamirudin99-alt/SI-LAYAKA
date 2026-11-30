@@ -10839,6 +10839,8 @@ const methods = {
       if (error) {
         console.warn('[rpc] getUsulanKontrakSaya db warning:', error.message);
       }
+      if (!data) return { success: true, usulan: null };
+
       const emp = await findEmployeeByNip(decoded.nip);
       const rawTmp = data?.form_data?.tmp_lhr || data?.form_data?.tempat_lahir || emp?.tmp_lhr || emp?.tempat_lahir || '';
       const rawTgl = data?.form_data?.tgl_lhr || data?.form_data?.tanggal_lahir || emp?.tgl_lhr || emp?.tanggal_lahir || '';
@@ -10862,8 +10864,6 @@ const methods = {
       }, data?.form_data || {});
 
       const ttl = (data?.form_data?.tempat_tanggal_lahir || data?.form_data?.ttl || (tmpLhr || tglLhr ? (tmpLhr + (tglLhr ? ', ' + tglLhr : '')) : (emp ? ((emp.tmp_lhr || emp.tempat_lahir || '') + (emp.tgl_lhr || emp.tanggal_lahir ? (', ' + formatTanggalIndonesia(emp.tgl_lhr || emp.tanggal_lahir)) : '')) : ''))) || '-';
-
-      if (!data) return { success: true, usulan: null };
 
       const LAMP_KEYS = ['ktp','kk','pas_foto','ijazah_transkrip','surat_pengantar','surat_lamaran','sim_ab','str_aktif','keterangan_sehat','hasil_kerja'];
       const semuaYangAda = LAMP_KEYS.filter(k => getLampiranUrl(data, k));

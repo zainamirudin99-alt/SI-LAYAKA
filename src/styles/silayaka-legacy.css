@@ -6054,6 +6054,20 @@
     border-top-color: #334155;
   }
 
+  .proposal-status-card {
+    margin-top: 14px;
+    border: 1px solid var(--border, #cbd5e1) !important;
+    background: var(--surface, #ffffff);
+    color: var(--text, #0f172a);
+    border-radius: 12px !important;
+    padding: 18px;
+  }
+  body.theme-dark .proposal-status-card {
+    background: #0f172a;
+    border-color: #334155 !important;
+    color: #f1f5f9;
+  }
+
   @media (forced-colors: active) {
     .atasan-ubah-toggle-wrap:has(input:checked),
     .atasan-mode-badge,

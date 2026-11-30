@@ -996,4 +996,30 @@ describe("Alur 2-Tahap Perizinan Ubah Atasan Langsung (Tendik Kontrak)", () => {
       assert.ok(clientJs.includes(fn), `public/si-layaka-client.js wajib memuat ${fn}`);
     }
   });
+
+  it("loadUsulanKontrakSaya tidak menimpa kontainer induk #kontrakUserStatusState dan menyembunyikan loading saat !res.usulan", () => {
+    const root = path.resolve(__dirname, "..");
+    const clientJs = fs.readFileSync(path.join(root, "public", "si-layaka-client.js"), "utf8");
+    const rpcJs = fs.readFileSync(path.join(root, "src", "server", "legacy-api", "rpc.js"), "utf8");
+
+    // Tidak boleh menimpa statusState.innerHTML langsung (menghapus #kontrakUserStatusCard)
+    assert.doesNotMatch(clientJs, /statusState\.innerHTML\s*=\s*renderLoadingStateHtml/);
+    assert.doesNotMatch(clientJs, /statusState\.innerHTML\s*=\s*renderErrorStateHtml/);
+
+    // Wajib menargetkan #kontrakUserStatusCard + request sequence anti-race
+    assert.match(clientJs, /function ensureKontrakUserStatusCard_\(statusState\)/);
+    assert.match(clientJs, /window\._usulanKontrakSayaReqSeq/);
+    assert.match(clientJs, /statusCard\.innerHTML\s*=\s*renderLoadingStateHtml\('Memuat status usulan kontrak Anda\.\.\.'/);
+
+    // Wajib menyembunyikan statusState saat !res.usulan dan menyembunyikan formState saat res.usulan ada
+    const handlerMatch = clientJs.match(/function handleUsulanKontrakSayaResult\(res\)[\s\S]*?onKontrakUserLayananChange\(\);\s*\}\s*else\s*\{[\s\S]*?const u = res\.usulan;/);
+    assert.ok(handlerMatch, "handleUsulanKontrakSayaResult wajib ditemukan di si-layaka-client.js");
+    assert.match(handlerMatch[0], /if\s*\(!res\.usulan\)[\s\S]*?statusState\.style\.display\s*=\s*'none'/);
+    assert.match(handlerMatch[0], /else\s*\{[\s\S]*?formState\.style\.display\s*=\s*'none'/);
+
+    // Backend getUsulanKontrakSaya wajib early-return saat !data sebelum findEmployeeByNip
+    const rpcMatch = rpcJs.match(/async getUsulanKontrakSaya\(args\)[\s\S]*?findEmployeeByNip\(decoded\.nip\)/);
+    assert.ok(rpcMatch, "getUsulanKontrakSaya wajib ada di rpc.js");
+    assert.match(rpcMatch[0], /if\s*\(!data\)\s*return\s*\{\s*success:\s*true,\s*usulan:\s*null\s*\}/);
+  });
 });

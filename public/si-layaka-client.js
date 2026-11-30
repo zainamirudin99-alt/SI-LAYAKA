@@ -13277,6 +13277,8 @@ function applyJenisUsulanKontrakConfig_(cfg) {
 }
 
 async function openKontrakUserNewForm() {
+  // Batalkan respons loadUsulanKontrakSaya() sebelumnya yang masih berjalan agar tidak menimpa form
+  window._usulanKontrakSayaReqSeq = (window._usulanKontrakSayaReqSeq || 0) + 1;
   const statusState = document.getElementById('kontrakUserStatusState');
   const formState = document.getElementById('kontrakUserFormState');
   const btnBack = document.getElementById('btnBackToKontrakStatus');
@@ -14643,24 +14645,48 @@ async function populateKontrakUserFormProfile() {
   }
 }
 
+window._usulanKontrakSayaReqSeq = 0;
+
+function ensureKontrakUserStatusCard_(statusState) {
+  let card = document.getElementById('kontrakUserStatusCard');
+  if (!card && statusState) {
+    card = document.createElement('div');
+    card.id = 'kontrakUserStatusCard';
+    card.className = 'proposal-status-card';
+    statusState.appendChild(card);
+  }
+  return card;
+}
+
 async function loadUsulanKontrakSaya() {
   const statusState = document.getElementById('kontrakUserStatusState');
   const formState = document.getElementById('kontrakUserFormState');
   if (!statusState || !formState) return;
 
+  const statusCard = ensureKontrakUserStatusCard_(statusState);
+  const reqSeq = ++window._usulanKontrakSayaReqSeq;
+
   formState.style.display = 'none';
   statusState.style.display = 'block';
-  statusState.innerHTML = renderLoadingStateHtml('Memuat status usulan kontrak Anda...', { rows: 4 });
+  if (statusCard) {
+    statusCard.innerHTML = renderLoadingStateHtml('Memuat status usulan kontrak Anda...', { rows: 3 });
+  }
 
   const renderErr = (err) => {
+    if (reqSeq !== window._usulanKontrakSayaReqSeq) return;
     const msg = (err && err.message) || String(err || 'Gagal memuat status usulan kontrak.');
     showToast('error', msg);
+    formState.style.display = 'none';
     statusState.style.display = 'block';
-    statusState.innerHTML = renderErrorStateHtml(msg, 'loadUsulanKontrakSaya()', { title: 'Gagal Memuat Usulan Kontrak Saya' });
+    const targetCard = ensureKontrakUserStatusCard_(statusState);
+    if (targetCard) {
+      targetCard.innerHTML = renderErrorStateHtml(msg, 'loadUsulanKontrakSaya()', { title: 'Gagal Memuat Usulan Kontrak Saya' });
+    }
   };
 
   try {
     const res = await rpc('getUsulanKontrakSaya', [SESSION.token]);
+    if (reqSeq !== window._usulanKontrakSayaReqSeq) return;
     if (res && res.success) {
       handleUsulanKontrakSayaResult(res);
       return;
@@ -14668,9 +14694,11 @@ async function loadUsulanKontrakSaya() {
     renderErr({ message: res?.message || 'Gagal memuat status usulan kontrak.' });
     return;
   } catch (err) {
+    if (reqSeq !== window._usulanKontrakSayaReqSeq) return;
     if (typeof google !== 'undefined' && google.script && google.script.run) {
       google.script.run
         .withSuccessHandler(res => {
+          if (reqSeq !== window._usulanKontrakSayaReqSeq) return;
           if (res && res.success) handleUsulanKontrakSayaResult(res);
           else renderErr({ message: res?.message || 'Gagal memuat status usulan kontrak.' });
         })
@@ -14804,23 +14832,35 @@ async function submitSemuaBerkasKelengkapan(usulanId) {
 function handleUsulanKontrakSayaResult(res) {
   const statusState = document.getElementById('kontrakUserStatusState');
   const formState = document.getElementById('kontrakUserFormState');
+  const btnBack = document.getElementById('btnBackToKontrakStatus');
   if (!statusState || !formState) return;
 
+  const card = ensureKontrakUserStatusCard_(statusState);
+
   if (!res || !res.success) {
-    showToast('error', res?.message || 'Gagal memuat usulan kontrak.');
+    const msg = res?.message || 'Gagal memuat usulan kontrak.';
+    showToast('error', msg);
+    formState.style.display = 'none';
+    statusState.style.display = 'block';
+    if (card) {
+      card.innerHTML = renderErrorStateHtml(msg, 'loadUsulanKontrakSaya()', { title: 'Gagal Memuat Usulan Kontrak Saya' });
+    }
     return;
   }
   
   if (!res.usulan) {
     window.currentUsulanSaya = null;
+    statusState.style.display = 'none';
+    if (card) card.innerHTML = '';
+    if (btnBack) btnBack.style.display = 'none';
     formState.style.display = 'block';
     loadAndApplyJenisUsulanKontrakForForm_();
     populateKontrakUserFormProfile();
     toggleEvaluasiKinerjaUser();
     onKontrakUserLayananChange();
   } else {
+    formState.style.display = 'none';
     statusState.style.display = 'block';
-    const card = document.getElementById('kontrakUserStatusCard');
     const u = res.usulan;
     activeUsulanSayaId = u.id;
     window.currentUsulanSaya = u;
