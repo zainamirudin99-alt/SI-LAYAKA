@@ -2223,4 +2223,172 @@ describe("Pemisahan Sistem Atasan Langsung Tendik & Dosen (Kontrak -> Usulan Kon
     assert.strictEqual(rAmbigStay.ambiguous, true);
     assert.strictEqual(rAmbigStay.reason, "AMBIGUOUS_SUPERVISOR");
   });
+
+  it("Dosen sebagai Supervisor di atasan_langsung (prodi kosong / home fakultas beda, unit ada di detail_tutam) + paginasi >1000 baris + kunci migrasi penuh 20261203000004", async () => {
+    const {
+      resolveAtasanTendik,
+      resolveAtasanDosen,
+      doesTutamMatchTargetUnit,
+      canFallbackAcrossHomeEs2,
+      clearAtasanSplitCaches,
+    } = rpcHandler._internals;
+    clearAtasanSplitCaches();
+
+    // 1. Uji exact matching detail_tutam + anti-partial-match
+    assert.strictEqual(doesTutamMatchTargetUnit("Supervisor Layanan Pertunjukan Seni dan Budaya", "layanan pertunjukan seni dan budaya", "direktorat kemahasiswaan dan alumni"), true);
+    assert.strictEqual(doesTutamMatchTargetUnit("Supervisor Subbagian Layanan Pertunjukan Seni dan Budaya Direktorat Kemahasiswaan dan Alumni", "layanan pertunjukan seni dan budaya", "direktorat kemahasiswaan dan alumni"), true);
+    assert.strictEqual(doesTutamMatchTargetUnit("Supervisor Sumber Daya", "subbagian sumber daya", "fakultas teknik"), true);
+    assert.strictEqual(doesTutamMatchTargetUnit("Supervisor Unit A Barat", "unit a", "direktorat sdm"), false);
+    assert.strictEqual(doesTutamMatchTargetUnit("Kepala Subbagian Sumber Daya", "subbagian sumber daya manusia", "fakultas teknik"), false);
+
+    // 2. Uji proteksi lintas unit sejenis vs Dosen home-fakultas menjabat di Direktorat
+    assert.strictEqual(canFallbackAcrossHomeEs2("fakultas teknik", "fakultas hukum"), false);
+    assert.strictEqual(canFallbackAcrossHomeEs2("direktorat kemahasiswaan dan alumni", "direktorat keuangan"), false);
+    assert.strictEqual(canFallbackAcrossHomeEs2("direktorat kemahasiswaan dan alumni", "fakultas ilmu budaya"), true);
+
+    // 3. Kasus persis screenshot Dimas Bagus Riantoko: Dosen dari Fakultas Ilmu Budaya menjabat Supervisor Layanan Pertunjukan Seni dan Budaya (prodi kosong di atasan_langsung)
+    const dbDosenAsSupervisor = createSplitAtasanMockDb({
+      tendikRows: [],
+      legacyRows: [
+        {
+          id: 501,
+          nip: "197905052005011005",
+          nama_lengkap: "Dr. Dosen FIB Supervisor Seni",
+          jenis_peg: "Dosen",
+          jabatan: "Lektor",
+          unit_es_ii: "Fakultas Ilmu Budaya",
+          unit_es_ii_norm: "fakultas ilmu budaya",
+          prodi: null,
+          prodi_norm: "",
+          detail_tutam: "Supervisor Layanan Pertunjukan Seni dan Budaya",
+          aktif: true,
+        },
+        {
+          id: 502,
+          nip: "198101012006011009",
+          nama_lengkap: "Supervisor Subbagian TU FH",
+          jenis_peg: "Tendik",
+          jabatan: "Supervisor",
+          unit_es_ii: "Fakultas Hukum",
+          unit_es_ii_norm: "fakultas hukum",
+          prodi: null,
+          prodi_norm: "",
+          detail_tutam: "Supervisor Subbagian Tata Usaha",
+          aktif: true,
+        },
+      ],
+    });
+
+    const rDimas = await resolveAtasanTendik(
+      dbDosenAsSupervisor,
+      {
+        nip: "200201080225091039",
+        unit_es_ii: "Direktorat Kemahasiswaan dan Alumni",
+        unit_es_iv: "Layanan Pertunjukan Seni dan Budaya",
+      },
+      { skipCache: true }
+    );
+    assert.strictEqual(rDimas.success, true);
+    assert.strictEqual(rDimas.source, "atasan_langsung");
+    assert.strictEqual(rDimas.matched_by, "detail_tutam_es4");
+    assert.strictEqual(rDimas.jabatan_level, "SUPERVISOR");
+    assert.strictEqual(rDimas.atasan.nip, "197905052005011005");
+
+    // 4. Lintas fakultas (Tendik FT vs Supervisor TU FH) TETAP DITOLAK meski detail_tutam cocok!
+    const rCrossFac = await resolveAtasanTendik(
+      dbDosenAsSupervisor,
+      {
+        nip: "H.7.9999",
+        unit_es_ii: "Fakultas Teknik",
+        unit_es_iv: "Subbagian Tata Usaha",
+      },
+      { skipCache: true }
+    );
+    assert.strictEqual(rCrossFac.success, false);
+    assert.strictEqual(rCrossFac.not_found, true);
+
+    // 5. Dosen TIDAK boleh mendapat Supervisor dari detail_tutam
+    const rDosenRejectSup = await resolveAtasanDosen(
+      dbDosenAsSupervisor,
+      {
+        nip: "H.7.8888",
+        jenis_peg: "Dosen",
+        unit_es_ii: "Direktorat Kemahasiswaan dan Alumni",
+        unit_es_iv: "Layanan Pertunjukan Seni dan Budaya",
+      },
+      { skipCache: true }
+    );
+    assert.strictEqual(rDosenRejectSup.success, false);
+
+    // 6. Paginasi >1000 baris pada fetchAllAtasanLangsungRows tidak memotong baris ke-1005
+    const bigRows = Array.from({ length: 1005 }, (_, idx) => ({
+      id: idx + 1,
+      nip: `199000${String(idx + 1).padStart(4, "0")}`,
+      nama_lengkap: `Pejabat ${idx + 1}`,
+      jabatan: "Supervisor",
+      unit_es_ii: "Direktorat SDM",
+      prodi: null,
+      detail_tutam: idx === 1004 ? "Supervisor Layanan Khusus Arsip" : `Supervisor Unit Dummy ${idx + 1}`,
+      aktif: true,
+    }));
+    const pagedDb = {
+      from(tbl) {
+        if (tbl === "system_settings") {
+          return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }) };
+        }
+        if (tbl === "atasan_langsung_tendik") {
+          return { select: () => ({ eq: () => ({ eq: async () => ({ data: [], error: null }) }) }) };
+        }
+        if (tbl === "atasan_langsung") {
+          return {
+            select() {
+              return {
+                async range(from, to) {
+                  return { data: bigRows.slice(from, to + 1), error: null };
+                },
+              };
+            },
+          };
+        }
+        throw new Error("Unexpected table " + tbl);
+      },
+    };
+    const rPaged = await resolveAtasanTendik(
+      pagedDb,
+      { unit_es_ii: "Direktorat SDM", unit_es_iv: "Layanan Khusus Arsip" },
+      { skipCache: true }
+    );
+    assert.strictEqual(rPaged.success, true);
+    assert.strictEqual(rPaged.atasan.nip, "1990001005");
+
+    // 7. Migrasi SQL 20261203000004 & CLI --all menyimpan NIP sama di unit_es_ii/es_iii berbeda tanpa dibuang
+    const root = path.resolve(__dirname, "..");
+    const mig4Sql = fs.readFileSync(path.join(root, "supabase", "migrations", "20261203000004_atasan_langsung_full_rows_tracking.sql"), "utf8");
+    assert.match(mig4Sql, /ADD COLUMN IF NOT EXISTS jenis_peg TEXT/);
+    assert.match(mig4Sql, /UNIQUE \(nip, unit_es_ii_norm, unit_es_iii_norm, prodi_norm, tutam_key\)/);
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "atasan-full-"));
+    try {
+      const allCsv = path.join(tmpDir, "Atasan_Langsung.csv");
+      fs.writeFileSync(
+        allCsv,
+        [
+          "NIP,Nama Lengkap,Jenis Pegawai,Jabatan,Unit Es II,Unit Es III,Prodi,Detail Tutam",
+          "197905052005011005,Dr. Pejabat Dual,Dosen,Lektor,Direktorat Kemahasiswaan dan Alumni,Bagian A,,Supervisor Layanan",
+          "197905052005011005,Dr. Pejabat Dual,Dosen,Lektor,Direktorat Kemahasiswaan dan Alumni,Bagian B,,Supervisor Layanan",
+        ].join("\n"),
+        "utf8"
+      );
+      const out = execFileSync(
+        process.execPath,
+        [path.join(root, "scripts", "audit-migrate-atasan.mjs"), `--all=${allCsv}`],
+        { encoding: "utf8" }
+      );
+      const parsed = JSON.parse(out);
+      assert.strictEqual(parsed.summary.allPejabatTutam.totalSheet, 2);
+      assert.strictEqual(parsed.summary.allPejabatTutam.validCount, 2, "NIP & tutam sama di unit_es_iii berbeda tidak boleh dianggap duplikat");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

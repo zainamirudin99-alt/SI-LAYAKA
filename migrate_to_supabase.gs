@@ -525,25 +525,42 @@ function migrasiAtasanLangsung(dryRun) {
   const dataUtamaMap = buildDataUtamaLookupForAtasan_(ss);
 
   const hasExplicitEs2 = headers.some(h => ['unit_es_ii', 'fakultas', 'direktorat', 'biro', 'sekolah', 'lembaga', 'upt', 'unit_eselon_ii', 'unit_es_2'].indexOf(h) !== -1);
+  const hasExplicitEs2 = headers.some(h => ['unit_es_ii', 'fakultas', 'direktorat', 'biro', 'sekolah', 'lembaga', 'upt', 'unit_eselon_ii', 'unit_es_2'].indexOf(h) !== -1 || h.indexOf('es_ii') !== -1 || h.indexOf('es_2') !== -1);
 
   function mapHeaderToAtasanCol(hKey) {
     if (!hKey) return null;
     if (['nip', 'nip_atasan', 'nip_atasan_langsung', 'nppu', 'nupk', 'nip_nppu_nupk', 'nik', 'nip_penilai', 'nip_pejabat_penilai', 'nip_pejabat'].indexOf(hKey) !== -1) return 'nip';
     if (['nama_lengkap', 'nama', 'nama_atasan', 'nama_atasan_langsung', 'nama_pejabat', 'nama_penilai', 'pejabat_penilai', 'atasan_langsung', 'nama_pejabat_penilai', 'pejabat'].indexOf(hKey) !== -1) return 'nama_lengkap';
+    if (['jenis_peg', 'jenis_pegawai', 'kategori_pegawai', 'kategori', 'status_pegawai'].indexOf(hKey) !== -1 || hKey.indexOf('jenis_peg') !== -1) return 'jenis_peg';
     if (['pangkat', 'pangkat_gol', 'pangkat_atasan'].indexOf(hKey) !== -1) return 'pangkat';
     if (['golongan', 'gol', 'gol_ruang', 'golongan_atasan'].indexOf(hKey) !== -1) return 'golongan';
     if (['jabatan', 'jab', 'jabatan_struktural', 'jabatan_atasan', 'jabatan_penilai', 'jabatan_fungsional'].indexOf(hKey) !== -1) return 'jabatan';
     if (['unit_es_ii', 'fakultas', 'direktorat', 'biro', 'sekolah', 'lembaga', 'upt', 'unit_eselon_ii', 'unit_es_2'].indexOf(hKey) !== -1) return 'unit_es_ii';
     if (['unit_es_iii', 'unit_esiii', 'unit_es_3', 'unit_eselon_iii', 'bagian', 'departemen', 'bidang', 'subdirektorat'].indexOf(hKey) !== -1) return 'unit_es_iii';
     if (['prodi', 'program_studi', 'nama_prodi', 'unit_es_iv', 'unit_esiv', 'unit_es_4', 'jurusan', 'subbagian', 'sub_bagian', 'unit_eselon_iv', 'unit_kerja_es_iv', 'sub_unit', 'layanan'].indexOf(hKey) !== -1) return 'prodi';
+    if (['detail_tutam', 'tutam', 'tugas_tambahan', 'detail_tugas_tambahan', 'jabatan_tambahan', 'tutam_atasan_langsung', 'detail_tutam_atasan', 'tutam_atasan', 'jenis_tutam', 'nama_tutam'].indexOf(hKey) !== -1 || hKey.indexOf('tutam') !== -1) return 'detail_tutam';
+    if (['unit_es_iv', 'unit_esiv', 'unit_es_4', 'unit_eselon_iv', 'unit_kerja_es_iv', 'prodi', 'program_studi', 'nama_prodi', 'jurusan', 'subbagian', 'sub_bagian', 'sub_unit', 'layanan', 'seksi', 'laboratorium', 'lab'].indexOf(hKey) !== -1 || hKey.indexOf('es_iv') !== -1 || hKey.indexOf('esiv') !== -1 || hKey.indexOf('es_4') !== -1 || hKey.indexOf('subbag') !== -1 || hKey.indexOf('sub_bag') !== -1 || hKey.indexOf('prodi') !== -1) return 'prodi';
+    if (['unit_es_iii', 'unit_esiii', 'unit_es_3', 'unit_eselon_iii', 'bagian', 'departemen', 'bidang', 'subdirektorat'].indexOf(hKey) !== -1 || hKey.indexOf('es_iii') !== -1 || hKey.indexOf('esiii') !== -1 || hKey.indexOf('es_3') !== -1 || hKey.indexOf('bagian') !== -1 || hKey.indexOf('departemen') !== -1 || hKey.indexOf('bidang') !== -1 || hKey.indexOf('subdirektorat') !== -1) return 'unit_es_iii';
+    if (['unit_es_ii', 'fakultas', 'direktorat', 'biro', 'sekolah', 'lembaga', 'upt', 'unit_eselon_ii', 'unit_es_2'].indexOf(hKey) !== -1 || hKey.indexOf('es_ii') !== -1 || hKey.indexOf('esii') !== -1 || hKey.indexOf('es_2') !== -1 || hKey.indexOf('fakultas') !== -1 || hKey.indexOf('direktorat') !== -1) return 'unit_es_ii';
     if (['unit', 'unit_kerja'].indexOf(hKey) !== -1) return hasExplicitEs2 ? 'prodi' : 'unit_es_ii';
     if (['detail_tutam', 'tutam', 'tugas_tambahan', 'detail_tugas_tambahan', 'jabatan_tambahan', 'tutam_atasan_langsung', 'detail_tutam_atasan', 'tutam_atasan', 'jenis_tutam', 'nama_tutam'].indexOf(hKey) !== -1) return 'detail_tutam';
     return null;
   }
 
+  const mappedColumns = {};
+  const unmappedHeaders = [];
+  headers.forEach((hKey, idx) => {
+    const col = mapHeaderToAtasanCol(hKey);
+    if (col) mappedColumns[hKey || ('col_' + idx)] = col;
+    else if (hKey) unmappedHeaders.push(hKey);
+  });
+
   const stats = {
     totalSheet: 0, validRows: 0, berhasil: 0, gagal: 0,
     nipKosong: 0, duplikatExactKey: 0, tanpaProdi: 0, tanpaDetailTutam: 0
+    nipKosong: 0, duplikatExactKey: 0, tanpaProdi: 0, tanpaUnitEs3: 0, tanpaDetailTutam: 0,
+    unmappedHeaders: unmappedHeaders,
+    duplikatSample: []
   };
   const BATCH = 50;
   let batch = [];
@@ -553,6 +570,7 @@ function migrasiAtasanLangsung(dryRun) {
     if (!batch.length || dryRun) { batch = []; return; }
     try {
       const r = UrlFetchApp.fetch(SUPABASE_URL + "/rest/v1/atasan_langsung?on_conflict=nip,prodi_norm,tutam_key", {
+      const r = UrlFetchApp.fetch(SUPABASE_URL + "/rest/v1/atasan_langsung?on_conflict=nip,unit_es_ii_norm,unit_es_iii_norm,prodi_norm,tutam_key", {
         method: "POST",
         headers: Object.assign({}, buildHeaders_(), { "Prefer": "resolution=merge-duplicates" }),
         payload: JSON.stringify(batch),
@@ -574,6 +592,7 @@ function migrasiAtasanLangsung(dryRun) {
     const obj = {
       nip: '',
       nama_lengkap: '',
+      jenis_peg: null,
       pangkat: null,
       golongan: null,
       jabatan: null,
@@ -603,6 +622,7 @@ function migrasiAtasanLangsung(dryRun) {
     const ref = dataUtamaMap[obj.nip];
     if (ref) {
       if (!obj.nama_lengkap && ref.nama) obj.nama_lengkap = ref.nama;
+      if (!obj.jenis_peg && ref.jenis_peg) obj.jenis_peg = ref.jenis_peg;
       if (!obj.pangkat && ref.pangkat) obj.pangkat = ref.pangkat;
       if (!obj.golongan && ref.golongan) obj.golongan = ref.golongan;
       if (!obj.jabatan && ref.jabatan) obj.jabatan = ref.jabatan;
@@ -615,17 +635,28 @@ function migrasiAtasanLangsung(dryRun) {
     const unitEs2Norm = normalizeOrgKey_(obj.unit_es_ii);
     const tutamKey = normalizeOrgKey_(obj.detail_tutam || obj.jabatan || '');
     if (!prodiNorm) stats.tanpaProdi++;
+    if (!unitEs3Norm) stats.tanpaUnitEs3++;
     if (!obj.detail_tutam) stats.tanpaDetailTutam++;
 
     // Deduplikasi hanya untuk kombinasi identik (nip, prodi_norm, tutam_key)
     const dedupeKey = obj.nip + '|' + prodiNorm + '|' + tutamKey;
     if (seenKey.has(dedupeKey)) { stats.duplikatExactKey++; continue; }
+    // Deduplikasi hanya untuk kombinasi identik penuh (nip, unit_es_ii_norm, unit_es_iii_norm, prodi_norm, tutam_key)
+    const dedupeKey = [obj.nip, unitEs2Norm, unitEs3Norm, prodiNorm, tutamKey].join('|');
+    if (seenKey.has(dedupeKey)) {
+      stats.duplikatExactKey++;
+      if (stats.duplikatSample.length < 10) {
+        stats.duplikatSample.push('Baris ' + (i + 1) + ': ' + obj.nip + ' | ' + obj.nama_lengkap + ' | ' + (obj.detail_tutam || obj.jabatan || '-'));
+      }
+      continue;
+    }
     seenKey.add(dedupeKey);
 
     stats.validRows++;
     batch.push({
       nip: obj.nip,
       nama_lengkap: obj.nama_lengkap,
+      jenis_peg: obj.jenis_peg,
       pangkat: obj.pangkat,
       golongan: obj.golongan,
       jabatan: obj.jabatan,
@@ -644,6 +675,7 @@ function migrasiAtasanLangsung(dryRun) {
   }
   flushBatch();
 
+  Logger.log("atasan_langsung mappedColumns: " + JSON.stringify(mappedColumns));
   Logger.log("atasan_langsung (semua pejabat tutam): " + JSON.stringify(stats));
   if (!dryRun) {
     alertSafe_("Migrasi Sheet Atasan Langsung selesai.\n" + JSON.stringify(stats, null, 2), "Migrasi Atasan Langsung");
@@ -700,6 +732,7 @@ function buildDataUtamaLookupForAtasan_(ss) {
     const duHeaders = duValues[0].map(h => String(h).trim().toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,''));
     const nCol = duHeaders.indexOf('nip');
     const nlCol = duHeaders.indexOf('nama_lengkap') !== -1 ? duHeaders.indexOf('nama_lengkap') : duHeaders.indexOf('nama');
+    const jpCol = duHeaders.indexOf('jenis_peg') !== -1 ? duHeaders.indexOf('jenis_peg') : duHeaders.indexOf('jenis_pegawai');
     const pCol = duHeaders.indexOf('pangkat');
     const gCol = duHeaders.indexOf('golongan');
     const jCol = duHeaders.indexOf('jabatan');
@@ -710,6 +743,7 @@ function buildDataUtamaLookupForAtasan_(ss) {
       if (duNip) {
         map[duNip] = {
           nama: nlCol !== -1 ? String(r[nlCol] || '').trim() : '',
+          jenis_peg: jpCol !== -1 ? String(r[jpCol] || '').trim() : '',
           pangkat: pCol !== -1 ? String(r[pCol] || '').trim() : '',
           golongan: gCol !== -1 ? String(r[gCol] || '').trim() : '',
           jabatan: jCol !== -1 ? String(r[jCol] || '').trim() : '',

@@ -105,20 +105,23 @@ function classifyDosen(jabatan, tutam) {
 function mapCol(hKey, mode, hasExplicitEs2 = false) {
   if (["nip", "nip_atasan", "nip_atasan_langsung", "nppu", "nupk", "nip_nppu_nupk", "nip_pejabat", "nip_penilai"].includes(hKey)) return "nip";
   if (["nama_lengkap", "nama", "nama_atasan", "nama_atasan_langsung", "atasan_langsung", "nama_pejabat", "pejabat"].includes(hKey)) return "nama_lengkap";
+  if (["jenis_peg", "jenis_pegawai", "kategori_pegawai"].includes(hKey) || hKey.includes("jenis_peg")) return "jenis_peg";
   if (["pangkat", "pangkat_gol", "pangkat_atasan"].includes(hKey)) return "pangkat";
   if (["golongan", "gol", "gol_ruang", "golongan_atasan"].includes(hKey)) return "golongan";
   if (["jabatan", "jab", "jabatan_struktural", "jabatan_atasan", "peran_atasan", "jabatan_level"].includes(hKey)) return "jabatan";
-  if (["unit_es_ii", "fakultas", "direktorat", "biro", "sekolah", "lembaga", "upt", "unit_eselon_ii", "unit_es_2"].includes(hKey)) return "unit_es_ii";
-  if (["detail_tutam", "tutam", "tugas_tambahan", "detail_tugas_tambahan", "jabatan_tambahan", "tutam_atasan_langsung", "jenis_tutam", "nama_tutam"].includes(hKey)) return "detail_tutam";
+  if (["detail_tutam", "tutam", "tugas_tambahan", "detail_tugas_tambahan", "jabatan_tambahan", "tutam_atasan_langsung", "jenis_tutam", "nama_tutam"].includes(hKey) || hKey.includes("tutam")) return "detail_tutam";
   if (mode === "tendik") {
     if (["unit_kode", "kode_unit", "id_unit"].includes(hKey)) return "unit_kode";
+    if (["unit_es_ii", "fakultas", "direktorat", "biro", "sekolah", "unit_eselon_ii"].includes(hKey)) return "unit_es_ii";
     if (["unit_kerja", "unit_es_iv", "unit_es_4", "sub_unit", "bagian", "subbagian", "prodi", "unit", "unit_es_iii"].includes(hKey)) return "unit_kerja";
   } else if (mode === "dosen") {
     if (["prodi_kode", "kode_prodi", "id_prodi"].includes(hKey)) return "prodi_kode";
+    if (["unit_es_ii", "fakultas", "direktorat", "biro", "sekolah", "unit_eselon_ii"].includes(hKey)) return "unit_es_ii";
     if (["prodi", "program_studi", "nama_prodi", "unit_es_iv", "jurusan", "departemen"].includes(hKey)) return "prodi";
   } else {
-    if (["unit_es_iii", "unit_esiii", "unit_es_3", "unit_eselon_iii", "bagian", "departemen", "bidang", "subdirektorat"].includes(hKey)) return "unit_es_iii";
-    if (["prodi", "program_studi", "nama_prodi", "unit_es_iv", "unit_esiv", "unit_es_4", "jurusan", "subbagian", "sub_bagian", "sub_unit", "layanan"].includes(hKey)) return "prodi";
+    if (["unit_es_iv", "unit_esiv", "unit_es_4", "unit_eselon_iv", "prodi", "program_studi", "nama_prodi", "jurusan", "subbagian", "sub_bagian", "sub_unit", "layanan", "seksi", "laboratorium", "lab"].includes(hKey) || hKey.includes("es_iv") || hKey.includes("esiv") || hKey.includes("es_4") || hKey.includes("subbag") || hKey.includes("sub_bag") || hKey.includes("prodi")) return "prodi";
+    if (["unit_es_iii", "unit_esiii", "unit_es_3", "unit_eselon_iii", "bagian", "departemen", "bidang", "subdirektorat"].includes(hKey) || hKey.includes("es_iii") || hKey.includes("esiii") || hKey.includes("es_3") || hKey.includes("bagian") || hKey.includes("departemen") || hKey.includes("bidang") || hKey.includes("subdirektorat")) return "unit_es_iii";
+    if (["unit_es_ii", "fakultas", "direktorat", "biro", "sekolah", "lembaga", "upt", "unit_eselon_ii", "unit_es_2"].includes(hKey) || hKey.includes("es_ii") || hKey.includes("esii") || hKey.includes("es_2") || hKey.includes("fakultas") || hKey.includes("direktorat")) return "unit_es_ii";
     if (["unit", "unit_kerja"].includes(hKey)) return hasExplicitEs2 ? "prodi" : "unit_es_ii";
   }
   return null;
@@ -165,13 +168,14 @@ function auditDataset(filePath, mode) {
       const unitEs2Norm = normalizeOrgKey(obj.unit_es_ii);
       const tutamKey = normalizeOrgKey(obj.detail_tutam || obj.jabatan || "");
       if (!prodiNorm) report.tanpaProdi++;
-      const uKey = `${nip}|${prodiNorm}|${tutamKey}`;
+      const uKey = `${nip}|${unitEs2Norm}|${unitEs3Norm}|${prodiNorm}|${tutamKey}`;
       if (seenUnique.has(uKey)) return;
       seenUnique.add(uKey);
       report.validCount++;
       report.records.push({
         nip,
         nama_lengkap: obj.nama_lengkap || nip,
+        jenis_peg: obj.jenis_peg || null,
         pangkat: obj.pangkat || null,
         golongan: obj.golongan || null,
         jabatan: obj.jabatan || null,
@@ -299,7 +303,7 @@ async function main() {
     const r = auditDataset(opts.all, "all");
     summary.allPejabatTutam = { ...r, records: undefined, anomaliesSample: r.anomalies.slice(0, 15) };
     if (opts.apply && r.records.length > 0) {
-      summary.allPejabatTutam.migratedSupabase = await upsertSupabase("atasan_langsung", "nip,prodi_norm,tutam_key", r.records);
+      summary.allPejabatTutam.migratedSupabase = await upsertSupabase("atasan_langsung", "nip,unit_es_ii_norm,unit_es_iii_norm,prodi_norm,tutam_key", r.records);
     }
   }
   console.log(JSON.stringify({ mode: opts.apply ? "APPLY" : "DRY_RUN", summary }, null, 2));
