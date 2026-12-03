@@ -1012,15 +1012,15 @@ describe("Alur 2-Tahap Perizinan Ubah Atasan Langsung (Tendik Kontrak)", () => {
     assert.match(clientJs, /statusCard\.innerHTML\s*=\s*renderLoadingStateHtml\('Memuat status usulan kontrak Anda\.\.\.'/);
 
     // Wajib menyembunyikan statusState saat !res.usulan dan menyembunyikan formState saat res.usulan ada
-    const handlerMatch = clientJs.match(/function handleUsulanKontrakSayaResult\(res\)[\s\S]*?onKontrakUserLayananChange\(\);\s*\}\s*else\s*\{[\s\S]*?const u = res\.usulan;/);
+    const handlerMatch = clientJs.match(/function handleUsulanKontrakSayaResult\(res\)[\s\S]*?populateKontrakUserFormProfile\(boot\);\s*\}\s*else\s*\{[\s\S]*?const u = res\.usulan;/);
     assert.ok(handlerMatch, "handleUsulanKontrakSayaResult wajib ditemukan di si-layaka-client.js");
     assert.match(handlerMatch[0], /if\s*\(!res\.usulan\)[\s\S]*?statusState\.style\.display\s*=\s*'none'/);
     assert.match(handlerMatch[0], /else\s*\{[\s\S]*?formState\.style\.display\s*=\s*'none'/);
 
-    // Backend getUsulanKontrakSaya wajib early-return saat !data sebelum findEmployeeByNip
-    const rpcMatch = rpcJs.match(/async getUsulanKontrakSaya\(args\)[\s\S]*?findEmployeeByNip\(decoded\.nip\)/);
+    // Backend getUsulanKontrakSaya wajib early-return saat !data sebelum membangun builtUsulan
+    const rpcMatch = rpcJs.match(/async getUsulanKontrakSaya\(args\)[\s\S]*?const builtUsulan =/);
     assert.ok(rpcMatch, "getUsulanKontrakSaya wajib ada di rpc.js");
-    assert.match(rpcMatch[0], /if\s*\(!data\)\s*return\s*\{\s*success:\s*true,\s*usulan:\s*null\s*\}/);
+    assert.match(rpcMatch[0], /if\s*\(!data\)\s*\{[\s\S]*?return\s*\{\s*success:\s*true,\s*usulan:\s*null,\s*bootstrap:/);
   });
 
   it("alur persetujuan Atasan Langsung Dosen mewajibkan approval Admin/Super Admin sebelum lanjut dan sinkron di UI/RPC", () => {
@@ -1245,5 +1245,77 @@ describe("Ganti Password Profil & Login Password Baru (Semua Role)", () => {
     assert.match(clientJs, /function updateProfilPasswordChecklist_/);
     assert.match(clientJs, /rpc\('gantiPasswordProfil'/);
     assert.match(clientJs, /'has_custom_password'/);
+  });
+});
+
+describe("Optimasi Performa Menu Kontrak & Usulan Kontrak Saya (Semua Role)", () => {
+  const fs = require("fs");
+  const path = require("path");
+
+  it("backend getMenuAksesKontrak, getUsulanKontrakSaya, dan getUsulanKontrakNotifikasiSummary paralel & tanpa blob base64 berlebih", () => {
+    const root = path.resolve(__dirname, "..");
+    const rpcJs = fs.readFileSync(path.join(root, "src", "server", "legacy-api", "rpc.js"), "utf8");
+
+    // 1. getMenuAksesKontrak menjalankan lookup independen paralel + mengembalikan jenisUsulanCfg
+    const menuAksesMatch = rpcJs.match(/async getMenuAksesKontrak\(args\)[\s\S]*?async getAtasanLangsungTendik\(args\)/);
+    assert.ok(menuAksesMatch, "getMenuAksesKontrak wajib ditemukan di rpc.js");
+    assert.match(menuAksesMatch[0], /await Promise\.all\(\[/);
+    assert.match(menuAksesMatch[0], /select\('id',\s*\{\s*count:\s*'exact',\s*head:\s*true\s*\}\)/);
+    assert.match(menuAksesMatch[0], /jenisUsulanCfg/);
+
+    // 2. getUsulanKontrakNotifikasiSummary tidak lagi select('*') seluruh tabel usulan_kontrak dan paralel batas_waktu
+    const summaryMatch = rpcJs.match(/async getUsulanKontrakNotifikasiSummary\(args\)[\s\S]*?async getUsulanKontrakListByUnit\(args\)/);
+    assert.ok(summaryMatch, "getUsulanKontrakNotifikasiSummary wajib ditemukan di rpc.js");
+    assert.doesNotMatch(summaryMatch[0], /from\('usulan_kontrak'\)\.select\('\*'\)/);
+    assert.match(summaryMatch[0], /fd_tahun:form_data->>tahun/);
+    assert.match(summaryMatch[0], /await Promise\.all\(\[/);
+
+    // 3. getUsulanKontrakSaya paralel findEmployeeByNip + bootstrap 1 round-trip saat !data + strip data:image/ signature blob
+    const sayaMatch = rpcJs.match(/async getUsulanKontrakSaya\(args\)[\s\S]*?async getUsulanKontrakNotifikasiSummary\(args\)/);
+    assert.ok(sayaMatch, "getUsulanKontrakSaya wajib ditemukan di rpc.js");
+    assert.match(sayaMatch[0], /await Promise\.all\(\[[\s\S]*?findEmployeeByNip\(cleanNip\)/);
+    assert.match(sayaMatch[0], /stripBase64ImageFields/);
+    assert.match(sayaMatch[0], /resolveAtasanLangsungByUnitEsIv/);
+    assert.match(sayaMatch[0], /has_ttd_pegawai/);
+
+    // 4. getEmployeeFullData berbagi cache emp:<nip> & aturAksesKontrakKategori menginvalidasi cache akses_kategori
+    const empFullMatch = rpcJs.match(/async getEmployeeFullData\(args\)[\s\S]*?async getProfilSaya\(args\)/);
+    assert.ok(empFullMatch, "getEmployeeFullData wajib ditemukan di rpc.js");
+    assert.match(empFullMatch[0], /getCachedRef\(`emp:\$\{cleanNip\}`\)/);
+    assert.match(rpcJs, /MEMORY_AKSES_KONTRAK_MANDIRI\[kat\]\s*=\s*isAllowed;\s*invalidateCachedRef\('akses_kategori:'\)/);
+  });
+
+  it("client menghilangkan double loadUsulanKontrakSaya, waterfall klik Kontrak, dan double onKontrakUserLayananChange", () => {
+    const root = path.resolve(__dirname, "..");
+    const clientJs = fs.readFileSync(path.join(root, "public", "si-layaka-client.js"), "utf8");
+
+    // 1. Tidak ada lagi pola anti-pattern initKontrakViewForUser().then(() => ...tabBtnKontrakUserStatus?.click())
+    assert.doesNotMatch(clientJs, /initKontrakViewForUser\(\)\.then\(\(\)\s*=>\s*\{[\s\S]{0,400}tabBtnKontrakUserStatus\?\.click\(\)/);
+
+    // 2. Cache + in-flight dedupe untuk getMenuAksesKontrak & in-flight dedupe loadUsulanKontrakSaya
+    assert.match(clientJs, /function fetchKontrakMenuAkses_\(options = \{\}\)/);
+    assert.match(clientJs, /window\._kontrakMenuAksesCache/);
+    assert.match(clientJs, /window\._kontrakMenuAksesInflight/);
+    assert.match(clientJs, /window\._usulanKontrakSayaInflight/);
+    assert.match(clientJs, /async function initKontrakViewForUser\(requestedAction = null, options = \{\}\)/);
+    assert.match(clientJs, /initKontrakViewForUser\(null,\s*\{\s*preloadOnly:\s*true\s*\}\)/);
+
+    // 3. Single-pass bootstrap pada !res.usulan (tanpa pemanggilan ganda onKontrakUserLayananChange)
+    const handleEmptyBranch = clientJs.match(/if\s*\(!res\.usulan\)\s*\{[\s\S]*?\}\s*else\s*\{/);
+    assert.ok(handleEmptyBranch, "Cabang !res.usulan wajib ada");
+    assert.doesNotMatch(handleEmptyBranch[0], /onKontrakUserLayananChange\(/);
+    assert.match(handleEmptyBranch[0], /populateKontrakUserFormProfile\(boot\)/);
+
+    const openNewFormMatch = clientJs.match(/async function openKontrakUserNewForm\(\)\s*\{[\s\S]*?function backToKontrakUserStatus/);
+    assert.ok(openNewFormMatch, "openKontrakUserNewForm wajib ada");
+    assert.doesNotMatch(openNewFormMatch[0], /onKontrakUserLayananChange\(/);
+
+    // 4. Template selector & review badge punya proteksi cache/throttle dan logout membersihkan cache
+    assert.match(clientJs, /usulan_tpl_\$\{layanan \|\| ''\}_\$\{subMenu \|\| ''\}/);
+    assert.match(clientJs, /window\._kontrakReviewBadgeLastFetch/);
+    const resetAuthMatch = clientJs.match(/function resetLocalAuthState_\(\)\s*\{[\s\S]*?\n\}/);
+    assert.ok(resetAuthMatch, "resetLocalAuthState_ wajib ada");
+    assert.match(resetAuthMatch[0], /window\._kontrakMenuAksesCache\s*=\s*null/);
+    assert.match(resetAuthMatch[0], /window\._empFullDataCache\s*=\s*\{\}/);
   });
 });

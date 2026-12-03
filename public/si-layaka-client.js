@@ -551,6 +551,14 @@ function resetLocalAuthState_() {
   SESSION = { token: null, user: null };
   currentSelectedTmt = '';
   promosiDashboardData = null;
+  if (typeof KONTRAK_AKSES_INFO !== 'undefined') KONTRAK_AKSES_INFO = null;
+  window._kontrakMenuAksesCache = null;
+  window._kontrakMenuAksesInflight = null;
+  window._empFullDataCache = {};
+  window._kontrakReviewBadgeLastFetch = 0;
+  window._usulanKontrakSayaInflight = null;
+  window._kontrakJenisUsulanCfg = null;
+  window._kontrakJenisUsulanFetchedAt = 0;
   const appEl = document.getElementById('appShell');
   const loginEl = document.getElementById('loginScreen');
   const formEl = document.getElementById('loginForm');
@@ -939,19 +947,8 @@ function navigateToSilayakaRoute_(pathname, opts) {
         activateTab('pensiun', targetTab);
       } else if (view === 'kontrak') {
         const requestedAction = route.subKey || (targetSub && targetSub.getAttribute('data-kontrak-action')) || null;
-        initKontrakViewForUser().then(() => {
-          if (!requestedAction) return;
-          const prev = _silayakaRouteSyncSuspended;
-          _silayakaRouteSyncSuspended = true;
-          try {
-            if (requestedAction === 'buat') document.getElementById('tabBtnKontrakAdminBuat')?.click();
-            else if (requestedAction === 'review') document.getElementById('tabBtnKontrakAdminReview')?.click();
-            else if (requestedAction === 'atasan') document.getElementById('tabBtnKontrakAtasan')?.click();
-            else if (requestedAction === 'user-status') document.getElementById('tabBtnKontrakUserStatus')?.click();
-          } finally {
-            _silayakaRouteSyncSuspended = prev;
-            syncSidebarAriaStates_();
-          }
+        initKontrakViewForUser(requestedAction, { syncRoute: false }).then(() => {
+          syncSidebarAriaStates_();
         }).catch((err) => {
           const msg = (err && err.message) || 'Gagal membuka modul Kontrak.';
           showToast('error', msg);
@@ -1023,7 +1020,7 @@ function terapkanBatasanPeran_() {
     if (navJas) navJas.style.display = 'none';
     if (navGroupJas) navGroupJas.style.display = 'none';
     
-    rpc('getMenuAksesKontrak', [SESSION.token])
+    fetchKontrakMenuAkses_()
       .then(res => {
         const canAccess = res && res.success && (
           (res.eligible && res.diizinkan) || 
@@ -1206,7 +1203,7 @@ function terapkanBatasanPeran_() {
     }
   }
   if (isAdmin || role === 'user') {
-    initKontrakViewForUser();
+    initKontrakViewForUser(null, { preloadOnly: true });
   }
 
   // Tombol akses manual di dashboard Pensiun berubah makna sesuai peran:
@@ -2896,12 +2893,7 @@ function bindSidebarNav() {
               } else if (view === 'kontrak') {
                 const action = targetSub.getAttribute('data-kontrak-action');
                 resolvedSubKey = action;
-                initKontrakViewForUser().then(() => {
-                  if (action === 'buat') document.getElementById('tabBtnKontrakAdminBuat')?.click();
-                  else if (action === 'review') document.getElementById('tabBtnKontrakAdminReview')?.click();
-                  else if (action === 'atasan') document.getElementById('tabBtnKontrakAtasan')?.click();
-                  else if (action === 'user-status') document.getElementById('tabBtnKontrakUserStatus')?.click();
-                });
+                initKontrakViewForUser(action);
               } else if (view === 'buat-sk') {
                 const action = targetSub.getAttribute('data-buatsk-tab');
                 resolvedSubKey = action;
@@ -2917,16 +2909,22 @@ function bindSidebarNav() {
         }
 
         // Aktifkan view parent
+        const vp = document.getElementById('view-' + view);
+        const wasViewAlreadyVisible = !!(vp && vp.style.display !== 'none');
         document.querySelectorAll('.nav-item[data-view]').forEach(i => i.classList.remove('active'));
         item.classList.add('active');
         document.querySelectorAll('.view-panel').forEach(p => p.style.display = 'none');
-        const vp = document.getElementById('view-' + view);
         if (vp) vp.style.display = 'block';
         document.getElementById('topbarTitle').textContent = item.getAttribute('data-title');
 
         if (view === 'jas') initJasView();
         if (view === 'pensiun') loadPensiunDashboardOnce();
-        if (view === 'kontrak' && isCurrentlyExpanded) initKontrakViewForUser();
+        if (view === 'kontrak' && isCurrentlyExpanded) {
+          const curKontrakAction = document.querySelector('#kontrakAdminTabs .tab-btn.active')?.getAttribute('data-kontrak-tab') || null;
+          if (!wasViewAlreadyVisible || !curKontrakAction) {
+            initKontrakViewForUser(curKontrakAction);
+          }
+        }
         if (view === 'buat-sk' && isCurrentlyExpanded) onEnterBuatSkView();
 
         syncRouteUrlByView_(view, resolvedSubKey);
@@ -3020,17 +3018,7 @@ function bindSidebarNav() {
       } else if (subitem.hasAttribute('data-kontrak-action')) {
         const action = subitem.getAttribute('data-kontrak-action');
         syncRouteUrlByView_('kontrak', action);
-        initKontrakViewForUser().then(() => {
-          if (action === 'buat') {
-            document.getElementById('tabBtnKontrakAdminBuat')?.click();
-          } else if (action === 'review') {
-            document.getElementById('tabBtnKontrakAdminReview')?.click();
-          } else if (action === 'atasan') {
-            document.getElementById('tabBtnKontrakAtasan')?.click();
-          } else if (action === 'user-status') {
-            document.getElementById('tabBtnKontrakUserStatus')?.click();
-          }
-        });
+        initKontrakViewForUser(action);
       } else if (subitem.hasAttribute('data-buatsk-tab')) {
         const tab = subitem.getAttribute('data-buatsk-tab');
         buatSkSwitchTab(tab);
@@ -4251,6 +4239,10 @@ async function loadServiceTemplates(layanan, subMenu, selectId) {
 }
 
 function reloadAllServiceTemplates() {
+  Object.keys(TEMPLATE_CACHE || {}).forEach(k => {
+    if (k.startsWith('usulan_tpl_')) delete TEMPLATE_CACHE[k];
+  });
+  if (window._usulanTemplateCacheTs) window._usulanTemplateCacheTs = {};
   loadServiceTemplates('Kenaikan Pangkat', 'AK Konversi Tahunan', 'optA_templateSelect');
   loadServiceTemplates('Kenaikan Pangkat', 'AK Konversi Kumulatif', 'optB_templateSelect');
   loadServiceTemplates('Pensiun', 'DPCP', 'pensiun_dpcpTemplateSelect');
@@ -4294,6 +4286,33 @@ function renderTemplateSelectorForUsulan(layanan, subMenu, wrapId, btnId, action
 
   const isTendik = (layanan === 'Kontrak Tendik') || (!layanan && SESSION.user && !String(SESSION.user.jenis_peg || '').toLowerCase().includes('dosen'));
   const isDosen = (layanan === 'Kontrak Dosen') || (!layanan && SESSION.user && String(SESSION.user.jenis_peg || '').toLowerCase().includes('dosen'));
+  const svcCacheKey = `usulan_tpl_${layanan || ''}_${subMenu || ''}`;
+  if (!window._usulanTemplateCacheTs) window._usulanTemplateCacheTs = {};
+
+  const bindAndRenderTemplates = (templates) => {
+    TEMPLATE_CACHE[selectId] = templates;
+    const filterTpl = (tipe) => {
+      const filtered = templates.filter(t => (t.tipe || 'gdocs') === tipe);
+      if (!filtered.length) {
+        const roleLabel = isTendik ? 'Tenaga Kependidikan' : (isDosen ? 'Dosen' : 'Kontrak');
+        selectEl.innerHTML = `<option value="">Belum ada template ${tipe === 'docx' ? 'Word' : 'GDocs'} (${roleLabel}) terdaftar</option>`;
+        return;
+      }
+      selectEl.innerHTML = filtered.map(t => {
+        const fileIdVal = t.id || t.fileId;
+        return `<option value="${fileIdVal}" data-tipe="${t.tipe || 'gdocs'}">${escapeHtml(t.judul)}</option>`;
+      }).join('');
+    };
+    const checkedType = wrap.querySelector(`input[name="${radioName}"]:checked`)?.value || 'gdocs';
+    filterTpl(checkedType);
+    wrap.querySelectorAll(`input[name="${radioName}"]`).forEach(radio => {
+      if (radio._tplBound) return;
+      radio._tplBound = true;
+      radio.addEventListener('change', (e) => {
+        filterTpl(e.target.value);
+      });
+    });
+  };
 
   const handleTemplatesSuccess = (res) => {
     let templates = res.templates || res || [];
@@ -4325,30 +4344,16 @@ function renderTemplateSelectorForUsulan(layanan, subMenu, wrapId, btnId, action
       });
     }
 
-    TEMPLATE_CACHE[selectId] = templates;
-    
-    const filterTpl = (tipe) => {
-      const filtered = templates.filter(t => (t.tipe || 'gdocs') === tipe);
-      if (!filtered.length) {
-        const roleLabel = isTendik ? 'Tenaga Kependidikan' : (isDosen ? 'Dosen' : 'Kontrak');
-        selectEl.innerHTML = `<option value="">Belum ada template ${tipe === 'docx' ? 'Word' : 'GDocs'} (${roleLabel}) terdaftar</option>`;
-        return;
-      }
-      selectEl.innerHTML = filtered.map(t => {
-        const fileIdVal = t.id || t.fileId;
-        return `<option value="${fileIdVal}" data-tipe="${t.tipe || 'gdocs'}">${escapeHtml(t.judul)}</option>`;
-      }).join('');
-    };
-    
-    const checkedType = wrap.querySelector(`input[name="${radioName}"]:checked`)?.value || 'gdocs';
-    filterTpl(checkedType);
-    
-    wrap.querySelectorAll(`input[name="${radioName}"]`).forEach(radio => {
-      radio.addEventListener('change', (e) => {
-        filterTpl(e.target.value);
-      });
-    });
+    TEMPLATE_CACHE[svcCacheKey] = templates;
+    window._usulanTemplateCacheTs[svcCacheKey] = Date.now();
+    bindAndRenderTemplates(templates);
   };
+
+  const cachedTplAt = window._usulanTemplateCacheTs[svcCacheKey] || 0;
+  if (Array.isArray(TEMPLATE_CACHE[svcCacheKey]) && (Date.now() - cachedTplAt) < 5 * 60 * 1000) {
+    bindAndRenderTemplates(TEMPLATE_CACHE[svcCacheKey]);
+    return;
+  }
 
   rpc('getTemplates', [SESSION.token, layanan, subMenu])
     .then(handleTemplatesSuccess)
@@ -10879,7 +10884,7 @@ function loadKontrakAksesKategoriList() {
           span.style.color = nowChecked ? '#4caf50' : '#888';
           google.script.run
             .withSuccessHandler(res => {
-              if (res.success) { showToast('success', res.message); loadKontrakAksesKategoriList(); }
+              if (res.success) { invalidateKontrakMenuAksesCache_(); showToast('success', res.message); loadKontrakAksesKategoriList(); }
               else {
                 cb.checked = !nowChecked;
                 span.textContent = !nowChecked ? 'Diberikan Izin' : 'Tidak Diizinkan';
@@ -10965,6 +10970,8 @@ async function loadPengaturanJenisUsulanKontrak_() {
           const pAktif = res.pembaruan_aktif !== undefined ? !!res.pembaruan_aktif : cbPembaruan.checked;
           const bAktif = res.usulan_baru_aktif !== undefined ? !!res.usulan_baru_aktif : cbBaru.checked;
           window._kontrakJenisUsulanCfg = { pembaruan_aktif: pAktif, usulan_baru_aktif: bAktif };
+          window._kontrakJenisUsulanFetchedAt = Date.now();
+          invalidateKontrakMenuAksesCache_();
           cbPembaruan.checked = pAktif;
           cbBaru.checked = bAktif;
           syncSwitchLabelState_(lblPembaruan, pAktif);
@@ -11033,6 +11040,7 @@ async function loadStatusAlurDosenTendik_() {
         const res = await rpc('setAlurPengusulanDosen', [SESSION.token, nowChecked]);
         if (res && res.success) {
           window._alurDosenTendikAktif = nowChecked;
+          invalidateKontrakMenuAksesCache_();
           showToast('success', res.message || 'Pengaturan alur pengusulan Dosen berhasil disimpan.');
         } else {
           cb.checked = !nowChecked;
@@ -13141,6 +13149,55 @@ function openKontrakResultModal(res) {
 
 let KONTRAK_AKSES_INFO = null;
 let atasanSearchTimer = null;
+const KONTRAK_MENU_AKSES_TTL_MS = 60 * 1000;
+
+function invalidateKontrakMenuAksesCache_() {
+  window._kontrakMenuAksesCache = null;
+  window._kontrakMenuAksesInflight = null;
+}
+
+function fetchKontrakMenuAkses_(options = {}) {
+  const force = !!(options && options.force);
+  const token = (SESSION && SESSION.token) || '';
+  if (!token) return Promise.resolve(null);
+
+  const cache = window._kontrakMenuAksesCache;
+  if (!force && cache && cache.token === token && cache.data && (Date.now() - cache.ts) < KONTRAK_MENU_AKSES_TTL_MS) {
+    return Promise.resolve(cache.data);
+  }
+
+  const inflight = window._kontrakMenuAksesInflight;
+  if (!force && inflight && inflight.token === token && inflight.promise) {
+    return inflight.promise;
+  }
+
+  const promise = rpc('getMenuAksesKontrak', [token])
+    .then(res => {
+      if (res && res.success) {
+        KONTRAK_AKSES_INFO = res;
+        window._kontrakMenuAksesCache = { token, data: res, ts: Date.now() };
+        if (res.alurDosenTendikAktif !== undefined) {
+          window._alurDosenTendikAktif = !!res.alurDosenTendikAktif;
+        }
+        if (res.jenisUsulanCfg && typeof res.jenisUsulanCfg === 'object') {
+          window._kontrakJenisUsulanCfg = {
+            pembaruan_aktif: res.jenisUsulanCfg.pembaruan_aktif !== undefined ? !!res.jenisUsulanCfg.pembaruan_aktif : true,
+            usulan_baru_aktif: res.jenisUsulanCfg.usulan_baru_aktif !== undefined ? !!res.jenisUsulanCfg.usulan_baru_aktif : true
+          };
+          window._kontrakJenisUsulanFetchedAt = Date.now();
+        }
+      }
+      return res;
+    })
+    .finally(() => {
+      if (window._kontrakMenuAksesInflight && window._kontrakMenuAksesInflight.promise === promise) {
+        window._kontrakMenuAksesInflight = null;
+      }
+    });
+
+  window._kontrakMenuAksesInflight = { token, promise };
+  return promise;
+}
 
 function initKontrakTabs() {
   const tabs = document.querySelectorAll('[data-kontrak-tab]');
@@ -13227,74 +13284,119 @@ function syncKontrakSubmenu() {
   }
 }
 
-async function initKontrakViewForUser() {
+async function initKontrakViewForUser(requestedAction = null, options = {}) {
+  const preloadOnly = !!(options && options.preloadOnly);
   const role = (SESSION.user && SESSION.user.role) || 'normal';
   const isAdmin = (role === 'admin' || role === 'super_admin');
   const isOperator = (role === 'user');
-  
+  const validActions = ['buat', 'review', 'atasan', 'user-status'];
+  const cleanRequestedAction = validActions.includes(requestedAction) ? requestedAction : null;
+
   const adminTabs = document.getElementById('kontrakAdminTabs');
   const btnAdminBuat = document.getElementById('tabBtnKontrakAdminBuat');
   const btnAdminReview = document.getElementById('tabBtnKontrakAdminReview');
   const btnAtasan = document.getElementById('tabBtnKontrakAtasan');
   const btnUserStatus = document.getElementById('tabBtnKontrakUserStatus');
   const adminDirectSec = document.getElementById('kontrakAdminDirectSection');
+  const adminReviewSec = document.getElementById('kontrakAdminReviewSection');
   const userPropSec = document.getElementById('kontrakUserProposalSection');
   const atasanReviewSec = document.getElementById('kontrakAtasanReviewSection');
 
+  const activateSectionSync = (action) => {
+    if (adminDirectSec) adminDirectSec.style.display = action === 'buat' ? 'block' : 'none';
+    if (adminReviewSec) adminReviewSec.style.display = action === 'review' ? 'block' : 'none';
+    if (atasanReviewSec) atasanReviewSec.style.display = action === 'atasan' ? 'block' : 'none';
+    if (userPropSec) userPropSec.style.display = action === 'user-status' ? 'block' : 'none';
+    document.querySelectorAll('#kontrakAdminTabs .tab-btn').forEach(t => t.classList.remove('active'));
+    if (action === 'buat' && btnAdminBuat) btnAdminBuat.classList.add('active');
+    else if (action === 'review' && btnAdminReview) btnAdminReview.classList.add('active');
+    else if (action === 'atasan' && btnAtasan) btnAtasan.classList.add('active');
+    else if (action === 'user-status' && btnUserStatus) btnUserStatus.classList.add('active');
+    syncKontrakSubmenu();
+  };
+
   if (adminTabs) adminTabs.style.display = 'flex';
 
-  // Set synchronously based on known session role to prevent UI flicker
+  // Set tab visibility synchronously based on known session role & cached akses info to prevent UI flicker
+  const cachedAkses = (window._kontrakMenuAksesCache && window._kontrakMenuAksesCache.token === SESSION.token)
+    ? window._kontrakMenuAksesCache.data
+    : null;
   if (btnAdminBuat) btnAdminBuat.style.display = isAdmin ? 'inline-block' : 'none';
   if (btnAdminReview) btnAdminReview.style.display = isAdmin ? 'inline-block' : 'none';
-
-  if (isAdmin) {
-    if (adminDirectSec) adminDirectSec.style.display = 'block';
-    if (userPropSec) userPropSec.style.display = 'none';
-    if (atasanReviewSec) atasanReviewSec.style.display = 'none';
-    if (btnUserStatus) btnUserStatus.style.display = 'none';
-    
-    document.querySelectorAll('#kontrakAdminTabs .tab-btn').forEach(t => t.classList.remove('active'));
-    if (btnAdminBuat) btnAdminBuat.classList.add('active');
-    
-    loadKontrakReviewBadge();
-  } else if (isOperator) {
-    if (adminDirectSec) adminDirectSec.style.display = 'none';
-    if (userPropSec) userPropSec.style.display = 'block';
-    if (atasanReviewSec) atasanReviewSec.style.display = 'none';
-    if (btnUserStatus) {
-      btnUserStatus.style.display = 'inline-block';
-      btnUserStatus.textContent = 'Pengajuan Usulan Unit';
-    }
-    
-    document.querySelectorAll('#kontrakAdminTabs .tab-btn').forEach(t => t.classList.remove('active'));
-    if (btnUserStatus) btnUserStatus.classList.add('active');
-    
-    loadUsulanKontrakSaya();
-  } else {
-    // Role 'normal' (bisa pegawai kontrak, atau atasan langsung berstatus non-kontrak/tetap)
-    if (adminDirectSec) adminDirectSec.style.display = 'none';
-    const userStatKep = String(SESSION.user?.status_kepegawaian || '').toLowerCase();
-    const isKnownTetap = /pns|cpns|pppk|pegawai (tetap|undip non asn)|calon pegawai undip non asn/i.test(userStatKep);
-    
-    if (isKnownTetap) {
-      if (userPropSec) userPropSec.style.display = 'none';
-      if (btnUserStatus) btnUserStatus.style.display = 'none';
-    } else {
-      if (userPropSec) userPropSec.style.display = 'block';
-      if (btnUserStatus) {
-        btnUserStatus.style.display = 'inline-block';
-        btnUserStatus.textContent = 'Usulan Kontrak Saya';
-        btnUserStatus.classList.add('active');
-      }
-      loadUsulanKontrakSaya();
-    }
+  if (btnAtasan) {
+    const showAtasanSync = isAdmin || !!(cachedAkses && cachedAkses.isAtasanLangsung) || cleanRequestedAction === 'atasan';
+    btnAtasan.style.display = showAtasanSync ? 'inline-block' : 'none';
   }
 
-  syncKontrakSubmenu();
+  let loadedAction = null;
+  const userStatKep = String(SESSION.user?.status_kepegawaian || '').toLowerCase();
+  const isKnownTetap = /pns|cpns|pppk|pegawai (tetap|undip non asn)|calon pegawai undip non asn/i.test(userStatKep);
 
-  // Request menu access details from backend (for Atasan Langsung role/badge & status kontrak)
+  if (!preloadOnly) {
+    let targetAction = cleanRequestedAction;
+    if (!targetAction) {
+      if (isAdmin) targetAction = 'buat';
+      else if (isOperator) targetAction = 'user-status';
+      else if (cachedAkses && cachedAkses.isAtasanLangsung && !cachedAkses.isKontrak) targetAction = 'atasan';
+      else if (!isKnownTetap) targetAction = 'user-status';
+    }
+
+    if (btnUserStatus) {
+      if (isOperator) {
+        btnUserStatus.style.display = 'inline-block';
+        btnUserStatus.textContent = 'Pengajuan Usulan Unit';
+      } else if (targetAction === 'user-status' || (cachedAkses && cachedAkses.isKontrak) || (!isAdmin && !isKnownTetap)) {
+        btnUserStatus.style.display = 'inline-block';
+        btnUserStatus.textContent = 'Usulan Kontrak Saya';
+      } else {
+        btnUserStatus.style.display = 'none';
+      }
+    }
+
+    if (targetAction === 'user-status') {
+      activateSectionSync('user-status');
+      loadedAction = 'user-status';
+      loadUsulanKontrakSaya();
+    } else if (targetAction === 'buat' && isAdmin) {
+      activateSectionSync('buat');
+      loadedAction = 'buat';
+    } else if (targetAction === 'review' && isAdmin) {
+      activateSectionSync('review');
+      loadedAction = 'review';
+      loadKontrakReviewUnits();
+    } else if (targetAction === 'atasan') {
+      activateSectionSync('atasan');
+      loadedAction = 'atasan';
+      loadKontrakAtasanReviewList();
+    } else {
+      if (adminDirectSec) adminDirectSec.style.display = 'none';
+      if (adminReviewSec) adminReviewSec.style.display = 'none';
+      if (userPropSec) userPropSec.style.display = 'none';
+      if (atasanReviewSec) atasanReviewSec.style.display = 'none';
+      syncKontrakSubmenu();
+    }
+  } else {
+    if (btnUserStatus) {
+      if (isOperator) {
+        btnUserStatus.style.display = 'inline-block';
+        btnUserStatus.textContent = 'Pengajuan Usulan Unit';
+      } else if (isAdmin && cachedAkses && cachedAkses.isKontrak) {
+        btnUserStatus.style.display = 'inline-block';
+        btnUserStatus.textContent = 'Usulan Kontrak Saya';
+      } else if (isAdmin) {
+        btnUserStatus.style.display = 'none';
+      }
+    }
+    syncKontrakSubmenu();
+  }
+
+  if (isAdmin && loadedAction !== 'review') {
+    loadKontrakReviewBadge();
+  }
+
+  // Request menu access details (cached 60s + in-flight dedupe, berjalan paralel tanpa memblokir loadUsulanKontrakSaya)
   try {
-    const resAkses = await rpc('getMenuAksesKontrak', [SESSION.token]);
+    const resAkses = await fetchKontrakMenuAkses_();
     if (resAkses && resAkses.success) {
       KONTRAK_AKSES_INFO = resAkses;
       if (resAkses.alurDosenTendikAktif !== undefined) {
@@ -13334,49 +13436,49 @@ async function initKontrakViewForUser() {
             btnUserStatus.style.display = 'none';
           }
         }
-      } else {
-        if (isOperator) {
-          // Role user: tombol pengajuan usulan unit tetap tampil
-          if (btnUserStatus) {
-            btnUserStatus.style.display = 'inline-block';
-            btnUserStatus.textContent = 'Pengajuan Usulan Unit';
-          }
-          if (isAtasan && !document.querySelector('#kontrakAdminTabs .tab-btn.active')) {
-            document.querySelectorAll('#kontrakAdminTabs .tab-btn').forEach(t => t.classList.remove('active'));
-            if (btnUserStatus) btnUserStatus.classList.add('active');
-            if (userPropSec) userPropSec.style.display = 'block';
-            loadUsulanKontrakSaya();
-          }
-        } else if (isAtasan && !isKontrak) {
-          // ATASAN LANGSUNG BUKAN KONTRAK (Tetap / PNS):
-          // Usulan Kontrak Baru / Pembaruan untuk diri sendiri SEHARUSNYA TIDAK ADA
-          if (btnUserStatus) btnUserStatus.style.display = 'none';
-          if (userPropSec) userPropSec.style.display = 'none';
-
-          document.querySelectorAll('#kontrakAdminTabs .tab-btn').forEach(t => t.classList.remove('active'));
-          if (btnAtasan) {
-            btnAtasan.style.display = 'inline-block';
-            btnAtasan.classList.add('active');
-          }
-          if (atasanReviewSec) atasanReviewSec.style.display = 'block';
-          loadKontrakAtasanReviewList();
-        } else if (isKontrak) {
-          // Pegawai kontrak murni
-          if (btnUserStatus) {
-            btnUserStatus.style.display = 'inline-block';
-            btnUserStatus.textContent = 'Usulan Kontrak Saya';
-          }
-          if (!document.querySelector('#kontrakAdminTabs .tab-btn.active')) {
-            document.querySelectorAll('#kontrakAdminTabs .tab-btn').forEach(t => t.classList.remove('active'));
-            if (btnUserStatus) btnUserStatus.classList.add('active');
-            if (userPropSec) userPropSec.style.display = 'block';
-            loadUsulanKontrakSaya();
-          }
-        } else {
-          // Bukan admin, bukan operator, bukan atasan, dan bukan pegawai kontrak
-          if (btnUserStatus) btnUserStatus.style.display = 'none';
-          if (userPropSec) userPropSec.style.display = 'none';
+        if (!preloadOnly && loadedAction === 'user-status' && !isKontrak) {
+          activateSectionSync('buat');
+          loadedAction = 'buat';
         }
+      } else if (isOperator) {
+        // Role user: tombol pengajuan usulan unit tetap tampil
+        if (btnUserStatus) {
+          btnUserStatus.style.display = 'inline-block';
+          btnUserStatus.textContent = 'Pengajuan Usulan Unit';
+        }
+        if (!preloadOnly && !loadedAction) {
+          activateSectionSync('user-status');
+          loadedAction = 'user-status';
+          loadUsulanKontrakSaya();
+        }
+      } else if (isAtasan && !isKontrak) {
+        // ATASAN LANGSUNG BUKAN KONTRAK (Tetap / PNS):
+        // Usulan Kontrak Baru / Pembaruan untuk diri sendiri SEHARUSNYA TIDAK ADA
+        if (btnUserStatus) btnUserStatus.style.display = 'none';
+        if (userPropSec) userPropSec.style.display = 'none';
+        if (!preloadOnly) {
+          if (btnAtasan) btnAtasan.style.display = 'inline-block';
+          activateSectionSync('atasan');
+          if (loadedAction !== 'atasan') {
+            loadedAction = 'atasan';
+            loadKontrakAtasanReviewList();
+          }
+        }
+      } else if (isKontrak) {
+        // Pegawai kontrak murni
+        if (btnUserStatus) {
+          btnUserStatus.style.display = 'inline-block';
+          btnUserStatus.textContent = 'Usulan Kontrak Saya';
+        }
+        if (!preloadOnly && !loadedAction) {
+          activateSectionSync('user-status');
+          loadedAction = 'user-status';
+          loadUsulanKontrakSaya();
+        }
+      } else {
+        // Bukan admin, bukan operator, bukan atasan, dan bukan pegawai kontrak
+        if (btnUserStatus) btnUserStatus.style.display = 'none';
+        if (userPropSec) userPropSec.style.display = 'none';
       }
       syncKontrakSubmenu();
     }
@@ -13385,7 +13487,22 @@ async function initKontrakViewForUser() {
   }
 }
 
-async function loadAndApplyJenisUsulanKontrakForForm_() {
+async function loadAndApplyJenisUsulanKontrakForForm_(prefetchedCfg = null) {
+  if (prefetchedCfg && typeof prefetchedCfg === 'object') {
+    const fastCfg = {
+      pembaruan_aktif: prefetchedCfg.pembaruan_aktif !== undefined ? !!prefetchedCfg.pembaruan_aktif : true,
+      usulan_baru_aktif: prefetchedCfg.usulan_baru_aktif !== undefined ? !!prefetchedCfg.usulan_baru_aktif : true
+    };
+    window._kontrakJenisUsulanFetchedAt = Date.now();
+    applyJenisUsulanKontrakConfig_(fastCfg);
+    return fastCfg;
+  }
+
+  if (window._kontrakJenisUsulanCfg && (Date.now() - (window._kontrakJenisUsulanFetchedAt || 0)) < KONTRAK_MENU_AKSES_TTL_MS) {
+    applyJenisUsulanKontrakConfig_(window._kontrakJenisUsulanCfg);
+    return window._kontrakJenisUsulanCfg;
+  }
+
   let cfg = { pembaruan_aktif: true, usulan_baru_aktif: true };
   try {
     const res = await rpc('getPengaturanJenisUsulanKontrak', [SESSION.token]);
@@ -13394,6 +13511,7 @@ async function loadAndApplyJenisUsulanKontrakForForm_() {
         pembaruan_aktif: res.pembaruan_aktif !== undefined ? !!res.pembaruan_aktif : true,
         usulan_baru_aktif: res.usulan_baru_aktif !== undefined ? !!res.usulan_baru_aktif : true
       };
+      window._kontrakJenisUsulanFetchedAt = Date.now();
     }
   } catch (err) {
     console.warn('[loadAndApplyJenisUsulanKontrakForForm_] warning:', err?.message || err);
@@ -13454,6 +13572,7 @@ function applyJenisUsulanKontrakConfig_(cfg) {
 async function openKontrakUserNewForm() {
   // Batalkan respons loadUsulanKontrakSaya() sebelumnya yang masih berjalan agar tidak menimpa form
   window._usulanKontrakSayaReqSeq = (window._usulanKontrakSayaReqSeq || 0) + 1;
+  window._usulanKontrakSayaInflight = null;
   const statusState = document.getElementById('kontrakUserStatusState');
   const formState = document.getElementById('kontrakUserFormState');
   const btnBack = document.getElementById('btnBackToKontrakStatus');
@@ -13462,16 +13581,22 @@ async function openKontrakUserNewForm() {
   if (btnBack) btnBack.style.display = 'inline-block';
 
   try {
-    const [resAlur] = await Promise.all([
-      rpc('getAlurPengusulanDosen', [SESSION.token]).catch(() => null),
-      loadAndApplyJenisUsulanKontrakForForm_()
-    ]);
-    window._alurDosenTendikAktif = !!(resAlur && resAlur.aktif);
+    const cachedAkses = (window._kontrakMenuAksesCache && window._kontrakMenuAksesCache.token === SESSION.token && (Date.now() - window._kontrakMenuAksesCache.ts) < KONTRAK_MENU_AKSES_TTL_MS)
+      ? window._kontrakMenuAksesCache.data
+      : null;
+    if (cachedAkses && cachedAkses.alurDosenTendikAktif !== undefined) {
+      window._alurDosenTendikAktif = !!cachedAkses.alurDosenTendikAktif;
+      await loadAndApplyJenisUsulanKontrakForForm_(cachedAkses.jenisUsulanCfg || null);
+    } else {
+      const [resAlur] = await Promise.all([
+        rpc('getAlurPengusulanDosen', [SESSION.token]).catch(() => null),
+        loadAndApplyJenisUsulanKontrakForForm_()
+      ]);
+      window._alurDosenTendikAktif = !!(resAlur && resAlur.aktif);
+    }
   } catch (_) {}
 
   populateKontrakUserFormProfile();
-  toggleEvaluasiKinerjaUser();
-  onKontrakUserLayananChange();
 }
 
 function backToKontrakUserStatus() {
@@ -13496,7 +13621,10 @@ function toggleEvaluasiKinerjaUser() {
   }
 }
 
-function onKontrakUserLayananChange() {
+function onKontrakUserLayananChange(bootstrapData = null) {
+  const boot = (bootstrapData && typeof bootstrapData === 'object' && !bootstrapData.target && !bootstrapData.preventDefault)
+    ? bootstrapData
+    : null;
   const layanan = document.getElementById('kontrakUser_layanan')?.value || '';
   const subMenuSelect = document.getElementById('kontrakUser_subMenu');
   const atasanWrap = document.getElementById('kontrakUser_atasanWrap');
@@ -13515,11 +13643,11 @@ function onKontrakUserLayananChange() {
 
   if (isTendik) {
     window._dosenAtasanChangeBlocksSubmit = false;
-    loadAtasanLangsungOtomatisTendik();
+    loadAtasanLangsungOtomatisTendik(boot);
   } else if (isDosen && isAlurBertahap) {
     window._tendikAtasanChangeBlocksSubmit = false;
     bindAtasanLangsungSearch();
-    loadStatusAtasanDosenKontrak();
+    loadStatusAtasanDosenKontrak(boot);
   } else {
     window._tendikAtasanChangeBlocksSubmit = false;
     window._dosenAtasanChangeBlocksSubmit = false;
@@ -14232,7 +14360,7 @@ function applyTendikAtasanChangeState_(req) {
   }
 }
 
-async function loadAtasanLangsungOtomatisTendik() {
+async function loadAtasanLangsungOtomatisTendik(bootstrapData = null) {
   const noticeEl = document.getElementById('kontrakUser_atasanAutoNotice');
   if (!noticeEl) return;
 
@@ -14246,24 +14374,10 @@ async function loadAtasanLangsungOtomatisTendik() {
   bindTendikAtasanChangeSearch_();
   bindTendikAtasanFocusAutoCheck_();
 
-  if (loadingEl) loadingEl.style.display = 'block';
-  if (foundCard) foundCard.style.display = 'none';
-  if (errorCard) errorCard.style.display = 'none';
-  if (statusBox) statusBox.style.display = 'none';
-  if (searchWrap) searchWrap.style.display = 'none';
+  const userNip = String(document.getElementById('kontrakUser_nip')?.value || SESSION.user?.nip || SESSION.nip || '').trim();
 
-  const userNip = document.getElementById('kontrakUser_nip')?.value || SESSION.user?.nip || SESSION.nip || '';
-
-  try {
-    const [res, resChange] = await Promise.all([
-      rpc('getAtasanLangsungTendik', [SESSION.token, userNip]),
-      rpc('getStatusUbahAtasanKontrakSaya', [SESSION.token, userNip]).catch((e) => {
-        console.warn('getStatusUbahAtasanKontrakSaya:', e?.message || e);
-        return { success: true, request: null };
-      })
-    ]);
+  const applyTendikAtasanResponses = (res, changeReq) => {
     if (loadingEl) loadingEl.style.display = 'none';
-
     if (res && res.success && res.atasan) {
       const at = res.atasan;
       const atNama = at.nama_lengkap || at.nama || at.nip;
@@ -14288,8 +14402,33 @@ async function loadAtasanLangsungOtomatisTendik() {
         errorMsg: msg
       };
     }
+    applyTendikAtasanChangeState_(changeReq || null);
+  };
 
-    applyTendikAtasanChangeState_(resChange && resChange.success ? (resChange.request || null) : null);
+  if (
+    bootstrapData &&
+    bootstrapData.atasan_tendik &&
+    (!userNip || !bootstrapData.nip || userNip === String(bootstrapData.nip).trim())
+  ) {
+    applyTendikAtasanResponses(bootstrapData.atasan_tendik, bootstrapData.atasan_change_request || null);
+    return;
+  }
+
+  if (loadingEl) loadingEl.style.display = 'block';
+  if (foundCard) foundCard.style.display = 'none';
+  if (errorCard) errorCard.style.display = 'none';
+  if (statusBox) statusBox.style.display = 'none';
+  if (searchWrap) searchWrap.style.display = 'none';
+
+  try {
+    const [res, resChange] = await Promise.all([
+      rpc('getAtasanLangsungTendik', [SESSION.token, userNip]),
+      rpc('getStatusUbahAtasanKontrakSaya', [SESSION.token, userNip]).catch((e) => {
+        console.warn('getStatusUbahAtasanKontrakSaya:', e?.message || e);
+        return { success: true, request: null };
+      })
+    ]);
+    applyTendikAtasanResponses(res, resChange && resChange.success ? (resChange.request || null) : null);
   } catch (err) {
     if (loadingEl) loadingEl.style.display = 'none';
     window._tendikAtasanAutoDefault = {
@@ -14405,7 +14544,7 @@ function pilihAtasanLangsung(nip, nama, unit, jabatan) {
   if (btnSubmit) btnSubmit.setAttribute('disabled', 'disabled');
 }
 
-async function loadStatusAtasanDosenKontrak() {
+async function loadStatusAtasanDosenKontrak(bootstrapData = null) {
   const wrapEl = document.getElementById('kontrakUser_atasanWrap');
   if (!wrapEl) return;
 
@@ -14416,12 +14555,22 @@ async function loadStatusAtasanDosenKontrak() {
 
   bindDosenAtasanFocusAutoCheck_();
 
+  const userNip = (document.getElementById('kontrakUser_nip')?.value || SESSION.user?.nip || SESSION.nip || '').trim();
+  if (
+    bootstrapData &&
+    Object.prototype.hasOwnProperty.call(bootstrapData, 'atasan_change_request') &&
+    (!userNip || !bootstrapData.nip || userNip === String(bootstrapData.nip).trim())
+  ) {
+    if (loadingEl) loadingEl.style.display = 'none';
+    applyDosenAtasanChangeState_(bootstrapData.atasan_change_request || null);
+    return;
+  }
+
   if (loadingEl) loadingEl.style.display = 'block';
   if (searchBlock) searchBlock.style.display = 'none';
   if (approvedCard) approvedCard.style.display = 'none';
   if (statusBox) statusBox.style.display = 'none';
 
-  const userNip = (document.getElementById('kontrakUser_nip')?.value || SESSION.user?.nip || SESSION.nip || '').trim();
   try {
     const res = await rpc('getStatusUbahAtasanKontrakSaya', [SESSION.token, userNip]);
     if (loadingEl) loadingEl.style.display = 'none';
@@ -14948,10 +15097,11 @@ async function submitUsulanKontrak(e) {
     showToast('error', err.message || err);
   }
 }
-async function populateKontrakUserFormProfile() {
+async function populateKontrakUserFormProfile(bootstrapData = null) {
   const role = (SESSION.user && SESSION.user.role) ? SESSION.user.role : 'normal';
   const isOperator = (role === 'user');
   const isNormalUser = (role === 'normal');
+  const boot = (bootstrapData && typeof bootstrapData === 'object') ? bootstrapData : null;
   
   // Search box: ditampilkan untuk operator (role 'user') dan admin, HANYA disembunyikan untuk role 'normal' (pegawai perorangan)
   const searchWrap = document.querySelector('#kontrakUserForm .autocomplete-wrap');
@@ -15016,21 +15166,31 @@ async function populateKontrakUserFormProfile() {
       tahunEl.value = new Date().getFullYear();
     }
     toggleEvaluasiKinerjaUser();
+    onKontrakUserLayananChange(null);
     return;
   }
 
   // UNTUK ROLE NORMAL (PEGAWAI KONTRAK PERORANGAN):
   let profile = SESSION.user || {};
-  const userNip = profile.nip || SESSION.nip || '';
+  const userNip = String(profile.nip || SESSION.nip || '').trim();
+  if (!window._empFullDataCache) window._empFullDataCache = {};
 
   if (userNip) {
-    try {
-      const res = await rpc('getEmployeeFullData', [SESSION.token, userNip]);
-      if (res && (res.data || res.employee || res.nip)) {
-        const empData = res.data || res.employee || res;
-        profile = Object.assign({}, profile, empData);
-      }
-    } catch (_) {}
+    if (boot && boot.employee && (!boot.nip || String(boot.nip).trim() === userNip)) {
+      window._empFullDataCache[userNip] = boot.employee;
+      profile = Object.assign({}, profile, boot.employee);
+    } else if (window._empFullDataCache[userNip]) {
+      profile = Object.assign({}, profile, window._empFullDataCache[userNip]);
+    } else {
+      try {
+        const res = await rpc('getEmployeeFullData', [SESSION.token, userNip]);
+        if (res && (res.data || res.employee || res.nip)) {
+          const empData = res.data || res.employee || res;
+          window._empFullDataCache[userNip] = empData;
+          profile = Object.assign({}, profile, empData);
+        }
+      } catch (_) {}
+    }
   }
 
   const nipVal = profile.nip || profile.username || '';
@@ -15062,7 +15222,7 @@ async function populateKontrakUserFormProfile() {
     } else {
       layEl.value = 'Kontrak Tendik';
     }
-    onKontrakUserLayananChange();
+    onKontrakUserLayananChange(boot);
 
     if (isNormalUser && (profile.jenis_peg || profile.jenis_pegawai || jabVal)) {
       layEl.style.pointerEvents = 'none';
@@ -15144,10 +15304,16 @@ function ensureKontrakUserStatusCard_(statusState) {
   return card;
 }
 
-async function loadUsulanKontrakSaya() {
+async function loadUsulanKontrakSaya(options = {}) {
   const statusState = document.getElementById('kontrakUserStatusState');
   const formState = document.getElementById('kontrakUserFormState');
   if (!statusState || !formState) return;
+
+  const force = !!(options && options.force);
+  const token = (SESSION && SESSION.token) || '';
+  if (!force && window._usulanKontrakSayaInflight && window._usulanKontrakSayaInflight.token === token) {
+    return window._usulanKontrakSayaInflight.promise;
+  }
 
   const statusCard = ensureKontrakUserStatusCard_(statusState);
   const reqSeq = ++window._usulanKontrakSayaReqSeq;
@@ -15170,30 +15336,39 @@ async function loadUsulanKontrakSaya() {
     }
   };
 
-  try {
-    const res = await rpc('getUsulanKontrakSaya', [SESSION.token]);
-    if (reqSeq !== window._usulanKontrakSayaReqSeq) return;
-    if (res && res.success) {
-      handleUsulanKontrakSayaResult(res);
+  const runPromise = (async () => {
+    try {
+      const res = await rpc('getUsulanKontrakSaya', [token]);
+      if (reqSeq !== window._usulanKontrakSayaReqSeq) return;
+      if (res && res.success) {
+        handleUsulanKontrakSayaResult(res);
+        return;
+      }
+      renderErr({ message: res?.message || 'Gagal memuat status usulan kontrak.' });
       return;
+    } catch (err) {
+      if (reqSeq !== window._usulanKontrakSayaReqSeq) return;
+      if (typeof google !== 'undefined' && google.script && google.script.run) {
+        google.script.run
+          .withSuccessHandler(res => {
+            if (reqSeq !== window._usulanKontrakSayaReqSeq) return;
+            if (res && res.success) handleUsulanKontrakSayaResult(res);
+            else renderErr({ message: res?.message || 'Gagal memuat status usulan kontrak.' });
+          })
+          .withFailureHandler(renderErr)
+          .getUsulanKontrakSaya(token);
+        return;
+      }
+      renderErr(err);
+    } finally {
+      if (window._usulanKontrakSayaInflight && window._usulanKontrakSayaInflight.promise === runPromise) {
+        window._usulanKontrakSayaInflight = null;
+      }
     }
-    renderErr({ message: res?.message || 'Gagal memuat status usulan kontrak.' });
-    return;
-  } catch (err) {
-    if (reqSeq !== window._usulanKontrakSayaReqSeq) return;
-    if (typeof google !== 'undefined' && google.script && google.script.run) {
-      google.script.run
-        .withSuccessHandler(res => {
-          if (reqSeq !== window._usulanKontrakSayaReqSeq) return;
-          if (res && res.success) handleUsulanKontrakSayaResult(res);
-          else renderErr({ message: res?.message || 'Gagal memuat status usulan kontrak.' });
-        })
-        .withFailureHandler(renderErr)
-        .getUsulanKontrakSaya(SESSION.token);
-      return;
-    }
-    renderErr(err);
-  }
+  })();
+
+  window._usulanKontrakSayaInflight = { token, promise: runPromise };
+  return runPromise;
 }
 
 let activeUsulanSayaId = null;
@@ -15340,10 +15515,12 @@ function handleUsulanKontrakSayaResult(res) {
     if (card) card.innerHTML = '';
     if (btnBack) btnBack.style.display = 'none';
     formState.style.display = 'block';
-    loadAndApplyJenisUsulanKontrakForForm_();
-    populateKontrakUserFormProfile();
-    toggleEvaluasiKinerjaUser();
-    onKontrakUserLayananChange();
+    const boot = (res && res.bootstrap && typeof res.bootstrap === 'object') ? res.bootstrap : null;
+    if (boot && boot.alur_dosen_tendik_aktif !== undefined) {
+      window._alurDosenTendikAktif = !!boot.alur_dosen_tendik_aktif;
+    }
+    loadAndApplyJenisUsulanKontrakForForm_(boot ? boot.jenis_usulan_cfg : null);
+    populateKontrakUserFormProfile(boot);
   } else {
     formState.style.display = 'none';
     statusState.style.display = 'block';
@@ -17660,7 +17837,13 @@ let allKontrakReviewUnits = [];
 let kontrakReviewSelectedUnit = '';
 let kontrakReviewSelectedTahun = '';
 
-function loadKontrakReviewBadge() {
+function loadKontrakReviewBadge(options = {}) {
+  const force = !!(options && options.force);
+  const now = Date.now();
+  if (!force && window._kontrakReviewBadgeLastFetch && (now - window._kontrakReviewBadgeLastFetch) < 30 * 1000) {
+    return;
+  }
+  window._kontrakReviewBadgeLastFetch = now;
   rpc('getUsulanKontrakNotifikasiSummary', [SESSION.token])
     .then(res => {
       const badge = document.getElementById('kontrakReviewBadge');
@@ -17674,6 +17857,7 @@ function loadKontrakReviewBadge() {
       }
     })
     .catch(() => {
+      window._kontrakReviewBadgeLastFetch = 0;
       if (typeof google !== 'undefined' && google.script && google.script.run) {
         google.script.run
           .withSuccessHandler(res => {
@@ -17701,6 +17885,7 @@ async function loadKontrakReviewUnits() {
   let lastErr = null;
   try {
     res = await rpc('getUsulanKontrakNotifikasiSummary', [SESSION.token]);
+    if (res && res.success) window._kontrakReviewBadgeLastFetch = Date.now();
   } catch (err) {
     lastErr = err;
     console.warn('[loadKontrakReviewUnits] rpc error:', err);
