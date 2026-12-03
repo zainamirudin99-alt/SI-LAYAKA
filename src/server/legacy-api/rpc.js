@@ -465,13 +465,9 @@ function stripOrgLevelPrefix(normStr) {
   return stripped.length >= 4 ? stripped : s;
 }
 
-function extractTutamUnitCandidates(detailTutam, empEs2Norm = '') {
+function extractTutamUnitCandidates(detailTutam, empEs2Norm = '', rowJabatan = '') {
   const tutamNorm = normalizeOrgKey(detailTutam);
   if (!tutamNorm) return [];
-  const m = tutamNorm.match(/^(?:(?:plt|pjs|plh)\s+)?(?:supervisor|manajer|manager|ketua|kaprodi|kps|kepala|koordinator|subkoordinator|sub\s+koordinator|direktur)\s+(.+)$/);
-  if (!m) return [];
-  let rem = m[1].replace(/^(?:pada|di|urusan)\s+/, '').trim();
-  if (!rem) return [];
 
   const set = new Set();
   const addVariant = (v) => {
@@ -482,17 +478,35 @@ function extractTutamUnitCandidates(detailTutam, empEs2Norm = '') {
     if (stripped.length >= 4) set.add(stripped);
   };
 
-  addVariant(rem);
-  if (empEs2Norm && rem.endsWith(' ' + empEs2Norm)) {
-    addVariant(rem.slice(0, -(empEs2Norm.length + 1)).trim());
+  const m = tutamNorm.match(/^(?:(?:plt|pjs|plh)\s+)?(?:supervisor|manajer|manager|ketua|kaprodi|kps|kepala|koordinator|subkoordinator|sub\s+koordinator|direktur)\s+(.+)$/);
+  if (m) {
+    const rem = m[1].replace(/^(?:pada|di|urusan)\s+/, '').trim();
+    if (rem) {
+      addVariant(rem);
+      if (empEs2Norm && rem.endsWith(' ' + empEs2Norm)) {
+        addVariant(rem.slice(0, -(empEs2Norm.length + 1)).trim());
+      }
+    }
+    return Array.from(set);
+  }
+
+  // Format 2 sheet: kolom TUTAM berisi peran ("Supervisor"/"Manajer"/"Ketua Prodi"/"Kepala")
+  // dan kolom DETAIL TUTAM berisi nama unit langsung ("Layanan Pertunjukan Seni dan Budaya")
+  const jabNorm = normalizeOrgKey(rowJabatan);
+  const isExcludedRole = /^(?:anggota|sekretaris|wakil)\b/.test(tutamNorm) || /^(?:anggota|sekretaris|wakil)\b/.test(jabNorm);
+  if (!isExcludedRole) {
+    addVariant(tutamNorm);
+    if (empEs2Norm && tutamNorm.endsWith(' ' + empEs2Norm)) {
+      addVariant(tutamNorm.slice(0, -(empEs2Norm.length + 1)).trim());
+    }
   }
   return Array.from(set);
 }
 
-function doesTutamMatchTargetUnit(detailTutam, targetNorm, empEs2Norm = '') {
+function doesTutamMatchTargetUnit(detailTutam, targetNorm, empEs2Norm = '', rowJabatan = '') {
   if (!targetNorm || !detailTutam) return false;
   const targetStripped = stripOrgLevelPrefix(targetNorm);
-  const candidates = extractTutamUnitCandidates(detailTutam, empEs2Norm);
+  const candidates = extractTutamUnitCandidates(detailTutam, empEs2Norm, rowJabatan);
   return candidates.some((cand) => cand === targetNorm || (targetStripped.length >= 4 && cand === targetStripped));
 }
 
@@ -835,7 +849,7 @@ function resolveAtasanLangsungFallbackFromRows(rows, empOrCtx, opts = {}) {
       }
 
       // Tier 1B: cocok eksak unit di detail_tutam (untuk 600+ baris pejabat tutam ber-prodi kosong, termasuk Dosen sebagai Supervisor/Manajer)
-      if (empCtx.orgNorm && doesTutamMatchTargetUnit(row.detail_tutam || row.jabatan, empCtx.orgNorm, empCtx.unitEsIiNorm)) {
+      if (empCtx.orgNorm && doesTutamMatchTargetUnit(row.detail_tutam || row.jabatan, empCtx.orgNorm, empCtx.unitEsIiNorm, row.jabatan)) {
         tier1Tutam.push({ row, role: check.role });
         continue;
       }
@@ -851,7 +865,7 @@ function resolveAtasanLangsungFallbackFromRows(rows, empOrCtx, opts = {}) {
         }
         // Tier 2B: cocok eksak unit_es_iii pada detail_tutam jika prodi tidak menunjuk subbagian lain
         if ((!rowProdiNorm || rowProdiNorm === empCtx.unitEsIiiNorm) &&
-            doesTutamMatchTargetUnit(row.detail_tutam || row.jabatan, empCtx.unitEsIiiNorm, empCtx.unitEsIiNorm)) {
+            doesTutamMatchTargetUnit(row.detail_tutam || row.jabatan, empCtx.unitEsIiiNorm, empCtx.unitEsIiNorm, row.jabatan)) {
           tier2Tutam.push({ row, role: check.role });
         }
       }
@@ -1198,8 +1212,8 @@ function isPejabatTutamRowAllowedForContext(row, empCtx, isDosen) {
   }
 
   const tutamMatchesOwnOrg = Boolean(
-    (empCtx?.orgNorm && doesTutamMatchTargetUnit(row.detail_tutam || row.jabatan, empCtx.orgNorm, empCtx.unitEsIiNorm)) ||
-    (empCtx?.unitEsIiiNorm && doesTutamMatchTargetUnit(row.detail_tutam || row.jabatan, empCtx.unitEsIiiNorm, empCtx.unitEsIiNorm))
+    (empCtx?.orgNorm && doesTutamMatchTargetUnit(row.detail_tutam || row.jabatan, empCtx.orgNorm, empCtx.unitEsIiNorm, row.jabatan)) ||
+    (empCtx?.unitEsIiiNorm && doesTutamMatchTargetUnit(row.detail_tutam || row.jabatan, empCtx.unitEsIiiNorm, empCtx.unitEsIiNorm, row.jabatan))
   );
 
   if ((tendikRole === 'SUPERVISOR' || tendikRole === 'MANAJER') && rowProdiNorm && empCtx?.orgNorm &&
@@ -1235,28 +1249,29 @@ async function searchPejabatTutamFallback(db, queryRaw, empCtx, opts = {}) {
   const isDosen = Boolean(opts && opts.isDosen);
   const targetNip = cleanNipKey(opts?.targetNip || '');
   const q = sanitizePostgrestValue(queryRaw);
+  const qNorm = normalizeOrgKey(q);
   if (!q || q.length < 2) return [];
 
-  let rows = [];
-  try {
-    const queryBuilder = db.from('atasan_langsung').select('*');
-    const finalQuery = typeof queryBuilder.or === 'function'
-      ? queryBuilder
-          .or(`nip.ilike.%${q}%,nama_lengkap.ilike.%${q}%,jabatan.ilike.%${q}%,detail_tutam.ilike.%${q}%,prodi.ilike.%${q}%,unit_es_ii.ilike.%${q}%`)
-          .limit(40)
-      : queryBuilder.limit(200);
-    const { data, error } = await finalQuery;
-    if (error) {
-      if (isMissingRelationError(error)) return [];
-      throw error;
+  let rows = null;
+  if (!opts.skipCache) {
+    rows = getCachedRef('atasan_langsung_all_rows');
+  }
+  if (!rows) {
+    try {
+      rows = await fetchAllAtasanLangsungRows(db);
+      if (!opts.skipCache) {
+        setCachedRef('atasan_langsung_all_rows', rows, 60 * 1000);
+      }
+    } catch (err) {
+      if (!isMissingRelationError(err)) {
+        console.warn('[searchPejabatTutamFallback] Error querying atasan_langsung:', err.message);
+      }
+      return [];
     }
-    rows = Array.isArray(data) ? data : [];
-  } catch (err) {
-    console.warn('[searchPejabatTutamFallback] Error querying atasan_langsung:', err.message);
-    return [];
   }
 
   const qLower = q.toLowerCase();
+  const qTokens = qNorm ? qNorm.split(' ').filter(Boolean) : [];
   const bestByNip = new Map();
 
   for (const row of rows) {
@@ -1271,8 +1286,11 @@ async function searchPejabatTutamFallback(db, queryRaw, empCtx, opts = {}) {
     const unitEs2 = String(row.unit_es_ii || '').trim();
     const detailTutam = String(row.detail_tutam || '').trim();
     const jab = String(detailTutam || row.jabatan || '').trim();
-    const haystack = `${nip} ${nama} ${jab} ${row.jabatan || ''} ${prodi} ${unitEs3} ${unitEs2}`.toLowerCase();
-    if (!haystack.includes(qLower)) continue;
+    const rawHaystack = `${nip} ${nama} ${jab} ${row.jabatan || ''} ${prodi} ${unitEs3} ${unitEs2}`;
+    const normHaystack = normalizeOrgKey(rawHaystack);
+    const rawMatch = rawHaystack.toLowerCase().includes(qLower);
+    const tokenMatch = qTokens.length > 0 && qTokens.every((t) => normHaystack.includes(t));
+    if (!rawMatch && !tokenMatch) continue;
 
     const rank = rankPejabatTutamRow(row, empCtx);
     const prev = bestByNip.get(nip);

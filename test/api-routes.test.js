@@ -2391,4 +2391,98 @@ describe("Pemisahan Sistem Atasan Langsung Tendik & Dosen (Kontrak -> Usulan Kon
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("Sheet 8 kolom (TUTAM + DETAIL TUTAM terpisah): Drs.Mulyo Hadi Purnomo (Supervisor + bare detail_tutam) termigrasi, cocok otomatis, dan ditemukan saat cari 'Drs. Mulyo'", async () => {
+    const {
+      resolveAtasanTendik,
+      searchPejabatTutamFallback,
+      extractEmployeeOrgContext,
+      clearAtasanSplitCaches,
+    } = rpcHandler._internals;
+    clearAtasanSplitCaches();
+
+    const root = path.resolve(__dirname, "..");
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "atasan-8col-"));
+    try {
+      const sheetCsv = path.join(tmpDir, "Atasan_Langsung.csv");
+      fs.writeFileSync(
+        sheetCsv,
+        [
+          "NO,NAMA LENGKAP,NIP,TUTAM,DETAIL TUTAM,FAKULTAS,DEPARTEMEN,PRODI",
+          "1,Drs.Mulyo Hadi Purnomo M.Hum.,196401011990031001,Supervisor,Layanan Pertunjukan Seni dan Budaya,Fakultas Ilmu Budaya,,",
+          "2,Prof. Heru Susanto,197505291998021001,Anggota Senat Akademik,Anggota Senat Akademik Komisi I,Fakultas Teknik,,",
+          "3,Prof. Heru Susanto,197505291998021001,Anggota Senat Akademik,Anggota Senat Akademik Komisi II,Fakultas Teknik,,",
+        ].join("\n"),
+        "utf8"
+      );
+
+      // 1. Mode --all: semua 3 baris termigrasi tanpa konflik Anggota Senat Akademik yang beda DETAIL TUTAM
+      const outAll = execFileSync(
+        process.execPath,
+        [path.join(root, "scripts", "audit-migrate-atasan.mjs"), `--all=${sheetCsv}`],
+        { encoding: "utf8" }
+      );
+      const parsedAll = JSON.parse(outAll);
+      assert.strictEqual(parsedAll.summary.allPejabatTutam.totalSheet, 3);
+      assert.strictEqual(parsedAll.summary.allPejabatTutam.validCount, 3, "TUTAM tidak boleh menimpa DETAIL TUTAM; 3 baris unik wajib termigrasi semua");
+
+      // 2. Mode --tendik: Drs.Mulyo (TUTAM=Supervisor, PRODI kosong, DETAIL TUTAM=Layanan Pertunjukan Seni dan Budaya) wajib lolos migrasi Tendik!
+      const outTendik = execFileSync(
+        process.execPath,
+        [path.join(root, "scripts", "audit-migrate-atasan.mjs"), `--tendik=${sheetCsv}`],
+        { encoding: "utf8" }
+      );
+      const parsedTendik = JSON.parse(outTendik);
+      assert.strictEqual(parsedTendik.summary.tendik.validCount, 1);
+      assert.strictEqual(parsedTendik.summary.tendik.unitAtauProdiKosong, 0);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    // 3. Auto-resolve Format 2 (jabatan="Supervisor", detail_tutam="Layanan Pertunjukan Seni dan Budaya", prodi=null)
+    const dbFormat2 = createSplitAtasanMockDb({
+      tendikRows: [],
+      legacyRows: [
+        {
+          id: 701,
+          nip: "196401011990031001",
+          nama_lengkap: "Drs.Mulyo Hadi Purnomo, M.Hum.",
+          jenis_peg: "Dosen",
+          jabatan: "Supervisor",
+          unit_es_ii: "Fakultas Ilmu Budaya",
+          unit_es_ii_norm: "fakultas ilmu budaya",
+          prodi: null,
+          prodi_norm: "",
+          detail_tutam: "Layanan Pertunjukan Seni dan Budaya",
+          aktif: true,
+        },
+        {
+          id: 702,
+          nip: "197505291998021001",
+          nama_lengkap: "Prof. Heru Susanto",
+          jabatan: "Sekretaris",
+          unit_es_ii: "Direktorat Kemahasiswaan dan Alumni",
+          prodi: null,
+          detail_tutam: "Layanan Pertunjukan Seni dan Budaya",
+          aktif: true,
+        },
+      ],
+    });
+
+    const empDimas = {
+      nip: "200201080225091039",
+      unit_es_ii: "Direktorat Kemahasiswaan dan Alumni",
+      unit_es_iv: "Layanan Pertunjukan Seni dan Budaya",
+    };
+    const rAuto = await resolveAtasanTendik(dbFormat2, empDimas, { skipCache: true });
+    assert.strictEqual(rAuto.success, true);
+    assert.strictEqual(rAuto.jabatan_level, "SUPERVISOR");
+    assert.strictEqual(rAuto.atasan.nip, "196401011990031001", "Sekretaris tidak boleh mengalahkan/membuat ambigu Supervisor");
+
+    // 4. Pencarian 'Drs. Mulyo' (dengan spasi) menemukan 'Drs.Mulyo Hadi Purnomo, M.Hum.' (tanpa spasi setelah Drs.)
+    const ctx = extractEmployeeOrgContext(empDimas, { isDosen: false });
+    const searchHit = await searchPejabatTutamFallback(dbFormat2, "Drs. Mulyo", ctx, { isDosen: false, targetNip: empDimas.nip, skipCache: true });
+    assert.strictEqual(searchHit.length, 1);
+    assert.strictEqual(searchHit[0].nip, "196401011990031001");
+  });
 });
