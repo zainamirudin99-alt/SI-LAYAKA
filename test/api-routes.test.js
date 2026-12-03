@@ -1843,10 +1843,17 @@ describe("Pemisahan Sistem Atasan Langsung Tendik & Dosen (Kontrak -> Usulan Kon
     const pLegacy = await findAtasanMasterProfileByNip(dbSplit, "19700009", { isDosen: false, skipCache: true });
     assert.strictEqual(pLegacy.detail_tutam, "Tutam Historis");
 
-    // Saat tabel baru ADA tetapi unit tidak ditemukan -> TIDAK boleh diam-diam jatuh ke tabel lama!
-    const noSilentFallback = await resolveAtasanTendik(dbSplit, { unit_es_iv: "Unit Lama" }, { skipCache: true });
-    assert.strictEqual(noSilentFallback.success, false);
-    assert.strictEqual(noSilentFallback.not_found, true);
+    // Saat tidak ada di atasan_langsung_tendik -> otomatis fallback ke atasan_langsung sesuai unit_es_iv / prodi!
+    const fallbackFound = await resolveAtasanTendik(dbSplit, { unit_es_iv: "Unit Lama" }, { skipCache: true });
+    assert.strictEqual(fallbackFound.success, true);
+    assert.strictEqual(fallbackFound.source, "atasan_langsung");
+    assert.strictEqual(fallbackFound.matched_by, "unit_es_iv");
+    assert.strictEqual(fallbackFound.atasan.nip, "19700009");
+
+    // Jika tidak ada di atasan_langsung_tendik MAUPUN atasan_langsung -> tetap not_found
+    const trulyMissing = await resolveAtasanTendik(dbSplit, { unit_es_iv: "Unit Tidak Ada Sama Sekali" }, { skipCache: true });
+    assert.strictEqual(trulyMissing.success, false);
+    assert.strictEqual(trulyMissing.not_found, true);
 
     // Saat feature flag rollback ATASAN_SPLIT_SOURCE_MODE = 'legacy' -> membaca tabel lama `atasan_langsung`
     const dbLegacyMode = createSplitAtasanMockDb({
@@ -2037,17 +2044,21 @@ describe("Pemisahan Sistem Atasan Langsung Tendik & Dosen (Kontrak -> Usulan Kon
     const mig2NoComments = mig2Sql.replace(/--.*$/gm, "");
     assert.doesNotMatch(mig2NoComments, /DROP\s+TABLE/i);
 
+    const mig3Sql = fs.readFileSync(path.join(root, "supabase", "migrations", "20261203000003_atasan_langsung_unit_es_iii.sql"), "utf8");
+    assert.match(mig3Sql, /ADD COLUMN IF NOT EXISTS unit_es_iii\b/);
+    assert.match(mig3Sql, /ADD COLUMN IF NOT EXISTS unit_es_iii_norm\b/);
+
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "atasan-all-"));
     try {
       const allCsv = path.join(tmpDir, "Atasan_Langsung.csv");
       fs.writeFileSync(
         allCsv,
         [
-          "NIP,Nama Lengkap,Pangkat,Golongan,Jabatan,Unit Es II,Prodi,Detail Tutam",
-          "196801012000031001,Prof. Dekan FT,Pembina Utama,IV/e,Guru Besar,Fakultas Teknik,,Dekan Fakultas Teknik",
-          "197001012001031002,Dr. Wadek I FT,Pembina,IV/a,Lektor Kepala,Fakultas Teknik,,Wakil Dekan I Fakultas Teknik",
-          "197101012002031003,Dr. Kaprodi Sipil,Pembina,IV/a,Lektor Kepala,Fakultas Teknik,S1 Teknik Sipil,Ketua Prodi S1 Teknik Sipil",
-          "197201012003031004,Dr. Sekprodi Sipil,Penata,III/d,Lektor,Fakultas Teknik,S1 Teknik Sipil,Sekretaris Prodi S1 Teknik Sipil",
+          "NIP,Nama Lengkap,Pangkat,Golongan,Jabatan,Unit Es II,Bagian,Prodi,Detail Tutam",
+          "196801012000031001,Prof. Dekan FT,Pembina Utama,IV/e,Guru Besar,Fakultas Teknik,,,Dekan Fakultas Teknik",
+          "197001012001031002,Dr. Kabag Kemahasiswaan,Pembina,IV/a,Kepala Bagian,Direktorat Kemahasiswaan dan Alumni,Bagian Kemahasiswaan,,Kepala Bagian Kemahasiswaan",
+          "197101012002031003,Dr. Kaprodi Sipil,Pembina,IV/a,Lektor Kepala,Fakultas Teknik,Departemen Teknik Sipil,S1 Teknik Sipil,Ketua Prodi S1 Teknik Sipil",
+          "197201012003031004,Dr. Sekprodi Sipil,Penata,III/d,Lektor,Fakultas Teknik,Departemen Teknik Sipil,S1 Teknik Sipil,Sekretaris Prodi S1 Teknik Sipil",
         ].join("\n"),
         "utf8"
       );
@@ -2063,5 +2074,153 @@ describe("Pemisahan Sistem Atasan Langsung Tendik & Dosen (Kontrak -> Usulan Kon
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it("Auto-fallback atasan_langsung berjenjang (unit_es_iv/prodi/subbagian -> unit_es_iii/bagian/departemen) menangani kasus Layanan Pertunjukan Seni dan Budaya tanpa bocor antar subbagian", async () => {
+    const {
+      resolveAtasanTendik,
+      resolveAtasanDosen,
+      clearAtasanSplitCaches,
+    } = rpcHandler._internals;
+    clearAtasanSplitCaches();
+
+    // Skenario 1: Tendik unit_es_iv="Layanan Pertunjukan Seni dan Budaya" ada di tabel `atasan_langsung` (kolom prodi)
+    const dbEs4Match = createSplitAtasanMockDb({
+      tendikRows: [],
+      legacyRows: [
+        {
+          id: 1,
+          nip: "198205012008011001",
+          nama_lengkap: "Kepala Layanan Seni",
+          jabatan: "Koordinator Layanan",
+          unit_es_ii: "Direktorat Kemahasiswaan dan Alumni",
+          unit_es_ii_norm: "direktorat kemahasiswaan dan alumni",
+          prodi: "Layanan Pertunjukan Seni dan Budaya",
+          prodi_norm: "layanan pertunjukan seni dan budaya",
+          detail_tutam: "Kepala Layanan Pertunjukan Seni dan Budaya",
+          aktif: true,
+        },
+      ],
+    });
+    const rEs4 = await resolveAtasanTendik(
+      dbEs4Match,
+      {
+        nip: "200201080225091039",
+        unit_es_ii: "Direktorat Kemahasiswaan dan Alumni",
+        unit_es_iii: "Bagian Kemahasiswaan",
+        unit_es_iv: "Layanan Pertunjukan Seni dan Budaya",
+      },
+      { skipCache: true }
+    );
+    assert.strictEqual(rEs4.success, true);
+    assert.strictEqual(rEs4.source, "atasan_langsung");
+    assert.strictEqual(rEs4.matched_by, "unit_es_iv");
+    assert.strictEqual(rEs4.atasan.nip, "198205012008011001");
+
+    // Skenario 2: unit_es_iv tidak ada di tendik maupun atasan_langsung.prodi -> jatuh ke unit_es_iii (Bagian/Departemen)
+    // Pastikan subbagian lain di Bagian sama TIDAK bocor!
+    const dbEs3Match = createSplitAtasanMockDb({
+      tendikRows: [],
+      dosenRows: [],
+      legacyRows: [
+        {
+          id: 10,
+          nip: "198301012009011010",
+          nama_lengkap: "Kepala Subbagian Beasiswa",
+          jabatan: "Kepala Subbagian",
+          unit_es_ii: "Direktorat Kemahasiswaan dan Alumni",
+          unit_es_iii: "Bagian Kemahasiswaan",
+          unit_es_iii_norm: "bagian kemahasiswaan",
+          prodi: "Subbagian Beasiswa",
+          prodi_norm: "subbagian beasiswa",
+          detail_tutam: "Kepala Subbagian Beasiswa",
+          aktif: true,
+        },
+        {
+          id: 11,
+          nip: "197401012000031011",
+          nama_lengkap: "Kepala Bagian Kemahasiswaan",
+          jabatan: "Kepala Bagian",
+          unit_es_ii: "Direktorat Kemahasiswaan dan Alumni",
+          unit_es_iii: "Bagian Kemahasiswaan",
+          unit_es_iii_norm: "bagian kemahasiswaan",
+          prodi: null,
+          prodi_norm: "",
+          detail_tutam: "Kepala Bagian Kemahasiswaan",
+          aktif: true,
+        },
+        // Contoh sheet lama menyimpan nama Departemen di kolom `prodi`
+        {
+          id: 12,
+          nip: "197201011998031012",
+          nama_lengkap: "Dr. Ketua Departemen Sipil",
+          jabatan: "Lektor Kepala",
+          unit_es_ii: "Fakultas Teknik",
+          prodi: "Departemen Teknik Sipil",
+          prodi_norm: "departemen teknik sipil",
+          detail_tutam: "Ketua Departemen Teknik Sipil",
+          aktif: true,
+        },
+        // Supervisor pada Departemen Teknik Sipil -> WAJIB ditolak untuk Dosen!
+        {
+          id: 13,
+          nip: "198501012010011013",
+          nama_lengkap: "Supervisor Sipil",
+          jabatan: "Supervisor",
+          unit_es_ii: "Fakultas Teknik",
+          prodi: "Departemen Teknik Sipil",
+          prodi_norm: "departemen teknik sipil",
+          detail_tutam: "Supervisor Akademik",
+          aktif: true,
+        },
+      ],
+    });
+
+    const rEs3Tendik = await resolveAtasanTendik(
+      dbEs3Match,
+      {
+        nip: "200201080225091039",
+        unit_es_ii: "Direktorat Kemahasiswaan dan Alumni",
+        unit_es_iii: "Bagian Kemahasiswaan",
+        unit_es_iv: "Layanan Pertunjukan Seni dan Budaya",
+      },
+      { skipCache: true }
+    );
+    assert.strictEqual(rEs3Tendik.success, true);
+    assert.strictEqual(rEs3Tendik.source, "atasan_langsung");
+    assert.strictEqual(rEs3Tendik.matched_by, "unit_es_iii");
+    assert.strictEqual(rEs3Tendik.atasan.nip, "197401012000031011", "Harus memilih Kepala Bagian, bukan Kepala Subbagian lain");
+
+    // Skenario 3: Dosen tidak punya Kaprodi di atasan_langsung_dosen -> fallback ke Ketua Departemen di atasan_langsung (Supervisor tetap ditolak)
+    const rEs3Dosen = await resolveAtasanDosen(
+      dbEs3Match,
+      {
+        nip: "H.7.199401012023011001",
+        jenis_peg: "Dosen",
+        unit_es_ii: "Fakultas Teknik",
+        unit_es_iii: "Departemen Teknik Sipil",
+        unit_es_iv: "S2 Teknik Sipil",
+      },
+      { skipCache: true }
+    );
+    assert.strictEqual(rEs3Dosen.success, true);
+    assert.strictEqual(rEs3Dosen.source, "atasan_langsung");
+    assert.strictEqual(rEs3Dosen.matched_by, "unit_es_iii");
+    assert.strictEqual(rEs3Dosen.atasan.nip, "197201011998031012");
+
+    // Skenario 4: Primary ambigu di atasan_langsung_tendik TIDAK BOLEH ditutup oleh fallback atasan_langsung
+    const dbPrimaryAmbig = createSplitAtasanMockDb({
+      tendikRows: [
+        { id: 1, nip: "198001", nama_lengkap: "Sup 1", jabatan: "Supervisor", jabatan_level: "SUPERVISOR", unit_kerja: "Unit Z", unit_norm: "unit z", aktif: true },
+        { id: 2, nip: "198002", nama_lengkap: "Sup 2", jabatan: "Supervisor", jabatan_level: "SUPERVISOR", unit_kerja: "Unit Z", unit_norm: "unit z", aktif: true },
+      ],
+      legacyRows: [
+        { id: 9, nip: "197001", nama_lengkap: "Kabag Z", jabatan: "Kepala Bagian", prodi: "Unit Z", prodi_norm: "unit z", aktif: true },
+      ],
+    });
+    const rAmbigStay = await resolveAtasanTendik(dbPrimaryAmbig, { unit_es_iv: "Unit Z" }, { skipCache: true });
+    assert.strictEqual(rAmbigStay.success, false);
+    assert.strictEqual(rAmbigStay.ambiguous, true);
+    assert.strictEqual(rAmbigStay.reason, "AMBIGUOUS_SUPERVISOR");
   });
 });

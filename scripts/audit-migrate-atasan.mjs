@@ -117,7 +117,8 @@ function mapCol(hKey, mode, hasExplicitEs2 = false) {
     if (["prodi_kode", "kode_prodi", "id_prodi"].includes(hKey)) return "prodi_kode";
     if (["prodi", "program_studi", "nama_prodi", "unit_es_iv", "jurusan", "departemen"].includes(hKey)) return "prodi";
   } else {
-    if (["prodi", "program_studi", "nama_prodi", "unit_es_iv", "unit_es_4", "jurusan", "departemen", "bagian", "subbagian", "sub_unit", "unit_es_iii"].includes(hKey)) return "prodi";
+    if (["unit_es_iii", "unit_esiii", "unit_es_3", "unit_eselon_iii", "bagian", "departemen", "bidang", "subdirektorat"].includes(hKey)) return "unit_es_iii";
+    if (["prodi", "program_studi", "nama_prodi", "unit_es_iv", "unit_esiv", "unit_es_4", "jurusan", "subbagian", "sub_bagian", "sub_unit", "layanan"].includes(hKey)) return "prodi";
     if (["unit", "unit_kerja"].includes(hKey)) return hasExplicitEs2 ? "prodi" : "unit_es_ii";
   }
   return null;
@@ -160,6 +161,7 @@ function auditDataset(filePath, mode) {
 
     if (mode === "all") {
       const prodiNorm = normalizeOrgKey(obj.prodi);
+      const unitEs3Norm = normalizeOrgKey(obj.unit_es_iii);
       const unitEs2Norm = normalizeOrgKey(obj.unit_es_ii);
       const tutamKey = normalizeOrgKey(obj.detail_tutam || obj.jabatan || "");
       if (!prodiNorm) report.tanpaProdi++;
@@ -175,6 +177,8 @@ function auditDataset(filePath, mode) {
         jabatan: obj.jabatan || null,
         unit_es_ii: obj.unit_es_ii || null,
         unit_es_ii_norm: unitEs2Norm,
+        unit_es_iii: unitEs3Norm ? obj.unit_es_iii : null,
+        unit_es_iii_norm: unitEs3Norm,
         prodi: prodiNorm ? obj.prodi : null,
         prodi_norm: prodiNorm,
         detail_tutam: obj.detail_tutam || null,

@@ -382,6 +382,8 @@ function extractEmployeeOrgContext(empOrUnit, opts = {}) {
       orgNorm,
       orgKode: '',
       orgKodeNorm: '',
+      unitEsIii: '',
+      unitEsIiiNorm: '',
       unitEsIi: '',
       unitEsIiNorm: '',
       sourceField: isDosen ? 'prodi' : 'unit_es_iv'
@@ -390,6 +392,8 @@ function extractEmployeeOrgContext(empOrUnit, opts = {}) {
   const emp = (empOrUnit && typeof empOrUnit === 'object') ? empOrUnit : {};
   const unitEsIi = String(emp.unit_es_ii || '').trim();
   const unitEsIiNorm = normalizeOrgKey(unitEsIi);
+  const unitEsIii = String(emp.unit_es_iii || emp.bagian || emp.departemen || '').trim();
+  const unitEsIiiNorm = normalizeOrgKey(unitEsIii);
 
   let rawName = '';
   let rawKode = '';
@@ -402,7 +406,7 @@ function extractEmployeeOrgContext(empOrUnit, opts = {}) {
       rawName = String(emp.program_studi).trim();
       sourceField = 'program_studi';
     } else {
-      rawName = String(emp.unit_es_iv || '').trim();
+      rawName = String(emp.unit_es_iv || emp.subbagian || '').trim();
       sourceField = 'unit_es_iv';
     }
     rawKode = String(emp.prodi_kode || emp.kode_prodi || '').trim();
@@ -411,7 +415,7 @@ function extractEmployeeOrgContext(empOrUnit, opts = {}) {
       rawName = String(emp.unit_kerja).trim();
       sourceField = 'unit_kerja';
     } else {
-      rawName = String(emp.unit_es_iv || '').trim();
+      rawName = String(emp.unit_es_iv || emp.subbagian || '').trim();
       sourceField = 'unit_es_iv';
     }
     rawKode = String(emp.unit_kode || emp.kode_unit || '').trim();
@@ -425,6 +429,8 @@ function extractEmployeeOrgContext(empOrUnit, opts = {}) {
     orgNorm,
     orgKode: orgKodeNorm ? rawKode : '',
     orgKodeNorm,
+    unitEsIii: unitEsIiiNorm ? unitEsIii : '',
+    unitEsIiiNorm,
     unitEsIi: unitEsIiNorm ? unitEsIi : '',
     unitEsIiNorm,
     sourceField
@@ -455,7 +461,7 @@ function doesRowMatchOrgContext(row, empCtx, isDosen) {
 function formatMasterAtasanResult(row, empCtx, jabatanLevel, isDosen) {
   const nip = cleanNipKey(row.nip);
   const nama = String(row.nama_lengkap || row.nama || nip).trim();
-  const orgLabel = String((isDosen ? row.prodi : (row.unit_kerja || row.prodi)) || empCtx.orgName || '').trim();
+  const orgLabel = String((isDosen ? row.prodi : (row.unit_kerja || row.prodi)) || row.unit_es_iii || empCtx.orgName || empCtx.unitEsIii || '').trim();
   return {
     nip,
     nama_lengkap: nama,
@@ -464,6 +470,7 @@ function formatMasterAtasanResult(row, empCtx, jabatanLevel, isDosen) {
     jabatan: String(row.jabatan || '').trim(),
     jabatan_level: jabatanLevel,
     unit_es_ii: String(row.unit_es_ii || '').trim(),
+    unit_es_iii: String(row.unit_es_iii || '').trim(),
     unit_kerja: isDosen ? '' : orgLabel,
     prodi: orgLabel,
     unit_kode: isDosen ? '' : String(row.unit_kode || '').trim(),
@@ -664,6 +671,153 @@ function clearAtasanSplitCaches() {
   invalidateCachedRef('atasan_split_source_mode');
   invalidateCachedRef('atasan_tendik:');
   invalidateCachedRef('atasan_dosen:');
+  invalidateCachedRef('atasan_langsung_all_rows');
+}
+
+function pickUnambiguousAtasanLangsungTier(matchedEntries, empCtx, { isDosen, matchedBy, unitLabel }) {
+  if (!matchedEntries || matchedEntries.length === 0) return null;
+
+  const byNip = new Map();
+  for (const entry of matchedEntries) {
+    const nip = cleanNipKey(entry.row.nip);
+    if (nip && !byNip.has(nip)) byNip.set(nip, entry);
+  }
+  const unique = Array.from(byNip.values());
+
+  let chosen = null;
+  if (unique.length === 1) {
+    chosen = unique[0];
+  } else if (!isDosen) {
+    const sups = unique.filter((e) => e.role === 'SUPERVISOR');
+    const mans = unique.filter((e) => e.role === 'MANAJER');
+    if (sups.length === 1) chosen = sups[0];
+    else if (sups.length === 0 && mans.length === 1) chosen = mans[0];
+  } else {
+    const kaps = unique.filter((e) => e.role === 'KETUA_PRODI');
+    if (kaps.length === 1) chosen = kaps[0];
+  }
+
+  if (chosen) {
+    const formatted = formatMasterAtasanResult(chosen.row, empCtx, chosen.role || 'PEJABAT_TUTAM', isDosen);
+    return {
+      success: true,
+      ambiguous: false,
+      not_found: false,
+      source: 'atasan_langsung',
+      matched_by: matchedBy,
+      jabatan_level: chosen.role || 'PEJABAT_TUTAM',
+      prodi: unitLabel,
+      unit_es_iv: unitLabel,
+      unit_kerja: isDosen ? '' : unitLabel,
+      atasan: formatted
+    };
+  }
+
+  const levelDesc = matchedBy === 'unit_es_iii' ? 'Bagian / Departemen (unit_es_iii)' : 'Unit Kerja / Prodi (unit_es_iv)';
+  return {
+    success: false,
+    ambiguous: true,
+    multiple: true,
+    not_found: false,
+    source: 'atasan_langsung',
+    matched_by: matchedBy,
+    reason: matchedBy === 'unit_es_iii' ? 'AMBIGUOUS_ATASAN_LANGSUNG_ES3' : 'AMBIGUOUS_ATASAN_LANGSUNG_ES4',
+    prodi: unitLabel,
+    unit_es_iv: unitLabel,
+    unit_kerja: isDosen ? '' : unitLabel,
+    candidates: unique.map((e) => formatMasterAtasanResult(e.row, empCtx, e.role || 'PEJABAT_TUTAM', isDosen)),
+    message: `Terdeteksi lebih dari satu Pejabat Tugas Tambahan (${unique.length} kandidat) pada ${levelDesc} "${unitLabel}" di tabel Atasan Langsung. Penentuan otomatis dihentikan — hubungi Administrator Kepegawaian untuk pemeriksaan data.`
+  };
+}
+
+function resolveAtasanLangsungFallbackFromRows(rows, empOrCtx, opts = {}) {
+  const isDosen = Boolean(opts && opts.isDosen);
+  const empCtx = (empOrCtx && typeof empOrCtx === 'object' && Object.prototype.hasOwnProperty.call(empOrCtx, 'orgNorm'))
+    ? empOrCtx
+    : extractEmployeeOrgContext(empOrCtx, { isDosen });
+
+  if (!empCtx.orgNorm && !empCtx.unitEsIiiNorm) {
+    return { success: false, not_found: true, ambiguous: false, reason: 'MISSING_ORG' };
+  }
+
+  const tier1Matches = [];
+  const tier2Matches = [];
+
+  for (const row of (Array.isArray(rows) ? rows : [])) {
+    if (!row || row.aktif === false) continue;
+    const check = isPejabatTutamRowAllowedForContext(row, empCtx, isDosen);
+    if (!check.allowed) continue;
+
+    const rowEs2Norm = normalizeOrgKey(row.unit_es_ii_norm || row.unit_es_ii || '');
+    if (empCtx.unitEsIiNorm && rowEs2Norm && empCtx.unitEsIiNorm !== rowEs2Norm) continue;
+
+    const rowProdiNorm = normalizeOrgKey(row.prodi_norm || row.prodi || row.unit_es_iv || row.subbagian || '');
+    const rowEs3Norm = normalizeOrgKey(row.unit_es_iii_norm || row.unit_es_iii || row.bagian || row.departemen || '');
+
+    // Tier 1: cocok eksak kolom prodi / unit_es_iv / subbagian
+    if (empCtx.orgNorm && rowProdiNorm && rowProdiNorm === empCtx.orgNorm) {
+      tier1Matches.push({ row, role: check.role });
+      continue;
+    }
+
+    // Tier 2: cocok eksak kolom unit_es_iii / bagian / departemen (tanpa bocor ke subbagian/prodi lain)
+    if (empCtx.unitEsIiiNorm) {
+      const matchEs3Col = rowEs3Norm && rowEs3Norm === empCtx.unitEsIiiNorm &&
+        (!rowProdiNorm || rowProdiNorm === empCtx.unitEsIiiNorm || (empCtx.orgNorm && rowProdiNorm === empCtx.orgNorm));
+      const matchProdiAsEs3 = rowProdiNorm && rowProdiNorm === empCtx.unitEsIiiNorm;
+      if (matchEs3Col || matchProdiAsEs3) {
+        tier2Matches.push({ row, role: check.role });
+      }
+    }
+  }
+
+  if (tier1Matches.length > 0) {
+    return pickUnambiguousAtasanLangsungTier(tier1Matches, empCtx, {
+      isDosen,
+      matchedBy: 'unit_es_iv',
+      unitLabel: empCtx.orgName
+    });
+  }
+
+  if (tier2Matches.length > 0) {
+    return pickUnambiguousAtasanLangsungTier(tier2Matches, empCtx, {
+      isDosen,
+      matchedBy: 'unit_es_iii',
+      unitLabel: empCtx.unitEsIii
+    });
+  }
+
+  return { success: false, not_found: true, ambiguous: false, reason: 'NOT_FOUND' };
+}
+
+async function resolveFromAtasanLangsungByHierarchy(db, empCtx, opts = {}) {
+  const isDosen = Boolean(opts && opts.isDosen);
+  if (!empCtx.orgNorm && !empCtx.unitEsIiiNorm) {
+    return { success: false, not_found: true, ambiguous: false };
+  }
+
+  let allRows = null;
+  if (!opts.skipCache) {
+    allRows = getCachedRef('atasan_langsung_all_rows');
+  }
+  if (!allRows) {
+    try {
+      const { data, error } = await db.from('atasan_langsung').select('*');
+      if (error) {
+        if (isMissingRelationError(error)) return { success: false, not_found: true, ambiguous: false };
+        throw error;
+      }
+      allRows = Array.isArray(data) ? data : [];
+      if (!opts.skipCache) {
+        setCachedRef('atasan_langsung_all_rows', allRows, 60 * 1000);
+      }
+    } catch (err) {
+      console.warn('[resolveFromAtasanLangsungByHierarchy] Error querying atasan_langsung:', err.message);
+      return { success: false, not_found: true, ambiguous: false };
+    }
+  }
+
+  return resolveAtasanLangsungFallbackFromRows(allRows, empCtx, { isDosen });
 }
 
 async function queryLegacyAtasanByNormalizedUnit(db, empCtx) {
@@ -755,12 +909,12 @@ async function fetchMasterRowsForContext(db, tableName, empCtx, isDosen) {
 
 async function resolveAtasanTendik(db, empOrUnit, opts = {}) {
   const empCtx = extractEmployeeOrgContext(empOrUnit, { isDosen: false });
-  if (!empCtx.orgNorm && !empCtx.orgKodeNorm) {
+  if (!empCtx.orgNorm && !empCtx.orgKodeNorm && !empCtx.unitEsIiiNorm) {
     return resolveAtasanTendikFromRows([], empCtx);
   }
 
   const mode = opts.forceMode || await getAtasanSplitSourceMode(db, opts);
-  const cacheKey = `atasan_tendik:${mode}:${empCtx.orgKodeNorm}:${empCtx.unitEsIiNorm}:${empCtx.orgNorm}`;
+  const cacheKey = `atasan_tendik:${mode}:${empCtx.orgKodeNorm}:${empCtx.unitEsIiNorm}:${empCtx.unitEsIiiNorm}:${empCtx.orgNorm}`;
   if (!opts.skipCache) {
     const cached = getCachedRef(cacheKey);
     if (cached) return cached;
@@ -773,32 +927,51 @@ async function resolveAtasanTendik(db, empOrUnit, opts = {}) {
   }
 
   let rows = [];
-  try {
-    rows = await fetchMasterRowsForContext(db, 'atasan_langsung_tendik', empCtx, false);
-  } catch (dbErr) {
-    if (isMissingRelationError(dbErr)) {
-      console.warn('[resolveAtasanTendik] Tabel atasan_langsung_tendik belum tersedia, fallback sementara ke tabel lama:', dbErr.message);
-      const fallbackRes = await queryLegacyAtasanByNormalizedUnit(db, empCtx);
-      return Object.assign({}, fallbackRes, { fallback_legacy: true });
+  if (empCtx.orgNorm || empCtx.orgKodeNorm) {
+    try {
+      rows = await fetchMasterRowsForContext(db, 'atasan_langsung_tendik', empCtx, false);
+    } catch (dbErr) {
+      if (isMissingRelationError(dbErr)) {
+        console.warn('[resolveAtasanTendik] Tabel atasan_langsung_tendik belum tersedia, fallback sementara ke tabel lama:', dbErr.message);
+        const fallbackRes = await queryLegacyAtasanByNormalizedUnit(db, empCtx);
+        return Object.assign({}, fallbackRes, { fallback_legacy: true });
+      }
+      console.warn('[resolveAtasanTendik] Error querying atasan_langsung_tendik:', dbErr.message);
+      return {
+        success: false,
+        unit_es_iv: empCtx.orgName || empCtx.orgKode,
+        message: 'Gagal mencari Atasan Langsung Tendik di database: ' + dbErr.message
+      };
     }
-    console.warn('[resolveAtasanTendik] Error querying atasan_langsung_tendik:', dbErr.message);
-    return {
-      success: false,
-      unit_es_iv: empCtx.orgName || empCtx.orgKode,
-      message: 'Gagal mencari Atasan Langsung Tendik di database: ' + dbErr.message
-    };
   }
 
   const resolved = resolveAtasanTendikFromRows(rows, empOrUnit);
-  if (resolved.success && !opts.skipCache) {
-    setCachedRef(cacheKey, resolved, 60 * 1000);
+  if (resolved.success) {
+    if (!opts.skipCache) setCachedRef(cacheKey, resolved, 60 * 1000);
+    return resolved;
   }
+
+  // Fallback ke tabel `atasan_langsung` (kolom prodi/unit_es_iv/subbagian lalu unit_es_iii/bagian/departemen)
+  // hanya jika tidak ditemukan di `atasan_langsung_tendik` (bukan saat primary ambigu)
+  if (resolved.not_found && opts.disableAtasanLangsungFallback !== true) {
+    const tutamFallback = await resolveFromAtasanLangsungByHierarchy(db, empCtx, {
+      isDosen: false,
+      skipCache: opts.skipCache
+    });
+    if (tutamFallback.success || tutamFallback.ambiguous) {
+      if (tutamFallback.success && !opts.skipCache) {
+        setCachedRef(cacheKey, tutamFallback, 60 * 1000);
+      }
+      return tutamFallback;
+    }
+  }
+
   return resolved;
 }
 
 async function resolveAtasanDosen(db, empOrProdi, opts = {}) {
   const empCtx = extractEmployeeOrgContext(empOrProdi, { isDosen: true });
-  if (!empCtx.orgNorm && !empCtx.orgKodeNorm) {
+  if (!empCtx.orgNorm && !empCtx.orgKodeNorm && !empCtx.unitEsIiiNorm) {
     return resolveAtasanDosenFromRows([], empCtx);
   }
 
@@ -814,40 +987,59 @@ async function resolveAtasanDosen(db, empOrProdi, opts = {}) {
     };
   }
 
-  const cacheKey = `atasan_dosen:${mode}:${empCtx.orgKodeNorm}:${empCtx.unitEsIiNorm}:${empCtx.orgNorm}`;
+  const cacheKey = `atasan_dosen:${mode}:${empCtx.orgKodeNorm}:${empCtx.unitEsIiNorm}:${empCtx.unitEsIiiNorm}:${empCtx.orgNorm}`;
   if (!opts.skipCache) {
     const cached = getCachedRef(cacheKey);
     if (cached) return cached;
   }
 
   let rows = [];
-  try {
-    rows = await fetchMasterRowsForContext(db, 'atasan_langsung_dosen', empCtx, true);
-  } catch (dbErr) {
-    if (isMissingRelationError(dbErr)) {
-      console.warn('[resolveAtasanDosen] Tabel atasan_langsung_dosen belum tersedia:', dbErr.message);
+  if (empCtx.orgNorm || empCtx.orgKodeNorm) {
+    try {
+      rows = await fetchMasterRowsForContext(db, 'atasan_langsung_dosen', empCtx, true);
+    } catch (dbErr) {
+      if (isMissingRelationError(dbErr)) {
+        console.warn('[resolveAtasanDosen] Tabel atasan_langsung_dosen belum tersedia:', dbErr.message);
+        return {
+          success: false,
+          not_found: true,
+          table_not_ready: true,
+          prodi: empCtx.orgName || empCtx.orgKode,
+          unit_es_iv: empCtx.orgName || empCtx.orgKode,
+          message: 'Tabel master Atasan Langsung Dosen belum dimigrasikan. Gunakan pencarian dan persetujuan Admin, atau hubungi Administrator Kepegawaian.'
+        };
+      }
+      console.warn('[resolveAtasanDosen] Error querying atasan_langsung_dosen:', dbErr.message);
       return {
         success: false,
-        not_found: true,
-        table_not_ready: true,
         prodi: empCtx.orgName || empCtx.orgKode,
         unit_es_iv: empCtx.orgName || empCtx.orgKode,
-        message: 'Tabel master Atasan Langsung Dosen belum dimigrasikan. Gunakan pencarian dan persetujuan Admin, atau hubungi Administrator Kepegawaian.'
+        message: 'Gagal mencari Ketua Prodi di database: ' + dbErr.message
       };
     }
-    console.warn('[resolveAtasanDosen] Error querying atasan_langsung_dosen:', dbErr.message);
-    return {
-      success: false,
-      prodi: empCtx.orgName || empCtx.orgKode,
-      unit_es_iv: empCtx.orgName || empCtx.orgKode,
-      message: 'Gagal mencari Ketua Prodi di database: ' + dbErr.message
-    };
   }
 
   const resolved = resolveAtasanDosenFromRows(rows, empOrProdi);
-  if (resolved.success && !opts.skipCache) {
-    setCachedRef(cacheKey, resolved, 60 * 1000);
+  if (resolved.success) {
+    if (!opts.skipCache) setCachedRef(cacheKey, resolved, 60 * 1000);
+    return resolved;
   }
+
+  // Fallback ke tabel `atasan_langsung` (kolom prodi/unit_es_iv/subbagian lalu unit_es_iii/bagian/departemen)
+  // dengan tetap menolak Supervisor/Manajer untuk Dosen
+  if (resolved.not_found && opts.disableAtasanLangsungFallback !== true) {
+    const tutamFallback = await resolveFromAtasanLangsungByHierarchy(db, empCtx, {
+      isDosen: true,
+      skipCache: opts.skipCache
+    });
+    if (tutamFallback.success || tutamFallback.ambiguous) {
+      if (tutamFallback.success && !opts.skipCache) {
+        setCachedRef(cacheKey, tutamFallback, 60 * 1000);
+      }
+      return tutamFallback;
+    }
+  }
+
   return resolved;
 }
 
@@ -913,10 +1105,12 @@ function isPejabatTutamRowAllowedForContext(row, empCtx, isDosen) {
 
 function rankPejabatTutamRow(row, empCtx) {
   const rProdiNorm = normalizeOrgKey(row.prodi_norm || row.prodi || '');
+  const rEs3Norm = normalizeOrgKey(row.unit_es_iii_norm || row.unit_es_iii || '');
   const rEs2Norm = normalizeOrgKey(row.unit_es_ii_norm || row.unit_es_ii || '');
   if (empCtx?.orgNorm && rProdiNorm && rProdiNorm === empCtx.orgNorm) return 0;
-  if (empCtx?.unitEsIiNorm && rEs2Norm && rEs2Norm === empCtx.unitEsIiNorm) return 1;
-  return 2;
+  if (empCtx?.unitEsIiiNorm && ((rEs3Norm && rEs3Norm === empCtx.unitEsIiiNorm) || (rProdiNorm && rProdiNorm === empCtx.unitEsIiiNorm))) return 1;
+  if (empCtx?.unitEsIiNorm && rEs2Norm && rEs2Norm === empCtx.unitEsIiNorm) return 2;
+  return 3;
 }
 
 async function searchPejabatTutamFallback(db, queryRaw, empCtx, opts = {}) {
@@ -955,10 +1149,11 @@ async function searchPejabatTutamFallback(db, queryRaw, empCtx, opts = {}) {
 
     const nama = String(row.nama_lengkap || row.nama || nip).trim();
     const prodi = String(row.prodi || '').trim();
+    const unitEs3 = String(row.unit_es_iii || '').trim();
     const unitEs2 = String(row.unit_es_ii || '').trim();
     const detailTutam = String(row.detail_tutam || '').trim();
     const jab = String(detailTutam || row.jabatan || '').trim();
-    const haystack = `${nip} ${nama} ${jab} ${row.jabatan || ''} ${prodi} ${unitEs2}`.toLowerCase();
+    const haystack = `${nip} ${nama} ${jab} ${row.jabatan || ''} ${prodi} ${unitEs3} ${unitEs2}`.toLowerCase();
     if (!haystack.includes(qLower)) continue;
 
     const rank = rankPejabatTutamRow(row, empCtx);
@@ -971,7 +1166,8 @@ async function searchPejabatTutamFallback(db, queryRaw, empCtx, opts = {}) {
           nama,
           jabatan: jab,
           jabatan_level: check.role,
-          unit: prodi || unitEs2,
+          unit: prodi || unitEs3 || unitEs2,
+          unit_es_iii: unitEs3,
           unit_es_ii: unitEs2,
           prodi,
           detail_tutam: detailTutam,
@@ -18347,6 +18543,8 @@ module.exports._internals = {
   doesRowMatchOrgContext,
   resolveAtasanTendikFromRows,
   resolveAtasanDosenFromRows,
+  resolveAtasanLangsungFallbackFromRows,
+  resolveFromAtasanLangsungByHierarchy,
   resolveAtasanTendik,
   resolveAtasanDosen,
   resolveAtasanLangsungByUnitEsIv,

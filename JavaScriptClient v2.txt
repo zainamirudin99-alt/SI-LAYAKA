@@ -14208,6 +14208,8 @@ function applyTendikAtasanChangeState_(req) {
       modeBadge.textContent = 'Otomatis Sistem (Supervisor)';
     } else if (autoDef.found && autoDef.jabatanLevel === 'MANAJER') {
       modeBadge.textContent = 'Otomatis Sistem (Manajer)';
+    } else if (autoDef.found && autoDef.source === 'atasan_langsung') {
+      modeBadge.textContent = 'Otomatis Sistem (Pejabat Tutam)';
     } else if (autoDef.ambiguous) {
       modeBadge.textContent = 'Perlu Verifikasi Admin (Ambigu)';
     } else {
@@ -14267,10 +14269,11 @@ async function loadAtasanLangsungOtomatisTendik(bootstrapData = null) {
       window._tendikAtasanAutoDefault = {
         found: true,
         ambiguous: false,
+        source: res.source || 'atasan_langsung_tendik',
         jabatanLevel: jabLevel,
         nip: at.nip || '',
         nama: atNama,
-        prodi: at.unit_kerja || at.prodi || res.unit_es_iv || '-',
+        prodi: at.unit_kerja || at.prodi || at.unit_es_iii || res.unit_es_iv || '-',
         tutam: at.detail_tutam || at.jabatan || '',
         errorMsg: ''
       };
@@ -14462,9 +14465,10 @@ async function loadStatusAtasanDosenKontrak(bootstrapData = null) {
         found: true,
         ambiguous: false,
         notFound: false,
+        source: autoRes.source || 'atasan_langsung_dosen',
         nip: at.nip || '',
         nama: at.nama_lengkap || at.nama || at.nip,
-        prodi: at.prodi || autoRes.prodi || autoRes.unit_es_iv || '-',
+        prodi: at.prodi || at.unit_es_iii || autoRes.prodi || autoRes.unit_es_iv || '-',
         jabatan: at.detail_tutam || at.jabatan || 'Ketua Prodi',
         errorMsg: ''
       };
@@ -14705,9 +14709,10 @@ function applyDosenAtasanChangeState_(req) {
   // Belum mengajukan atau ditolak oleh Admin -> cek hasil auto-detect Ketua Prodi terlebih dahulu
   const autoDosen = window._dosenAtasanAutoDefault || { found: false, ambiguous: false, notFound: false };
   if (autoDosen.found && !st && !window._dosenAtasanManualOverrideOpen) {
+    const isTutamFallback = autoDosen.source === 'atasan_langsung';
     if (badgeEl) {
       badgeEl.dataset.mode = 'auto';
-      badgeEl.textContent = 'Otomatis Sistem (Ketua Prodi)';
+      badgeEl.textContent = isTutamFallback ? 'Otomatis Sistem (Pejabat Tutam)' : 'Otomatis Sistem (Ketua Prodi)';
     }
     if (searchBlock) searchBlock.style.display = 'none';
     if (displayEl) displayEl.value = `${autoDosen.nama} (NIP/NPPU/NUPK: ${autoDosen.nip})`;
@@ -14726,10 +14731,12 @@ function applyDosenAtasanChangeState_(req) {
     if (hiddenNama) hiddenNama.value = autoDosen.nama;
     if (statusBox) {
       statusBox.dataset.tone = 'info';
+      const titleText = isTutamFallback ? 'Pejabat Tugas Tambahan Terdeteksi Otomatis' : 'Ketua Prodi Terdeteksi Otomatis';
+      const sourceText = isTutamFallback ? 'tabel Pejabat Tugas Tambahan (Atasan Langsung)' : 'master Atasan Langsung Dosen';
       statusBox.innerHTML = `
         <div class="atasan-status-content">
-          <div class="atasan-status-title">Ketua Prodi Terdeteksi Otomatis</div>
-          <div class="atasan-status-desc">Atasan Langsung ditentukan otomatis dari master Atasan Langsung Dosen untuk Program Studi <strong>${escapeHtml(autoDosen.prodi || '-')}</strong>. Anda dapat langsung melanjutkan pengusulan kontrak.</div>
+          <div class="atasan-status-title">${titleText}</div>
+          <div class="atasan-status-desc">Atasan Langsung ditentukan otomatis dari ${sourceText} untuk <strong>${escapeHtml(autoDosen.prodi || '-')}</strong>. Anda dapat langsung melanjutkan pengusulan kontrak.</div>
         </div>
         <div class="atasan-status-actions">
           <button type="button" class="btn btn-outline kp-small-btn" onclick="toggleDosenManualAtasanSearch_(true)">Ganti Atasan</button>

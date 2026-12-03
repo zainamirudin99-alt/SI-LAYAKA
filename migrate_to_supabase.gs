@@ -534,7 +534,8 @@ function migrasiAtasanLangsung(dryRun) {
     if (['golongan', 'gol', 'gol_ruang', 'golongan_atasan'].indexOf(hKey) !== -1) return 'golongan';
     if (['jabatan', 'jab', 'jabatan_struktural', 'jabatan_atasan', 'jabatan_penilai', 'jabatan_fungsional'].indexOf(hKey) !== -1) return 'jabatan';
     if (['unit_es_ii', 'fakultas', 'direktorat', 'biro', 'sekolah', 'lembaga', 'upt', 'unit_eselon_ii', 'unit_es_2'].indexOf(hKey) !== -1) return 'unit_es_ii';
-    if (['prodi', 'program_studi', 'nama_prodi', 'unit_es_iv', 'unit_es_4', 'jurusan', 'bagian', 'subbagian', 'departemen', 'unit_eselon_iv', 'unit_kerja_es_iv', 'sub_unit', 'unit_es_iii'].indexOf(hKey) !== -1) return 'prodi';
+    if (['unit_es_iii', 'unit_esiii', 'unit_es_3', 'unit_eselon_iii', 'bagian', 'departemen', 'bidang', 'subdirektorat'].indexOf(hKey) !== -1) return 'unit_es_iii';
+    if (['prodi', 'program_studi', 'nama_prodi', 'unit_es_iv', 'unit_esiv', 'unit_es_4', 'jurusan', 'subbagian', 'sub_bagian', 'unit_eselon_iv', 'unit_kerja_es_iv', 'sub_unit', 'layanan'].indexOf(hKey) !== -1) return 'prodi';
     if (['unit', 'unit_kerja'].indexOf(hKey) !== -1) return hasExplicitEs2 ? 'prodi' : 'unit_es_ii';
     if (['detail_tutam', 'tutam', 'tugas_tambahan', 'detail_tugas_tambahan', 'jabatan_tambahan', 'tutam_atasan_langsung', 'detail_tutam_atasan', 'tutam_atasan', 'jenis_tutam', 'nama_tutam'].indexOf(hKey) !== -1) return 'detail_tutam';
     return null;
@@ -577,6 +578,7 @@ function migrasiAtasanLangsung(dryRun) {
       golongan: null,
       jabatan: null,
       unit_es_ii: null,
+      unit_es_iii: null,
       prodi: null,
       detail_tutam: null
     };
@@ -609,6 +611,7 @@ function migrasiAtasanLangsung(dryRun) {
 
     if (!obj.nama_lengkap) obj.nama_lengkap = obj.nip;
     const prodiNorm = normalizeOrgKey_(obj.prodi);
+    const unitEs3Norm = normalizeOrgKey_(obj.unit_es_iii);
     const unitEs2Norm = normalizeOrgKey_(obj.unit_es_ii);
     const tutamKey = normalizeOrgKey_(obj.detail_tutam || obj.jabatan || '');
     if (!prodiNorm) stats.tanpaProdi++;
@@ -628,6 +631,8 @@ function migrasiAtasanLangsung(dryRun) {
       jabatan: obj.jabatan,
       unit_es_ii: obj.unit_es_ii,
       unit_es_ii_norm: unitEs2Norm,
+      unit_es_iii: unitEs3Norm ? obj.unit_es_iii : null,
+      unit_es_iii_norm: unitEs3Norm,
       prodi: prodiNorm ? obj.prodi : null,
       prodi_norm: prodiNorm,
       detail_tutam: obj.detail_tutam,
