@@ -13735,7 +13735,7 @@ function bindTendikAtasanChangeSearch_() {
         } else {
           const emptyMsg = (res && res.message)
             ? escapeHtml(res.message)
-            : 'Tidak ditemukan kandidat Supervisor/Manajer yang sesuai pada unit kerja Anda.';
+            : 'Tidak ditemukan kandidat di master Atasan Tendik maupun daftar Pejabat Tugas Tambahan (Atasan Langsung).';
           listEl.innerHTML = `<div class="atasan-search-empty">${emptyMsg}</div>`;
           listEl.style.display = 'block';
         }
@@ -14406,7 +14406,7 @@ function bindAtasanLangsungSearch() {
         } else {
           const emptyMsg = (res && res.message)
             ? escapeHtml(res.message)
-            : 'Tidak ditemukan Ketua Prodi yang sesuai pada program studi Anda.';
+            : 'Tidak ditemukan kandidat di master Atasan Dosen maupun daftar Pejabat Tugas Tambahan (Atasan Langsung).';
           listEl.innerHTML = `<div class="atasan-search-empty">${emptyMsg}</div>`;
           listEl.style.display = 'block';
         }

@@ -1956,4 +1956,112 @@ describe("Pemisahan Sistem Atasan Langsung Tendik & Dosen (Kontrak -> Usulan Kon
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("Fallback sheet Atasan Langsung (semua pejabat tugas tambahan): migrasi penuh tanpa buang prodi kosong/ganda + fallback search & validasi ketat", async () => {
+    const {
+      validateMasterAtasanCandidate,
+      searchPejabatTutamFallback,
+      extractEmployeeOrgContext,
+      clearAtasanSplitCaches,
+    } = rpcHandler._internals;
+    clearAtasanSplitCaches();
+
+    const mockDb = createSplitAtasanMockDb({
+      tendikRows: [
+        { id: 1, nip: "19800202", nama_lengkap: "Supervisor Unit B", jabatan: "Supervisor", jabatan_level: "SUPERVISOR", unit_es_ii: "Fakultas Teknik", unit_kerja: "Unit B", unit_norm: "unit b", aktif: true },
+      ],
+      dosenRows: [
+        { id: 1, nip: "19750202", nama_lengkap: "Kaprodi B", jabatan: "Ketua Prodi B", jabatan_level: "KETUA_PRODI", unit_es_ii: "Fakultas Teknik", prodi: "Prodi B", prodi_norm: "prodi b", aktif: true },
+      ],
+      legacyRows: [
+        // Dekan (prodi kosong)
+        { id: 101, nip: "19680101", nama_lengkap: "Prof. Dekan FT", jabatan: "Guru Besar", unit_es_ii: "Fakultas Teknik", unit_es_ii_norm: "fakultas teknik", prodi: null, prodi_norm: "", detail_tutam: "Dekan Fakultas Teknik", tutam_key: "dekan fakultas teknik", aktif: true },
+        // Wakil Dekan (prodi kosong, fakultas sama -> tidak bentrok!)
+        { id: 102, nip: "19700101", nama_lengkap: "Dr. Wadek I FT", jabatan: "Lektor Kepala", unit_es_ii: "Fakultas Teknik", unit_es_ii_norm: "fakultas teknik", prodi: null, prodi_norm: "", detail_tutam: "Wakil Dekan Akademik Fakultas Teknik", tutam_key: "wakil dekan akademik fakultas teknik", aktif: true },
+        // Ketua Departemen pada prodi sama
+        { id: 103, nip: "19710101", nama_lengkap: "Dr. Kadep Sipil", jabatan: "Lektor Kepala", unit_es_ii: "Fakultas Teknik", unit_es_ii_norm: "fakultas teknik", prodi: "Prodi A", prodi_norm: "prodi a", detail_tutam: "Ketua Departemen Teknik Sipil", tutam_key: "ketua departemen teknik sipil", aktif: true },
+        // Supervisor Unit B juga ada di atasan_langsung -> tetap WAJIB diblokir untuk Unit A & Dosen!
+        { id: 104, nip: "19800202", nama_lengkap: "Supervisor Unit B", jabatan: "Supervisor", unit_es_ii: "Fakultas Teknik", unit_es_ii_norm: "fakultas teknik", prodi: "Unit B", prodi_norm: "unit b", detail_tutam: "Supervisor Unit B", tutam_key: "supervisor unit b", aktif: true },
+        // Supervisor Prodi A di atasan_langsung -> tetap WAJIB ditolak untuk Dosen!
+        { id: 105, nip: "19800999", nama_lengkap: "Supervisor Prodi A", jabatan: "Supervisor Akademik", unit_es_ii: "Fakultas Teknik", unit_es_ii_norm: "fakultas teknik", prodi: "Prodi A", prodi_norm: "prodi a", detail_tutam: "Supervisor Akademik", tutam_key: "supervisor akademik", aktif: true },
+        // Pejabat nonaktif -> diabaikan
+        { id: 106, nip: "19650000", nama_lengkap: "Mantan Dekan", jabatan: "Lektor", unit_es_ii: "Fakultas Teknik", prodi: null, detail_tutam: "Dekan Fakultas Teknik", aktif: false },
+      ],
+    });
+
+    const tendikA = { nip: "H.7.100", unit_es_ii: "Fakultas Teknik", unit_es_iv: "Unit A" };
+    const dosenA = { nip: "H.7.200", unit_es_ii: "Fakultas Teknik", unit_es_iv: "Prodi A" };
+
+    // 1. Tendik Unit A (tidak ada di atasan_langsung_tendik) memilih Dekan FT dari atasan_langsung -> VALID
+    const vTendikDekan = await validateMasterAtasanCandidate(mockDb, "19680101", tendikA, { isDosen: false, skipCache: true });
+    assert.strictEqual(vTendikDekan.valid, true);
+    assert.strictEqual(vTendikDekan.source, "atasan_langsung");
+    assert.strictEqual(vTendikDekan.candidate.detail_tutam, "Dekan Fakultas Teknik");
+
+    // 2. Tendik Unit A memilih Supervisor Unit B -> TETAP DITOLAK walau ada di atasan_langsung!
+    const vTendikSupB = await validateMasterAtasanCandidate(mockDb, "19800202", tendikA, { isDosen: false, skipCache: true });
+    assert.strictEqual(vTendikSupB.valid, false);
+    assert.strictEqual(vTendikSupB.reason, "UNIT_MISMATCH");
+
+    // 3. Dosen Prodi A (tidak ada di atasan_langsung_dosen) memilih Ketua Departemen / Dekan dari atasan_langsung -> VALID
+    const vDosenKadep = await validateMasterAtasanCandidate(mockDb, "19710101", dosenA, { isDosen: true, skipCache: true });
+    assert.strictEqual(vDosenKadep.valid, true);
+    assert.strictEqual(vDosenKadep.source, "atasan_langsung");
+
+    // 4. Dosen Prodi A memilih Supervisor di atasan_langsung -> TETAP DITOLAK (INVALID_ROLE)
+    const vDosenSup = await validateMasterAtasanCandidate(mockDb, "19800999", dosenA, { isDosen: true, skipCache: true });
+    assert.strictEqual(vDosenSup.valid, false);
+    assert.strictEqual(vDosenSup.reason, "INVALID_ROLE");
+
+    // 5. Pejabat nonaktif atau tidak ada di semua tabel -> DITOLAK (NOT_IN_MASTER)
+    const vNonaktif = await validateMasterAtasanCandidate(mockDb, "19650000", tendikA, { isDosen: false, skipCache: true });
+    assert.strictEqual(vNonaktif.valid, false);
+
+    // 6. searchPejabatTutamFallback menemukan Dekan/Wadek/Kadep, mengurutkan prodi sama dulu, menyaring Supervisor untuk Dosen & nonaktif
+    const dosenCtx = extractEmployeeOrgContext(dosenA, { isDosen: true });
+    const searchDosen = await searchPejabatTutamFallback(mockDb, "Fakultas Teknik", dosenCtx, { isDosen: true, targetNip: dosenA.nip });
+    const nipsFound = searchDosen.map((x) => x.nip);
+    assert.ok(nipsFound.includes("19710101"), "Kadep Prodi A wajib ditemukan");
+    assert.ok(nipsFound.includes("19680101"), "Dekan FT wajib ditemukan");
+    assert.ok(nipsFound.includes("19700101"), "Wadek FT wajib ditemukan");
+    assert.ok(!nipsFound.includes("19800999"), "Supervisor wajib disaring untuk Dosen");
+    assert.ok(!nipsFound.includes("19650000"), "Pejabat nonaktif wajib disaring");
+    assert.strictEqual(searchDosen[0].nip, "19710101", "Pejabat pada prodi sama harus muncul paling atas");
+
+    // 7. Migrasi SQL 20261203000002 & CLI --all memigrasikan SEMUA pejabat (prodi kosong & prodi sama) tanpa drop
+    const root = path.resolve(__dirname, "..");
+    const mig2Sql = fs.readFileSync(path.join(root, "supabase", "migrations", "20261203000002_atasan_langsung_all_pejabat_tutam.sql"), "utf8");
+    assert.match(mig2Sql, /DROP CONSTRAINT IF EXISTS atasan_langsung_prodi_key/);
+    assert.match(mig2Sql, /ALTER COLUMN prodi DROP NOT NULL/);
+    assert.match(mig2Sql, /UNIQUE \(nip, prodi_norm, tutam_key\)/);
+    const mig2NoComments = mig2Sql.replace(/--.*$/gm, "");
+    assert.doesNotMatch(mig2NoComments, /DROP\s+TABLE/i);
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "atasan-all-"));
+    try {
+      const allCsv = path.join(tmpDir, "Atasan_Langsung.csv");
+      fs.writeFileSync(
+        allCsv,
+        [
+          "NIP,Nama Lengkap,Pangkat,Golongan,Jabatan,Unit Es II,Prodi,Detail Tutam",
+          "196801012000031001,Prof. Dekan FT,Pembina Utama,IV/e,Guru Besar,Fakultas Teknik,,Dekan Fakultas Teknik",
+          "197001012001031002,Dr. Wadek I FT,Pembina,IV/a,Lektor Kepala,Fakultas Teknik,,Wakil Dekan I Fakultas Teknik",
+          "197101012002031003,Dr. Kaprodi Sipil,Pembina,IV/a,Lektor Kepala,Fakultas Teknik,S1 Teknik Sipil,Ketua Prodi S1 Teknik Sipil",
+          "197201012003031004,Dr. Sekprodi Sipil,Penata,III/d,Lektor,Fakultas Teknik,S1 Teknik Sipil,Sekretaris Prodi S1 Teknik Sipil",
+        ].join("\n"),
+        "utf8"
+      );
+      const out = execFileSync(
+        process.execPath,
+        [path.join(root, "scripts", "audit-migrate-atasan.mjs"), `--all=${allCsv}`],
+        { encoding: "utf8" }
+      );
+      const parsed = JSON.parse(out);
+      assert.strictEqual(parsed.summary.allPejabatTutam.totalSheet, 4);
+      assert.strictEqual(parsed.summary.allPejabatTutam.validCount, 4, "Semua 4 pejabat (2 prodi kosong + 2 prodi sama) wajib termigrasi!");
+      assert.strictEqual(parsed.summary.allPejabatTutam.tanpaProdi, 2);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

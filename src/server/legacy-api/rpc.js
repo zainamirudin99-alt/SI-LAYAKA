@@ -856,6 +856,137 @@ async function resolveAtasanLangsungByUnitEsIv(db, empOrUnitEsIv, opts = {}) {
   return resolveAtasanTendik(db, empOrUnitEsIv, opts);
 }
 
+function isPejabatTutamRowAllowedForContext(row, empCtx, isDosen) {
+  if (!row || row.aktif === false) {
+    return { allowed: false, reason: 'INACTIVE', message: 'Data pejabat tugas tambahan tidak aktif.' };
+  }
+  const nip = cleanNipKey(row.nip);
+  if (!nip) {
+    return { allowed: false, reason: 'EMPTY_NIP', message: 'NIP pejabat tidak valid.' };
+  }
+  const tendikRole = classifyTendikAtasanRole(row.jabatan, row.detail_tutam);
+  const dosenRole = classifyDosenAtasanRole(row.jabatan, row.detail_tutam);
+  const rowProdiNorm = normalizeOrgKey(row.prodi_norm || row.prodi || '');
+  const rowEs2Norm = normalizeOrgKey(row.unit_es_ii_norm || row.unit_es_ii || '');
+
+  if (isDosen) {
+    if (tendikRole === 'SUPERVISOR' || tendikRole === 'MANAJER') {
+      return {
+        allowed: false,
+        reason: 'INVALID_ROLE',
+        message: 'Supervisor/Manajer tidak diizinkan sebagai Atasan Langsung Dosen.'
+      };
+    }
+    if (dosenRole === 'KETUA_PRODI' && rowProdiNorm && empCtx?.orgNorm && rowProdiNorm !== empCtx.orgNorm) {
+      return {
+        allowed: false,
+        reason: 'PRODI_MISMATCH',
+        message: `Ketua Prodi dari program studi berbeda tidak sesuai dengan Program Studi Anda ("${empCtx.orgName || empCtx.orgNorm}").`
+      };
+    }
+    if (dosenRole === 'KETUA_PRODI' && rowEs2Norm && empCtx?.unitEsIiNorm && rowEs2Norm !== empCtx.unitEsIiNorm) {
+      return {
+        allowed: false,
+        reason: 'PRODI_MISMATCH',
+        message: 'Ketua Prodi dari fakultas berbeda tidak sesuai dengan unit Anda.'
+      };
+    }
+    return { allowed: true, role: dosenRole || 'PEJABAT_TUTAM' };
+  }
+
+  if ((tendikRole === 'SUPERVISOR' || tendikRole === 'MANAJER') && rowProdiNorm && empCtx?.orgNorm && rowProdiNorm !== empCtx.orgNorm) {
+    return {
+      allowed: false,
+      reason: 'UNIT_MISMATCH',
+      message: `Supervisor/Manajer dari unit kerja berbeda tidak sesuai dengan Unit Kerja Anda ("${empCtx.orgName || empCtx.orgNorm}").`
+    };
+  }
+  if ((tendikRole === 'SUPERVISOR' || tendikRole === 'MANAJER') && rowEs2Norm && empCtx?.unitEsIiNorm && rowEs2Norm !== empCtx.unitEsIiNorm) {
+    return {
+      allowed: false,
+      reason: 'UNIT_MISMATCH',
+      message: 'Supervisor/Manajer dari fakultas/unit eselon II berbeda tidak sesuai dengan unit Anda.'
+    };
+  }
+  return { allowed: true, role: tendikRole || 'PEJABAT_TUTAM' };
+}
+
+function rankPejabatTutamRow(row, empCtx) {
+  const rProdiNorm = normalizeOrgKey(row.prodi_norm || row.prodi || '');
+  const rEs2Norm = normalizeOrgKey(row.unit_es_ii_norm || row.unit_es_ii || '');
+  if (empCtx?.orgNorm && rProdiNorm && rProdiNorm === empCtx.orgNorm) return 0;
+  if (empCtx?.unitEsIiNorm && rEs2Norm && rEs2Norm === empCtx.unitEsIiNorm) return 1;
+  return 2;
+}
+
+async function searchPejabatTutamFallback(db, queryRaw, empCtx, opts = {}) {
+  const isDosen = Boolean(opts && opts.isDosen);
+  const targetNip = cleanNipKey(opts?.targetNip || '');
+  const q = sanitizePostgrestValue(queryRaw);
+  if (!q || q.length < 2) return [];
+
+  let rows = [];
+  try {
+    const queryBuilder = db.from('atasan_langsung').select('*');
+    const finalQuery = typeof queryBuilder.or === 'function'
+      ? queryBuilder
+          .or(`nip.ilike.%${q}%,nama_lengkap.ilike.%${q}%,jabatan.ilike.%${q}%,detail_tutam.ilike.%${q}%,prodi.ilike.%${q}%,unit_es_ii.ilike.%${q}%`)
+          .limit(40)
+      : queryBuilder.limit(200);
+    const { data, error } = await finalQuery;
+    if (error) {
+      if (isMissingRelationError(error)) return [];
+      throw error;
+    }
+    rows = Array.isArray(data) ? data : [];
+  } catch (err) {
+    console.warn('[searchPejabatTutamFallback] Error querying atasan_langsung:', err.message);
+    return [];
+  }
+
+  const qLower = q.toLowerCase();
+  const bestByNip = new Map();
+
+  for (const row of rows) {
+    const check = isPejabatTutamRowAllowedForContext(row, empCtx, isDosen);
+    if (!check.allowed) continue;
+    const nip = cleanNipKey(row.nip);
+    if (!nip || nip === targetNip) continue;
+
+    const nama = String(row.nama_lengkap || row.nama || nip).trim();
+    const prodi = String(row.prodi || '').trim();
+    const unitEs2 = String(row.unit_es_ii || '').trim();
+    const detailTutam = String(row.detail_tutam || '').trim();
+    const jab = String(detailTutam || row.jabatan || '').trim();
+    const haystack = `${nip} ${nama} ${jab} ${row.jabatan || ''} ${prodi} ${unitEs2}`.toLowerCase();
+    if (!haystack.includes(qLower)) continue;
+
+    const rank = rankPejabatTutamRow(row, empCtx);
+    const prev = bestByNip.get(nip);
+    if (!prev || rank < prev.rank) {
+      bestByNip.set(nip, {
+        rank,
+        item: {
+          nip,
+          nama,
+          jabatan: jab,
+          jabatan_level: check.role,
+          unit: prodi || unitEs2,
+          unit_es_ii: unitEs2,
+          prodi,
+          detail_tutam: detailTutam,
+          source: 'atasan_langsung'
+        }
+      });
+    }
+  }
+
+  return Array.from(bestByNip.values())
+    .sort((a, b) => a.rank - b.rank || a.item.nama.localeCompare(b.item.nama))
+    .map((x) => x.item)
+    .slice(0, 20);
+}
+
 async function validateMasterAtasanCandidate(db, candidateNipRaw, emp, opts = {}) {
   const isDosen = Boolean(opts && opts.isDosen);
   const candidateNip = cleanNipKey(candidateNipRaw);
@@ -864,16 +995,6 @@ async function validateMasterAtasanCandidate(db, candidateNipRaw, emp, opts = {}
   }
 
   const empCtx = extractEmployeeOrgContext(emp, { isDosen });
-  if (!empCtx.orgNorm && !empCtx.orgKodeNorm) {
-    return {
-      valid: false,
-      reason: isDosen ? 'MISSING_PRODI' : 'MISSING_UNIT',
-      message: isDosen
-        ? 'Program Studi pada profil kepegawaian Dosen belum terisi. Hubungi Administrator Kepegawaian untuk melengkapi data.'
-        : 'Unit Kerja pada profil kepegawaian Tendik belum terisi. Hubungi Administrator Kepegawaian untuk melengkapi data.'
-    };
-  }
-
   const mode = opts.forceMode || await getAtasanSplitSourceMode(db, opts);
   if (mode === 'legacy') {
     return { valid: true, legacy_mode: true, candidate: null };
@@ -899,53 +1020,104 @@ async function validateMasterAtasanCandidate(db, candidateNipRaw, emp, opts = {}
     };
   }
 
-  if (rows.length === 0) {
+  if (rows.length > 0) {
+    if (!empCtx.orgNorm && !empCtx.orgKodeNorm) {
+      return {
+        valid: false,
+        reason: isDosen ? 'MISSING_PRODI' : 'MISSING_UNIT',
+        message: isDosen
+          ? 'Program Studi pada profil kepegawaian Dosen belum terisi. Hubungi Administrator Kepegawaian untuk melengkapi data.'
+          : 'Unit Kerja pada profil kepegawaian Tendik belum terisi. Hubungi Administrator Kepegawaian untuk melengkapi data.'
+      };
+    }
+
+    const roleFiltered = rows.filter((r) => {
+      const roleLevel = isDosen
+        ? classifyDosenAtasanRole(r.jabatan, r.detail_tutam, r.jabatan_level)
+        : classifyTendikAtasanRole(r.jabatan, r.detail_tutam, r.jabatan_level);
+      return isDosen ? roleLevel === 'KETUA_PRODI' : (roleLevel === 'SUPERVISOR' || roleLevel === 'MANAJER');
+    });
+
+    if (roleFiltered.length === 0) {
+      return {
+        valid: false,
+        reason: 'INVALID_ROLE',
+        message: isDosen
+          ? 'Kandidat yang dipilih tidak memiliki jabatan Ketua Prodi (Supervisor/Manajer tidak diizinkan untuk Dosen).'
+          : 'Kandidat yang dipilih tidak memiliki jabatan Supervisor atau Manajer yang sah untuk Tendik.'
+      };
+    }
+
+    const sameOrgRow = roleFiltered.find((r) => doesRowMatchOrgContext(r, empCtx, isDosen));
+    if (!sameOrgRow) {
+      const orgLabel = empCtx.orgName || empCtx.orgKode;
+      return {
+        valid: false,
+        reason: isDosen ? 'PRODI_MISMATCH' : 'UNIT_MISMATCH',
+        message: isDosen
+          ? `Kandidat Ketua Prodi yang dipilih berasal dari Program Studi berbeda dan tidak sesuai dengan Program Studi Anda ("${orgLabel}").`
+          : `Kandidat Atasan Langsung yang dipilih berasal dari Unit Kerja berbeda dan tidak sesuai dengan Unit Kerja Anda ("${orgLabel}").`
+      };
+    }
+
+    const matchedRole = isDosen
+      ? classifyDosenAtasanRole(sameOrgRow.jabatan, sameOrgRow.detail_tutam, sameOrgRow.jabatan_level)
+      : classifyTendikAtasanRole(sameOrgRow.jabatan, sameOrgRow.detail_tutam, sameOrgRow.jabatan_level);
+
     return {
-      valid: false,
-      reason: 'NOT_IN_MASTER',
-      message: isDosen
-        ? `Kandidat dengan NIP/NPPU/NUPK "${candidateNip}" tidak terdaftar sebagai Ketua Prodi aktif pada tabel master Atasan Langsung Dosen.`
-        : `Kandidat dengan NIP/NPPU/NUPK "${candidateNip}" tidak terdaftar sebagai Supervisor/Manajer aktif pada tabel master Atasan Langsung Tendik.`
+      valid: true,
+      source: tableName,
+      jabatan_level: matchedRole,
+      candidate: formatMasterAtasanResult(sameOrgRow, empCtx, matchedRole, isDosen)
     };
   }
 
-  const roleFiltered = rows.filter((r) => {
-    const roleLevel = isDosen
-      ? classifyDosenAtasanRole(r.jabatan, r.detail_tutam, r.jabatan_level)
-      : classifyTendikAtasanRole(r.jabatan, r.detail_tutam, r.jabatan_level);
-    return isDosen ? roleLevel === 'KETUA_PRODI' : (roleLevel === 'SUPERVISOR' || roleLevel === 'MANAJER');
-  });
-
-  if (roleFiltered.length === 0) {
-    return {
-      valid: false,
-      reason: 'INVALID_ROLE',
-      message: isDosen
-        ? 'Kandidat yang dipilih tidak memiliki jabatan Ketua Prodi (Supervisor/Manajer tidak diizinkan untuk Dosen).'
-        : 'Kandidat yang dipilih tidak memiliki jabatan Supervisor atau Manajer yang sah untuk Tendik.'
-    };
+  // Fallback master pejabat tugas tambahan (`atasan_langsung`) jika tidak ada di tabel Tendik/Dosen
+  if (opts.allowPejabatTutamFallback !== false) {
+    try {
+      const { data: tutamRows, error: tutamErr } = await db.from('atasan_langsung')
+        .select('*')
+        .eq('nip', candidateNip)
+        .limit(10);
+      if (!tutamErr && Array.isArray(tutamRows) && tutamRows.length > 0) {
+        const activeRows = tutamRows.filter((r) => r.aktif !== false);
+        let lastReject = null;
+        const allowedMatches = [];
+        for (const row of activeRows) {
+          const check = isPejabatTutamRowAllowedForContext(row, empCtx, isDosen);
+          if (check.allowed) {
+            allowedMatches.push({ row, role: check.role, rank: rankPejabatTutamRow(row, empCtx) });
+          } else {
+            lastReject = check;
+          }
+        }
+        if (allowedMatches.length > 0) {
+          allowedMatches.sort((a, b) => a.rank - b.rank);
+          const best = allowedMatches[0];
+          return {
+            valid: true,
+            source: 'atasan_langsung',
+            jabatan_level: best.role,
+            candidate: formatMasterAtasanResult(best.row, empCtx, best.role, isDosen)
+          };
+        }
+        if (lastReject) {
+          return { valid: false, reason: lastReject.reason, message: lastReject.message };
+        }
+      }
+    } catch (tutamEx) {
+      if (!isMissingRelationError(tutamEx)) {
+        console.warn('[validateMasterAtasanCandidate] Fallback atasan_langsung warning:', tutamEx.message);
+      }
+    }
   }
-
-  const sameOrgRow = roleFiltered.find((r) => doesRowMatchOrgContext(r, empCtx, isDosen));
-  if (!sameOrgRow) {
-    const orgLabel = empCtx.orgName || empCtx.orgKode;
-    return {
-      valid: false,
-      reason: isDosen ? 'PRODI_MISMATCH' : 'UNIT_MISMATCH',
-      message: isDosen
-        ? `Kandidat Ketua Prodi yang dipilih berasal dari Program Studi berbeda dan tidak sesuai dengan Program Studi Anda ("${orgLabel}").`
-        : `Kandidat Atasan Langsung yang dipilih berasal dari Unit Kerja berbeda dan tidak sesuai dengan Unit Kerja Anda ("${orgLabel}").`
-    };
-  }
-
-  const matchedRole = isDosen
-    ? classifyDosenAtasanRole(sameOrgRow.jabatan, sameOrgRow.detail_tutam, sameOrgRow.jabatan_level)
-    : classifyTendikAtasanRole(sameOrgRow.jabatan, sameOrgRow.detail_tutam, sameOrgRow.jabatan_level);
 
   return {
-    valid: true,
-    jabatan_level: matchedRole,
-    candidate: formatMasterAtasanResult(sameOrgRow, empCtx, matchedRole, isDosen)
+    valid: false,
+    reason: 'NOT_IN_MASTER',
+    message: isDosen
+      ? `Kandidat dengan NIP/NPPU/NUPK "${candidateNip}" tidak terdaftar pada master Atasan Langsung Dosen maupun daftar Pejabat Tugas Tambahan (Atasan Langsung).`
+      : `Kandidat dengan NIP/NPPU/NUPK "${candidateNip}" tidak terdaftar pada master Atasan Langsung Tendik maupun daftar Pejabat Tugas Tambahan (Atasan Langsung).`
   };
 }
 
@@ -12511,64 +12683,84 @@ const methods = {
         const isDosenScope = requestedKategori ? (requestedKategori === 'dosen') : empJenisStr.includes('dosen');
         const empCtx = extractEmployeeOrgContext(emp, { isDosen: isDosenScope });
 
-        if (!empCtx.orgNorm && !empCtx.orgKodeNorm) {
-          return {
-            success: true,
-            scoped: true,
-            data: [],
-            message: isDosenScope
-              ? 'Program Studi pada profil kepegawaian Dosen belum terisi. Hubungi Administrator Kepegawaian.'
-              : 'Unit Kerja pada profil kepegawaian Tendik belum terisi. Hubungi Administrator Kepegawaian.'
-          };
-        }
-
         const tableName = isDosenScope ? 'atasan_langsung_dosen' : 'atasan_langsung_tendik';
         try {
-          const rows = await fetchMasterRowsForContext(db, tableName, empCtx, isDosenScope);
-          const qLower = q.toLowerCase();
-          const seenNips = new Set();
           const filtered = [];
+          if (empCtx.orgNorm || empCtx.orgKodeNorm) {
+            const rows = await fetchMasterRowsForContext(db, tableName, empCtx, isDosenScope);
+            const qLower = q.toLowerCase();
+            const seenNips = new Set();
 
-          for (const row of rows) {
-            if (!doesRowMatchOrgContext(row, empCtx, isDosenScope)) continue;
-            const nip = cleanNipKey(row.nip);
-            if (!nip || nip === targetNip || seenNips.has(nip)) continue;
-            const lvl = isDosenScope
-              ? classifyDosenAtasanRole(row.jabatan, row.detail_tutam, row.jabatan_level)
-              : classifyTendikAtasanRole(row.jabatan, row.detail_tutam, row.jabatan_level);
-            if (!lvl) continue;
+            for (const row of rows) {
+              if (!doesRowMatchOrgContext(row, empCtx, isDosenScope)) continue;
+              const nip = cleanNipKey(row.nip);
+              if (!nip || nip === targetNip || seenNips.has(nip)) continue;
+              const lvl = isDosenScope
+                ? classifyDosenAtasanRole(row.jabatan, row.detail_tutam, row.jabatan_level)
+                : classifyTendikAtasanRole(row.jabatan, row.detail_tutam, row.jabatan_level);
+              if (!lvl) continue;
 
-            const nama = String(row.nama_lengkap || row.nama || nip).trim();
-            const orgName = String((isDosenScope ? row.prodi : row.unit_kerja) || '').trim();
-            const jab = String(row.detail_tutam || row.jabatan || '').trim();
-            const haystack = `${nip} ${nama} ${jab} ${orgName} ${row.unit_es_ii || ''}`.toLowerCase();
-            if (!haystack.includes(qLower)) continue;
+              const nama = String(row.nama_lengkap || row.nama || nip).trim();
+              const orgName = String((isDosenScope ? row.prodi : row.unit_kerja) || '').trim();
+              const jab = String(row.detail_tutam || row.jabatan || '').trim();
+              const haystack = `${nip} ${nama} ${jab} ${orgName} ${row.unit_es_ii || ''}`.toLowerCase();
+              if (!haystack.includes(qLower)) continue;
 
-            seenNips.add(nip);
-            filtered.push({
-              nip,
-              nama,
-              jabatan: jab || row.jabatan || '',
-              jabatan_level: lvl,
-              unit: orgName || row.unit_es_ii || '',
-              unit_es_ii: row.unit_es_ii || ''
+              seenNips.add(nip);
+              filtered.push({
+                nip,
+                nama,
+                jabatan: jab || row.jabatan || '',
+                jabatan_level: lvl,
+                unit: orgName || row.unit_es_ii || '',
+                unit_es_ii: row.unit_es_ii || '',
+                source: tableName
+              });
+            }
+
+            filtered.sort((a, b) => {
+              const rank = (x) => (x.jabatan_level === 'SUPERVISOR' ? 0 : (x.jabatan_level === 'KETUA_PRODI' ? 0 : 1));
+              return rank(a) - rank(b) || a.nama.localeCompare(b.nama);
             });
           }
 
-          filtered.sort((a, b) => {
-            const rank = (x) => (x.jabatan_level === 'SUPERVISOR' ? 0 : (x.jabatan_level === 'KETUA_PRODI' ? 0 : 1));
-            return rank(a) - rank(b) || a.nama.localeCompare(b.nama);
-          });
+          if (filtered.length > 0) {
+            return {
+              success: true,
+              scoped: true,
+              source: tableName,
+              data: filtered.slice(0, 20)
+            };
+          }
 
+          // Fallback ke sheet/tabel `atasan_langsung` (semua pejabat tugas tambahan) jika tidak ada di tabel Tendik/Dosen
+          const fallbackList = await searchPejabatTutamFallback(db, q, empCtx, {
+            isDosen: isDosenScope,
+            targetNip
+          });
           return {
             success: true,
             scoped: true,
-            source: tableName,
-            data: filtered.slice(0, 20)
+            source: 'atasan_langsung',
+            fallback_pejabat_tutam: true,
+            data: fallbackList
           };
         } catch (dbErr) {
           if (!isMissingRelationError(dbErr)) throw dbErr;
-          console.warn(`[searchAtasanLangsung] Tabel ${tableName} belum tersedia, fallback ke data_utama:`, dbErr.message);
+          console.warn(`[searchAtasanLangsung] Tabel ${tableName} belum tersedia, fallback ke atasan_langsung / data_utama:`, dbErr.message);
+          const fallbackList = await searchPejabatTutamFallback(db, q, empCtx, {
+            isDosen: isDosenScope,
+            targetNip
+          });
+          if (fallbackList.length > 0) {
+            return {
+              success: true,
+              scoped: true,
+              source: 'atasan_langsung',
+              fallback_pejabat_tutam: true,
+              data: fallbackList
+            };
+          }
         }
       }
     }
@@ -18159,6 +18351,8 @@ module.exports._internals = {
   resolveAtasanDosen,
   resolveAtasanLangsungByUnitEsIv,
   validateMasterAtasanCandidate,
+  isPejabatTutamRowAllowedForContext,
+  searchPejabatTutamFallback,
   hasValidAtasanAssignment,
   findAtasanMasterProfileByNip,
   isMissingRelationError,

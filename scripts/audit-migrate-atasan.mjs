@@ -16,11 +16,12 @@ import fs from "node:fs";
 import path from "node:path";
 
 function parseArgs(argv) {
-  const opts = { tendik: "", dosen: "", apply: false };
+  const opts = { tendik: "", dosen: "", all: "", apply: false };
   for (const arg of argv) {
     if (arg === "--apply") opts.apply = true;
     else if (arg.startsWith("--tendik=")) opts.tendik = arg.slice("--tendik=".length);
     else if (arg.startsWith("--dosen=")) opts.dosen = arg.slice("--dosen=".length);
+    else if (arg.startsWith("--all=")) opts.all = arg.slice("--all=".length);
   }
   return opts;
 }
@@ -65,15 +66,20 @@ function readCsvFile(filePath) {
   return { headers, rows };
 }
 
+const INVALID_PLACEHOLDERS = new Set(["-", "--", "---", "n/a", "n a", "na", "null", "undefined", "tidak ada", "belum diisi", "kosong"]);
+
 function normalizeOrgKey(raw) {
-  return String(raw || "")
-    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+  const pre = String(raw || "")
+    .replace(/[\u200B-\u200D\uFEFF\u0000-\u001F\u007F]/g, "")
     .trim()
-    .toLowerCase()
+    .toLowerCase();
+  if (!pre || INVALID_PLACEHOLDERS.has(pre)) return "";
+  const cleaned = pre
     .replace(/[–—]/g, "-")
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
+  return (!cleaned || INVALID_PLACEHOLDERS.has(cleaned)) ? "" : cleaned;
 }
 
 function cleanNip(raw) {
@@ -96,26 +102,30 @@ function classifyDosen(jabatan, tutam) {
   return null;
 }
 
-function mapCol(hKey, mode) {
-  if (["nip", "nip_atasan", "nip_atasan_langsung", "nppu", "nupk", "nip_nppu_nupk"].includes(hKey)) return "nip";
-  if (["nama_lengkap", "nama", "nama_atasan", "nama_atasan_langsung", "atasan_langsung"].includes(hKey)) return "nama_lengkap";
+function mapCol(hKey, mode, hasExplicitEs2 = false) {
+  if (["nip", "nip_atasan", "nip_atasan_langsung", "nppu", "nupk", "nip_nppu_nupk", "nip_pejabat", "nip_penilai"].includes(hKey)) return "nip";
+  if (["nama_lengkap", "nama", "nama_atasan", "nama_atasan_langsung", "atasan_langsung", "nama_pejabat", "pejabat"].includes(hKey)) return "nama_lengkap";
   if (["pangkat", "pangkat_gol", "pangkat_atasan"].includes(hKey)) return "pangkat";
   if (["golongan", "gol", "gol_ruang", "golongan_atasan"].includes(hKey)) return "golongan";
   if (["jabatan", "jab", "jabatan_struktural", "jabatan_atasan", "peran_atasan", "jabatan_level"].includes(hKey)) return "jabatan";
-  if (["unit_es_ii", "fakultas", "direktorat", "biro", "sekolah", "unit_eselon_ii"].includes(hKey)) return "unit_es_ii";
-  if (["detail_tutam", "tutam", "tugas_tambahan", "detail_tugas_tambahan"].includes(hKey)) return "detail_tutam";
+  if (["unit_es_ii", "fakultas", "direktorat", "biro", "sekolah", "lembaga", "upt", "unit_eselon_ii", "unit_es_2"].includes(hKey)) return "unit_es_ii";
+  if (["detail_tutam", "tutam", "tugas_tambahan", "detail_tugas_tambahan", "jabatan_tambahan", "tutam_atasan_langsung", "jenis_tutam", "nama_tutam"].includes(hKey)) return "detail_tutam";
   if (mode === "tendik") {
     if (["unit_kode", "kode_unit", "id_unit"].includes(hKey)) return "unit_kode";
     if (["unit_kerja", "unit_es_iv", "unit_es_4", "sub_unit", "bagian", "subbagian", "prodi", "unit", "unit_es_iii"].includes(hKey)) return "unit_kerja";
-  } else {
+  } else if (mode === "dosen") {
     if (["prodi_kode", "kode_prodi", "id_prodi"].includes(hKey)) return "prodi_kode";
     if (["prodi", "program_studi", "nama_prodi", "unit_es_iv", "jurusan", "departemen"].includes(hKey)) return "prodi";
+  } else {
+    if (["prodi", "program_studi", "nama_prodi", "unit_es_iv", "unit_es_4", "jurusan", "departemen", "bagian", "subbagian", "sub_unit", "unit_es_iii"].includes(hKey)) return "prodi";
+    if (["unit", "unit_kerja"].includes(hKey)) return hasExplicitEs2 ? "prodi" : "unit_es_ii";
   }
   return null;
 }
 
 function auditDataset(filePath, mode) {
   const { headers, rows } = readCsvFile(filePath);
+  const hasExplicitEs2 = headers.some((h) => ["unit_es_ii", "fakultas", "direktorat", "biro", "sekolah", "lembaga", "upt", "unit_eselon_ii", "unit_es_2"].includes(h));
   const report = {
     mode,
     headers,
@@ -125,6 +135,7 @@ function auditDataset(filePath, mode) {
     duplikatNip: 0,
     jabatanTidakDikenali: 0,
     unitAtauProdiKosong: 0,
+    tanpaProdi: 0,
     records: [],
     anomalies: []
   };
@@ -135,8 +146,8 @@ function auditDataset(filePath, mode) {
     const rowNum = idx + 2;
     const obj = {};
     headers.forEach((h, i) => {
-      const target = mapCol(h, mode);
-      if (target && cols[i] !== undefined && cols[i] !== "") obj[target] = cols[i];
+      const target = mapCol(h, mode, hasExplicitEs2);
+      if (target && cols[i] !== undefined && cols[i] !== "" && !obj[target]) obj[target] = cols[i];
     });
     const nip = cleanNip(obj.nip);
     if (!nip) {
@@ -146,6 +157,32 @@ function auditDataset(filePath, mode) {
     }
     if (seenNip.has(nip)) report.duplikatNip++;
     seenNip.add(nip);
+
+    if (mode === "all") {
+      const prodiNorm = normalizeOrgKey(obj.prodi);
+      const unitEs2Norm = normalizeOrgKey(obj.unit_es_ii);
+      const tutamKey = normalizeOrgKey(obj.detail_tutam || obj.jabatan || "");
+      if (!prodiNorm) report.tanpaProdi++;
+      const uKey = `${nip}|${prodiNorm}|${tutamKey}`;
+      if (seenUnique.has(uKey)) return;
+      seenUnique.add(uKey);
+      report.validCount++;
+      report.records.push({
+        nip,
+        nama_lengkap: obj.nama_lengkap || nip,
+        pangkat: obj.pangkat || null,
+        golongan: obj.golongan || null,
+        jabatan: obj.jabatan || null,
+        unit_es_ii: obj.unit_es_ii || null,
+        unit_es_ii_norm: unitEs2Norm,
+        prodi: prodiNorm ? obj.prodi : null,
+        prodi_norm: prodiNorm,
+        detail_tutam: obj.detail_tutam || null,
+        tutam_key: tutamKey,
+        aktif: true
+      });
+      return;
+    }
 
     const level = mode === "tendik"
       ? classifyTendik(obj.jabatan, obj.detail_tutam)
@@ -235,8 +272,8 @@ async function upsertSupabase(table, conflictCols, records) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  if (!opts.tendik && !opts.dosen) {
-    console.log("Pemakaian: node scripts/audit-migrate-atasan.mjs --tendik=<csv> --dosen=<csv> [--apply]");
+  if (!opts.tendik && !opts.dosen && !opts.all) {
+    console.log("Pemakaian: node scripts/audit-migrate-atasan.mjs --tendik=<csv> --dosen=<csv> --all=<csv> [--apply]");
     process.exit(0);
   }
   const summary = {};
@@ -252,6 +289,13 @@ async function main() {
     summary.dosen = { ...r, records: undefined, anomaliesSample: r.anomalies.slice(0, 15) };
     if (opts.apply && r.records.length > 0) {
       summary.dosen.migratedSupabase = await upsertSupabase("atasan_langsung_dosen", "nip,prodi_norm", r.records);
+    }
+  }
+  if (opts.all) {
+    const r = auditDataset(opts.all, "all");
+    summary.allPejabatTutam = { ...r, records: undefined, anomaliesSample: r.anomalies.slice(0, 15) };
+    if (opts.apply && r.records.length > 0) {
+      summary.allPejabatTutam.migratedSupabase = await upsertSupabase("atasan_langsung", "nip,prodi_norm,tutam_key", r.records);
     }
   }
   console.log(JSON.stringify({ mode: opts.apply ? "APPLY" : "DRY_RUN", summary }, null, 2));
