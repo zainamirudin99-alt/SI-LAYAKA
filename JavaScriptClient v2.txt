@@ -419,6 +419,11 @@ function resetLocalAuthState_() {
   window._usulanKontrakSayaInflight = null;
   window._kontrakJenisUsulanCfg = null;
   window._kontrakJenisUsulanFetchedAt = 0;
+  window._tendikAtasanAutoDefault = { found: false, ambiguous: false, jabatanLevel: '', nip: '', nama: '', prodi: '', tutam: '', errorMsg: '' };
+  window._tendikAtasanChangeReq = null;
+  window._dosenAtasanAutoDefault = { found: false, ambiguous: false, notFound: false, nip: '', nama: '', prodi: '', jabatan: '', errorMsg: '' };
+  window._dosenAtasanManualOverrideOpen = false;
+  window._dosenAtasanChangeReq = null;
   const appEl = document.getElementById('appShell');
   const loginEl = document.getElementById('loginScreen');
   const formEl = document.getElementById('loginForm');
@@ -13704,14 +13709,14 @@ function bindTendikAtasanChangeSearch_() {
     }
     tendikAtasanChangeSearchTimer = setTimeout(async () => {
       try {
-        listEl.innerHTML = '<div class="atasan-search-empty">Mencari data pegawai...</div>';
+        listEl.innerHTML = '<div class="atasan-search-empty">Mencari kandidat Atasan Langsung (unit kerja sama)...</div>';
         listEl.style.display = 'block';
-        const res = await rpc('searchAtasanLangsung', [SESSION.token, q]);
+        const ownNip = (document.getElementById('kontrakUser_nip')?.value || SESSION.user?.nip || '').trim();
+        const res = await rpc('searchAtasanLangsung', [SESSION.token, q, { kategori: 'Tendik', targetNip: ownNip }]);
         if (res && res.success && Array.isArray(res.data) && res.data.length > 0) {
-          const ownNip = (document.getElementById('kontrakUser_nip')?.value || SESSION.user?.nip || '').trim();
           const filtered = res.data.filter(at => String(at.nip || '').trim() !== ownNip);
           if (filtered.length === 0) {
-            listEl.innerHTML = '<div class="atasan-search-empty">Tidak ditemukan pegawai lain yang sesuai.</div>';
+            listEl.innerHTML = '<div class="atasan-search-empty">Tidak ditemukan kandidat Supervisor/Manajer lain pada unit kerja Anda.</div>';
             return;
           }
           listEl.innerHTML = filtered.map(at => {
@@ -13728,11 +13733,14 @@ function bindTendikAtasanChangeSearch_() {
           }).join('');
           listEl.style.display = 'block';
         } else {
-          listEl.innerHTML = '<div class="atasan-search-empty">Tidak ditemukan pegawai dengan NIP/NPPU/NUPK atau Nama tersebut.</div>';
+          const emptyMsg = (res && res.message)
+            ? escapeHtml(res.message)
+            : 'Tidak ditemukan kandidat Supervisor/Manajer yang sesuai pada unit kerja Anda.';
+          listEl.innerHTML = `<div class="atasan-search-empty">${emptyMsg}</div>`;
           listEl.style.display = 'block';
         }
       } catch (err) {
-        listEl.innerHTML = `<div class="atasan-search-empty">Gagal mencari pegawai: ${escapeHtml(err.message || err)}</div>`;
+        listEl.innerHTML = `<div class="atasan-search-empty">Gagal mencari kandidat: ${escapeHtml(err.message || err)}</div>`;
       }
     }, 250);
   });
@@ -14002,6 +14010,7 @@ function applyTendikAtasanChangeState_(req) {
 
   const foundCard = document.getElementById('kontrakUser_atasanFoundCard');
   const errorCard = document.getElementById('kontrakUser_atasanErrorCard');
+  const errorTitle = document.getElementById('kontrakUser_atasanErrorTitle');
   const errorMsg = document.getElementById('kontrakUser_atasanErrorMsg');
   const atasanDisplay = document.getElementById('kontrakUser_atasanDisplay');
   const nipTxt = document.getElementById('kontrakUser_atasanNipTxt');
@@ -14037,6 +14046,11 @@ function applyTendikAtasanChangeState_(req) {
       if (errorCard) errorCard.style.display = 'none';
     } else {
       if (foundCard) foundCard.style.display = 'none';
+      if (errorTitle) {
+        errorTitle.textContent = autoDef.ambiguous
+          ? 'Data Atasan Langsung Ambigu — Perlu Pemeriksaan Admin'
+          : 'Atasan Langsung Belum Terdaftar';
+      }
       if (errorMsg && autoDef.errorMsg) errorMsg.textContent = autoDef.errorMsg;
       if (errorCard) errorCard.style.display = 'block';
       if (hiddenNip) hiddenNip.value = '';
@@ -14189,8 +14203,16 @@ function applyTendikAtasanChangeState_(req) {
   // Default: belum ada permohonan aktif, atau ditolak pada Tahap 1
   setDefaultCard();
   if (modeBadge) {
-    modeBadge.dataset.mode = 'auto';
-    modeBadge.textContent = 'Otomatis Sistem (Terkunci)';
+    modeBadge.dataset.mode = autoDef.ambiguous ? 'pending' : 'auto';
+    if (autoDef.found && autoDef.jabatanLevel === 'SUPERVISOR') {
+      modeBadge.textContent = 'Otomatis Sistem (Supervisor)';
+    } else if (autoDef.found && autoDef.jabatanLevel === 'MANAJER') {
+      modeBadge.textContent = 'Otomatis Sistem (Manajer)';
+    } else if (autoDef.ambiguous) {
+      modeBadge.textContent = 'Perlu Verifikasi Admin (Ambigu)';
+    } else {
+      modeBadge.textContent = 'Otomatis Sistem (Terkunci)';
+    }
   }
   if (st === 'edit_rejected' && statusBox) {
     statusBox.dataset.tone = 'danger';
@@ -14241,20 +14263,26 @@ async function loadAtasanLangsungOtomatisTendik(bootstrapData = null) {
     if (res && res.success && res.atasan) {
       const at = res.atasan;
       const atNama = at.nama_lengkap || at.nama || at.nip;
+      const jabLevel = res.jabatan_level || at.jabatan_level || '';
       window._tendikAtasanAutoDefault = {
         found: true,
+        ambiguous: false,
+        jabatanLevel: jabLevel,
         nip: at.nip || '',
         nama: atNama,
-        prodi: at.prodi || res.unit_es_iv || '-',
+        prodi: at.unit_kerja || at.prodi || res.unit_es_iv || '-',
         tutam: at.detail_tutam || at.jabatan || '',
         errorMsg: ''
       };
     } else {
+      const isAmbiguous = Boolean(res && (res.ambiguous || res.multiple));
       const msg = (res && res.message)
         ? res.message
-        : 'Atasan Langsung belum ditemukan untuk unit kerja Anda. Aktifkan toggle Ubah Atasan untuk meminta izin memilih Atasan Langsung, atau hubungi Administrator Kepegawaian.';
+        : 'Atasan Langsung (Supervisor / Manajer) belum ditemukan untuk unit kerja Anda. Hubungi Administrator Kepegawaian untuk verifikasi data.';
       window._tendikAtasanAutoDefault = {
         found: false,
+        ambiguous: isAmbiguous,
+        jabatanLevel: '',
         nip: '',
         nama: '',
         prodi: '',
@@ -14304,10 +14332,18 @@ async function loadAtasanLangsungOtomatisTendik(bootstrapData = null) {
   }
 }
 
+window._dosenAtasanAutoDefault = { found: false, ambiguous: false, notFound: false, nip: '', nama: '', prodi: '', jabatan: '', errorMsg: '' };
+window._dosenAtasanManualOverrideOpen = false;
 window._dosenAtasanChangeReq = null;
 window._dosenAtasanCandidate = null;
 window._dosenAtasanChangeBlocksSubmit = false;
 window._lastDosenAtasanStatusAutoCheck = 0;
+
+function toggleDosenManualAtasanSearch_(open) {
+  window._dosenAtasanManualOverrideOpen = Boolean(open);
+  window._dosenAtasanCandidate = null;
+  applyDosenAtasanChangeState_(window._dosenAtasanChangeReq || null);
+}
 
 function bindDosenAtasanFocusAutoCheck_() {
   if (window._dosenAtasanFocusBound) return;
@@ -14344,14 +14380,14 @@ function bindAtasanLangsungSearch() {
     }
     atasanSearchTimer = setTimeout(async () => {
       try {
-        listEl.innerHTML = '<div class="atasan-search-empty">Mencari data pegawai...</div>';
+        listEl.innerHTML = '<div class="atasan-search-empty">Mencari Ketua Prodi pada program studi Anda...</div>';
         listEl.style.display = 'block';
-        const res = await rpc('searchAtasanLangsung', [SESSION.token, q]);
+        const ownNip = (document.getElementById('kontrakUser_nip')?.value || SESSION.user?.nip || '').trim();
+        const res = await rpc('searchAtasanLangsung', [SESSION.token, q, { kategori: 'Dosen', targetNip: ownNip }]);
         if (res && res.success && Array.isArray(res.data) && res.data.length > 0) {
-          const ownNip = (document.getElementById('kontrakUser_nip')?.value || SESSION.user?.nip || '').trim();
           const filtered = res.data.filter(at => String(at.nip || '').trim() !== ownNip);
           if (filtered.length === 0) {
-            listEl.innerHTML = '<div class="atasan-search-empty">Tidak ditemukan pegawai lain yang sesuai.</div>';
+            listEl.innerHTML = '<div class="atasan-search-empty">Tidak ditemukan Ketua Prodi lain pada program studi Anda.</div>';
             return;
           }
           listEl.innerHTML = filtered.map(at => {
@@ -14368,12 +14404,15 @@ function bindAtasanLangsungSearch() {
           }).join('');
           listEl.style.display = 'block';
         } else {
-          listEl.innerHTML = '<div class="atasan-search-empty">Tidak ditemukan pegawai dengan NIP/NPPU/NUPK atau Nama tersebut.</div>';
+          const emptyMsg = (res && res.message)
+            ? escapeHtml(res.message)
+            : 'Tidak ditemukan Ketua Prodi yang sesuai pada program studi Anda.';
+          listEl.innerHTML = `<div class="atasan-search-empty">${emptyMsg}</div>`;
           listEl.style.display = 'block';
         }
       } catch (err) {
         console.warn('searchAtasanLangsung error:', err);
-        listEl.innerHTML = `<div class="atasan-search-empty">Gagal mencari pegawai: ${escapeHtml(err.message || err)}</div>`;
+        listEl.innerHTML = `<div class="atasan-search-empty">Gagal mencari Ketua Prodi: ${escapeHtml(err.message || err)}</div>`;
       }
     }, 250);
   });
@@ -14414,14 +14453,44 @@ async function loadStatusAtasanDosenKontrak(bootstrapData = null) {
   const statusBox = document.getElementById('kontrakUser_dosenAtasanStatusBox');
 
   bindDosenAtasanFocusAutoCheck_();
+  window._dosenAtasanManualOverrideOpen = false;
+
+  const applyDosenAutoResult_ = (autoRes) => {
+    if (autoRes && autoRes.success && autoRes.atasan) {
+      const at = autoRes.atasan;
+      window._dosenAtasanAutoDefault = {
+        found: true,
+        ambiguous: false,
+        notFound: false,
+        nip: at.nip || '',
+        nama: at.nama_lengkap || at.nama || at.nip,
+        prodi: at.prodi || autoRes.prodi || autoRes.unit_es_iv || '-',
+        jabatan: at.detail_tutam || at.jabatan || 'Ketua Prodi',
+        errorMsg: ''
+      };
+    } else {
+      window._dosenAtasanAutoDefault = {
+        found: false,
+        ambiguous: Boolean(autoRes && (autoRes.ambiguous || autoRes.multiple)),
+        notFound: Boolean(autoRes && autoRes.not_found && !autoRes.legacy_mode && !autoRes.table_not_ready),
+        nip: '',
+        nama: '',
+        prodi: autoRes?.prodi || '',
+        jabatan: '',
+        errorMsg: (autoRes && autoRes.message && !autoRes.legacy_mode && !autoRes.table_not_ready) ? autoRes.message : ''
+      };
+    }
+  };
 
   const userNip = (document.getElementById('kontrakUser_nip')?.value || SESSION.user?.nip || SESSION.nip || '').trim();
   if (
     bootstrapData &&
     Object.prototype.hasOwnProperty.call(bootstrapData, 'atasan_change_request') &&
+    Object.prototype.hasOwnProperty.call(bootstrapData, 'atasan_dosen') &&
     (!userNip || !bootstrapData.nip || userNip === String(bootstrapData.nip).trim())
   ) {
     if (loadingEl) loadingEl.style.display = 'none';
+    applyDosenAutoResult_(bootstrapData.atasan_dosen || null);
     applyDosenAtasanChangeState_(bootstrapData.atasan_change_request || null);
     return;
   }
@@ -14432,12 +14501,23 @@ async function loadStatusAtasanDosenKontrak(bootstrapData = null) {
   if (statusBox) statusBox.style.display = 'none';
 
   try {
-    const res = await rpc('getStatusUbahAtasanKontrakSaya', [SESSION.token, userNip]);
+    const [autoRes, reqRes] = await Promise.all([
+      rpc('getAtasanLangsungDosen', [SESSION.token, userNip]).catch((e) => {
+        console.warn('getAtasanLangsungDosen:', e?.message || e);
+        return null;
+      }),
+      rpc('getStatusUbahAtasanKontrakSaya', [SESSION.token, userNip]).catch((e) => {
+        console.warn('getStatusUbahAtasanKontrakSaya:', e?.message || e);
+        return { success: true, request: null };
+      })
+    ]);
     if (loadingEl) loadingEl.style.display = 'none';
-    applyDosenAtasanChangeState_(res && res.success ? (res.request || null) : null);
+    applyDosenAutoResult_(autoRes);
+    applyDosenAtasanChangeState_(reqRes && reqRes.success ? (reqRes.request || null) : null);
   } catch (err) {
     console.warn('loadStatusAtasanDosenKontrak:', err?.message || err);
     if (loadingEl) loadingEl.style.display = 'none';
+    applyDosenAutoResult_(null);
     applyDosenAtasanChangeState_(null);
   }
 }
@@ -14509,7 +14589,10 @@ async function batalkanPilihanAtasanDosen(btnEl) {
     if (btnEl) setBtnLoading(btnEl, false, origText);
     if (res && res.success) {
       window._dosenAtasanCandidate = null;
-      showToast('info', 'Pilihan Atasan Langsung dibatalkan. Silakan cari dan ajukan kembali Atasan Langsung Anda.');
+      window._dosenAtasanManualOverrideOpen = false;
+      showToast('info', window._dosenAtasanAutoDefault?.found
+        ? 'Pilihan Atasan Langsung dikembalikan ke Ketua Prodi otomatis program studi Anda.'
+        : 'Pilihan Atasan Langsung dibatalkan. Silakan cari dan ajukan kembali Atasan Langsung Anda.');
       applyDosenAtasanChangeState_(null);
     } else {
       showToast('error', res?.message || 'Gagal membatalkan pilihan Atasan Langsung.');
@@ -14619,7 +14702,48 @@ function applyDosenAtasanChangeState_(req) {
     return;
   }
 
-  // Belum mengajukan atau ditolak oleh Admin -> tampilkan kotak pencarian & kunci submit
+  // Belum mengajukan atau ditolak oleh Admin -> cek hasil auto-detect Ketua Prodi terlebih dahulu
+  const autoDosen = window._dosenAtasanAutoDefault || { found: false, ambiguous: false, notFound: false };
+  if (autoDosen.found && !st && !window._dosenAtasanManualOverrideOpen) {
+    if (badgeEl) {
+      badgeEl.dataset.mode = 'auto';
+      badgeEl.textContent = 'Otomatis Sistem (Ketua Prodi)';
+    }
+    if (searchBlock) searchBlock.style.display = 'none';
+    if (displayEl) displayEl.value = `${autoDosen.nama} (NIP/NPPU/NUPK: ${autoDosen.nip})`;
+    if (nipTxt) nipTxt.textContent = autoDosen.nip || '-';
+    if (unitTxt) unitTxt.textContent = autoDosen.prodi || '-';
+    if (jabWrap && jabTxt) {
+      if (autoDosen.jabatan) {
+        jabTxt.textContent = autoDosen.jabatan;
+        jabWrap.style.display = 'inline-block';
+      } else {
+        jabWrap.style.display = 'none';
+      }
+    }
+    if (approvedCard) approvedCard.style.display = 'block';
+    if (hiddenNip) hiddenNip.value = autoDosen.nip;
+    if (hiddenNama) hiddenNama.value = autoDosen.nama;
+    if (statusBox) {
+      statusBox.dataset.tone = 'info';
+      statusBox.innerHTML = `
+        <div class="atasan-status-content">
+          <div class="atasan-status-title">Ketua Prodi Terdeteksi Otomatis</div>
+          <div class="atasan-status-desc">Atasan Langsung ditentukan otomatis dari master Atasan Langsung Dosen untuk Program Studi <strong>${escapeHtml(autoDosen.prodi || '-')}</strong>. Anda dapat langsung melanjutkan pengusulan kontrak.</div>
+        </div>
+        <div class="atasan-status-actions">
+          <button type="button" class="btn btn-outline kp-small-btn" onclick="toggleDosenManualAtasanSearch_(true)">Ganti Atasan</button>
+        </div>
+      `;
+      statusBox.style.display = 'flex';
+    }
+    window._dosenAtasanChangeBlocksSubmit = false;
+    if (btnSubmit && !window._kontrakJenisUsulanNoneActive) {
+      btnSubmit.removeAttribute('disabled');
+    }
+    return;
+  }
+
   if (approvedCard) approvedCard.style.display = 'none';
   if (searchBlock) searchBlock.style.display = 'block';
   if (hiddenNip) hiddenNip.value = '';
@@ -14641,8 +14765,37 @@ function applyDosenAtasanChangeState_(req) {
     statusBox.innerHTML = `
       <div class="atasan-status-content">
         <div class="atasan-status-title">Pilihan Atasan Langsung Belum Disetujui Admin / Super Admin</div>
-        <div class="atasan-status-desc">Silakan cari dan ajukan kembali nama Atasan Langsung yang sesuai agar dapat melanjutkan pengusulan kontrak.</div>
+        <div class="atasan-status-desc">Silakan cari dan ajukan kembali nama Ketua Prodi yang sesuai agar dapat melanjutkan pengusulan kontrak.</div>
         ${catatanHtml}
+      </div>
+    `;
+    statusBox.style.display = 'flex';
+  } else if (window._dosenAtasanManualOverrideOpen && autoDosen.found && statusBox) {
+    if (badgeEl) {
+      badgeEl.dataset.mode = 'pending';
+      badgeEl.textContent = 'Wajib Persetujuan Admin';
+    }
+    statusBox.dataset.tone = 'info';
+    statusBox.innerHTML = `
+      <div class="atasan-status-content">
+        <div class="atasan-status-title">Pengajuan Ganti Atasan Langsung Dosen</div>
+        <div class="atasan-status-desc">Pilih kandidat Ketua Prodi pada program studi Anda lalu ajukan persetujuan ke Admin / Super Admin, atau kembali ke Ketua Prodi otomatis (<strong>${escapeHtml(autoDosen.nama)}</strong>).</div>
+      </div>
+      <div class="atasan-status-actions">
+        <button type="button" class="btn btn-outline kp-small-btn" onclick="toggleDosenManualAtasanSearch_(false)">Kembali ke Otomatis</button>
+      </div>
+    `;
+    statusBox.style.display = 'flex';
+  } else if ((autoDosen.ambiguous || autoDosen.notFound) && autoDosen.errorMsg && statusBox) {
+    if (badgeEl) {
+      badgeEl.dataset.mode = 'pending';
+      badgeEl.textContent = autoDosen.ambiguous ? 'Perlu Verifikasi Admin (Ambigu)' : 'Ketua Prodi Belum Terdaftar';
+    }
+    statusBox.dataset.tone = autoDosen.ambiguous ? 'danger' : 'warning';
+    statusBox.innerHTML = `
+      <div class="atasan-status-content">
+        <div class="atasan-status-title">${autoDosen.ambiguous ? 'Data Ketua Prodi Ambigu — Perlu Pemeriksaan Admin' : 'Ketua Prodi Belum Terdaftar Otomatis'}</div>
+        <div class="atasan-status-desc">${escapeHtml(autoDosen.errorMsg)}</div>
       </div>
     `;
     statusBox.style.display = 'flex';

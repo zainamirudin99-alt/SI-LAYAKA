@@ -1370,3 +1370,590 @@ describe("Label UI NIP/NPPU/NUPK & Keterangan Password PTU NON ASN", () => {
     assert.match(clientJs, /\{\{nip\}\}/);
   });
 });
+
+describe("Pemisahan Sistem Atasan Langsung Tendik & Dosen (Kontrak -> Usulan Kontrak Saya)", () => {
+  const fs = require("fs");
+  const os = require("os");
+  const path = require("path");
+  const { execFileSync } = require("child_process");
+
+  function createSplitAtasanMockDb({
+    tendikRows = [],
+    dosenRows = [],
+    legacyRows = [],
+    settings = {},
+    missingTables = [],
+  } = {}) {
+    const missingSet = new Set(missingTables);
+    const tableMap = {
+      atasan_langsung_tendik: tendikRows,
+      atasan_langsung_dosen: dosenRows,
+      atasan_langsung: legacyRows,
+    };
+
+    return {
+      from(tableName) {
+        if (tableName === "system_settings") {
+          let filterKey = null;
+          return {
+            select() {
+              const b = {
+                eq(col, val) {
+                  if (col === "key") filterKey = val;
+                  return b;
+                },
+                async maybeSingle() {
+                  if (Object.prototype.hasOwnProperty.call(settings, filterKey)) {
+                    return { data: { key: filterKey, value: settings[filterKey] }, error: null };
+                  }
+                  return { data: null, error: null };
+                },
+              };
+              return b;
+            },
+          };
+        }
+
+        const filters = [];
+        let maxRows = null;
+        const execQuery = () => {
+          if (missingSet.has(tableName)) {
+            return {
+              data: null,
+              error: { code: "42P01", message: `relation "public.${tableName}" does not exist` },
+            };
+          }
+          let rows = (tableMap[tableName] || []).slice();
+          for (const [col, val] of filters) {
+            rows = rows.filter((r) => r[col] === val);
+          }
+          if (typeof maxRows === "number") rows = rows.slice(0, maxRows);
+          return { data: rows, error: null };
+        };
+
+        const chain = {
+          select() {
+            return chain;
+          },
+          eq(col, val) {
+            filters.push([col, val]);
+            return chain;
+          },
+          limit(n) {
+            maxRows = n;
+            return chain;
+          },
+          async maybeSingle() {
+            const res = execQuery();
+            if (res.error) return res;
+            return { data: res.data[0] || null, error: null };
+          },
+          then(resolve, reject) {
+            return Promise.resolve(execQuery()).then(resolve, reject);
+          },
+        };
+        return chain;
+      },
+    };
+  }
+
+  // ---- A. PENGUJIAN TENDIK (8 SKENARIO WAJIB + ISOLASI FAKULTAS/KODE) ----
+
+  it("A1-A4 Tendik: 1 Supervisor -> Supervisor, Supervisor+Manager -> Supervisor, Manager saja -> Manager, tanpa keduanya -> tidak ditemukan", () => {
+    const { resolveAtasanTendikFromRows } = rpcHandler._internals;
+    const empUnitA = { nip: "H.7.199501012020011001", unit_es_iv: "Subbagian Akademik", unit_es_ii: "Fakultas Teknik" };
+    const supA = {
+      id: 1,
+      nip: "198001012005011001",
+      nama_lengkap: "Supervisor Unit A",
+      jabatan: "Supervisor Akademik",
+      jabatan_level: "SUPERVISOR",
+      unit_es_ii: "Fakultas Teknik",
+      unit_kerja: "Subbagian Akademik",
+      unit_norm: "subbagian akademik",
+      aktif: true,
+    };
+    const manA = {
+      id: 2,
+      nip: "197801012003121002",
+      nama_lengkap: "Manajer Unit A",
+      jabatan: "Manajer Bagian Tata Usaha",
+      jabatan_level: "MANAJER",
+      unit_es_ii: "Fakultas Teknik",
+      unit_kerja: "Subbagian Akademik",
+      unit_norm: "subbagian akademik",
+      aktif: true,
+    };
+
+    // A1: hanya 1 Supervisor
+    const r1 = resolveAtasanTendikFromRows([supA], empUnitA);
+    assert.strictEqual(r1.success, true);
+    assert.strictEqual(r1.jabatan_level, "SUPERVISOR");
+    assert.strictEqual(r1.atasan.nip, supA.nip);
+
+    // A2: Supervisor + Manager pada unit sama -> WAJIB prioritas Supervisor
+    const r2 = resolveAtasanTendikFromRows([manA, supA], empUnitA);
+    assert.strictEqual(r2.success, true);
+    assert.strictEqual(r2.jabatan_level, "SUPERVISOR");
+    assert.strictEqual(r2.atasan.nip, supA.nip);
+
+    // A3: hanya Manager pada unit sama -> pilih Manager
+    const r3 = resolveAtasanTendikFromRows([manA], empUnitA);
+    assert.strictEqual(r3.success, true);
+    assert.strictEqual(r3.jabatan_level, "MANAJER");
+    assert.strictEqual(r3.atasan.nip, manA.nip);
+
+    // A4: tidak ada Supervisor maupun Manager (atau jabatan lain seperti Staf/Koordinator) -> tidak ditemukan
+    const nonAtasan = {
+      id: 3,
+      nip: "199001012015011003",
+      nama_lengkap: "Koordinator Unit A",
+      jabatan: "Staf Administrasi",
+      unit_es_ii: "Fakultas Teknik",
+      unit_kerja: "Subbagian Akademik",
+      unit_norm: "subbagian akademik",
+      aktif: true,
+    };
+    const r4 = resolveAtasanTendikFromRows([nonAtasan], empUnitA);
+    assert.strictEqual(r4.success, false);
+    assert.strictEqual(r4.not_found, true);
+    assert.strictEqual(r4.ambiguous, false);
+  });
+
+  it("A5-A6 Tendik: Supervisor Unit B TIDAK boleh dipilih untuk Unit A, dan saat ada Supervisor Unit B + Manager Unit A wajib memilih Manager Unit A", () => {
+    const { resolveAtasanTendikFromRows } = rpcHandler._internals;
+    const empUnitA = { nip: "H.7.199501012020011001", unit_es_iv: "Unit A", unit_es_ii: "Direktorat SDM" };
+    const supUnitB = {
+      id: 10,
+      nip: "198101012006011010",
+      nama_lengkap: "Supervisor Unit B",
+      jabatan: "Supervisor",
+      jabatan_level: "SUPERVISOR",
+      unit_es_ii: "Direktorat SDM",
+      unit_kerja: "Unit B",
+      unit_norm: "unit b",
+      aktif: true,
+    };
+    const manUnitA = {
+      id: 11,
+      nip: "197701012002121011",
+      nama_lengkap: "Manager Unit A",
+      jabatan: "Manager",
+      jabatan_level: "MANAJER",
+      unit_es_ii: "Direktorat SDM",
+      unit_kerja: "Unit A",
+      unit_norm: "unit a",
+      aktif: true,
+    };
+    const supUnitAPartial = {
+      id: 12,
+      nip: "198201012007011012",
+      nama_lengkap: "Supervisor Unit A Barat",
+      jabatan: "Supervisor",
+      jabatan_level: "SUPERVISOR",
+      unit_es_ii: "Direktorat SDM",
+      unit_kerja: "Unit A Barat",
+      unit_norm: "unit a barat",
+      aktif: true,
+    };
+
+    // A5: Hanya Supervisor Unit B (+ nama parsial Unit A Barat) -> DILARANG dipilih
+    const r5 = resolveAtasanTendikFromRows([supUnitB, supUnitAPartial], empUnitA);
+    assert.strictEqual(r5.success, false);
+    assert.strictEqual(r5.not_found, true);
+
+    // A6: Supervisor Unit B + Manager Unit A -> WAJIB memilih Manager Unit A
+    const r6 = resolveAtasanTendikFromRows([supUnitB, supUnitAPartial, manUnitA], empUnitA);
+    assert.strictEqual(r6.success, true);
+    assert.strictEqual(r6.jabatan_level, "MANAJER");
+    assert.strictEqual(r6.atasan.nip, manUnitA.nip);
+  });
+
+  it("A7 Tendik: beberapa kandidat setara (2 Supervisor atau 2 Manajer di unit sama) ditandai ambigu dan hentikan auto-assign", () => {
+    const { resolveAtasanTendikFromRows } = rpcHandler._internals;
+    const emp = { nip: "H.7.1995", unit_es_iv: "Subbagian Keuangan", unit_es_ii: "Fakultas Ekonomika dan Bisnis" };
+
+    const ambSup = resolveAtasanTendikFromRows(
+      [
+        { id: 1, nip: "198001", nama_lengkap: "Sup 1", jabatan: "Supervisor", unit_es_ii: "Fakultas Ekonomika dan Bisnis", unit_kerja: "Subbagian Keuangan", unit_norm: "subbagian keuangan", aktif: true },
+        { id: 2, nip: "198002", nama_lengkap: "Sup 2", jabatan: "Supervisor", unit_es_ii: "Fakultas Ekonomika dan Bisnis", unit_kerja: "Subbagian Keuangan", unit_norm: "subbagian keuangan", aktif: true },
+      ],
+      emp
+    );
+    assert.strictEqual(ambSup.success, false);
+    assert.strictEqual(ambSup.ambiguous, true);
+    assert.strictEqual(ambSup.multiple, true);
+    assert.strictEqual(ambSup.reason, "AMBIGUOUS_SUPERVISOR");
+    assert.strictEqual(ambSup.candidates.length, 2);
+
+    const ambMan = resolveAtasanTendikFromRows(
+      [
+        { id: 3, nip: "197901", nama_lengkap: "Man 1", jabatan: "Manajer", unit_es_ii: "Fakultas Ekonomika dan Bisnis", unit_kerja: "Subbagian Keuangan", unit_norm: "subbagian keuangan", aktif: true },
+        { id: 4, nip: "197902", nama_lengkap: "Man 2", jabatan: "Manager", unit_es_ii: "Fakultas Ekonomika dan Bisnis", unit_kerja: "Subbagian Keuangan", unit_norm: "subbagian keuangan", aktif: true },
+      ],
+      emp
+    );
+    assert.strictEqual(ambMan.success, false);
+    assert.strictEqual(ambMan.ambiguous, true);
+    assert.strictEqual(ambMan.reason, "AMBIGUOUS_MANAJER");
+  });
+
+  it("A8-A9 Tendik: mutasi pindah unit kerja otomatis mengikuti unit terbaru + isolasi lintas fakultas (unit_es_ii) + unit_kode & aktif=false", async () => {
+    const { resolveAtasanTendik, clearAtasanSplitCaches } = rpcHandler._internals;
+    clearAtasanSplitCaches();
+
+    const mockDb = createSplitAtasanMockDb({
+      tendikRows: [
+        { id: 1, nip: "19810001", nama_lengkap: "Sup TU FT", jabatan: "Supervisor TU", jabatan_level: "SUPERVISOR", unit_kode: "FT-TU", unit_es_ii: "Fakultas Teknik", unit_kerja: "Subbagian Tata Usaha", unit_norm: "subbagian tata usaha", aktif: true },
+        { id: 2, nip: "19810002", nama_lengkap: "Sup TU FH", jabatan: "Supervisor TU", jabatan_level: "SUPERVISOR", unit_kode: "FH-TU", unit_es_ii: "Fakultas Hukum", unit_kerja: "Subbagian Tata Usaha", unit_norm: "subbagian tata usaha", aktif: true },
+        { id: 3, nip: "19810003", nama_lengkap: "Sup Nonaktif", jabatan: "Supervisor", jabatan_level: "SUPERVISOR", unit_es_ii: "Fakultas Teknik", unit_kerja: "Subbagian Tata Usaha", unit_norm: "subbagian tata usaha", aktif: false },
+        { id: 4, nip: "19810004", nama_lengkap: "Manajer Unit B", jabatan: "Manajer", jabatan_level: "MANAJER", unit_es_ii: "Fakultas Teknik", unit_kerja: "Subbagian Sumber Daya", unit_norm: "subbagian sumber daya", aktif: true },
+      ],
+    });
+
+    // Sebelum pindah: Subbagian Tata Usaha di Fakultas Teknik -> pilih Sup TU FT (bukan Sup TU FH, bukan Sup Nonaktif)
+    const beforeMove = await resolveAtasanTendik(mockDb, {
+      nip: "H.7.1999",
+      unit_es_ii: "Fakultas Teknik",
+      unit_es_iv: "Subbagian Tata Usaha",
+    });
+    assert.strictEqual(beforeMove.success, true);
+    assert.strictEqual(beforeMove.atasan.nip, "19810001");
+
+    // Sesudah pindah ke Subbagian Sumber Daya (Fakultas Teknik) -> otomatis berubah ke Manajer Unit B
+    const afterMove = await resolveAtasanTendik(mockDb, {
+      nip: "H.7.1999",
+      unit_es_ii: "Fakultas Teknik",
+      unit_es_iv: "Subbagian Sumber Daya",
+    });
+    assert.strictEqual(afterMove.success, true);
+    assert.strictEqual(afterMove.jabatan_level, "MANAJER");
+    assert.strictEqual(afterMove.atasan.nip, "19810004");
+
+    // Cocok berdasar unit_kode meski ejaan nama berbeda
+    const byKode = await resolveAtasanTendik(mockDb, {
+      nip: "H.7.1998",
+      unit_kode: "FH-TU",
+      unit_es_ii: "Fakultas Hukum",
+      unit_es_iv: "Subbag TU FH",
+    });
+    assert.strictEqual(byKode.success, true);
+    assert.strictEqual(byKode.atasan.nip, "19810002");
+  });
+
+  // ---- B. PENGUJIAN DOSEN (5 SKENARIO WAJIB) ----
+
+  it("B1-B5 Dosen: Ketua Prodi sama dipilih, prodi lain/kosong/tidak valid ditolak, duplikat ambigu, Supervisor/Manager ditolak", () => {
+    const { resolveAtasanDosenFromRows } = rpcHandler._internals;
+    const dosenProdiA = {
+      nip: "H.7.199108042022011001",
+      jenis_peg: "Dosen",
+      unit_es_ii: "Fakultas Teknik",
+      unit_es_iv: "S1 Teknik Sipil",
+      jurusan: "S3 Teknik Elektro", // pendidikan pegawai -> TIDAK boleh dipakai sebagai prodi kerja!
+    };
+    const kaprodiA = {
+      id: 1,
+      nip: "197501012000031001",
+      nama_lengkap: "Dr. Kaprodi Sipil",
+      jabatan: "Ketua Program Studi S1 Teknik Sipil",
+      jabatan_level: "KETUA_PRODI",
+      unit_es_ii: "Fakultas Teknik",
+      prodi: "S1 Teknik Sipil",
+      prodi_norm: "s1 teknik sipil",
+      aktif: true,
+    };
+    const kaprodiB = {
+      id: 2,
+      nip: "197601012001031002",
+      nama_lengkap: "Dr. Kaprodi Elektro",
+      jabatan: "Ketua Prodi S1 Teknik Elektro",
+      jabatan_level: "KETUA_PRODI",
+      unit_es_ii: "Fakultas Teknik",
+      prodi: "S1 Teknik Elektro",
+      prodi_norm: "s1 teknik elektro",
+      aktif: true,
+    };
+    const supProdiA = {
+      id: 3,
+      nip: "198001012005011003",
+      nama_lengkap: "Supervisor Sipil",
+      jabatan: "Supervisor Akademik",
+      jabatan_level: "KETUA_PRODI", // simulasi data kotor
+      unit_es_ii: "Fakultas Teknik",
+      prodi: "S1 Teknik Sipil",
+      prodi_norm: "s1 teknik sipil",
+      aktif: true,
+    };
+    const manProdiA = {
+      id: 4,
+      nip: "197801012002011004",
+      nama_lengkap: "Manajer Sipil",
+      jabatan: "Manajer Bagian",
+      unit_es_ii: "Fakultas Teknik",
+      prodi: "S1 Teknik Sipil",
+      prodi_norm: "s1 teknik sipil",
+      aktif: true,
+    };
+
+    // B1: Ketua Prodi prodi sama -> terpilih
+    const b1 = resolveAtasanDosenFromRows([kaprodiB, kaprodiA], dosenProdiA);
+    assert.strictEqual(b1.success, true);
+    assert.strictEqual(b1.jabatan_level, "KETUA_PRODI");
+    assert.strictEqual(b1.atasan.nip, kaprodiA.nip);
+
+    // B2: Prodi A tidak punya Ketua Prodi, hanya Prodi B punya -> tidak ditemukan
+    const b2 = resolveAtasanDosenFromRows([kaprodiB], dosenProdiA);
+    assert.strictEqual(b2.success, false);
+    assert.strictEqual(b2.not_found, true);
+
+    // B3: Prodi kosong atau placeholder tidak valid ("-", "N/A") -> hentikan auto-assign (jangan fallback ke jurusan pendidikan!)
+    for (const invalidVal of ["", "   ", "-", "N/A", "belum diisi"]) {
+      const b3 = resolveAtasanDosenFromRows([kaprodiA, kaprodiB], {
+        nip: "H.7.1992",
+        jenis_peg: "Dosen",
+        unit_es_ii: "Fakultas Teknik",
+        unit_es_iv: invalidVal,
+        jurusan: "S1 Teknik Sipil",
+      });
+      assert.strictEqual(b3.success, false, `prodi="${invalidVal}" wajib ditolak`);
+      assert.strictEqual(b3.reason, "MISSING_PRODI");
+    }
+
+    // B4: Beberapa kandidat Ketua Prodi pada prodi sama -> ambigu
+    const kaprodiA2 = Object.assign({}, kaprodiA, { id: 5, nip: "197401011999031005", nama_lengkap: "Dr. Kaprodi Sipil 2" });
+    const b4 = resolveAtasanDosenFromRows([kaprodiA, kaprodiA2], dosenProdiA);
+    assert.strictEqual(b4.success, false);
+    assert.strictEqual(b4.ambiguous, true);
+    assert.strictEqual(b4.multiple, true);
+    assert.strictEqual(b4.reason, "AMBIGUOUS_KETUA_PRODI");
+
+    // B5: Supervisor & Manager pada prodi sama TIDAK BOLEH dipilih sebagai alternatif Ketua Prodi
+    const b5 = resolveAtasanDosenFromRows([supProdiA, manProdiA], dosenProdiA);
+    assert.strictEqual(b5.success, false);
+    assert.strictEqual(b5.not_found, true);
+  });
+
+  // ---- C. PENGUJIAN INTEGRASI, KEAMANAN, AKSES REVIEW ATASAN & ROLLBACK ----
+
+  it("C1-C5 Integrasi & Keamanan: validasi kandidat lintas unit/prodi, role salah, alur persetujuan Dosen/Tendik, dan proteksi bypass payload", async () => {
+    const {
+      validateMasterAtasanCandidate,
+      validateAtasanChangeBeforeSubmit,
+      clearAtasanSplitCaches,
+    } = rpcHandler._internals;
+    clearAtasanSplitCaches();
+
+    const mockDb = createSplitAtasanMockDb({
+      tendikRows: [
+        { id: 1, nip: "19800101", nama_lengkap: "Sup Unit A", jabatan: "Supervisor", jabatan_level: "SUPERVISOR", unit_es_ii: "FT", unit_kerja: "Unit A", unit_norm: "unit a", aktif: true },
+        { id: 2, nip: "19800202", nama_lengkap: "Sup Unit B", jabatan: "Supervisor", jabatan_level: "SUPERVISOR", unit_es_ii: "FT", unit_kerja: "Unit B", unit_norm: "unit b", aktif: true },
+      ],
+      dosenRows: [
+        { id: 1, nip: "19750101", nama_lengkap: "Kaprodi A", jabatan: "Ketua Prodi A", jabatan_level: "KETUA_PRODI", unit_es_ii: "FT", prodi: "Prodi A", prodi_norm: "prodi a", aktif: true },
+        { id: 2, nip: "19750202", nama_lengkap: "Kaprodi B", jabatan: "Ketua Prodi B", jabatan_level: "KETUA_PRODI", unit_es_ii: "FT", prodi: "Prodi B", prodi_norm: "prodi b", aktif: true },
+        { id: 3, nip: "19750303", nama_lengkap: "Supervisor Prodi A", jabatan: "Supervisor", jabatan_level: "KETUA_PRODI", unit_es_ii: "FT", prodi: "Prodi A", prodi_norm: "prodi a", aktif: true },
+      ],
+    });
+
+    const tendikA = { nip: "H.7.1", unit_es_ii: "FT", unit_es_iv: "Unit A" };
+    const dosenA = { nip: "H.7.2", unit_es_ii: "FT", unit_es_iv: "Prodi A" };
+
+    // Tendik memilih Supervisor Unit A -> valid
+    const vTendikOk = await validateMasterAtasanCandidate(mockDb, "19800101", tendikA, { isDosen: false, skipCache: true });
+    assert.strictEqual(vTendikOk.valid, true);
+    assert.strictEqual(vTendikOk.jabatan_level, "SUPERVISOR");
+
+    // Tendik mencoba memilih Supervisor Unit B -> DITOLAK (UNIT_MISMATCH)
+    const vTendikCross = await validateMasterAtasanCandidate(mockDb, "19800202", tendikA, { isDosen: false, skipCache: true });
+    assert.strictEqual(vTendikCross.valid, false);
+    assert.strictEqual(vTendikCross.reason, "UNIT_MISMATCH");
+
+    // Dosen memilih Ketua Prodi A -> valid
+    const vDosenOk = await validateMasterAtasanCandidate(mockDb, "19750101", dosenA, { isDosen: true, skipCache: true });
+    assert.strictEqual(vDosenOk.valid, true);
+    assert.strictEqual(vDosenOk.jabatan_level, "KETUA_PRODI");
+
+    // Dosen mencoba memilih Ketua Prodi B -> DITOLAK (PRODI_MISMATCH)
+    const vDosenCross = await validateMasterAtasanCandidate(mockDb, "19750202", dosenA, { isDosen: true, skipCache: true });
+    assert.strictEqual(vDosenCross.valid, false);
+    assert.strictEqual(vDosenCross.reason, "PRODI_MISMATCH");
+
+    // Dosen mencoba memilih Supervisor pada Prodi A -> DITOLAK (INVALID_ROLE)
+    const vDosenSup = await validateMasterAtasanCandidate(mockDb, "19750303", dosenA, { isDosen: true, skipCache: true });
+    assert.strictEqual(vDosenSup.valid, false);
+    assert.strictEqual(vDosenSup.reason, "INVALID_ROLE");
+
+    // Dosen dengan Ketua Prodi terverifikasi otomatis & tanpa request pending -> diizinkan submit
+    const autoDosenAllowed = validateAtasanChangeBeforeSubmit(null, {
+      isDosen: true,
+      autoResolvedDosenAtasan: { nip: "19750101", nama_lengkap: "Kaprodi A" },
+    });
+    assert.strictEqual(autoDosenAllowed.allowed, true);
+    assert.strictEqual(autoDosenAllowed.autoAtasan.nip, "19750101");
+
+    // Dosen yang sedang menunggu persetujuan ganti atasan tetap diblokir walau ada auto-resolve
+    const pendingDosenBlocked = validateAtasanChangeBeforeSubmit(
+      { status: "pending_change_approval", atasan_baru_nip: "19750101" },
+      { isDosen: true, autoResolvedDosenAtasan: { nip: "19750101", nama_lengkap: "Kaprodi A" } }
+    );
+    assert.strictEqual(pendingDosenBlocked.allowed, false);
+  });
+
+  it("C6-C7 Akses Review Atasan, Evaluasi/SKP multi-tabel, rollback mode legacy, dan anti-silent-fallback saat tabel baru kosong", async () => {
+    const {
+      hasValidAtasanAssignment,
+      findAtasanMasterProfileByNip,
+      resolveAtasanTendik,
+      clearAtasanSplitCaches,
+    } = rpcHandler._internals;
+    clearAtasanSplitCaches();
+
+    const dbSplit = createSplitAtasanMockDb({
+      tendikRows: [
+        { id: 1, nip: "19800001", nama_lengkap: "Sup Valid", jabatan: "Supervisor", jabatan_level: "SUPERVISOR", unit_kerja: "Unit X", unit_norm: "unit x", detail_tutam: "Supervisor Akademik", aktif: true },
+        { id: 2, nip: "19800002", nama_lengkap: "Sup Nonaktif", jabatan: "Supervisor", jabatan_level: "SUPERVISOR", unit_kerja: "Unit X", unit_norm: "unit x", aktif: false },
+        { id: 3, nip: "19800003", nama_lengkap: "Unit Kosong", jabatan: "Supervisor", jabatan_level: "SUPERVISOR", unit_kerja: "-", unit_norm: "", aktif: true },
+      ],
+      dosenRows: [
+        { id: 1, nip: "19750001", nama_lengkap: "Kaprodi Valid", jabatan: "Ketua Prodi", jabatan_level: "KETUA_PRODI", prodi: "S1 Fisika", prodi_norm: "s1 fisika", detail_tutam: "Ketua Prodi S1 Fisika", aktif: true },
+      ],
+      legacyRows: [
+        { id: 9, nip: "19700009", nama_lengkap: "Atasan Historis", jabatan: "Kepala Bagian", prodi: "Unit Lama", detail_tutam: "Tutam Historis" },
+      ],
+    });
+
+    // Review Atasan: Supervisor aktif ber-unit valid -> TRUE
+    const a1 = await hasValidAtasanAssignment(dbSplit, "19800001", { skipCache: true });
+    assert.strictEqual(a1.isAssigned, true);
+    assert.strictEqual(a1.isAtasanTendik, true);
+
+    // Review Atasan: Ketua Prodi aktif ber-prodi valid -> TRUE
+    const a2 = await hasValidAtasanAssignment(dbSplit, "19750001", { skipCache: true });
+    assert.strictEqual(a2.isAssigned, true);
+    assert.strictEqual(a2.isAtasanDosen, true);
+
+    // Review Atasan: baris nonaktif atau unit kosong -> FALSE
+    assert.strictEqual((await hasValidAtasanAssignment(dbSplit, "19800002", { skipCache: true })).isAssigned, false);
+    assert.strictEqual((await hasValidAtasanAssignment(dbSplit, "19800003", { skipCache: true })).isAssigned, false);
+
+    // Evaluasi/SKP lookup lintas tabel baru + fallback historis ke tabel lama
+    const pDosen = await findAtasanMasterProfileByNip(dbSplit, "19750001", { isDosen: true, skipCache: true });
+    assert.strictEqual(pDosen.detail_tutam, "Ketua Prodi S1 Fisika");
+    const pLegacy = await findAtasanMasterProfileByNip(dbSplit, "19700009", { isDosen: false, skipCache: true });
+    assert.strictEqual(pLegacy.detail_tutam, "Tutam Historis");
+
+    // Saat tabel baru ADA tetapi unit tidak ditemukan -> TIDAK boleh diam-diam jatuh ke tabel lama!
+    const noSilentFallback = await resolveAtasanTendik(dbSplit, { unit_es_iv: "Unit Lama" }, { skipCache: true });
+    assert.strictEqual(noSilentFallback.success, false);
+    assert.strictEqual(noSilentFallback.not_found, true);
+
+    // Saat feature flag rollback ATASAN_SPLIT_SOURCE_MODE = 'legacy' -> membaca tabel lama `atasan_langsung`
+    const dbLegacyMode = createSplitAtasanMockDb({
+      legacyRows: [{ id: 9, nip: "19700009", nama_lengkap: "Atasan Historis", prodi: "Unit Lama" }],
+      settings: { ATASAN_SPLIT_SOURCE_MODE: "legacy" },
+    });
+    const rollbackRes = await resolveAtasanTendik(dbLegacyMode, { unit_es_iv: "Unit Lama" }, { skipCache: true });
+    assert.strictEqual(rollbackRes.success, true);
+    assert.strictEqual(rollbackRes.source, "atasan_langsung_legacy");
+    assert.strictEqual(rollbackRes.atasan.nip, "19700009");
+
+    // Saat tabel baru belum dimigrasikan (42P01) -> fallback sementara aman agar zero-downtime
+    const dbPreMigrate = createSplitAtasanMockDb({
+      legacyRows: [{ id: 9, nip: "19700009", nama_lengkap: "Atasan Historis", prodi: "Unit Lama" }],
+      missingTables: ["atasan_langsung_tendik", "atasan_langsung_dosen"],
+    });
+    const preMigRes = await resolveAtasanTendik(dbPreMigrate, { unit_es_iv: "Unit Lama" }, { skipCache: true });
+    assert.strictEqual(preMigRes.success, true);
+    assert.strictEqual(preMigRes.fallback_legacy, true);
+  });
+
+  it("C8-C10 Skema SQL, sinkronisasi RPC/UI/client, keamanan GAS, dan dry-run scripts/audit-migrate-atasan.mjs", () => {
+    const root = path.resolve(__dirname, "..");
+    const migSql = fs.readFileSync(path.join(root, "supabase", "migrations", "20261203000001_split_atasan_langsung_tendik_dosen.sql"), "utf8");
+    const schemaSql = fs.readFileSync(path.join(root, "supabase_schema.sql"), "utf8");
+    const rpcJs = fs.readFileSync(path.join(root, "src", "server", "legacy-api", "rpc.js"), "utf8");
+    const kontrakHtml = fs.readFileSync(path.join(root, "src", "generated", "views", "view-kontrak.html"), "utf8");
+    const clientJs = fs.readFileSync(path.join(root, "public", "si-layaka-client.js"), "utf8");
+    const gasScript = fs.readFileSync(path.join(root, "migrate_to_supabase.gs"), "utf8");
+
+    // 1. SQL migrasi: 2 tabel baru, NIP TEXT, CHECK jabatan_level, RLS aktif, tabel lama tidak dihapus
+    assert.match(migSql, /CREATE TABLE IF NOT EXISTS atasan_langsung_tendik/);
+    assert.match(migSql, /CREATE TABLE IF NOT EXISTS atasan_langsung_dosen/);
+    assert.match(migSql, /nip\s+TEXT NOT NULL/);
+    assert.match(migSql, /CHECK \(jabatan_level IN \('SUPERVISOR', 'MANAJER'\)\)/);
+    assert.match(migSql, /CHECK \(jabatan_level IN \('KETUA_PRODI'\)\)/);
+    assert.match(migSql, /ALTER TABLE atasan_langsung_tendik ENABLE ROW LEVEL SECURITY/);
+    assert.match(migSql, /ALTER TABLE atasan_langsung_dosen ENABLE ROW LEVEL SECURITY/);
+    assert.doesNotMatch(migSql, /DROP TABLE[\s\S]*atasan_langsung\b/i);
+    assert.match(schemaSql, /CREATE TABLE IF NOT EXISTS atasan_langsung_tendik/);
+    assert.match(schemaSql, /CREATE TABLE IF NOT EXISTS atasan_langsung_dosen/);
+    assert.match(schemaSql, /CREATE TABLE IF NOT EXISTS atasan_langsung\b/);
+
+    // 2. Tidak ada definisi duplikat searchAtasanLangsung di rpc.js; bypass payload.atasan_nip telah ditutup
+    const searchDefs = rpcJs.match(/async searchAtasanLangsung\(args\)/g) || [];
+    assert.strictEqual(searchDefs.length, 1, "searchAtasanLangsung tidak boleh terduplikasi di rpc.js");
+    assert.match(rpcJs, /async getAtasanLangsungDosen\(args\)/);
+    assert.match(rpcJs, /atasan_dosen:\s*atasanDosen/);
+    assert.match(rpcJs, /payloadAtasanNip && payloadAtasanNip !== serverAtasan\.nip/);
+    assert.match(rpcJs, /ALUR_DOSEN_SEPERTI_TENDIK/);
+
+    // 3. Sinkronisasi UI/client: scope kategori Tendik & Dosen, auto-resolve Ketua Prodi, dan keseimbangan <div>
+    assert.match(kontrakHtml, /id="kontrakUser_atasanErrorTitle"/);
+    assert.match(clientJs, /searchAtasanLangsung',\s*\[SESSION\.token,\s*q,\s*\{\s*kategori:\s*'Tendik'/);
+    assert.match(clientJs, /searchAtasanLangsung',\s*\[SESSION\.token,\s*q,\s*\{\s*kategori:\s*'Dosen'/);
+    assert.match(clientJs, /getAtasanLangsungDosen/);
+    assert.match(clientJs, /bootstrapData\.atasan_dosen/);
+    const openDivs = (kontrakHtml.match(/<div[\s>]/g) || []).length;
+    const closeDivs = (kontrakHtml.match(/<\/div>/g) || []).length;
+    assert.strictEqual(openDivs, closeDivs, `Tag <div> tidak seimbang (${openDivs} vs ${closeDivs})`);
+
+    // 4. Keamanan GAS: tidak ada service_role JWT plaintext hardcoded
+    assert.doesNotMatch(gasScript, /SUPABASE_SERVICE_KEY\s*=\s*'eyJ/);
+    assert.match(gasScript, /function migrasiAtasanLangsungTendik\(/);
+    assert.match(gasScript, /function migrasiAtasanLangsungDosen\(/);
+    assert.match(gasScript, /function auditMigrasiAtasanSplit\(/);
+
+    // 5. Dry-run CLI scripts/audit-migrate-atasan.mjs pada fixture CSV sementara
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "atasan-audit-"));
+    try {
+      const tendikCsv = path.join(tmpDir, "Atasan_Langsung_Tendik.csv");
+      const dosenCsv = path.join(tmpDir, "Atasan_Langsung_Dosen.csv");
+      fs.writeFileSync(
+        tendikCsv,
+        [
+          "NIP,Nama Lengkap,Jabatan,Unit Es II,Unit Kerja,Detail Tutam",
+          "H.7.198001012005011001,Budi Sup,Supervisor Akademik,Fakultas Teknik,Subbagian Akademik,Supervisor Akademik FT",
+          "197801012002121002,Siti Man,Manajer TU,Fakultas Teknik,Subbagian Akademik,Manajer TU FT",
+          "199001012015011003,Andi Staf,Staf Administrasi,Fakultas Teknik,Subbagian Akademik,",
+        ].join("\n"),
+        "utf8"
+      );
+      fs.writeFileSync(
+        dosenCsv,
+        [
+          "NIP,Nama Lengkap,Jabatan,Unit Es II,Prodi,Detail Tutam",
+          "197501012000031001,Dr. Kaprodi Sipil,Ketua Prodi S1 Teknik Sipil,Fakultas Teknik,S1 Teknik Sipil,Ketua Prodi S1 Teknik Sipil",
+          "198001012005011009,Salah Jabatan,Supervisor Prodi,Fakultas Teknik,S1 Teknik Sipil,Supervisor",
+        ].join("\n"),
+        "utf8"
+      );
+
+      const out = execFileSync(
+        process.execPath,
+        [path.join(root, "scripts", "audit-migrate-atasan.mjs"), `--tendik=${tendikCsv}`, `--dosen=${dosenCsv}`],
+        { encoding: "utf8" }
+      );
+      const parsed = JSON.parse(out);
+      assert.strictEqual(parsed.mode, "DRY_RUN");
+      assert.strictEqual(parsed.summary.tendik.totalSheet, 3);
+      assert.strictEqual(parsed.summary.tendik.validCount, 2);
+      assert.strictEqual(parsed.summary.tendik.jabatanTidakDikenali, 1);
+      assert.strictEqual(parsed.summary.dosen.totalSheet, 2);
+      assert.strictEqual(parsed.summary.dosen.validCount, 1);
+      assert.strictEqual(parsed.summary.dosen.jabatanTidakDikenali, 1);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});

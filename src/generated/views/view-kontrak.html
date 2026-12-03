@@ -476,12 +476,12 @@
                         </div>
                       </div>
 
-                      <!-- Error / Not Found State -->
+                      <!-- Error / Not Found / Ambiguous State -->
                       <div id="kontrakUser_atasanErrorCard" style="display:none; background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:12px 14px; color:#991b1b; font-size:13px; line-height:1.5;">
                         <div style="font-weight:700; margin-bottom:2px; display:flex; align-items:center; gap:6px;">
-                          <span>Atasan Langsung Belum Terdaftar</span>
+                          <span id="kontrakUser_atasanErrorTitle">Atasan Langsung Belum Terdaftar</span>
                         </div>
-                        <div id="kontrakUser_atasanErrorMsg">Atasan Langsung untuk Unit Kerja / Prodi Anda belum terdaftar di sistem. Silakan aktifkan toggle Ubah Atasan untuk meminta izin memilih Atasan Langsung, atau hubungi Administrator Kepegawaian.</div>
+                        <div id="kontrakUser_atasanErrorMsg">Atasan Langsung (Supervisor / Manajer) untuk Unit Kerja Anda belum terdaftar di sistem. Silakan hubungi Administrator Kepegawaian untuk melengkapi atau memverifikasi data.</div>
                       </div>
 
                       <!-- Status Permohonan Izin / Persetujuan Ubah Atasan -->
@@ -508,13 +508,13 @@
                       </div>
 
                       <div id="kontrakUser_atasanFootNote" style="font-size:11.5px; color:var(--text-muted, #64748b); margin-top:8px;">
-                        * Ditentukan otomatis oleh sistem berdasarkan kecocokan unit kerja (unit_es_iv) Anda. Jika nama atasan tidak sesuai, aktifkan toggle <strong>Ubah Atasan</strong> untuk meminta izin Admin / Super Admin.
+                        * Ditentukan otomatis dari master Atasan Langsung Tendik pada unit kerja yang sama (prioritas <strong>Supervisor</strong>, lalu <strong>Manajer</strong>). Jika perlu penyesuaian kandidat pada unit yang sama, aktifkan toggle <strong>Ubah Atasan</strong> untuk meminta izin Admin / Super Admin.
                       </div>
                     </div>
                    <div class="stack-field autocomplete-wrap grid-full atasan-dosen-card" id="kontrakUser_atasanWrap" style="display:none;">
                      <div class="atasan-auto-head">
                        <label for="kontrakUser_atasanSearch" class="atasan-dosen-title">
-                         <span>👔 Cari &amp; Pilih Atasan Langsung (Penilai Evaluasi Kinerja)</span>
+                         <span>👔 Atasan Langsung Dosen — Ketua Prodi (Penilai Evaluasi Kinerja)</span>
                          <span class="atasan-req-mark" aria-hidden="true">*</span>
                        </label>
                        <span id="kontrakUser_dosenAtasanModeBadge" class="atasan-mode-badge" data-mode="auto">
@@ -524,7 +524,7 @@
 
                      <div id="kontrakUser_dosenAtasanLoading" style="display:none; color:var(--atasan-muted, #64748b); font-size:13px; padding:8px 0;">
                        <span style="display:inline-block; width:14px; height:14px; border:2px solid #cbd5e1; border-top-color:#3b82f6; border-radius:50%; animation:spin 0.8s linear infinite; vertical-align:middle; margin-right:6px;"></span>
-                       Memeriksa status persetujuan Atasan Langsung...
+                       Mendeteksi Ketua Prodi &amp; memeriksa status persetujuan Atasan Langsung...
                      </div>
 
                      <div id="kontrakUser_dosenAtasanApprovedCard" style="display:none;">
@@ -558,7 +558,7 @@
                      <input type="hidden" id="kontrakUser_atasanNip" />
                      <input type="hidden" id="kontrakUser_atasanNama" />
                      <div class="atasan-dosen-helper">
-                       Cari dan pilih Atasan Langsung, lalu ajukan persetujuan ke <strong>Admin / Super Admin</strong>. Proses pengusulan kontrak dapat dilanjutkan setelah pilihan Atasan Langsung disetujui.
+                       Atasan Langsung Dosen wajib merupakan <strong>Ketua Prodi</strong> pada program studi yang sama (Supervisor/Manajer tidak dapat digunakan sebagai alternatif). Jika belum terdeteksi otomatis atau perlu penggantian, cari kandidat Ketua Prodi prodi Anda lalu ajukan persetujuan ke <strong>Admin / Super Admin</strong>.
                      </div>
                    </div>
                  </div>
