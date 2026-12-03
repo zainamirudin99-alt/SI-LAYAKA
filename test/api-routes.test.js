@@ -1097,3 +1097,153 @@ describe("Alur 2-Tahap Perizinan Ubah Atasan Langsung (Tendik Kontrak)", () => {
     assert.strictEqual(openDivs, closeDivs, `Tag <div> tidak seimbang (${openDivs} vs ${closeDivs})`);
   });
 });
+
+describe("Ganti Password Profil & Login Password Baru (Semua Role)", () => {
+  const fs = require("fs");
+  const path = require("path");
+
+  function createPasswordMockDb({ failSystemSettings = false, failUserRoles = true } = {}) {
+    const settingsStore = new Map();
+    return {
+      settingsStore,
+      from(tableName) {
+        if (tableName === "system_settings") {
+          let filterKey = null;
+          let filterKeys = null;
+          return {
+            select() {
+              const b = {
+                eq(col, val) {
+                  if (col === "key") filterKey = val;
+                  return b;
+                },
+                in(col, vals) {
+                  if (col === "key") filterKeys = vals;
+                  return b;
+                },
+                async maybeSingle() {
+                  if (failSystemSettings) return { data: null, error: { message: "system_settings offline" } };
+                  const v = settingsStore.get(filterKey);
+                  return { data: v ? { key: filterKey, value: v } : null, error: null };
+                },
+                then(resolve, reject) {
+                  if (failSystemSettings) {
+                    return Promise.resolve({ data: null, error: { message: "system_settings offline" } }).then(resolve, reject);
+                  }
+                  const out = [];
+                  for (const k of filterKeys || []) {
+                    if (settingsStore.has(k)) out.push({ key: k, value: settingsStore.get(k) });
+                  }
+                  return Promise.resolve({ data: out, error: null }).then(resolve, reject);
+                },
+              };
+              return b;
+            },
+            async upsert(row) {
+              if (failSystemSettings) return { data: null, error: { message: "system_settings write denied" } };
+              settingsStore.set(row.key, row.value);
+              return { data: [row], error: null };
+            },
+            update(patch) {
+              return {
+                async eq(col, val) {
+                  if (failSystemSettings) return { data: null, error: { message: "system_settings update denied" } };
+                  if (col === "key") settingsStore.set(val, patch.value);
+                  return { data: [patch], error: null };
+                },
+              };
+            },
+            async insert(row) {
+              if (failSystemSettings) return { data: null, error: { message: "system_settings insert denied" } };
+              settingsStore.set(row.key, row.value);
+              return { data: [row], error: null };
+            },
+          };
+        }
+        if (tableName === "user_roles") {
+          return {
+            update() {
+              return {
+                async eq() {
+                  if (failUserRoles) {
+                    return {
+                      data: null,
+                      error: { code: "PGRST204", message: "Could not find the 'custom_password' column of 'user_roles'" },
+                    };
+                  }
+                  return { data: [], error: null };
+                },
+              };
+            },
+          };
+        }
+        throw new Error(`Unexpected table ${tableName}`);
+      },
+    };
+  }
+
+  it("hashPasswordSecret menghasilkan scrypt hash ber-salt dan verifyPasswordSecret memvalidasi hash serta legacy plaintext", () => {
+    const { hashPasswordSecret, verifyPasswordSecret } = rpcHandler._internals;
+    const h1 = hashPasswordSecret("RahasiaBaru#2026");
+    const h2 = hashPasswordSecret("RahasiaBaru#2026");
+
+    assert.match(h1, /^scrypt\$[a-f0-9]{32}\$[a-f0-9]{128}$/);
+    assert.notStrictEqual(h1, h2, "Salt acak harus menghasilkan hash berbeda untuk password identik");
+    assert.strictEqual(verifyPasswordSecret("RahasiaBaru#2026", h1), true);
+    assert.strictEqual(verifyPasswordSecret("19950810", h1), false);
+    assert.strictEqual(verifyPasswordSecret("", h1), false);
+
+    // Kompatibilitas mundur plaintext lama
+    assert.strictEqual(verifyPasswordSecret("LegacyPass99", "LegacyPass99"), true);
+    assert.strictEqual(verifyPasswordSecret("WrongPass", "LegacyPass99"), false);
+  });
+
+  it("saveUserPasswordHash + getStoredUserPassword menyimpan permanen ke system_settings walau user_roles tanpa kolom custom_password", async () => {
+    const { saveUserPasswordHash, getStoredUserPassword, verifyPasswordSecret } = rpcHandler._internals;
+    const mockDb = createPasswordMockDb({ failSystemSettings: false, failUserRoles: true });
+
+    const saved = await saveUserPasswordHash(mockDb, "H.7.198705102021042001", "UndipBaru2026!", "H.7.198705102021042001");
+    assert.strictEqual(saved.ok, true);
+    assert.strictEqual(saved.storage, "system_settings");
+
+    // Verifikasi baca ulang dengan NIP asli maupun tanpa prefix H.7.
+    const readExact = await getStoredUserPassword(mockDb, "H.7.198705102021042001", null);
+    assert.strictEqual(readExact.hasCustomPassword, true);
+    assert.strictEqual(verifyPasswordSecret("UndipBaru2026!", readExact.secret), true);
+    assert.strictEqual(verifyPasswordSecret("19870510", readExact.secret), false);
+
+    const readBare = await getStoredUserPassword(mockDb, "198705102021042001", null);
+    assert.strictEqual(readBare.hasCustomPassword, true);
+    assert.strictEqual(verifyPasswordSecret("UndipBaru2026!", readBare.secret), true);
+
+    // Jika semua target DB gagal, WAJIB mengembalikan ok: false (tidak pernah false positive)
+    const brokenDb = createPasswordMockDb({ failSystemSettings: true, failUserRoles: true });
+    const failed = await saveUserPasswordHash(brokenDb, "199508100225011002", "PasswordBaru99", "199508100225011002");
+    assert.strictEqual(failed.ok, false);
+    assert.match(String(failed.message || ""), /Gagal menyimpan password baru ke database/i);
+  });
+
+  it("modal Ganti Password profil sinkron dengan form, toggle visibility, indikator keamanan, dan RPC loading state", () => {
+    const root = path.resolve(__dirname, "..");
+    const modalsHtml = fs.readFileSync(path.join(root, "src", "generated", "legacy-modals.html"), "utf8");
+    const legacyCss = fs.readFileSync(path.join(root, "src", "styles", "silayaka-legacy.css"), "utf8");
+    const clientJs = fs.readFileSync(path.join(root, "public", "si-layaka-client.js"), "utf8");
+
+    assert.match(modalsHtml, /id="modalGantiPasswordProfil"[^>]*role="dialog"[^>]*aria-modal="true"/);
+    assert.match(modalsHtml, /<form[^>]*id="formGantiPasswordProfil"/);
+    assert.match(modalsHtml, /id="inputPassLama"/);
+    assert.match(modalsHtml, /id="inputPassBaru"/);
+    assert.match(modalsHtml, /id="inputPassKonfirmasi"/);
+    assert.match(modalsHtml, /id="btnSimpanPasswordProfil"/);
+    assert.match(modalsHtml, /id="pwdModalErrorBox"/);
+    assert.match(modalsHtml, /id="pwdStrengthFill"/);
+    assert.match(modalsHtml, /toggleProfilPwdVisibility\('inputPassBaru'/);
+
+    assert.match(legacyCss, /\.pwd-strength-box/);
+    assert.match(legacyCss, /\.pwd-eye-btn/);
+    assert.match(clientJs, /function toggleProfilPwdVisibility/);
+    assert.match(clientJs, /function updateProfilPasswordChecklist_/);
+    assert.match(clientJs, /rpc\('gantiPasswordProfil'/);
+    assert.match(clientJs, /'has_custom_password'/);
+  });
+});

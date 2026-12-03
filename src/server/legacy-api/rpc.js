@@ -553,6 +553,212 @@ function validateAtasanChangeBeforeSubmit(changeReq, opts = {}) {
 }
 
 // ----------------------------------------------------------------
+// PENYIMPANAN & VERIFIKASI PASSWORD KUSTOM PEGAWAI (SEMUA ROLE)
+// Disimpan permanen di tabel `system_settings` (key: USER_PASSWORD_HASH:<nip>)
+// dalam bentuk hash scrypt ber-salt (fallback baca legacy `user_roles.custom_password`).
+// ----------------------------------------------------------------
+const USER_PASSWORD_SETTING_PREFIX = 'USER_PASSWORD_HASH:';
+
+function makeUserPasswordSettingKey(nip) {
+  return `${USER_PASSWORD_SETTING_PREFIX}${String(nip || '').trim()}`;
+}
+
+function buildPasswordLookupKeys(nip) {
+  const clean = String(nip || '').trim();
+  if (!clean) return [];
+  const keys = [makeUserPasswordSettingKey(clean)];
+  const prefix = 'H.7.';
+  if (clean.startsWith(prefix)) {
+    const stripped = clean.substring(prefix.length).trim();
+    if (stripped) keys.push(makeUserPasswordSettingKey(stripped));
+  } else {
+    keys.push(makeUserPasswordSettingKey(`${prefix}${clean}`));
+  }
+  return Array.from(new Set(keys));
+}
+
+function hashPasswordSecret(plainPassword) {
+  const clean = String(plainPassword ?? '').trim();
+  if (!clean) throw new Error('Password tidak boleh kosong.');
+  if (!crypto || typeof crypto.scryptSync !== 'function') {
+    throw new Error('Modul kriptografi server tidak tersedia.');
+  }
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(clean, salt, 64).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+function verifyPasswordSecret(inputPassword, storedSecret) {
+  const inputStr = String(inputPassword ?? '').trim();
+  const secretStr = String(storedSecret ?? '').trim();
+  if (!inputStr || !secretStr) return false;
+
+  if (secretStr.startsWith('scrypt$')) {
+    if (!crypto || typeof crypto.scryptSync !== 'function') return false;
+    const parts = secretStr.split('$');
+    if (parts.length !== 3 || !parts[1] || !parts[2]) return false;
+    try {
+      const derivedBuf = crypto.scryptSync(inputStr, parts[1], 64);
+      const expectedBuf = Buffer.from(parts[2], 'hex');
+      if (derivedBuf.length !== expectedBuf.length) return false;
+      return crypto.timingSafeEqual(derivedBuf, expectedBuf);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // Kompatibilitas mundur jika pernah ada plaintext custom_password di DB lama
+  if (crypto && typeof crypto.createHash === 'function' && typeof crypto.timingSafeEqual === 'function') {
+    const a = crypto.createHash('sha256').update(inputStr).digest();
+    const b = crypto.createHash('sha256').update(secretStr).digest();
+    return crypto.timingSafeEqual(a, b);
+  }
+  return inputStr === secretStr;
+}
+
+function extractPasswordSecretFromSettingValue(rawVal) {
+  if (!rawVal) return null;
+  if (typeof rawVal === 'object') {
+    return String(rawVal.hash || rawVal.password_hash || '').trim() || null;
+  }
+  const s = String(rawVal).trim();
+  if (!s) return null;
+  if (s.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(s);
+      return String(parsed?.hash || parsed?.password_hash || '').trim() || null;
+    } catch (_) {
+      return null;
+    }
+  }
+  return s;
+}
+
+async function getStoredUserPassword(dbInstance, nip, urRow = null) {
+  const keys = buildPasswordLookupKeys(nip);
+  if (keys.length === 0) return { hasCustomPassword: false, secret: null, source: null };
+
+  try {
+    const db = dbInstance || getDb();
+    const { data: rows, error } = await db
+      .from('system_settings')
+      .select('key, value')
+      .in('key', keys);
+    if (!error && Array.isArray(rows) && rows.length > 0) {
+      for (const k of keys) {
+        const hit = rows.find(r => r && r.key === k && r.value);
+        if (hit) {
+          const secret = extractPasswordSecretFromSettingValue(hit.value);
+          if (secret) {
+            MEMORY_SYSTEM_SETTINGS[k] = hit.value;
+            return { hasCustomPassword: true, secret, source: 'system_settings' };
+          }
+        }
+      }
+    }
+    if (error) {
+      console.warn('[password] system_settings lookup warning:', error.message || error);
+    }
+  } catch (e) {
+    console.warn('[password] system_settings lookup exception:', e?.message || e);
+    for (const k of keys) {
+      const secret = extractPasswordSecretFromSettingValue(MEMORY_SYSTEM_SETTINGS[k]);
+      if (secret) return { hasCustomPassword: true, secret, source: 'memory_fallback' };
+    }
+  }
+
+  // Fallback kompatibilitas mundur jika kolom custom_password pernah ada di user_roles
+  const fromUr = urRow && urRow.custom_password ? String(urRow.custom_password).trim() : '';
+  if (fromUr) {
+    return { hasCustomPassword: true, secret: fromUr, source: 'user_roles' };
+  }
+
+  return { hasCustomPassword: false, secret: null, source: null };
+}
+
+async function saveUserPasswordHash(dbInstance, nip, newPlainPass, actorNip = '') {
+  const cleanNip = String(nip || '').trim();
+  const cleanPass = String(newPlainPass || '').trim();
+  if (!cleanNip) return { ok: false, message: 'NIP pengguna tidak valid.' };
+  if (cleanPass.length < 6) return { ok: false, message: 'Password baru minimal 6 karakter.' };
+
+  const hashed = hashPasswordSecret(cleanPass);
+  const nowIso = new Date().toISOString();
+  const actor = String(actorNip || cleanNip).trim();
+  const key = makeUserPasswordSettingKey(cleanNip);
+  const serialized = JSON.stringify({ hash: hashed, updated_at: nowIso, updated_by: actor });
+
+  const db = dbInstance || getDb();
+  let persisted = false;
+  let lastErrMsg = '';
+
+  // 1. Simpan utama ke tabel `system_settings` (tersedia di semua environment Supabase)
+  try {
+    const { error: upsertErr } = await db
+      .from('system_settings')
+      .upsert({
+        key,
+        value: serialized,
+        diubah_oleh: actor,
+        tanggal_diubah: nowIso
+      }, { onConflict: 'key' });
+
+    if (!upsertErr) {
+      persisted = true;
+    } else {
+      lastErrMsg = upsertErr.message || String(upsertErr);
+      // Fallback eksplisit select -> update / insert
+      const { data: existing, error: selErr } = await db
+        .from('system_settings')
+        .select('key')
+        .eq('key', key)
+        .maybeSingle();
+      if (!selErr && existing) {
+        const { error: updErr } = await db
+          .from('system_settings')
+          .update({ value: serialized, diubah_oleh: actor, tanggal_diubah: nowIso })
+          .eq('key', key);
+        if (!updErr) persisted = true;
+        else lastErrMsg = updErr.message || lastErrMsg;
+      } else if (!selErr) {
+        const { error: insErr } = await db
+          .from('system_settings')
+          .insert({ key, value: serialized, diubah_oleh: actor, tanggal_diubah: nowIso });
+        if (!insErr) persisted = true;
+        else lastErrMsg = insErr.message || lastErrMsg;
+      }
+    }
+  } catch (e) {
+    lastErrMsg = e?.message || String(e);
+  }
+
+  // 2. Sinkronisasi best-effort ke kolom opsional `user_roles.custom_password` jika ada
+  // Menggunakan UPDATE (bukan upsert) agar tidak menimpa kolom role / gagal pada akun normal.
+  try {
+    const { error: urErr } = await db
+      .from('user_roles')
+      .update({ custom_password: hashed, tanggal_diubah: nowIso })
+      .eq('nip', cleanNip);
+    if (!urErr && !persisted) {
+      persisted = true;
+    }
+  } catch (_) {
+    // Abaikan jika kolom opsional custom_password belum ada di tabel user_roles
+  }
+
+  if (!persisted) {
+    console.error('[saveUserPasswordHash] Gagal menyimpan ke database:', lastErrMsg);
+    return {
+      ok: false,
+      message: 'Gagal menyimpan password baru ke database. ' + (lastErrMsg ? `(${lastErrMsg})` : 'Silakan coba lagi.')
+    };
+  }
+
+  MEMORY_SYSTEM_SETTINGS[key] = serialized;
+  return { ok: true, hash: hashed, storage: 'system_settings' };
+}
+
+// ----------------------------------------------------------------
 // KONFIGURASI (sama dengan config.gs)
 // ----------------------------------------------------------------
 const CONFIG = {
@@ -3734,32 +3940,44 @@ const methods = {
       }
 
       if (emp) {
-        let role = 'normal', sub_role = null, customPass = null, fotoUrl = null;
+        let role = 'normal', sub_role = null, fotoUrl = null, urRow = null;
+        const db = getDb();
         try {
           const roles = await getUserRole(emp.nip);
           role = roles.role || 'normal';
           sub_role = roles.sub_role || null;
-        } catch (_) {}
+        } catch (roleErr) {
+          console.warn('[login] getUserRole warning:', roleErr?.message || roleErr);
+        }
 
         try {
-          const db = getDb();
           const { data: ur } = await db.from('user_roles').select('*').eq('nip', emp.nip).maybeSingle();
           if (ur) {
-            customPass = ur.custom_password || null;
+            urRow = ur;
             fotoUrl = ur.foto_url || null;
           }
-        } catch (_) {}
+        } catch (urErr) {
+          console.warn('[login] user_roles lookup warning:', urErr?.message || urErr);
+        }
 
         if (!fotoUrl) {
           fotoUrl = MEMORY_AVATAR_CACHE[emp.nip] || emp.foto_url || null;
         }
 
+        const storedPwd = await getStoredUserPassword(db, emp.nip, urRow);
         const validDefault = extractPassword(emp.nip, emp.status_kepegawaian);
         const inputPass = String(password).trim();
-        const isPasswordValid = customPass ? (inputPass === String(customPass).trim()) : (validDefault && inputPass === validDefault);
+        const isPasswordValid = storedPwd.hasCustomPassword
+          ? verifyPasswordSecret(inputPass, storedPwd.secret)
+          : Boolean(validDefault && inputPass === validDefault);
 
         if (!isPasswordValid) {
-          return { success: false, message: customPass ? 'Password salah.' : `Password salah. Gunakan ${CONFIG.PASSWORD_DIGIT_LENGTH} digit pertama dari NIP.` };
+          return {
+            success: false,
+            message: storedPwd.hasCustomPassword
+              ? 'Password salah.'
+              : `Password salah. Gunakan ${CONFIG.PASSWORD_DIGIT_LENGTH} digit pertama dari NIP.`
+          };
         }
 
         const token = signToken(emp, role, sub_role);
@@ -4833,13 +5051,22 @@ const methods = {
     CONFIG.PROFIL_NORMAL_FIELDS.forEach(f => { profil[f] = formatTanggalIndonesia(data[f]) || data[f] || ''; });
     
     // Ambil info tambahan (foto_url, peran) dari user_roles
+    let urRow = null;
     try {
       const { data: ur } = await db.from('user_roles').select('*').eq('nip', decoded.nip).maybeSingle();
       if (ur) {
+        urRow = ur;
         profil.foto_url = ur.foto_url || null;
         profil.peran = ur.role || decoded.peran || 'normal';
       }
     } catch (_) {}
+
+    try {
+      const storedPwd = await getStoredUserPassword(db, data.nip || decoded.nip, urRow);
+      profil.has_custom_password = Boolean(storedPwd.hasCustomPassword);
+    } catch (_) {
+      profil.has_custom_password = false;
+    }
 
     if (!profil.foto_url) {
       profil.foto_url = MEMORY_AVATAR_CACHE[decoded.nip] || data.foto_url || null;
@@ -4897,36 +5124,68 @@ const methods = {
     const [token, oldPass, newPass] = extractArgs(args);
     const decoded = verifyToken(token);
     const db = getDb();
-    
-    if (!newPass || String(newPass).trim().length < 6) {
+
+    const inputOld = String(oldPass || '').trim();
+    const inputNew = String(newPass || '').trim();
+
+    if (!inputOld) {
+      return { success: false, message: 'Password saat ini wajib diisi.' };
+    }
+    if (!inputNew || inputNew.length < 6) {
       return { success: false, message: 'Password baru minimal 6 karakter.' };
     }
-    
+    if (inputNew.length > 128) {
+      return { success: false, message: 'Password baru maksimal 128 karakter.' };
+    }
+    if (inputNew === inputOld) {
+      return { success: false, message: 'Password baru tidak boleh sama dengan password saat ini.' };
+    }
+
     let emp = null;
-    try { emp = await findEmployeeByNip(decoded.nip); } catch (_) {}
-
-    let customPass = null;
     try {
-      const { data: ur } = await db.from('user_roles').select('*').eq('nip', decoded.nip).maybeSingle();
-      customPass = ur?.custom_password || null;
-    } catch (_) {}
+      emp = await findEmployeeByNip(decoded.nip);
+    } catch (empErr) {
+      console.warn('[gantiPasswordProfil] findEmployeeByNip warning:', empErr?.message || empErr);
+    }
 
-    const validDefault = extractPassword(decoded.nip, emp?.status_kepegawaian);
-    const inputOld = String(oldPass || '').trim();
-    const isValid = customPass ? (inputOld === String(customPass).trim()) : (validDefault && inputOld === validDefault);
-    
+    const canonicalNip = String(emp?.nip || decoded.nip || '').trim();
+    if (!canonicalNip) {
+      return { success: false, message: 'Identitas NIP akun tidak ditemukan.' };
+    }
+
+    let urRow = null;
+    try {
+      const { data: ur } = await db.from('user_roles').select('*').eq('nip', canonicalNip).maybeSingle();
+      urRow = ur || null;
+    } catch (urErr) {
+      console.warn('[gantiPasswordProfil] user_roles lookup warning:', urErr?.message || urErr);
+    }
+
+    const storedPwd = await getStoredUserPassword(db, canonicalNip, urRow);
+    const validDefault = extractPassword(canonicalNip, emp?.status_kepegawaian || decoded.status_kepegawaian);
+    const isValid = storedPwd.hasCustomPassword
+      ? verifyPasswordSecret(inputOld, storedPwd.secret)
+      : Boolean(validDefault && inputOld === validDefault);
+
     if (!isValid) {
-      return { success: false, message: 'Password lama yang Anda masukkan tidak sesuai.' };
+      return {
+        success: false,
+        message: storedPwd.hasCustomPassword
+          ? 'Password saat ini yang Anda masukkan tidak sesuai.'
+          : `Password saat ini tidak sesuai. Jika belum pernah diubah, gunakan ${CONFIG.PASSWORD_DIGIT_LENGTH} digit pertama dari NIP.`
+      };
     }
 
-    try {
-      await db.from('user_roles').upsert({ nip: decoded.nip, custom_password: String(newPass).trim(), tanggal_diubah: new Date().toISOString() }, { onConflict: 'nip' });
-    } catch (err) {
-      console.error('[gantiPasswordProfil] error:', err.message);
-      return { success: false, message: 'Gagal memperbarui password di database.' };
+    const saveRes = await saveUserPasswordHash(db, canonicalNip, inputNew, canonicalNip);
+    if (!saveRes.ok) {
+      return { success: false, message: saveRes.message };
     }
 
-    return { success: true, message: 'Password berhasil diperbarui. Silakan gunakan password baru ini pada login berikutnya.' };
+    return {
+      success: true,
+      has_custom_password: true,
+      message: 'Password berhasil diperbarui. Password baru langsung aktif untuk login berikutnya.'
+    };
   },
 
   async ajukanPerubahanDataProfil(args) {
@@ -16967,6 +17226,12 @@ module.exports._internals = {
   normalizeKontrakJenisUsulanKey,
   transitionAtasanChangeRequest,
   validateAtasanChangeBeforeSubmit,
+  makeUserPasswordSettingKey,
+  hashPasswordSecret,
+  verifyPasswordSecret,
+  getStoredUserPassword,
+  saveUserPasswordHash,
+  gantiPasswordProfil: (token, oldPass, newPass) => methods.gantiPasswordProfil([token, oldPass, newPass]),
   signToken,
   verifyToken,
   authenticate: (nip, password) => methods.login([nip, password]),

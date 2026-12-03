@@ -1350,7 +1350,7 @@ function renderProfilSayaView(profil) {
           <label class="label-tech" style="color:var(--text-muted); display:block; margin-bottom:4px;">TMT BUP (PENSIUN)</label>
           <p style="margin:0; font-size:15px; font-weight:600; color:var(--text);">${escapeHtml(pensiun)}</p>
         </div>
-        ${Object.keys(p).filter(k => !['nama_lengkap','nip','unit_kerja','jabatan','golongan','tmt_pensiun_bup','tgl_lhr','status_kepegawaian','status_bekerja','foto_url','peran','pending_perubahan','id','created_at','updated_at'].includes(k)).map(k => `
+        ${Object.keys(p).filter(k => !['nama_lengkap','nip','unit_kerja','jabatan','golongan','tmt_pensiun_bup','tgl_lhr','status_kepegawaian','status_bekerja','foto_url','peran','pending_perubahan','has_custom_password','id','created_at','updated_at'].includes(k)).map(k => `
           <div>
             <label class="label-tech" style="color:var(--text-muted); display:block; margin-bottom:4px;">${escapeHtml(labelMap[k] || k.toUpperCase())}</label>
             <p style="margin:0; font-size:15px; font-weight:600; color:var(--text);">${escapeHtml(p[k] || '-')}</p>
@@ -1506,17 +1506,130 @@ function simpanFotoProfilGdrive() {
 }
 
 /** ---------------- MODAL 2: GANTI PASSWORD ---------------- */
+let _isSavingProfilPassword = false;
+
+function _pwdEyeSvg(visible) {
+  return visible
+    ? '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>'
+    : '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
+}
+
+function toggleProfilPwdVisibility(inputId, btnEl) {
+  const input = document.getElementById(inputId);
+  if (!input) return;
+  const showText = input.type === 'password';
+  input.type = showText ? 'text' : 'password';
+  if (btnEl) {
+    btnEl.innerHTML = _pwdEyeSvg(showText);
+    btnEl.setAttribute('aria-pressed', showText ? 'true' : 'false');
+    btnEl.setAttribute('aria-label', showText ? 'Sembunyikan password' : 'Tampilkan password');
+  }
+}
+
+function setProfilPasswordModalError_(msg) {
+  const errBox = document.getElementById('pwdModalErrorBox');
+  if (!errBox) return;
+  if (msg) {
+    errBox.textContent = msg;
+    errBox.style.display = 'block';
+  } else {
+    errBox.textContent = '';
+    errBox.style.display = 'none';
+  }
+}
+
+function updateProfilPasswordChecklist_() {
+  const oldVal = (document.getElementById('inputPassLama')?.value || '').trim();
+  const newVal = (document.getElementById('inputPassBaru')?.value || '').trim();
+  const confVal = (document.getElementById('inputPassKonfirmasi')?.value || '').trim();
+
+  const lenOk = newVal.length >= 6;
+  const diffOk = Boolean(newVal) && (!oldVal || newVal !== oldVal);
+  const matchOk = Boolean(newVal) && newVal === confVal;
+
+  const setRule = (id, ok) => {
+    const el = document.getElementById(id);
+    if (el) el.dataset.ok = ok ? 'true' : 'false';
+  };
+  setRule('pwdRuleLen', lenOk);
+  setRule('pwdRuleDiff', diffOk);
+  setRule('pwdRuleMatch', matchOk);
+
+  let level = 0;
+  let label = 'Belum diisi';
+  if (newVal.length > 0) {
+    let score = 0;
+    if (newVal.length >= 6) score++;
+    if (newVal.length >= 10) score++;
+    if (/[A-Z]/.test(newVal) && /[a-z]/.test(newVal)) score++;
+    if (/\d/.test(newVal)) score++;
+    if (/[^A-Za-z0-9]/.test(newVal)) score++;
+    if (newVal.length < 6) {
+      level = 1;
+      label = 'Terlalu pendek';
+    } else if (score <= 2) {
+      level = 2;
+      label = 'Cukup';
+    } else if (score <= 3) {
+      level = 3;
+      label = 'Baik';
+    } else {
+      level = 4;
+      label = 'Kuat';
+    }
+  }
+  const fillEl = document.getElementById('pwdStrengthFill');
+  const labelEl = document.getElementById('pwdStrengthLabel');
+  if (fillEl) fillEl.dataset.level = String(level);
+  if (labelEl) {
+    labelEl.textContent = label;
+    labelEl.dataset.level = String(level);
+  }
+  setProfilPasswordModalError_('');
+}
+
+function _handleProfilPwdEscKey(ev) {
+  if (ev.key === 'Escape') {
+    const modal = document.getElementById('modalGantiPasswordProfil');
+    if (modal && modal.style.display !== 'none') {
+      tutupModalGantiPassword();
+    }
+  }
+}
+
 function bukaModalGantiPassword() {
   const modal = document.getElementById('modalGantiPasswordProfil');
   if (!modal) return;
-  const inOld = document.getElementById('inputPassLama');
-  const inNew = document.getElementById('inputPassBaru');
-  const inConf = document.getElementById('inputPassKonfirmasi');
-  if (inOld) inOld.value = '';
-  if (inNew) inNew.value = '';
-  if (inConf) inConf.value = '';
+  ['inputPassLama', 'inputPassBaru', 'inputPassKonfirmasi'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.value = '';
+      el.type = 'password';
+    }
+  });
+  modal.querySelectorAll('.pwd-eye-btn').forEach(btn => {
+    btn.innerHTML = _pwdEyeSvg(false);
+    btn.setAttribute('aria-pressed', 'false');
+  });
+
+  const banner = document.getElementById('pwdStatusBanner');
+  if (banner) {
+    const hasCustom = Boolean(currentLoadedProfil && currentLoadedProfil.has_custom_password);
+    banner.textContent = hasCustom
+      ? 'Akun Anda menggunakan password kustom. Masukkan password saat ini lalu simpan password baru.'
+      : 'Jika belum pernah mengubah password, masukkan password bawaan (8 digit angka pertama NIP Anda).';
+  }
+  setProfilPasswordModalError_('');
+  updateProfilPasswordChecklist_();
+
+  const btn = document.getElementById('btnSimpanPasswordProfil');
+  if (btn) setBtnLoading(btn, false, 'Simpan Password');
+  _isSavingProfilPassword = false;
+
   modal.classList.add('active');
   modal.style.display = 'flex';
+  document.addEventListener('keydown', _handleProfilPwdEscKey);
+  setTimeout(() => document.getElementById('inputPassLama')?.focus(), 50);
 }
 
 function tutupModalGantiPassword() {
@@ -1525,29 +1638,91 @@ function tutupModalGantiPassword() {
     modal.classList.remove('active');
     modal.style.display = 'none';
   }
+  document.removeEventListener('keydown', _handleProfilPwdEscKey);
 }
 
-function simpanPasswordBaruProfil() {
+async function simpanPasswordBaruProfil(e) {
+  if (e && typeof e.preventDefault === 'function') e.preventDefault();
+  if (_isSavingProfilPassword) return;
+
   const inOld = document.getElementById('inputPassLama');
   const inNew = document.getElementById('inputPassBaru');
   const inConf = document.getElementById('inputPassKonfirmasi');
+  const btn = document.getElementById('btnSimpanPasswordProfil');
 
   const oldPass = inOld ? inOld.value.trim() : '';
   const newPass = inNew ? inNew.value.trim() : '';
   const confPass = inConf ? inConf.value.trim() : '';
 
-  if (!oldPass) { showToast('warning', 'Masukkan password saat ini.'); return; }
-  if (!newPass || newPass.length < 6) { showToast('warning', 'Password baru minimal 6 karakter.'); return; }
-  if (newPass !== confPass) { showToast('warning', 'Konfirmasi password baru tidak cocok.'); return; }
+  setProfilPasswordModalError_('');
+  if (!oldPass) {
+    setProfilPasswordModalError_('Masukkan password saat ini.');
+    inOld?.focus();
+    return;
+  }
+  if (!newPass || newPass.length < 6) {
+    setProfilPasswordModalError_('Password baru minimal 6 karakter.');
+    inNew?.focus();
+    return;
+  }
+  if (newPass.length > 128) {
+    setProfilPasswordModalError_('Password baru maksimal 128 karakter.');
+    inNew?.focus();
+    return;
+  }
+  if (newPass === oldPass) {
+    setProfilPasswordModalError_('Password baru tidak boleh sama dengan password saat ini.');
+    inNew?.focus();
+    return;
+  }
+  if (newPass !== confPass) {
+    setProfilPasswordModalError_('Konfirmasi password baru tidak cocok.');
+    inConf?.focus();
+    return;
+  }
 
-  google.script.run
-    .withSuccessHandler(res => {
-      if (!res.success) { showToast('error', res.message); return; }
-      showToast('success', res.message);
-      tutupModalGantiPassword();
-    })
-    .withFailureHandler(err => showToast('error', 'Gagal mengganti password: ' + (err.message || err)))
-    .gantiPasswordProfil(SESSION.token, oldPass, newPass);
+  _isSavingProfilPassword = true;
+  if (btn) setBtnLoading(btn, true, 'Menyimpan...');
+
+  const onSuccess = (res) => {
+    _isSavingProfilPassword = false;
+    if (btn) setBtnLoading(btn, false, 'Simpan Password');
+    if (!res || !res.success) {
+      const errMsg = (res && res.message) || 'Gagal mengganti password.';
+      setProfilPasswordModalError_(errMsg);
+      showToast('error', errMsg);
+      return;
+    }
+    if (currentLoadedProfil) currentLoadedProfil.has_custom_password = true;
+    showToast('success', res.message || 'Password berhasil diperbarui.');
+    tutupModalGantiPassword();
+  };
+
+  const onFailure = (err) => {
+    _isSavingProfilPassword = false;
+    if (btn) setBtnLoading(btn, false, 'Simpan Password');
+    const errMsg = 'Gagal mengganti password: ' + ((err && err.message) || err);
+    setProfilPasswordModalError_(errMsg);
+    showToast('error', errMsg);
+  };
+
+  try {
+    if (typeof rpc === 'function') {
+      const res = await rpc('gantiPasswordProfil', [SESSION.token, oldPass, newPass]);
+      onSuccess(res);
+      return;
+    }
+    if (typeof google !== 'undefined' && google.script && google.script.run) {
+      google.script.run
+        .withSuccessHandler(onSuccess)
+        .withFailureHandler(onFailure)
+        .gantiPasswordProfil(SESSION.token, oldPass, newPass);
+      return;
+    }
+    onFailure({ message: 'Koneksi server tidak tersedia.' });
+  } catch (err) {
+    onFailure(err);
+  }
 }
 
 /** ---------------- MODAL 3: AJUKAN PERUBAHAN DATA ---------------- */

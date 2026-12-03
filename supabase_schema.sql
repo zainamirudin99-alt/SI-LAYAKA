@@ -686,6 +686,7 @@ END $$;
 -- 21. TAMBAHAN ALUR EVALUASI KONTRAK TENAGA KEPENDIDIKAN (TKK)
 -- ============================================================
 ALTER TABLE user_roles ADD COLUMN IF NOT EXISTS status_kepegawaian TEXT;
+ALTER TABLE user_roles ADD COLUMN IF NOT EXISTS custom_password TEXT;
 
 ALTER TABLE usulan_kontrak ADD COLUMN IF NOT EXISTS atasan_nip TEXT;
 ALTER TABLE usulan_kontrak ADD COLUMN IF NOT EXISTS atasan_nama TEXT;
