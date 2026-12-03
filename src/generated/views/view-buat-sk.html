@@ -18,8 +18,8 @@
               <h4 style="margin:0 0 16px 0;color:var(--text-muted);font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;">Ajukan Usulan SK / Surat</h4>
               <div class="kp-grid">
                 <div class="stack-field grid-full">
-                  <label class="kp-label">Nama / NIP Pegawai yang Diusulkan <span style="color:#ef4444;">*</span></label>
-                  <input type="text" id="usulSk_searchEmp" class="field-input" placeholder="Ketik nama atau NIP..." autocomplete="off" oninput="usulSkSearchEmployee()" />
+                  <label class="kp-label">Nama / NIP/NPPU/NUPK Pegawai yang Diusulkan <span style="color:#ef4444;">*</span></label>
+                  <input type="text" id="usulSk_searchEmp" class="field-input" placeholder="Ketik nama atau NIP/NPPU/NUPK..." autocomplete="off" oninput="usulSkSearchEmployee()" />
                   <div id="usulSk_searchDropdown" style="display:none;position:relative;z-index:200;"></div>
                   <input type="hidden" id="usulSk_nipTarget" />
                   <div id="usulSk_selectedTarget" style="display:none;padding:8px 12px;background:var(--surface-alt);border-radius:8px;border:1px solid var(--border);font-size:13px;margin-top:6px;"></div>
@@ -176,7 +176,7 @@
                 <!-- Step 4: Search Pegawai untuk auto-fill (untuk SK dengan 1 subjek) -->
                 <div class="stack-field grid-full" id="buatSk_searchEmpWrap" style="display:none;position:relative;">
                   <label class="kp-label">Cari Pegawai untuk Auto-fill</label>
-                  <input type="text" id="buatSk_searchEmp" class="field-input" placeholder="Ketik nama atau NIP untuk auto-isi form..." autocomplete="off" oninput="buatSkSearchEmployee()" />
+                  <input type="text" id="buatSk_searchEmp" class="field-input" placeholder="Ketik nama atau NIP/NPPU/NUPK untuk auto-isi form..." autocomplete="off" oninput="buatSkSearchEmployee()" />
                   <div id="buatSk_searchDropdown" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:9999;background:var(--surface,#ffffff);border:1px solid var(--border,#cbd5e1);border-radius:8px;box-shadow:0 10px 25px rgba(0,0,0,0.15);max-height:250px;overflow-y:auto;margin-top:4px;"></div>
                 </div>
               </div>
@@ -309,7 +309,7 @@
                             <tr id="cptu_batchTableHeadRow">
                               <th style="padding:6px 10px;">#</th>
                               <th style="padding:6px 10px;">Nama Lengkap</th>
-                              <th style="padding:6px 10px;">NIP</th>
+                              <th style="padding:6px 10px;">NIP/NPPU/NUPK</th>
                               <th style="padding:6px 10px;" id="cptu_th_nomorDoc">Nomor SK / SPMT</th>
                               <th style="padding:6px 10px;">TMT</th>
                               <th style="padding:6px 10px;">Golongan</th>
@@ -375,7 +375,7 @@
                       <thead id="buatSk_tabelDilantikHead"><tr style="background:var(--surface-alt);">
                         <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);width:40px;">No</th>
                         <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Nama Lengkap</th>
-                        <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">NIP</th>
+                        <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">NIP/NPPU/NUPK</th>
                         <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Jabatan</th>
                         <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Golongan</th>
                         <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Jenis Tutam</th>
@@ -405,7 +405,7 @@
                       <thead id="buatSk_tabelDiberhentikanHead"><tr style="background:var(--surface-alt);">
                         <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);width:40px;">No</th>
                         <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Nama Lengkap</th>
-                        <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">NIP</th>
+                        <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">NIP/NPPU/NUPK</th>
                         <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Jabatan</th>
                         <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Golongan</th>
                         <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Jenis Tutam</th>

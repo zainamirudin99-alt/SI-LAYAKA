@@ -182,7 +182,7 @@ export function LoginScreen({ logosHtml, initialAuthenticated = false }: LoginSc
                 id="authSubtitle"
                 style={{ fontSize: 13.5, color: "var(--text-muted)", margin: 0 }}
               >
-                Silakan masuk menggunakan NIP dan password Anda
+                Silakan masuk menggunakan NIP/NPPU/NUPK dan password Anda
               </p>
             </div>
 
@@ -212,7 +212,7 @@ export function LoginScreen({ logosHtml, initialAuthenticated = false }: LoginSc
             <div className="auth-pane active" data-auth-group-pane="auth" id="pane-login">
               <form id="loginForm">
                 <div className="field">
-                  <label htmlFor="loginNip">NIP</label>
+                  <label htmlFor="loginNip">NIP/NPPU/NUPK</label>
                   <div className="input-with-icon">
                     <span className="input-icon-left" aria-hidden="true">
                       <IdCard size={18} strokeWidth={2} />
@@ -238,6 +238,7 @@ export function LoginScreen({ logosHtml, initialAuthenticated = false }: LoginSc
                       id="loginPassword"
                       className="has-icon-right"
                       autoComplete="current-password"
+                      aria-describedby="loginPasswordNote loginPasswordDefaultInfo"
                       required
                       placeholder="••••••••"
                     />
@@ -255,14 +256,18 @@ export function LoginScreen({ logosHtml, initialAuthenticated = false }: LoginSc
                       )}
                     </button>
                   </div>
-                  <div className="info-banner" style={{ marginTop: 10 }}>
+                  <p id="loginPasswordNote" className="login-password-note">
+                    Untuk PTU NON ASN, password login tidak perlu menginputkan{" "}
+                    <code>&apos;H.7.&apos;</code>.
+                  </p>
+                  <div id="loginPasswordDefaultInfo" className="info-banner" style={{ marginTop: 8 }}>
                     <Info
                       size={16}
                       strokeWidth={2}
                       aria-hidden="true"
                       style={{ flexShrink: 0, marginTop: 2 }}
                     />
-                    <span>Password default = 8 digit angka pertama dari NIP Anda.</span>
+                    <span>Password default = 8 digit angka pertama dari NIP/NPPU/NUPK Anda.</span>
                   </div>
                 </div>
 
@@ -305,7 +310,7 @@ export function LoginScreen({ logosHtml, initialAuthenticated = false }: LoginSc
                     type="button"
                     onClick={() =>
                       window.alert(
-                        "Password default sistem Anda adalah 8 digit angka pertama dari NIP Anda. Jika lupa, silakan hubungi Administrator DOSDM."
+                        "Password default sistem Anda adalah 8 digit angka pertama dari NIP/NPPU/NUPK Anda (untuk PTU NON ASN, tidak perlu menginputkan 'H.7.'). Jika lupa, silakan hubungi Administrator DOSDM."
                       )
                     }
                     style={{
@@ -387,9 +392,9 @@ export function LoginScreen({ logosHtml, initialAuthenticated = false }: LoginSc
                   fontSize: 12,
                 }}
               >
-                Gunakan formulir ini bila NIP Anda <strong>belum terdaftar</strong> di sistem.
+                Gunakan formulir ini bila NIP/NPPU/NUPK Anda <strong>belum terdaftar</strong> di sistem.
                 Password akan otomatis mengikuti aturan yang sama seperti login (8 digit pertama
-                NIP).
+                NIP/NPPU/NUPK).
               </div>
               <form id="registerForm">
                 <div className="field">
@@ -408,7 +413,7 @@ export function LoginScreen({ logosHtml, initialAuthenticated = false }: LoginSc
                   </div>
                 </div>
                 <div className="field">
-                  <label htmlFor="regNip">NIP (akan menjadi username)</label>
+                  <label htmlFor="regNip">NIP/NPPU/NUPK (akan menjadi username)</label>
                   <div className="input-with-icon">
                     <span className="input-icon-left" aria-hidden="true">
                       <IdCard size={18} strokeWidth={2} />
@@ -418,7 +423,7 @@ export function LoginScreen({ logosHtml, initialAuthenticated = false }: LoginSc
                       id="regNip"
                       autoComplete="username"
                       required
-                      placeholder="Masukkan NIP"
+                      placeholder="Masukkan NIP/NPPU/NUPK"
                     />
                   </div>
                 </div>

@@ -122,7 +122,7 @@
 
               <div class="stack-field autocomplete-wrap" id="kontrakSearchWrap">
                 <label class="kp-label">Cari Pegawai</label>
-                <input type="text" id="kontrak_search" class="field-input" placeholder="Cari nama atau NIP..." autocomplete="off" />
+                <input type="text" id="kontrak_search" class="field-input" placeholder="Cari nama atau NIP/NPPU/NUPK..." autocomplete="off" />
                 <input type="hidden" id="kontrak_nip" />
                 <div class="autocomplete-list" id="kontrak_searchList"></div>
               </div>
@@ -130,7 +130,7 @@
               <div class="grid-2 kp-grid">
                 <div class="stack-field">
                   <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-                    <label style="margin-bottom:0;">NIP/NIK</label>
+                    <label style="margin-bottom:0;">NIP/NPPU/NUPK</label>
                     <button type="button" id="kontrak_btnHapusDraftNip" class="btn btn-sm btn-outline-danger" style="display:none; padding:2px 8px; font-size:11px; border-radius:4px; border:1px solid #ef4444; color:#ef4444; background:transparent; cursor:pointer;" onclick="hapusNipFromFormUsulan()" title="Hapus NIP draft ini dan ulangi generate NIP">🗑️ Hapus NIP</button>
                   </div>
                   <input type="text" id="kontrak_nipManual" class="field-input" />
@@ -190,7 +190,7 @@
                   <label style="font-weight:700; color:var(--primary); display:flex; align-items:center; gap:6px;">
                     <span>👔 Cari &amp; Pilih Atasan Langsung</span>
                   </label>
-                  <input type="text" id="kontrak_atasanSearch" class="field-input" placeholder="Ketik NIP atau Nama Atasan Langsung..." autocomplete="off" />
+                  <input type="text" id="kontrak_atasanSearch" class="field-input" placeholder="Ketik NIP/NPPU/NUPK atau Nama Atasan Langsung..." autocomplete="off" />
                   <input type="hidden" id="kontrak_atasanNip" />
                   <input type="hidden" id="kontrak_atasanNama" />
                   <div id="kontrak_atasanSearchList" class="autocomplete-list" style="display:none;"></div>
@@ -384,12 +384,12 @@
                  <div class="grid-2 kp-grid">
                     <div class="stack-field autocomplete-wrap grid-full">
                       <label style="font-weight:600; color:var(--primary);">🔍 Cari &amp; Pilih Pegawai di Unit Kerja Anda</label>
-                      <input type="text" id="kontrakUser_search" class="field-input" placeholder="Ketik Nama atau NIP pegawai yang diusulkan..." autocomplete="off" />
+                      <input type="text" id="kontrakUser_search" class="field-input" placeholder="Ketik Nama atau NIP/NPPU/NUPK pegawai yang diusulkan..." autocomplete="off" />
                       <div id="kontrakUser_searchList" class="autocomplete-list" style="display:none;"></div>
                     </div>
                     <div class="stack-field">
-                      <label>NIP/NIK <span style="color:red;">*</span></label>
-                      <input type="text" id="kontrakUser_nip" class="field-input" required placeholder="Masukkan NIP/NIK" />
+                      <label>NIP/NPPU/NUPK <span style="color:red;">*</span></label>
+                      <input type="text" id="kontrakUser_nip" class="field-input" required placeholder="Masukkan NIP/NPPU/NUPK" />
                     </div>
                     <div class="stack-field">
                       <label>Nama Lengkap <span style="color:red;">*</span></label>
@@ -470,7 +470,7 @@
                       <div id="kontrakUser_atasanFoundCard" style="display:none;">
                         <input type="text" id="kontrakUser_atasanDisplay" class="field-input atasan-readonly-display" readonly value="" />
                         <div class="atasan-meta-strip">
-                          <div><strong>NIP:</strong> <span id="kontrakUser_atasanNipTxt">-</span></div>
+                          <div><strong>NIP/NPPU/NUPK:</strong> <span id="kontrakUser_atasanNipTxt">-</span></div>
                           <div><strong>Unit / Prodi:</strong> <span id="kontrakUser_atasanProdiTxt">-</span></div>
                           <div id="kontrakUser_atasanTutamTxtWrap" style="display:none;"><strong>Jabatan / Tutam:</strong> <span id="kontrakUser_atasanTutamTxt">-</span></div>
                         </div>
@@ -492,7 +492,7 @@
                         <label for="kontrakUser_tendikAtasanSearch" class="atasan-search-label">
                           Cari &amp; Pilih Nama Atasan Langsung yang Benar
                         </label>
-                        <input type="text" id="kontrakUser_tendikAtasanSearch" class="field-input" placeholder="Ketik minimal 2 huruf nama atau NIP Atasan Langsung..." autocomplete="off" />
+                        <input type="text" id="kontrakUser_tendikAtasanSearch" class="field-input" placeholder="Ketik minimal 2 huruf nama atau NIP/NPPU/NUPK Atasan Langsung..." autocomplete="off" />
                         <div id="kontrakUser_tendikAtasanSearchList" class="autocomplete-list" style="display:none;"></div>
 
                         <div id="kontrakUser_tendikAtasanCandidateCard" class="atasan-candidate-card" style="display:none;">
@@ -530,7 +530,7 @@
                      <div id="kontrakUser_dosenAtasanApprovedCard" style="display:none;">
                        <input type="text" id="kontrakUser_dosenAtasanDisplay" class="field-input atasan-readonly-display" readonly value="" />
                        <div class="atasan-meta-strip">
-                         <div><strong>NIP:</strong> <span id="kontrakUser_dosenAtasanNipTxt">-</span></div>
+                         <div><strong>NIP/NPPU/NUPK:</strong> <span id="kontrakUser_dosenAtasanNipTxt">-</span></div>
                          <div><strong>Unit / Prodi:</strong> <span id="kontrakUser_dosenAtasanUnitTxt">-</span></div>
                          <div id="kontrakUser_dosenAtasanJabWrap" style="display:none;"><strong>Jabatan:</strong> <span id="kontrakUser_dosenAtasanJabTxt">-</span></div>
                        </div>
@@ -539,7 +539,7 @@
                      <div id="kontrakUser_dosenAtasanStatusBox" class="atasan-status-box" role="status" aria-live="polite" style="display:none;"></div>
 
                      <div id="kontrakUser_dosenAtasanSearchBlock" class="atasan-dosen-search-block">
-                       <input type="text" id="kontrakUser_atasanSearch" class="field-input" placeholder="Ketik minimal 2 huruf NIP atau Nama Atasan Langsung..." autocomplete="off" />
+                       <input type="text" id="kontrakUser_atasanSearch" class="field-input" placeholder="Ketik minimal 2 huruf NIP/NPPU/NUPK atau Nama Atasan Langsung..." autocomplete="off" />
                        <div id="kontrakUser_atasanSearchList" class="autocomplete-list" style="display:none;"></div>
                        <div id="kontrakUser_atasanSelected" style="display:none;"></div>
 

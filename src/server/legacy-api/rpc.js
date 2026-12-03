@@ -4014,7 +4014,7 @@ const methods = {
   async login(args) {
     try {
       const [nip, password] = extractArgs(args);
-      if (!nip || !password) return { success: false, message: 'NIP dan password wajib diisi.' };
+      if (!nip || !password) return { success: false, message: 'NIP/NPPU/NUPK dan password wajib diisi.' };
 
       let emp = null;
       try {
@@ -4060,7 +4060,7 @@ const methods = {
             success: false,
             message: storedPwd.hasCustomPassword
               ? 'Password salah.'
-              : `Password salah. Gunakan ${CONFIG.PASSWORD_DIGIT_LENGTH} digit pertama dari NIP.`
+              : `Password salah. Gunakan ${CONFIG.PASSWORD_DIGIT_LENGTH} digit pertama dari NIP/NPPU/NUPK (PTU NON ASN tanpa 'H.7.').`
           };
         }
 
@@ -4101,7 +4101,7 @@ const methods = {
         }
       }
 
-      return { success: false, message: 'NIP tidak ditemukan. Pastikan NIP sudah terdaftar.' };
+      return { success: false, message: 'NIP/NPPU/NUPK tidak ditemukan. Pastikan NIP/NPPU/NUPK sudah terdaftar.' };
     } catch (err) {
       console.error('[login] Unhandled error:', err.message);
       return { success: false, message: 'Gagal melakukan login: ' + err.message };

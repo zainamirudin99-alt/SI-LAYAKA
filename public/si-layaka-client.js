@@ -765,8 +765,8 @@ function bindAuthSwitch() {
       document.getElementById('registerError').style.display = 'none';
 
       subtitle.textContent = btn.dataset.authTarget === 'pane-register'
-        ? 'Daftar menggunakan Nama, NIP, dan Unit Kerja Anda'
-        : 'Silakan masuk menggunakan NIP dan password Anda';
+        ? 'Daftar menggunakan Nama, NIP/NPPU/NUPK, dan Unit Kerja Anda'
+        : 'Silakan masuk menggunakan NIP/NPPU/NUPK dan password Anda';
     });
   });
 }
@@ -1387,7 +1387,7 @@ function loadProfilSaya() {
 function renderProfilSayaView(profil) {
   const labelMap = {
     nama_lengkap: 'Nama Lengkap',
-    nip: 'NIP / NIK',
+    nip: 'NIP/NPPU/NUPK',
     unit_kerja: 'Unit Kerja',
     jabatan: 'Jabatan Terakhir',
     golongan: 'Pangkat / Golongan',
@@ -1412,7 +1412,7 @@ function renderProfilSayaView(profil) {
   const sideNama = document.getElementById('prof_side_nama');
   if (sideNama) sideNama.textContent = nama;
   const sideNip = document.getElementById('prof_side_nip');
-  if (sideNip) sideNip.textContent = 'NIP: ' + nip;
+  if (sideNip) sideNip.textContent = 'NIP/NPPU/NUPK: ' + nip;
 
   const container = document.getElementById('profilSayaContent');
   if (!container) return;
@@ -1468,7 +1468,7 @@ function renderProfilSayaView(profil) {
           <p style="margin:0; font-size:16px; font-weight:700; color:var(--text);">${escapeHtml(nama)}</p>
         </div>
         <div>
-          <label class="label-tech" style="color:var(--text-muted); display:block; margin-bottom:4px;">NIP / NIK</label>
+          <label class="label-tech" style="color:var(--text-muted); display:block; margin-bottom:4px;">NIP/NPPU/NUPK</label>
           <p style="margin:0; font-size:16px; font-weight:700; color:var(--text);">${escapeHtml(nip)} <span class="badge-auto-fill" style="font-size:10px; padding:2px 6px; border-radius:4px; background:rgba(37,99,235,0.15); color:var(--primary); font-weight:600;">(auto-fill)</span></p>
         </div>
         <div>
@@ -1754,7 +1754,7 @@ function bukaModalGantiPassword() {
     const hasCustom = Boolean(currentLoadedProfil && currentLoadedProfil.has_custom_password);
     banner.textContent = hasCustom
       ? 'Akun Anda menggunakan password kustom. Masukkan password saat ini lalu simpan password baru.'
-      : 'Jika belum pernah mengubah password, masukkan password bawaan (8 digit angka pertama NIP Anda).';
+      : 'Jika belum pernah mengubah password, masukkan password bawaan (8 digit angka pertama NIP/NPPU/NUPK Anda; PTU NON ASN tanpa \'H.7.\').';
   }
   setProfilPasswordModalError_('');
   updateProfilPasswordChecklist_();
@@ -2003,7 +2003,7 @@ function renderAdminValidasiProfilList(daftar) {
         <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
           <div>
             <div style="font-weight:700; font-size:16px; color:var(--text);">${escapeHtml(item.nama || u.nama_lengkap || '-')}</div>
-            <div style="font-size:12.5px; color:var(--text-muted);">NIP: ${escapeHtml(item.nip || '-')} · Diajukan: ${escapeHtml(tgl)}</div>
+            <div style="font-size:12.5px; color:var(--text-muted);">NIP/NPPU/NUPK: ${escapeHtml(item.nip || '-')} · Diajukan: ${escapeHtml(tgl)}</div>
           </div>
           <span style="font-size:11px; font-weight:700; padding:4px 10px; border-radius:6px; background:${statusColor}22; color:${statusColor}; border:1px solid ${statusColor}44;">
             ${escapeHtml(item.status)}
@@ -2141,7 +2141,7 @@ function renderPeranAkunList(daftar) {
     <div class="ce-dashboard-list-item" style="cursor:default; flex-wrap:wrap;">
       <div style="flex: 1; min-width: 250px;">
         <div class="cdli-name">${escapeHtml(p.nama)}</div>
-        <div class="cdli-meta">NIP ${escapeHtml(p.nip)} &middot; ${escapeHtml(p.unitEsIi || '-')}</div>
+        <div class="cdli-meta">NIP/NPPU/NUPK ${escapeHtml(p.nip)} &middot; ${escapeHtml(p.unitEsIi || '-')}</div>
         <div class="cdli-meta" style="margin-top:4px;">
           Peran: <strong style="color:#2563eb;">${escapeHtml(p.role)}</strong> &middot; 
           Sub-Role: <strong style="color:#d97706;">${escapeHtml(p.sub_role ? (p.sub_role.toUpperCase().replace(/_/g, ' ')) : 'Tidak ada')}</strong> &middot;
@@ -3238,7 +3238,7 @@ function setupAutocompleteEl(inputEl, listEl, hiddenNipInput, onSelect) {
         results.forEach(r => {
           const item = document.createElement('div');
           item.className = 'autocomplete-item';
-          item.innerHTML = `${escapeHtml(r.nama || r.nama_lengkap || '')}<small>NIP: ${escapeHtml(r.nip || '')}${r.unit_es_ii ? ' - ' + escapeHtml(r.unit_es_ii) : ''}</small>`;
+          item.innerHTML = `${escapeHtml(r.nama || r.nama_lengkap || '')}<small>NIP/NPPU/NUPK: ${escapeHtml(r.nip || '')}${r.unit_es_ii ? ' - ' + escapeHtml(r.unit_es_ii) : ''}</small>`;
           item.addEventListener('click', () => {
             const displayName = r.nama || r.nama_lengkap || '';
             inputEl.value = `${displayName} (${r.nip})`;
@@ -3289,7 +3289,7 @@ function setupAutocompleteElCustom(inputEl, listEl, hiddenNipInput, onSelect, se
         results.forEach(r => {
           const item = document.createElement('div');
           item.className = 'autocomplete-item';
-          item.innerHTML = `${escapeHtml(r.nama || r.nama_lengkap || '')}<small>NIP: ${escapeHtml(r.nip || '')}</small>`;
+          item.innerHTML = `${escapeHtml(r.nama || r.nama_lengkap || '')}<small>NIP/NPPU/NUPK: ${escapeHtml(r.nip || '')}</small>`;
           item.addEventListener('click', () => {
             const displayName = r.nama || r.nama_lengkap || '';
             inputEl.value = `${displayName} (${r.nip})`;
@@ -3578,7 +3578,7 @@ function renderEligibilityResult(res) {
   body.innerHTML = `
     <div class="grid-2">
       <div><strong>Nama</strong><br>${escapeHtml(res.nama)}</div>
-      <div><strong>NIP</strong><br>${escapeHtml(res.nip)}</div>
+      <div><strong>NIP/NPPU/NUPK</strong><br>${escapeHtml(res.nip)}</div>
       <div><strong>Golongan Sekarang</strong><br>${escapeHtml(res.golonganSekarang || '-')} (TMT: ${escapeHtml(formatTanggalIndoClient(res.tmtGolonganSaatIni))})</div>
       <div><strong>Jabatan</strong><br>${escapeHtml(res.jabatan)}${jabKalkulasiLabel} (TMT: ${escapeHtml(formatTanggalIndoClient(res.tmtJabatanSaatIni))})</div>
     </div>
@@ -3774,7 +3774,7 @@ function addOptAEntry() {
     </div>
     <div class="stack-field autocomplete-wrap">
       <label class="kp-label">Target Employee (Subject)</label>
-      <input type="text" class="field-input" data-field="subjectInput" placeholder="Cari Nama atau NIP pegawai..." autocomplete="off" />
+      <input type="text" class="field-input" data-field="subjectInput" placeholder="Cari Nama atau NIP/NPPU/NUPK pegawai..." autocomplete="off" />
       <input type="hidden" data-field="subjectNip" />
       <div class="autocomplete-list" data-field="subjectList"></div>
     </div>
@@ -3925,7 +3925,7 @@ function addOptBEntry() {
     </div>
     <div class="stack-field autocomplete-wrap">
       <label class="kp-label">Target Employee (Subject)</label>
-      <input type="text" class="field-input" data-field="subjectInput" placeholder="Cari Nama atau NIP pegawai..." autocomplete="off" />
+      <input type="text" class="field-input" data-field="subjectInput" placeholder="Cari Nama atau NIP/NPPU/NUPK pegawai..." autocomplete="off" />
       <input type="hidden" data-field="subjectNip" />
       <div class="autocomplete-list" data-field="subjectList"></div>
     </div>
@@ -5634,7 +5634,7 @@ async function loadPromosiDashboardLevel3(unit, kategori) {
         <div class="ce-dashboard-list-item" onclick="onSelectPromosiPegawai('${escapeHtml(p.nip)}','${escapeHtml(p.nama).replace(/'/g, "\\'")}','${p.kategori}')">
           <div>
             <div class="cdli-name">${escapeHtml(p.nama)} ${p.notifPerhatian ? `<span class="cdli-warn" title="${escapeHtml(p.catatanNotif || 'Perlu perhatian khusus')}">⚠️ ${escapeHtml(p.catatanNotif || 'Perhatian')}</span>` : ''}</div>
-            <div class="cdli-meta">${escapeHtml(p.jabatan || '-')} &middot; NIP ${escapeHtml(p.nip)} &middot; TMT Golongan: ${escapeHtml(p.tmtGolongan || '-')} &middot; Golongan: ${escapeHtml(p.golonganSekarang || '-')}${p.batasGolongan ? ' (maks. ' + escapeHtml(p.batasGolongan) + ')' : ''}</div>
+            <div class="cdli-meta">${escapeHtml(p.jabatan || '-')} &middot; NIP/NPPU/NUPK ${escapeHtml(p.nip)} &middot; TMT Golongan: ${escapeHtml(p.tmtGolongan || '-')} &middot; Golongan: ${escapeHtml(p.golonganSekarang || '-')}${p.batasGolongan ? ' (maks. ' + escapeHtml(p.batasGolongan) + ')' : ''}</div>
             <div class="cdli-meta">Status: ${escapeHtml(p.labelStatus || '-')}${p.jalurReguler ? ' &middot; Jalur Kenaikan Pangkat Reguler (syarat ' + p.syaratTahun + ' tahun)' : ''}</div>
           </div>
           <span class="cdli-badge">${p.kategori === 'dosen' ? 'DOSEN' : (p.kategori === 'tendik_jabatan_fungsional' ? 'TENDIK JF' : 'TENDIK NON-JF')}</span>
@@ -5676,7 +5676,7 @@ function onSelectPromosiPegawai(nip, nama, kategori) {
     const listEl = document.getElementById('ceDashboardLevel3List');
     const infoCard = document.createElement('div');
     infoCard.className = 'ce-info-card';
-    infoCard.innerHTML = `<strong>${escapeHtml(nama)}</strong> (NIP ${escapeHtml(nip)}) telah memenuhi syarat masa kerja untuk diusulkan kenaikan pangkat pada siklus TMT saat ini. Proses lebih lanjut mengikuti mekanisme administrasi Tendik yang berlaku (di luar sistem ini).`;
+    infoCard.innerHTML = `<strong>${escapeHtml(nama)}</strong> (NIP/NPPU/NUPK ${escapeHtml(nip)}) telah memenuhi syarat masa kerja untuk diusulkan kenaikan pangkat pada siklus TMT saat ini. Proses lebih lanjut mengikuti mekanisme administrasi Tendik yang berlaku (di luar sistem ini).`;
     const existing = listEl.parentElement.querySelector('.ce-info-card');
     if (existing) existing.remove();
     listEl.parentElement.appendChild(infoCard);
@@ -5758,7 +5758,7 @@ function showPensiunDashboardLevel2(unit) {
         <div class="ce-dashboard-list-item" onclick="onSelectPensiunEmployee('${escapeHtml(p.nip)}','${escapeHtml(p.nama).replace(/'/g, "\\'")}')">
           <div>
             <div class="cdli-name">${escapeHtml(p.nama)}</div>
-            <div class="cdli-meta">${escapeHtml(p.jabatan || '-')} &middot; NIP ${escapeHtml(p.nip)} &middot; TMT Pensiun ${escapeHtml(p.tmtPensiunBup || '-')}</div>
+            <div class="cdli-meta">${escapeHtml(p.jabatan || '-')} &middot; NIP/NPPU/NUPK ${escapeHtml(p.nip)} &middot; TMT Pensiun ${escapeHtml(p.tmtPensiunBup || '-')}</div>
           </div>
           <span class="cdli-badge">${p.sisaHari} HARI LAGI</span>
         </div>
@@ -7278,7 +7278,7 @@ async function buildEksporWordBlob(filteredList, filterInfo) {
         <table>
           <thead>
             <tr>
-              <th>No</th><th>Nama Pegawai</th><th>NIP / Unit / Jabatan</th><th>Proyeksi Pangkat/Golongan</th><th>TMT</th><th>Status Saat Ini</th>
+              <th>No</th><th>Nama Pegawai</th><th>NIP/NPPU/NUPK / Unit / Jabatan</th><th>Proyeksi Pangkat/Golongan</th><th>TMT</th><th>Status Saat Ini</th>
             </tr>
           </thead>
           <tbody>
@@ -7708,7 +7708,7 @@ function renderStatusDetailModalContent() {
           ${u.nama_pengaju ? `<div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">Diajukan oleh: ${escapeHtml(u.nama_pengaju)}</div>` : ''}
         </td>
         <td>
-          <div>${u.nip ? `NIP ${escapeHtml(u.nip)}` : '<span style="color:var(--text-muted); font-style:italic;">-</span>'}</div>
+          <div>${u.nip ? `NIP/NPPU/NUPK ${escapeHtml(u.nip)}` : '<span style="color:var(--text-muted); font-style:italic;">-</span>'}</div>
           <div style="font-size:11.5px; color:var(--text-muted);">${escapeHtml(u.unit || '-')}</div>
           ${u.jabatan ? `<div style="font-size:11px; color:var(--text-muted); font-style:italic;">${escapeHtml(u.jabatan)}</div>` : ''}
         </td>
@@ -8149,7 +8149,7 @@ function buildUsulanTableHtml(items) {
           ${u.nama_pengaju ? `<div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">Diajukan oleh: ${escapeHtml(u.nama_pengaju)}</div>` : ''}
         </td>
         <td>
-          <div>${u.nip ? `NIP ${escapeHtml(u.nip)}` : '<span style="color:var(--text-muted); font-style:italic;">-</span>'}</div>
+          <div>${u.nip ? `NIP/NPPU/NUPK ${escapeHtml(u.nip)}` : '<span style="color:var(--text-muted); font-style:italic;">-</span>'}</div>
           <div style="font-size:11.5px; color:var(--primary); font-weight:600;">🏢 ${escapeHtml(u.unit || '-')}</div>
           ${u.jabatan ? `<div style="font-size:11px; color:var(--text-muted); font-style:italic;">${escapeHtml(u.jabatan)}</div>` : ''}
         </td>
@@ -8208,7 +8208,7 @@ function buildUsulanTableHtml(items) {
         <tr>
           <th style="width:40px;">No</th>
           <th>Nama Pegawai</th>
-          <th>NIP / Unit / Jabatan</th>
+          <th>NIP/NPPU/NUPK / Unit / Jabatan</th>
           <th>Jenis &amp; Status</th>
           <th>Proyeksi Pangkat/Golongan</th>
           <th>TMT</th>
@@ -8851,7 +8851,7 @@ function openQuickEditKeteranganModal(id, targetStatus) {
 
   const subEl = document.getElementById('quickKetSubtitle');
   if (subEl) {
-    subEl.textContent = `Pegawai: ${item.nama || '-'} (${item.nip ? 'NIP ' + item.nip : 'Tanpa NIP'}) - ${item.unit || 'Unit Kerja'}`;
+    subEl.textContent = `Pegawai: ${item.nama || '-'} (${item.nip ? 'NIP/NPPU/NUPK ' + item.nip : 'Tanpa NIP/NPPU/NUPK'}) - ${item.unit || 'Unit Kerja'}`;
   }
 
   const badgeEl = document.getElementById('quickKetStatusBadge');
@@ -8980,7 +8980,7 @@ function showUsulanMasukLevel2(unit) {
         <div class="ce-dashboard-list-item" onclick="onSelectUsulanMasukEmployee('${escapeHtml(u.nip)}','${escapeHtml(u.nama).replace(/'/g, "\\'")}')">
           <div>
             <div class="cdli-name">${escapeHtml(u.nama)}</div>
-            <div class="cdli-meta">${escapeHtml(u.jabatan || '-')} &middot; NIP ${escapeHtml(u.nip)} &middot; ${escapeHtml(u.tanggalDiajukan)}</div>
+            <div class="cdli-meta">${escapeHtml(u.jabatan || '-')} &middot; NIP/NPPU/NUPK ${escapeHtml(u.nip)} &middot; ${escapeHtml(u.tanggalDiajukan)}</div>
           </div>
           <span class="cdli-badge">${escapeHtml(u.status || 'Diajukan')}</span>
         </div>
@@ -9006,7 +9006,7 @@ function bukaModalAjukanUsulan() {
     <div style="padding:22px;">
       <div class="stack-field autocomplete-wrap">
         <label class="kp-label">Cari &amp; Tambah Pegawai</label>
-        <input type="text" id="usulanModal_search" class="field-input" placeholder="Cari nama atau NIP..." autocomplete="off" />
+        <input type="text" id="usulanModal_search" class="field-input" placeholder="Cari nama atau NIP/NPPU/NUPK..." autocomplete="off" />
         <input type="hidden" id="usulanModal_searchNip" />
         <div class="autocomplete-list" id="usulanModal_searchList"></div>
       </div>
@@ -9069,7 +9069,7 @@ function renderUsulanModalDaftar() {
   }
   el.innerHTML = usulanModalDaftar.map((p, i) => `
     <div class="ce-dashboard-list-item" style="cursor:default;">
-      <div class="cdli-name">${escapeHtml(p.nama)} <span class="cdli-meta">(NIP ${escapeHtml(p.nip)})</span></div>
+      <div class="cdli-name">${escapeHtml(p.nama)} <span class="cdli-meta">(NIP/NPPU/NUPK ${escapeHtml(p.nip)})</span></div>
       <button type="button" class="kp-entry-remove" data-idx="${i}">🗑 Hapus</button>
     </div>
   `).join('');
@@ -9160,7 +9160,7 @@ function loadStatusUsulanSaya() {
         <div class="ce-dashboard-list-item" style="cursor:default; flex-wrap:wrap;">
           <div>
             <div class="cdli-name">${escapeHtml(u.nama)} ${u.opsiASelesai ? '<span class="cdli-warn" style="background:#d1fae5; color:#065f46;">Opsi A ✓</span>' : ''}${u.opsiBSelesai ? ' <span class="cdli-warn" style="background:#d1fae5; color:#065f46;">Opsi B ✓</span>' : ''}</div>
-            <div class="cdli-meta">NIP ${escapeHtml(u.nip)} &middot; Diajukan ${escapeHtml(u.tanggalDiajukan)}</div>
+            <div class="cdli-meta">NIP/NPPU/NUPK ${escapeHtml(u.nip)} &middot; Diajukan ${escapeHtml(u.tanggalDiajukan)}</div>
           </div>
           <div style="display:flex; align-items:center; gap:8px;">
             ${actionHtml}
@@ -9247,7 +9247,7 @@ function showUsulanMasukLevel2(unit) {
         <div class="ce-dashboard-list-item" style="cursor:default; flex-wrap:wrap;">
           <div>
             <div class="cdli-name">${escapeHtml(u.nama)} ${u.opsiASelesai ? '<span class="cdli-warn" style="background:#d1fae5; color:#065f46;">Opsi A ✓</span>' : ''}${u.opsiBSelesai ? ' <span class="cdli-warn" style="background:#d1fae5; color:#065f46;">Opsi B ✓</span>' : ''}</div>
-            <div class="cdli-meta">NIP ${escapeHtml(u.nip)} &middot; Diajukan oleh ${escapeHtml(u.namaPengaju)} &middot; ${escapeHtml(u.tanggalDiajukan)}</div>
+            <div class="cdli-meta">NIP/NPPU/NUPK ${escapeHtml(u.nip)} &middot; Diajukan oleh ${escapeHtml(u.namaPengaju)} &middot; ${escapeHtml(u.tanggalDiajukan)}</div>
             <div class="cdli-meta" style="margin-top:2px;">Status akhir baru muncul setelah Opsi A DAN Opsi B sama-sama diproses.</div>
           </div>
           <div style="display:flex; gap:8px; align-items:center;">
@@ -9336,7 +9336,7 @@ function bukaModalAjukanUsulanPensiun(nip, nama) {
     <div style="padding:22px;">
       <div class="stack-field autocomplete-wrap">
         <label class="kp-label">Pegawai yang Diajukan</label>
-        <input type="text" id="usulanPensiunModal_search" class="field-input" placeholder="Cari nama atau NIP..." autocomplete="off" value="${nama ? escapeHtml(nama) + ' (' + escapeHtml(nip) + ')' : ''}" />
+        <input type="text" id="usulanPensiunModal_search" class="field-input" placeholder="Cari nama atau NIP/NPPU/NUPK..." autocomplete="off" value="${nama ? escapeHtml(nama) + ' (' + escapeHtml(nip) + ')' : ''}" />
         <input type="hidden" id="usulanPensiunModal_nip" value="${nip || ''}" />
         <div class="autocomplete-list" id="usulanPensiunModal_searchList"></div>
       </div>
@@ -9459,7 +9459,7 @@ function loadStatusUsulanPensiunSaya() {
         <div class="ce-dashboard-list-item" style="cursor:default;">
           <div>
             <div class="cdli-name">${escapeHtml(u.nama)}</div>
-            <div class="cdli-meta">NIP ${escapeHtml(u.nip)} &middot; Jenis: ${escapeHtml(u.jenisPensiun)} &middot; Diajukan ${escapeHtml(u.tanggalDiajukan)}</div>
+            <div class="cdli-meta">NIP/NPPU/NUPK ${escapeHtml(u.nip)} &middot; Jenis: ${escapeHtml(u.jenisPensiun)} &middot; Diajukan ${escapeHtml(u.tanggalDiajukan)}</div>
           </div>
           <span class="cdli-badge">${escapeHtml(u.status)}</span>
         </div>
@@ -9541,7 +9541,7 @@ function showUsulanMasukPensiunLevel2(unit) {
         <div class="ce-dashboard-list-item" style="cursor:default; flex-wrap:wrap;">
           <div>
             <div class="cdli-name">${escapeHtml(u.nama)} ${u.dpcpSelesai ? '<span class="cdli-warn" style="background:#d1fae5; color:#065f46;">DPCP ✓</span>' : ''}${u.superSelesai ? ' <span class="cdli-warn" style="background:#d1fae5; color:#065f46;">SUPER ✓</span>' : ''}</div>
-            <div class="cdli-meta">NIP ${escapeHtml(u.nip)} &middot; Jenis: ${escapeHtml(u.jenisPensiun)} &middot; Diajukan oleh ${escapeHtml(u.namaPengaju)} &middot; ${escapeHtml(u.tanggalDiajukan)}</div>
+            <div class="cdli-meta">NIP/NPPU/NUPK ${escapeHtml(u.nip)} &middot; Jenis: ${escapeHtml(u.jenisPensiun)} &middot; Diajukan oleh ${escapeHtml(u.namaPengaju)} &middot; ${escapeHtml(u.tanggalDiajukan)}</div>
             <div style="margin-top:6px; display:flex; gap:6px; flex-wrap:wrap;">${dokumenLinks}</div>
           </div>
           <button type="button" class="btn btn-primary kp-small-btn" data-nip="${escapeHtml(u.nip)}" data-nama="${escapeHtml(u.nama).replace(/"/g, '&quot;')}" data-action="proses-pensiun">Proses DPCP/SUPER</button>
@@ -10084,7 +10084,7 @@ function onSelectSkKpUsulan() {
 
   if (usulan) {
     if (infoEl) {
-      infoEl.innerHTML = `NIP: <strong>${escapeHtml(usulan.nip)}</strong> | Unit: <strong>${escapeHtml(usulan.unit || '-')}</strong>`;
+      infoEl.innerHTML = `NIP/NPPU/NUPK: <strong>${escapeHtml(usulan.nip)}</strong> | Unit: <strong>${escapeHtml(usulan.unit || '-')}</strong>`;
       infoEl.style.display = 'block';
     }
 
@@ -11087,7 +11087,7 @@ function renderUserAtasanSearchResults_(results, searchInput, searchList) {
     const rNama = r.nama || r.nama_lengkap || '';
     const rJab = r.jabatan || r.detail_tutam || '';
     const rUnit = r.unit_es_ii || r.unit_kerja || r.prodi || '';
-    item.innerHTML = `<strong>${escapeHtml(rNama)}</strong><br><small style="color:#64748b;">NIP: ${escapeHtml(r.nip)}${rJab ? ' &middot; ' + escapeHtml(rJab) : ''}${rUnit ? ' &middot; ' + escapeHtml(rUnit) : ''}</small>`;
+    item.innerHTML = `<strong>${escapeHtml(rNama)}</strong><br><small style="color:#64748b;">NIP/NPPU/NUPK: ${escapeHtml(r.nip)}${rJab ? ' &middot; ' + escapeHtml(rJab) : ''}${rUnit ? ' &middot; ' + escapeHtml(rUnit) : ''}</small>`;
     item.addEventListener('click', () => {
       if (searchInput) searchInput.value = `${rNama} (${r.nip})`;
       const nipEl = document.getElementById('kontrakUser_atasanNip');
@@ -11096,7 +11096,7 @@ function renderUserAtasanSearchResults_(results, searchInput, searchList) {
       if (nipEl) nipEl.value = r.nip || '';
       if (namaEl) namaEl.value = rNama;
       if (selDiv) {
-        selDiv.innerHTML = `✓ Terpilih: <strong>${escapeHtml(rNama)}</strong> (NIP: ${escapeHtml(r.nip)})${rJab ? ' &middot; ' + escapeHtml(rJab) : ''}`;
+        selDiv.innerHTML = `✓ Terpilih: <strong>${escapeHtml(rNama)}</strong> (NIP/NPPU/NUPK: ${escapeHtml(r.nip)})${rJab ? ' &middot; ' + escapeHtml(rJab) : ''}`;
         selDiv.style.display = 'block';
       }
       searchList.style.display = 'none';
@@ -12320,7 +12320,7 @@ function renderAdminKontrakSearchResults_(results, searchInput, searchList) {
   results.forEach(r => {
     const item = document.createElement('div');
     item.className = 'autocomplete-item';
-    item.innerHTML = `<strong>${escapeHtml(r.nama)}</strong><br><small style="color:#64748b;">NIP: ${escapeHtml(r.nip)} &middot; ${escapeHtml(r.unit_es_ii || '')}</small>`;
+    item.innerHTML = `<strong>${escapeHtml(r.nama)}</strong><br><small style="color:#64748b;">NIP/NPPU/NUPK: ${escapeHtml(r.nip)} &middot; ${escapeHtml(r.unit_es_ii || '')}</small>`;
     item.addEventListener('click', () => {
       searchList.style.display = 'none';
       kontrakIsiFormDariPegawai_(r.nip, r.nama);
@@ -12342,7 +12342,7 @@ function renderUserKontrakSearchResults_(results, searchInput, searchList) {
     const item = document.createElement('div');
     item.className = 'autocomplete-item';
     const rNama = r.nama || r.nama_lengkap || '';
-    item.innerHTML = `<strong>${escapeHtml(rNama)}</strong><br><small style="color:#64748b;">NIP: ${escapeHtml(r.nip)} &middot; ${escapeHtml(r.unit_es_ii || r.unit_kerja || '')}</small>`;
+    item.innerHTML = `<strong>${escapeHtml(rNama)}</strong><br><small style="color:#64748b;">NIP/NPPU/NUPK: ${escapeHtml(r.nip)} &middot; ${escapeHtml(r.unit_es_ii || r.unit_kerja || '')}</small>`;
     item.addEventListener('click', async () => {
       if (searchInput) searchInput.value = `${rNama} (${r.nip})`;
       const nipEl = document.getElementById('kontrakUser_nip');
@@ -12630,7 +12630,7 @@ function bindAdminKontrakAutocomplete() {
             const item = document.createElement('div');
             item.className = 'autocomplete-item';
             const displayName = emp.nama_lengkap || emp.nama || emp.nip;
-            item.innerHTML = `<strong>${escapeHtml(displayName)}</strong><br><small style="color:#64748b;">NIP: ${escapeHtml(emp.nip)} &middot; ${escapeHtml(emp.unit_es_ii || '')}</small>`;
+            item.innerHTML = `<strong>${escapeHtml(displayName)}</strong><br><small style="color:#64748b;">NIP/NPPU/NUPK: ${escapeHtml(emp.nip)} &middot; ${escapeHtml(emp.unit_es_ii || '')}</small>`;
             item.addEventListener('click', () => {
               namaList.style.display = 'none';
               namaInp.value = displayName;
@@ -12679,7 +12679,7 @@ function bindAdminKontrakAutocomplete() {
           list.forEach(a => {
             const item = document.createElement('div');
             item.className = 'autocomplete-item';
-            item.innerHTML = `<strong>${escapeHtml(a.nama)}</strong><br><small style="color:#64748b;">NIP: ${escapeHtml(a.nip)} &middot; ${escapeHtml(a.jabatan)} &middot; ${escapeHtml(a.unit)}</small>`;
+            item.innerHTML = `<strong>${escapeHtml(a.nama)}</strong><br><small style="color:#64748b;">NIP/NPPU/NUPK: ${escapeHtml(a.nip)} &middot; ${escapeHtml(a.jabatan)} &middot; ${escapeHtml(a.unit)}</small>`;
             item.addEventListener('click', () => {
               atasanList.style.display = 'none';
               const nipEl = document.getElementById('kontrak_atasanNip');
@@ -12689,7 +12689,7 @@ function bindAdminKontrakAutocomplete() {
               atasanInp.value = `${a.nama} (${a.nip})`;
               const sel = document.getElementById('kontrak_atasanSelected');
               if (sel) {
-                sel.innerHTML = `✓ Atasan Langsung: <strong>${escapeHtml(a.nama)}</strong> (NIP: ${escapeHtml(a.nip)}) &middot; ${escapeHtml(a.unit)}`;
+                sel.innerHTML = `✓ Atasan Langsung: <strong>${escapeHtml(a.nama)}</strong> (NIP/NPPU/NUPK: ${escapeHtml(a.nip)}) &middot; ${escapeHtml(a.unit)}`;
                 sel.style.display = 'block';
               }
             });
@@ -12877,7 +12877,7 @@ async function saveKontrakPeriodeAdmin(usulanId) {
 async function runKontrakPreviewGenerate(mode) {
   const formData = kontrakBuildFormData_();
   const isCptu = (kontrakSelectedSubMenu === 'Calon Pegawai Tetap Undip NON ASN');
-  if (!formData.nip) { showToast('error', 'NIP wajib diisi (cari pegawai, atau isi manual untuk usulan baru).'); return; }
+  if (!formData.nip) { showToast('error', 'NIP/NPPU/NUPK wajib diisi (cari pegawai, atau isi manual untuk usulan baru).'); return; }
   if (isCptu && !formData.nik) { showToast('error', 'NIK wajib diisi untuk Calon Pegawai Tetap Undip NON ASN.'); return; }
   if (!formData.nama_lengkap) { showToast('error', 'Nama Lengkap wajib diisi.'); return; }
   if (!formData.alamat) { showToast('error', 'Alamat wajib diisi.'); return; }
@@ -13862,13 +13862,13 @@ function bindTendikAtasanChangeSearch_() {
             return `
               <button type="button" class="atasan-search-item" onclick="pilihKandidatAtasanTendik('${sNip}', '${sNama}', '${sUnit}', '${sJab}')">
                 <span class="atasan-search-item-name">${escapeHtml(at.nama || '-')}</span>
-                <span class="atasan-search-item-meta">NIP: ${escapeHtml(at.nip || '-')}${at.unit ? ' &bull; ' + escapeHtml(at.unit) : ''}${at.jabatan ? ' &bull; ' + escapeHtml(at.jabatan) : ''}</span>
+                <span class="atasan-search-item-meta">NIP/NPPU/NUPK: ${escapeHtml(at.nip || '-')}${at.unit ? ' &bull; ' + escapeHtml(at.unit) : ''}${at.jabatan ? ' &bull; ' + escapeHtml(at.jabatan) : ''}</span>
               </button>
             `;
           }).join('');
           listEl.style.display = 'block';
         } else {
-          listEl.innerHTML = '<div class="atasan-search-empty">Tidak ditemukan pegawai dengan NIP atau Nama tersebut.</div>';
+          listEl.innerHTML = '<div class="atasan-search-empty">Tidak ditemukan pegawai dengan NIP/NPPU/NUPK atau Nama tersebut.</div>';
           listEl.style.display = 'block';
         }
       } catch (err) {
@@ -13886,11 +13886,11 @@ function pilihKandidatAtasanTendik(nip, nama, unit, jabatan) {
   const nameEl = document.getElementById('kontrakUser_tendikAtasanCandidateName');
   const metaEl = document.getElementById('kontrakUser_tendikAtasanCandidateMeta');
 
-  if (input) input.value = `${nama} (NIP: ${nip})`;
+  if (input) input.value = `${nama} (NIP/NPPU/NUPK: ${nip})`;
   if (listEl) listEl.style.display = 'none';
   if (nameEl) nameEl.textContent = nama || nip;
   if (metaEl) {
-    const parts = [`NIP: ${nip}`];
+    const parts = [`NIP/NPPU/NUPK: ${nip}`];
     if (unit) parts.push(unit);
     if (jabatan) parts.push(jabatan);
     metaEl.textContent = parts.join(' • ');
@@ -13914,7 +13914,7 @@ function onToggleUbahAtasanTendik(checkbox) {
     const alasanEl = document.getElementById('reqUbahAtasan_alasan');
     if (infoEl) {
       infoEl.innerHTML = autoDef.found
-        ? `<div><strong>Atasan Terdeteksi Saat Ini:</strong> ${escapeHtml(autoDef.nama)} (NIP: ${escapeHtml(autoDef.nip)})</div><div style="margin-top:3px; opacity:0.85;">Unit / Prodi: ${escapeHtml(autoDef.prodi || '-')}</div>`
+        ? `<div><strong>Atasan Terdeteksi Saat Ini:</strong> ${escapeHtml(autoDef.nama)} (NIP/NPPU/NUPK: ${escapeHtml(autoDef.nip)})</div><div style="margin-top:3px; opacity:0.85;">Unit / Prodi: ${escapeHtml(autoDef.prodi || '-')}</div>`
         : '<div><strong>Atasan Terdeteksi Saat Ini:</strong> Belum terdeteksi otomatis oleh sistem.</div>';
     }
     if (alasanEl) alasanEl.value = '';
@@ -14107,7 +14107,7 @@ function tampilkanModalNotifAtasanKontrak_(stage, req) {
     if (detailEl) {
       detailEl.innerHTML = `
         <div><strong>Atasan Langsung Disetujui:</strong> ${escapeHtml(req?.atasan_baru_nama || '-')}</div>
-        <div style="margin-top:3px;"><strong>NIP:</strong> ${escapeHtml(req?.atasan_baru_nip || '-')}${req?.atasan_baru_unit ? ' &bull; ' + escapeHtml(req.atasan_baru_unit) : ''}</div>
+        <div style="margin-top:3px;"><strong>NIP/NPPU/NUPK:</strong> ${escapeHtml(req?.atasan_baru_nip || '-')}${req?.atasan_baru_unit ? ' &bull; ' + escapeHtml(req.atasan_baru_unit) : ''}</div>
       `;
       detailEl.style.display = 'block';
     }
@@ -14160,7 +14160,7 @@ function applyTendikAtasanChangeState_(req) {
 
   const setDefaultCard = () => {
     if (autoDef.found) {
-      if (atasanDisplay) atasanDisplay.value = `${autoDef.nama} (NIP: ${autoDef.nip})`;
+      if (atasanDisplay) atasanDisplay.value = `${autoDef.nama} (NIP/NPPU/NUPK: ${autoDef.nip})`;
       if (nipTxt) nipTxt.textContent = autoDef.nip || '-';
       if (prodiTxt) prodiTxt.textContent = autoDef.prodi || '-';
       if (tutamWrap && tutamTxt) {
@@ -14264,7 +14264,7 @@ function applyTendikAtasanChangeState_(req) {
         <div class="atasan-status-content">
           <div class="atasan-status-title">Menunggu Persetujuan Atasan Langsung Baru</div>
           <div class="atasan-status-desc">
-            Pilihan Anda: <strong>${escapeHtml(req.atasan_baru_nama || '-')}</strong> (NIP: ${escapeHtml(req.atasan_baru_nip || '-')}).
+            Pilihan Anda: <strong>${escapeHtml(req.atasan_baru_nama || '-')}</strong> (NIP/NPPU/NUPK: ${escapeHtml(req.atasan_baru_nip || '-')}).
             Menunggu perizinan <strong>Admin / Super Admin</strong> sebelum Anda dapat memulai proses pengusulan kontrak.
           </div>
         </div>
@@ -14282,7 +14282,7 @@ function applyTendikAtasanChangeState_(req) {
 
   if (st === 'change_approved') {
     const newNama = req.atasan_baru_nama || req.atasan_baru_nip || '-';
-    if (atasanDisplay) atasanDisplay.value = `${newNama} (NIP: ${req.atasan_baru_nip || '-'})`;
+    if (atasanDisplay) atasanDisplay.value = `${newNama} (NIP/NPPU/NUPK: ${req.atasan_baru_nip || '-'})`;
     if (nipTxt) nipTxt.textContent = req.atasan_baru_nip || '-';
     if (prodiTxt) prodiTxt.textContent = req.atasan_baru_unit || '-';
     if (tutamWrap && tutamTxt) {
@@ -14502,13 +14502,13 @@ function bindAtasanLangsungSearch() {
             return `
               <button type="button" class="atasan-search-item" onclick="pilihAtasanLangsung('${sNip}', '${sNama}', '${sUnit}', '${sJab}')">
                 <span class="atasan-search-item-name">${escapeHtml(at.nama || '-')}</span>
-                <span class="atasan-search-item-meta">NIP: ${escapeHtml(at.nip || '-')}${at.unit ? ' &bull; ' + escapeHtml(at.unit) : ''}${at.jabatan ? ' &bull; ' + escapeHtml(at.jabatan) : ''}</span>
+                <span class="atasan-search-item-meta">NIP/NPPU/NUPK: ${escapeHtml(at.nip || '-')}${at.unit ? ' &bull; ' + escapeHtml(at.unit) : ''}${at.jabatan ? ' &bull; ' + escapeHtml(at.jabatan) : ''}</span>
               </button>
             `;
           }).join('');
           listEl.style.display = 'block';
         } else {
-          listEl.innerHTML = '<div class="atasan-search-empty">Tidak ditemukan pegawai dengan NIP atau Nama tersebut.</div>';
+          listEl.innerHTML = '<div class="atasan-search-empty">Tidak ditemukan pegawai dengan NIP/NPPU/NUPK atau Nama tersebut.</div>';
           listEl.style.display = 'block';
         }
       } catch (err) {
@@ -14527,11 +14527,11 @@ function pilihAtasanLangsung(nip, nama, unit, jabatan) {
   const candName = document.getElementById('kontrakUser_dosenAtasanCandidateName');
   const candMeta = document.getElementById('kontrakUser_dosenAtasanCandidateMeta');
 
-  if (searchEl) searchEl.value = `${nama} (NIP: ${nip})`;
+  if (searchEl) searchEl.value = `${nama} (NIP/NPPU/NUPK: ${nip})`;
   if (listEl) listEl.style.display = 'none';
   if (candName) candName.textContent = nama || nip;
   if (candMeta) {
-    const parts = [`NIP: ${nip}`];
+    const parts = [`NIP/NPPU/NUPK: ${nip}`];
     if (unit) parts.push(unit);
     if (jabatan) parts.push(jabatan);
     candMeta.textContent = parts.join(' • ');
@@ -14699,7 +14699,7 @@ function applyDosenAtasanChangeState_(req) {
         <div class="atasan-status-content">
           <div class="atasan-status-title">Menunggu Persetujuan Atasan Langsung (Admin / Super Admin)</div>
           <div class="atasan-status-desc">
-            Pilihan Anda: <strong>${escapeHtml(req.atasan_baru_nama || '-')}</strong> (NIP: ${escapeHtml(req.atasan_baru_nip || '-')}).
+            Pilihan Anda: <strong>${escapeHtml(req.atasan_baru_nama || '-')}</strong> (NIP/NPPU/NUPK: ${escapeHtml(req.atasan_baru_nip || '-')}).
             Permohonan sedang ditinjau pada menu <em>Review Usulan (Unit)</em>. Proses pengusulan kontrak dapat dilanjutkan setelah disetujui.
           </div>
         </div>
@@ -14722,7 +14722,7 @@ function applyDosenAtasanChangeState_(req) {
       badgeEl.textContent = 'Disetujui Admin (Siap Mengusul)';
     }
     if (searchBlock) searchBlock.style.display = 'none';
-    if (displayEl) displayEl.value = `${approvedNama} (NIP: ${req.atasan_baru_nip})`;
+    if (displayEl) displayEl.value = `${approvedNama} (NIP/NPPU/NUPK: ${req.atasan_baru_nip})`;
     if (nipTxt) nipTxt.textContent = req.atasan_baru_nip || '-';
     if (unitTxt) unitTxt.textContent = req.atasan_baru_unit || '-';
     if (jabWrap && jabTxt) {
@@ -15806,7 +15806,7 @@ function handleUsulanKontrakSayaResult(res) {
 
             <div class="grid-2 kp-grid" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap:16px; margin-bottom:16px;">
               <div class="stack-field">
-                <label>NIP/NIK</label>
+                <label>NIP/NPPU/NUPK</label>
                 <input type="text" value="${escapeHtml(u.nip || SESSION.user?.nip || '')}" readonly disabled class="field-input-dark" />
               </div>
               <div class="stack-field">
@@ -15947,7 +15947,7 @@ function handleUsulanKontrakSayaResult(res) {
         <div>${statusBadge}</div>
       </div>
       <div class="grid-2" style="font-size:14px; gap:10px; margin-bottom:16px;">
-        <div><strong>NIP:</strong> ${escapeHtml(nipVal)}</div>
+        <div><strong>NIP/NPPU/NUPK:</strong> ${escapeHtml(nipVal)}</div>
         <div><strong>Nama:</strong> ${escapeHtml(namaVal)}</div>
         <div><strong>Jenis Usulan:</strong> ${escapeHtml(u.jenis_usulan)}</div>
         <div><strong>Tanggal Diajukan:</strong> ${escapeHtml(u.tanggal_diajukan)}</div>
@@ -16331,7 +16331,7 @@ function renderKontrakAtasanReviewList(daftar) {
         <div style="flex:1; min-width:260px;">
           <div class="cdli-name" style="font-size:15px; font-weight:700;">${escapeHtml(u.nama || '-')}</div>
           <div class="cdli-meta" style="font-size:12.5px; color:#666; margin-top:3px;">
-            NIP: <strong>${escapeHtml(u.nip || '-')}</strong> &bull; Unit: ${escapeHtml(u.unit || '-')} &bull; Kategori: ${escapeHtml(u.sub_menu || u.layanan || 'Tendik')}
+            NIP/NPPU/NUPK: <strong>${escapeHtml(u.nip || '-')}</strong> &bull; Unit: ${escapeHtml(u.unit || '-')} &bull; Kategori: ${escapeHtml(u.sub_menu || u.layanan || 'Tendik')}
           </div>
           <div style="font-size:12px; color:#888; margin-top:4px;">
             Diajukan: ${escapeHtml(u.tanggal_diajukan || '-')} &bull; Status: ${badgeHtml} ${deadlineInfo}
@@ -16473,7 +16473,7 @@ async function openModalEvaluasiTkk(usulanId) {
     infoEl.innerHTML = `
       <div class="eval-meta-grid">
         <div class="eval-meta-item"><span class="eval-meta-label">Nama Pegawai</span><span class="eval-meta-val">${escapeHtml(u.nama || '-')}</span></div>
-        <div class="eval-meta-item"><span class="eval-meta-label">NIP Pegawai</span><span class="eval-meta-val eval-meta-mono">${escapeHtml(u.nip || '-')}</span></div>
+        <div class="eval-meta-item"><span class="eval-meta-label">NIP/NPPU/NUPK Pegawai</span><span class="eval-meta-val eval-meta-mono">${escapeHtml(u.nip || '-')}</span></div>
         <div class="eval-meta-item"><span class="eval-meta-label">Unit Kerja</span><span class="eval-meta-val">${escapeHtml(u.unit || '-')}</span></div>
         <div class="eval-meta-item"><span class="eval-meta-label">Jabatan</span><span class="eval-meta-val">${escapeHtml(u.jabatan || u.form_data?.jabatan || '-')}</span></div>
         <div class="eval-meta-item"><span class="eval-meta-label">Atasan Langsung</span><span class="eval-meta-val">${escapeHtml(at.nama_lengkap || at.nama || u.atasan_nama || '-')}</span></div>
@@ -17992,7 +17992,7 @@ function renderAdminAtasanChangeList() {
           <div class="atasan-compare-box">
             <div class="atasan-compare-eyebrow">Atasan Otomatis Saat Ini</div>
             <div class="atasan-compare-name">${escapeHtml(r.atasan_awal_nama || 'Belum terdeteksi')}</div>
-            <div class="atasan-compare-meta">NIP: ${escapeHtml(r.atasan_awal_nip || '-')}</div>
+            <div class="atasan-compare-meta">NIP/NPPU/NUPK: ${escapeHtml(r.atasan_awal_nip || '-')}</div>
           </div>
           ${r.alasan ? `<div class="atasan-compare-box"><div class="atasan-compare-eyebrow">Alasan Pengusul</div><div class="atasan-compare-name">${escapeHtml(r.alasan)}</div></div>` : ''}
         </div>
@@ -18016,7 +18016,7 @@ function renderAdminAtasanChangeList() {
             <div class="atasan-compare-box atasan-compare-new">
               <div class="atasan-compare-eyebrow">Atasan Langsung Dipilih (Dosen)</div>
               <div class="atasan-compare-name">${escapeHtml(r.atasan_baru_nama || '-')}</div>
-              <div class="atasan-compare-meta">NIP: ${escapeHtml(r.atasan_baru_nip || '-')}${r.atasan_baru_unit ? ' &bull; ' + escapeHtml(r.atasan_baru_unit) : ''}${r.atasan_baru_jabatan ? ' &bull; ' + escapeHtml(r.atasan_baru_jabatan) : ''}</div>
+              <div class="atasan-compare-meta">NIP/NPPU/NUPK: ${escapeHtml(r.atasan_baru_nip || '-')}${r.atasan_baru_unit ? ' &bull; ' + escapeHtml(r.atasan_baru_unit) : ''}${r.atasan_baru_jabatan ? ' &bull; ' + escapeHtml(r.atasan_baru_jabatan) : ''}</div>
             </div>
           </div>
         `
@@ -18025,12 +18025,12 @@ function renderAdminAtasanChangeList() {
             <div class="atasan-compare-box">
               <div class="atasan-compare-eyebrow">Atasan Awal</div>
               <div class="atasan-compare-name">${escapeHtml(r.atasan_awal_nama || 'Belum terdeteksi')}</div>
-              <div class="atasan-compare-meta">NIP: ${escapeHtml(r.atasan_awal_nip || '-')}</div>
+              <div class="atasan-compare-meta">NIP/NPPU/NUPK: ${escapeHtml(r.atasan_awal_nip || '-')}</div>
             </div>
             <div class="atasan-compare-box atasan-compare-new">
               <div class="atasan-compare-eyebrow">Atasan Baru Diajukan</div>
               <div class="atasan-compare-name">${escapeHtml(r.atasan_baru_nama || '-')}</div>
-              <div class="atasan-compare-meta">NIP: ${escapeHtml(r.atasan_baru_nip || '-')}${r.atasan_baru_unit ? ' &bull; ' + escapeHtml(r.atasan_baru_unit) : ''}</div>
+              <div class="atasan-compare-meta">NIP/NPPU/NUPK: ${escapeHtml(r.atasan_baru_nip || '-')}${r.atasan_baru_unit ? ' &bull; ' + escapeHtml(r.atasan_baru_unit) : ''}</div>
             </div>
           </div>
         `;
@@ -18042,7 +18042,7 @@ function renderAdminAtasanChangeList() {
       pillClass += ' stage-approved';
       pillText = r.status === 'consumed' ? 'Disetujui & Sudah Digunakan Mengusul' : 'Disetujui — Siap Melanjutkan Pengusulan';
       bodyDetail = `
-        <div class="atasan-compare-meta"><strong>Atasan Disetujui:</strong> ${escapeHtml(r.atasan_baru_nama || '-')} (NIP: ${escapeHtml(r.atasan_baru_nip || '-')})</div>
+        <div class="atasan-compare-meta"><strong>Atasan Disetujui:</strong> ${escapeHtml(r.atasan_baru_nama || '-')} (NIP/NPPU/NUPK: ${escapeHtml(r.atasan_baru_nip || '-')})</div>
       `;
     } else if (r.status === 'edit_rejected' || r.status === 'change_rejected') {
       pillClass += ' stage-rejected';
@@ -18097,7 +18097,7 @@ function bukaModalAdminTolakAtasan(nip, nama, action) {
       : 'Tolak Permohonan Izin Ubah Atasan';
   }
   if (sumEl) {
-    sumEl.innerHTML = `<div><strong>Pengusul:</strong> ${escapeHtml(nama)} (NIP: ${escapeHtml(nip)})</div>`;
+    sumEl.innerHTML = `<div><strong>Pengusul:</strong> ${escapeHtml(nama)} (NIP/NPPU/NUPK: ${escapeHtml(nip)})</div>`;
   }
   if (noteEl) noteEl.value = '';
   openAtasanNativeDialog_(dlg);
@@ -18323,7 +18323,7 @@ function renderKontrakReviewListItems_(daftar) {
         <div>
           <div class="cdli-name" style="font-weight:700; font-size:14.5px; color:var(--text);">${escapeHtml(u.nama)}</div>
           <div class="cdli-sub" style="font-size:12.5px; color:var(--text-muted); margin-top:2px;">
-            NIP: <strong>${escapeHtml(u.nip)}</strong> &bull; Kategori: <strong>${escapeHtml(u.layanan)}</strong> &bull; Tahun: <strong>${escapeHtml(u.tahun || '-')}</strong>
+            NIP/NPPU/NUPK: <strong>${escapeHtml(u.nip)}</strong> &bull; Kategori: <strong>${escapeHtml(u.layanan)}</strong> &bull; Tahun: <strong>${escapeHtml(u.tahun || '-')}</strong>
           </div>
         </div>
         <div class="cdli-meta" style="font-size:12.5px; text-align:right;">
@@ -19005,7 +19005,7 @@ function renderKontrakReviewDetailContent_(u) {
         </div>
       </div>
       <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px; font-size:13.5px; margin-bottom:14px;">
-        <div><strong>Atasan Langsung:</strong> ${escapeHtml(u.atasan_nama || u.atasan_nip || '-')} (NIP: ${escapeHtml(u.atasan_nip || '-')})</div>
+        <div><strong>Atasan Langsung:</strong> ${escapeHtml(u.atasan_nama || u.atasan_nip || '-')} (NIP/NPPU/NUPK: ${escapeHtml(u.atasan_nip || '-')})</div>
         <div><strong>Total Skor (7 Kriteria):</strong> <strong style="color:var(--primary); font-size:16px;">${escapeHtml(u.evaluasi_skor || '-')} / 21</strong></div>
         <div><strong>Rekomendasi:</strong> <strong style="color:${(u.evaluasi_skor || 0) > 10 ? '#16a34a' : '#dc2626'};">${escapeHtml(u.evaluasi_rekomendasi || '-')}</strong></div>
         <div><strong>Nomor Surat Evaluasi:</strong> ${escapeHtml(u.evaluasi_nomor_surat || '-')}</div>
@@ -19161,7 +19161,7 @@ function renderKontrakReviewDetailContent_(u) {
   el.innerHTML = `
     ${selesaiBannerHtml}
     <div class="grid-2" style="font-size:14px; gap:10px; margin-bottom:20px; border:1px solid #ddd; padding:16px; border-radius:8px; background:var(--surface);">
-      <div><strong>NIP:</strong> ${escapeHtml(u.nip || '-')}</div>
+      <div><strong>NIP/NPPU/NUPK:</strong> ${escapeHtml(u.nip || '-')}</div>
       <div><strong>Nama:</strong> ${escapeHtml(u.nama || '-')}</div>
       <div><strong>Unit Kerja:</strong> ${escapeHtml(u.unit || '-')}</div>
       <div><strong>Email:</strong> ${escapeHtml(u.email || '-')}</div>
@@ -19411,7 +19411,7 @@ function loadSiapSkList() {
           <div class="ce-dashboard-list-item" style="cursor:default; flex-wrap:wrap; align-items:center;">
             <div style="flex:1; min-width:200px;">
               <div class="cdli-name">${escapeHtml(u.nama)}</div>
-              <div class="cdli-meta">NIP ${escapeHtml(u.nip)} &middot; ${escapeHtml(u.unit)}</div>
+              <div class="cdli-meta">NIP/NPPU/NUPK ${escapeHtml(u.nip)} &middot; ${escapeHtml(u.unit)}</div>
               <div class="cdli-meta" style="margin-top:4px;">
                 Surat Usul Unit: <strong>${escapeHtml(u.nomor_surat_usul)}</strong> (${escapeHtml(u.tgl_surat_usul)})
               </div>
@@ -19440,7 +19440,7 @@ function bukaModalBuatSk(usulanId, nama, nip) {
     <div style="padding:22px; display:flex; flex-direction:column; gap:12px; max-height:85vh; overflow-y:auto;">
       <div style="background:#eff6ff; padding:12px 16px; border-radius:8px; margin-bottom:8px; border:1px solid #bfdbfe;">
         <div>Pegawai: <strong>${escapeHtml(nama)}</strong></div>
-        <div style="font-size:12px; color:#475569;">NIP: ${escapeHtml(nip)}</div>
+        <div style="font-size:12px; color:#475569;">NIP/NPPU/NUPK: ${escapeHtml(nip)}</div>
       </div>
       <div class="stack-field">
         <label>Nomor SK Kenaikan Pangkat <span style="color:#ef4444;">*</span></label>
@@ -19540,7 +19540,7 @@ function loadApprovalSkQueue() {
             return `
             <div class="ce-dashboard-list-item" style="cursor:default; display:block; padding:16px;">
               <div class="grid-2" style="font-size:14px; gap:8px; margin-bottom:12px;">
-                <div><strong>Nama Pegawai:</strong> ${escapeHtml(u.nama)} (NIP ${escapeHtml(u.nip)})</div>
+                <div><strong>Nama Pegawai:</strong> ${escapeHtml(u.nama)} (NIP/NPPU/NUPK ${escapeHtml(u.nip)})</div>
                 <div><strong>Unit Kerja:</strong> ${escapeHtml(u.unit)}</div>
                 <div><strong>Nomor SK:</strong> ${escapeHtml(u.nomorSk)}</div>
                 <div><strong>TMT Baru:</strong> ${escapeHtml(u.tmtKpBaru)}</div>
@@ -19659,7 +19659,7 @@ function loadUploadSkList() {
       el.innerHTML = res.daftar.map(u => `
         <div class="ce-dashboard-list-item" style="cursor:default; display:block; padding:16px;">
           <div class="grid-2" style="font-size:14px; gap:8px; margin-bottom:12px;">
-            <div><strong>Pegawai:</strong> ${escapeHtml(u.nama)} (NIP ${escapeHtml(u.nip)})</div>
+            <div><strong>Pegawai:</strong> ${escapeHtml(u.nama)} (NIP/NPPU/NUPK ${escapeHtml(u.nip)})</div>
             <div><strong>Nomor SK:</strong> ${escapeHtml(u.nomorSk)}</div>
             <div><strong>Golongan / Pangkat Baru:</strong> ${escapeHtml(u.golBaru)} / ${escapeHtml(u.pangkatBaru)}</div>
             <div><strong>TMT Baru:</strong> ${escapeHtml(u.tmtKpBaru)}</div>
@@ -19841,12 +19841,12 @@ function bukaModalAjukanPmk() {
     <div style="padding:20px; max-height:85vh; overflow-y:auto;">
       <!-- STEP 1: Cari Pegawai -->
       <div id="pmkStepCari">
-        <h4 style="margin:0 0 12px 0; font-size:15px; font-weight:700; color:#1e293b;">1. Cari Nama / NIP Pegawai yang Diusulkan</h4>
+        <h4 style="margin:0 0 12px 0; font-size:15px; font-weight:700; color:#1e293b;">1. Cari Nama / NIP/NPPU/NUPK Pegawai yang Diusulkan</h4>
         <div class="stack-field" style="margin-bottom:12px;">
-          <input type="text" id="pmkSearchInput" class="field-input" placeholder="Ketik Nama atau NIP pegawai..." oninput="handlePmkSearchInput(this.value)" />
+          <input type="text" id="pmkSearchInput" class="field-input" placeholder="Ketik Nama atau NIP/NPPU/NUPK pegawai..." oninput="handlePmkSearchInput(this.value)" />
         </div>
         <div id="pmkSearchResults" style="display:flex; flex-direction:column; gap:8px; max-height:220px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:6px; padding:8px;">
-          <div style="color:#94a3b8; font-size:13px; text-align:center; padding:12px;">Ketik Nama atau NIP untuk mencari data...</div>
+          <div style="color:#94a3b8; font-size:13px; text-align:center; padding:12px;">Ketik Nama atau NIP/NPPU/NUPK untuk mencari data...</div>
         </div>
       </div>
 
@@ -20022,7 +20022,7 @@ function handlePmkSearchInput(query) {
   clearTimeout(pmkSearchTimer);
   const resultsEl = document.getElementById('pmkSearchResults');
   if (!query || query.trim().length < 2) {
-    resultsEl.innerHTML = '<div style="color:#94a3b8; font-size:13px; text-align:center; padding:12px;">Ketik minimal 2 karakter Nama atau NIP...</div>';
+    resultsEl.innerHTML = '<div style="color:#94a3b8; font-size:13px; text-align:center; padding:12px;">Ketik minimal 2 karakter Nama atau NIP/NPPU/NUPK...</div>';
     return;
   }
   resultsEl.innerHTML = '<div style="color:#64748b; font-size:13px; text-align:center; padding:12px;">Mencari pegawai...</div>';
@@ -20039,7 +20039,7 @@ function handlePmkSearchInput(query) {
                onmouseover="this.style.background='#eff6ff'" onmouseout="this.style.background='#f8fafc'">
             <div>
               <div style="font-weight:600; color:#1e293b;">${escapeHtml(item.nama)}</div>
-              <div style="font-size:12px; color:#64748b;">NIP: ${escapeHtml(item.nip)}${item.jenis_pegawai ? ' &middot; ' + escapeHtml(item.jenis_pegawai) : ''}</div>
+              <div style="font-size:12px; color:#64748b;">NIP/NPPU/NUPK: ${escapeHtml(item.nip)}${item.jenis_pegawai ? ' &middot; ' + escapeHtml(item.jenis_pegawai) : ''}</div>
             </div>
             <span style="font-size:12px; color:#2563eb; font-weight:600;">Pilih &rarr;</span>
           </div>
@@ -20056,7 +20056,7 @@ function pilihPegawaiPmk(nip, nama, jenisPegawai) {
   pmkSelectedEmployee = { nip, nama, jenis_pegawai: jenisPegawai };
   document.getElementById('pmkSelectedNama').textContent = nama;
   const jpText = jenisPegawai ? ` (${jenisPegawai})` : '';
-  document.getElementById('pmkSelectedNip').textContent = 'NIP: ' + nip + jpText;
+  document.getElementById('pmkSelectedNip').textContent = 'NIP/NPPU/NUPK: ' + nip + jpText;
   document.getElementById('pmkStepCari').style.display = 'none';
   document.getElementById('pmkStepForm').style.display = 'block';
 
@@ -20352,7 +20352,7 @@ function loadPmkUsulanList() {
                       ${escapeHtml(statusLabel)}
                     </span>
                   </div>
-                  <div class="cdli-meta" style="margin-top:4px;">NIP ${escapeHtml(item.nip)} &middot; ${escapeHtml(item.unit || '-')}${isPg ? ' &middot; Jenjang: <strong>' + escapeHtml(item.jenjang_pendidikan_terbaru || '-') + '</strong>' : ''}</div>
+                  <div class="cdli-meta" style="margin-top:4px;">NIP/NPPU/NUPK ${escapeHtml(item.nip)} &middot; ${escapeHtml(item.unit || '-')}${isPg ? ' &middot; Jenjang: <strong>' + escapeHtml(item.jenjang_pendidikan_terbaru || '-') + '</strong>' : ''}</div>
                   <div class="cdli-meta" style="margin-top:2px; font-size:12px; color:#64748b;">
                     No. Surat: <strong>${escapeHtml(item.nomor_surat_usul_pmk || '-')}</strong> &middot; Diajukan oleh: ${escapeHtml(item.nama_pengaju || '-')} (${tgl})
                   </div>
@@ -20455,7 +20455,7 @@ function viewPmkUsulanDetail(usulanId) {
                 </span>
               </div>
               <h3 style="margin:0 0 4px 0; color:#0f172a; font-family:'Sora',sans-serif; font-size:18px; font-weight:700;">${escapeHtml(u.nama)}</h3>
-              <div style="color:#64748b; font-size:13px;">NIP ${escapeHtml(u.nip)} &middot; ${escapeHtml(u.unit || '-')}${isPg ? ' &middot; Jenjang Pendidikan: <strong>' + escapeHtml(u.jenjang_pendidikan_terbaru || '-') + '</strong>' : ''}</div>
+              <div style="color:#64748b; font-size:13px;">NIP/NPPU/NUPK ${escapeHtml(u.nip)} &middot; ${escapeHtml(u.unit || '-')}${isPg ? ' &middot; Jenjang Pendidikan: <strong>' + escapeHtml(u.jenjang_pendidikan_terbaru || '-') + '</strong>' : ''}</div>
               <div style="margin-top:6px; font-size:12.5px; color:#475569;">
                 No. Surat Usul: <strong>${escapeHtml(u.nomor_surat_usul_pmk || '-')}</strong> &middot; Diajukan: ${tgl} oleh ${escapeHtml(u.nama_pengaju || '-')}
               </div>
@@ -20684,7 +20684,7 @@ function loadUploadSkPensiunList() {
           <div class="ce-dashboard-list-item" style="cursor:default; flex-direction:column; align-items:stretch; gap:12px; margin-bottom:12px;">
             <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:8px;">
               <div>
-                <div class="cdli-name">${escapeHtml(u.nama)} <span class="cdli-meta">(NIP ${escapeHtml(u.nip)})</span></div>
+                <div class="cdli-name">${escapeHtml(u.nama)} <span class="cdli-meta">(NIP/NPPU/NUPK ${escapeHtml(u.nip)})</span></div>
                 <div class="cdli-meta" style="margin-top:4px;">
                   Jenis Pensiun: <strong>${escapeHtml(u.jenisPensiun || '-')}</strong> &middot; Unit: <strong>${escapeHtml(u.unit || '-')}</strong> &middot; Diajukan: ${escapeHtml(u.tanggalDiajukan)}
                 </div>
@@ -20826,7 +20826,7 @@ function loadStatusUsulanPensiunSaya() {
         return `
           <div class="ce-dashboard-list-item" style="cursor:default; margin-bottom:10px;">
             <div style="flex:1;">
-              <div class="cdli-name">${escapeHtml(u.nama)} <span class="cdli-meta">(NIP ${escapeHtml(u.nip)})</span></div>
+              <div class="cdli-name">${escapeHtml(u.nama)} <span class="cdli-meta">(NIP/NPPU/NUPK ${escapeHtml(u.nip)})</span></div>
               <div class="cdli-meta" style="margin-top:4px;">
                 Jenis Pensiun: <strong>${escapeHtml(u.jenisPensiun || '-')}</strong> &middot; Diajukan: ${escapeHtml(u.tanggalDiajukan)}
               </div>
@@ -21237,7 +21237,7 @@ function usulSkSelectEmployee(nip, nama, unit) {
   document.getElementById('usulSk_nipTarget').value = nip;
   document.getElementById('usulSk_searchEmp').value = '';
   const badge = document.getElementById('usulSk_selectedTarget');
-  badge.innerHTML = `<strong>${escHtml(nama)}</strong> &nbsp;·&nbsp; NIP: ${nip} &nbsp;·&nbsp; ${escHtml(unit)}`;
+  badge.innerHTML = `<strong>${escHtml(nama)}</strong> &nbsp;·&nbsp; NIP/NPPU/NUPK: ${nip} &nbsp;·&nbsp; ${escHtml(unit)}`;
   badge.style.display = '';
   const dropdown = document.getElementById('usulSk_searchDropdown');
   dropdown.innerHTML = ''; dropdown.style.display = 'none';
@@ -22336,7 +22336,7 @@ function buatSkSearchEmployee() {
         dropdown.innerHTML = results.map(e => `
           <div class="autocomplete-item" onclick="buatSkSelectEmployee('${e.nip}')" style="padding:10px 14px;cursor:pointer;font-size:13px;border-bottom:1px solid var(--border);transition:background 0.15s ease;" onmouseover="this.style.background='var(--surface-alt)'" onmouseout="this.style.background='transparent'">
             <div style="font-weight:600;color:var(--text-main);">${escHtml(e.nama)}</div>
-            <div style="font-size:11px;color:var(--text-muted);">NIP: ${escHtml(e.nip)} | ${escHtml(e.unitEsIi||'')}</div>
+            <div style="font-size:11px;color:var(--text-muted);">NIP/NPPU/NUPK: ${escHtml(e.nip)} | ${escHtml(e.unitEsIi||'')}</div>
           </div>`).join('');
         dropdown.style.display = 'block';
       } else {
@@ -22485,7 +22485,7 @@ function buatSkSearchRowEmployee(tableType, rowIdx, q) {
         dropdown.innerHTML = results.map(e => `
           <div class="autocomplete-item" onclick="buatSkSelectRowEmployee('${tableType}', ${rowIdx}, '${e.nip}')" style="padding:8px 12px;cursor:pointer;font-size:12px;border-bottom:1px solid var(--border);" onmouseover="this.style.background='var(--surface-alt)'" onmouseout="this.style.background='transparent'">
             <div style="font-weight:600;color:var(--text-main);">${escHtml(e.nama)}</div>
-            <div style="font-size:10px;color:var(--text-muted);">NIP: ${escHtml(e.nip)}</div>
+            <div style="font-size:10px;color:var(--text-muted);">NIP/NPPU/NUPK: ${escHtml(e.nip)}</div>
           </div>`).join('');
       } else {
         dropdown.innerHTML = '<div style="padding:8px;font-size:12px;color:var(--text-muted);text-align:center;">Tidak ditemukan</div>';
@@ -22580,9 +22580,9 @@ function buatSkGetLoopCols(sectionKey) {
 // Humanize kolom key → label
 function buatSkColLabel(key) {
   const MAP = {
-    nama_lengkap:'Nama Lengkap', nip:'NIP', jabatan:'Jabatan',
+    nama_lengkap:'Nama Lengkap', nip:'NIP/NPPU/NUPK', jabatan:'Jabatan',
     golongan:'Golongan', pangkat:'Pangkat', jenis_tutam:'Jenis Tutam',
-    tugas_tambahan:'Tugas Tambahan', nama_nip:'Nama / NIP', jabatan_gol:'Jabatan / Gol.',
+    tugas_tambahan:'Tugas Tambahan', nama_nip:'Nama / NIP/NPPU/NUPK', jabatan_gol:'Jabatan / Gol.',
     diangkat_dalam_jabatan:'Diangkat Dalam Jabatan', diberhentikan_dari_jabatan:'Diberhentikan Dari Jabatan'
   };
   return MAP[key] || String(key).replace(/_/g,' ').replace(/\b\w/g, l => l.toUpperCase());
@@ -23056,7 +23056,7 @@ function cptuFormatHeaderLabel(colKey) {
   if (!colKey) return '';
   const map = {
     'nama_lengkap': 'Nama Lengkap',
-    'nip': 'NIP',
+    'nip': 'NIP/NPPU/NUPK',
     'nomor_sk': 'Nomor SK',
     'nomor_spmt': 'Nomor SPMT',
     'tmt': 'TMT',
@@ -23490,7 +23490,7 @@ function cptuSearchEmpInTable(event, rowIdx) {
         dropdown.innerHTML = results.map(e => `
           <div class="autocomplete-item" onclick="cptuSelectEmpForTableRow(${rowIdx}, '${e.nip}')" style="padding:6px 10px;cursor:pointer;font-size:11.5px;border-bottom:1px solid var(--border);transition:background 0.15s ease;" onmouseover="this.style.background='var(--surface-alt)'" onmouseout="this.style.background='transparent'">
             <div style="font-weight:600;color:var(--text-main);">${escHtml(e.nama)}</div>
-            <div style="font-size:10.5px;color:var(--text-muted);">NIP: ${escHtml(e.nip)} | ${escHtml(e.unitEsIi || '')}</div>
+            <div style="font-size:10.5px;color:var(--text-muted);">NIP/NPPU/NUPK: ${escHtml(e.nip)} | ${escHtml(e.unitEsIi || '')}</div>
           </div>`).join('');
         dropdown.style.display = 'block';
       } else {
@@ -23794,7 +23794,7 @@ function cptuShowBatchGDocsResultModal(opt) {
       <td style="text-align: center; font-weight: 600; color: var(--text-muted); font-size: 13px; padding: 10px 8px;">${item.no}</td>
       <td style="padding: 10px 12px;">
         <div style="font-weight: 600; color: var(--text); font-size: 13.5px;">${escHtml(item.nama)}</div>
-        <div style="font-size: 11.5px; color: var(--text-muted); font-family: monospace; margin-top: 2px;">NIP: ${escHtml(item.nip)}</div>
+        <div style="font-size: 11.5px; color: var(--text-muted); font-family: monospace; margin-top: 2px;">NIP/NPPU/NUPK: ${escHtml(item.nip)}</div>
       </td>
       <td style="padding: 10px 12px;">
         <div style="font-size: 12.5px; color: var(--text); font-weight: 500;">${escHtml(item.jabatan)}</div>
@@ -23837,7 +23837,7 @@ function cptuShowBatchGDocsResultModal(opt) {
           <thead style="position: sticky; top: 0; background: var(--surface-alt, #f8fafc); z-index: 2; border-bottom: 2px solid var(--border);">
             <tr>
               <th style="width: 45px; text-align: center; padding: 10px 8px;">#</th>
-              <th style="padding: 10px 12px;">Nama Pegawai &amp; NIP</th>
+              <th style="padding: 10px 12px;">Nama Pegawai &amp; NIP/NPPU/NUPK</th>
               <th style="padding: 10px 12px;">Jabatan / Unit</th>
               <th style="padding: 10px 12px;">Nomor SK / TMT</th>
               <th style="text-align: center; width: 160px; padding: 10px 12px;">Tautan GDocs</th>
@@ -24057,7 +24057,7 @@ function renderSkpFormHtml(u, atasanParam = null) {
             <input type="text" id="skp_nama_${u.id}" class="field-input-dark skp-readonly-field skp-fw-bold" value="${escapeHtml(pegNama)}" readonly disabled />
           </div>
           <div class="stack-field">
-            <label for="skp_nip_${u.id}" class="skp-field-label">6. NIP {{nip}}</label>
+            <label for="skp_nip_${u.id}" class="skp-field-label">6. NIP/NPPU/NUPK {{nip}}</label>
             <input type="text" id="skp_nip_${u.id}" class="field-input-dark skp-readonly-field" value="${escapeHtml(pegNip)}" readonly disabled />
           </div>
           <div class="stack-field">
@@ -24093,7 +24093,7 @@ function renderSkpFormHtml(u, atasanParam = null) {
             <input type="text" id="skp_namaAtasan_${u.id}" class="field-input-dark skp-readonly-field skp-fw-bold" value="${escapeHtml(atNama)}" readonly disabled />
           </div>
           <div class="stack-field">
-            <label for="skp_nipAtasan_${u.id}" class="skp-field-label">12. NIP ATASAN {{nip_atasan_langsung}}</label>
+            <label for="skp_nipAtasan_${u.id}" class="skp-field-label">12. NIP/NPPU/NUPK ATASAN {{nip_atasan_langsung}}</label>
             <input type="text" id="skp_nipAtasan_${u.id}" class="field-input-dark skp-readonly-field" value="${escapeHtml(atNip)}" readonly disabled />
           </div>
           <div class="stack-field">
@@ -24715,7 +24715,7 @@ const GUIDE_REGISTRY = {
               },
               {
                 title: "2. Tinjau Rincian Data Utama Kepegawaian",
-                desc: "Periksa identitas kepegawaian Anda, mulai dari NIP, Nama Lengkap, Pangkat, Golongan Ruang, TMT Pangkat, Jabatan, Unit Kerja, hingga perkiraan Batas Usia Pensiun (BUP)."
+                desc: "Periksa identitas kepegawaian Anda, mulai dari NIP/NPPU/NUPK, Nama Lengkap, Pangkat, Golongan Ruang, TMT Pangkat, Jabatan, Unit Kerja, hingga perkiraan Batas Usia Pensiun (BUP)."
               },
               {
                 title: "3. Periksa Riwayat SK & Status Kepegawaian",
@@ -24726,10 +24726,10 @@ const GUIDE_REGISTRY = {
                 desc: "Jika terdapat ketidaksesuaian data (misal: perubahan gelar pendidikan, salah ketik nama/tmt), Anda dapat mengajukan permohonan koreksi profil untuk diverifikasi admin kepegawaian."
               }
             ],
-            tips: "Pastikan data NIP dan TMT Golongan Anda selalu mutakhir karena digunakan sebagai acuan otomatis untuk kalkulasi Kenaikan Pangkat dan KGB.",
+            tips: "Pastikan data NIP/NPPU/NUPK dan TMT Golongan Anda selalu mutakhir karena digunakan sebagai acuan otomatis untuk kalkulasi Kenaikan Pangkat dan KGB.",
             flowchart: [
               { id: 1, type: "start", icon: "🙍", title: "Masuk Profil Saya", desc: "Akses menu utama profil kepegawaian pribadi" },
-              { id: 2, type: "process", icon: "🔍", title: "Verifikasi Data", desc: "Cek NIP, Nama, Pangkat, TMT, & Unit Kerja" },
+              { id: 2, type: "process", icon: "🔍", title: "Verifikasi Data", desc: "Cek NIP/NPPU/NUPK, Nama, Pangkat, TMT, & Unit Kerja" },
               { id: 3, type: "process", icon: "📂", title: "Cek Riwayat SK", desc: "Pastikan SK terakhir sinkron dengan database" },
               { id: 4, type: "end", icon: "✅", title: "Data Terverifikasi", desc: "Data siap digunakan untuk seluruh layanan SIMPEG" }
             ]
@@ -24965,7 +24965,7 @@ const GUIDE_REGISTRY = {
               },
               {
                 title: "2. Cari Data Diri di Tabel Skrining",
-                desc: "Temukan nama/NIP Anda pada tabel skrining masa kerja atau ketik NIP/Nama Anda di kolom pencarian pegawai. Periksa masa kerja dalam pangkat terakhir (minimal 4 tahun untuk kenaikan pangkat reguler)."
+                desc: "Temukan nama/NIP/NPPU/NUPK Anda pada tabel skrining masa kerja atau ketik NIP/NPPU/NUPK/Nama Anda di kolom pencarian pegawai. Periksa masa kerja dalam pangkat terakhir (minimal 4 tahun untuk kenaikan pangkat reguler)."
               },
               {
                 title: "3. Input Predikat Kinerja SKP",
@@ -25041,7 +25041,7 @@ const GUIDE_REGISTRY = {
             steps: [
               {
                 title: "1. Pilih Pegawai & Jenjang Jabatan",
-                desc: "Pilih nama/NIP pegawai yang akan dibuatkan PAK Konversi Tahunan (bisa otomatis terisi dari tombol Lanjut di Check Eligible)."
+                desc: "Pilih nama/NIP/NPPU/NUPK pegawai yang akan dibuatkan PAK Konversi Tahunan (bisa otomatis terisi dari tombol Lanjut di Check Eligible)."
               },
               {
                 title: "2. Masukkan Periode & Predikat Kinerja",
@@ -25053,7 +25053,7 @@ const GUIDE_REGISTRY = {
               },
               {
                 title: "4. Input Pejabat Penilai & Atasan",
-                desc: "Lengkapi data Pejabat Penilai Kinerja dan Atasan Pejabat Penilai (Nama, NIP, Pangkat/Golongan, Jabatan, Unit Kerja)."
+                desc: "Lengkapi data Pejabat Penilai Kinerja dan Atasan Pejabat Penilai (Nama, NIP/NPPU/NUPK, Pangkat/Golongan, Jabatan, Unit Kerja)."
               },
               {
                 title: "5. Preview & Generate Dokumen",
@@ -25062,7 +25062,7 @@ const GUIDE_REGISTRY = {
             ],
             tips: "Tombol '+ Tambah Data' dapat digunakan jika ingin memasukkan penilaian untuk beberapa periode tahun sekaligus dalam satu lampiran.",
             flowchart: [
-              { id: 1, type: "start", icon: "📝", title: "Pilih Pegawai", desc: "Pilih NIP & jenjang jabatan fungsional" },
+              { id: 1, type: "start", icon: "📝", title: "Pilih Pegawai", desc: "Pilih NIP/NPPU/NUPK & jenjang jabatan fungsional" },
               { id: 2, type: "process", icon: "📅", title: "Input Periode & Predikat", desc: "Pilih tahun penilaian & predikat kinerja SKP" },
               { id: 3, type: "process", icon: "⚙️", title: "Kalkulasi Otomatis", desc: "Sistem menghitung angka kredit tahunan" },
               { id: 4, type: "process", icon: "✍️", title: "Isi Pejabat Penilai", desc: "Input data penilai & atasan penilai kinerja" },
@@ -25404,7 +25404,7 @@ const GUIDE_REGISTRY = {
               },
               {
                 title: "2. Isi Data Calon Pensiun",
-                desc: "Lengkapi data NIP, Nama, dan Jenis Pensiun (Mencapai Batas Usia Pensiun / BUP, Pensiun Dini, Janda/Duda, Uzur)."
+                desc: "Lengkapi data NIP/NPPU/NUPK, Nama, dan Jenis Pensiun (Mencapai Batas Usia Pensiun / BUP, Pensiun Dini, Janda/Duda, Uzur)."
               },
               {
                 title: "3. Input Data Keluarga Tertanggung",
@@ -25612,7 +25612,7 @@ const GUIDE_REGISTRY = {
               },
               {
                 title: "2. Cari Pegawai yang Diusulkan",
-                desc: "Ketik Nama atau NIP pegawai yang akan diusulkan pada kolom pencarian pegawai dan pilih data yang sesuai."
+                desc: "Ketik Nama atau NIP/NPPU/NUPK pegawai yang akan diusulkan pada kolom pencarian pegawai dan pilih data yang sesuai."
               },
               {
                 title: "3. Tentukan Jenis Proposal (SK Tutam Sekprodi)",
@@ -25638,7 +25638,7 @@ const GUIDE_REGISTRY = {
             tips: "Khusus SK Tutam Sekprodi, pastikan Program Studi Anda memiliki minimal 100 mahasiswa aktif terdaftar di PDDIKTI agar usulan dapat diproses oleh sistem.",
             flowchart: [
               { id: 1, type: "start", icon: "📤", title: "Buka Tab Usul SK", desc: "Mulai formulir pengajuan usulan SK" },
-              { id: 2, type: "process", icon: "🔍", title: "Cari Pegawai Target", desc: "Pilih nama/NIP pegawai yang diusulkan" },
+              { id: 2, type: "process", icon: "🔍", title: "Cari Pegawai Target", desc: "Pilih nama/NIP/NPPU/NUPK pegawai yang diusulkan" },
               { id: 3, type: "process", icon: "🎓", title: "Pilih Prodi & Jenjang", desc: "Cari data PDDIKTI untuk SK Tutam Sekprodi" },
               { id: 4, type: "decision", icon: "⚖️", title: "Cek Jumlah Mahasiswa", desc: "Apakah jumlah mahasiswa ≥ 100?",
                 branches: [

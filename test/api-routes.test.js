@@ -1319,3 +1319,54 @@ describe("Optimasi Performa Menu Kontrak & Usulan Kontrak Saya (Semua Role)", ()
     assert.match(resetAuthMatch[0], /window\._empFullDataCache\s*=\s*\{\}/);
   });
 });
+
+describe("Label UI NIP/NPPU/NUPK & Keterangan Password PTU NON ASN", () => {
+  const fs = require("fs");
+  const path = require("path");
+
+  it("halaman login React & legacy menampilkan label NIP/NPPU/NUPK dan catatan kecil PTU NON ASN tanpa mengubah id/logika", () => {
+    const root = path.resolve(__dirname, "..");
+    const loginTsx = fs.readFileSync(path.join(root, "src", "components", "auth", "LoginScreen.tsx"), "utf8");
+    const indexHtml = fs.readFileSync(path.join(root, "Index v2.txt"), "utf8");
+    const legacyCss = fs.readFileSync(path.join(root, "src", "styles", "silayaka-legacy.css"), "utf8");
+
+    for (const [name, src] of [["LoginScreen.tsx", loginTsx], ["Index v2.txt", indexHtml]]) {
+      assert.match(src, /Silakan masuk menggunakan NIP\/NPPU\/NUPK dan password Anda/, `${name} subtitle`);
+      assert.match(src, /<label[^>]*loginNip[^>]*>NIP\/NPPU\/NUPK<\/label>/, `${name} label loginNip`);
+      assert.match(src, /id="loginNip"/, `${name} tetap mempertahankan id="loginNip"`);
+      assert.match(src, /id="loginPassword"/, `${name} tetap mempertahankan id="loginPassword"`);
+      assert.match(src, /aria-describedby="loginPasswordNote loginPasswordDefaultInfo"/, `${name} aria-describedby`);
+      assert.match(src, /id="loginPasswordNote"[^>]*class(?:Name)?="login-password-note"/, `${name} catatan kecil password`);
+      assert.match(src, /Untuk PTU NON ASN, password login tidak perlu menginputkan[\s\S]{0,40}H\.7\./, `${name} teks catatan H.7.`);
+      assert.match(src, /Password default = 8 digit angka pertama dari NIP\/NPPU\/NUPK Anda\./, `${name} banner default password`);
+      assert.match(src, /NIP\/NPPU\/NUPK \(akan menjadi username\)/, `${name} label register`);
+    }
+
+    assert.match(legacyCss, /\.login-password-note\s*\{/);
+  });
+
+  it("label NIP di dalam modul aplikasi disinkronkan ke NIP/NPPU/NUPK tanpa mengubah kolom nip DB atau tag template", () => {
+    const root = path.resolve(__dirname, "..");
+    const clientJs = fs.readFileSync(path.join(root, "public", "si-layaka-client.js"), "utf8");
+    const profilHtml = fs.readFileSync(path.join(root, "src", "generated", "views", "view-profil-saya.html"), "utf8");
+    const kontrakHtml = fs.readFileSync(path.join(root, "src", "generated", "views", "view-kontrak.html"), "utf8");
+    const pensiunHtml = fs.readFileSync(path.join(root, "src", "generated", "views", "view-pensiun.html"), "utf8");
+    const peranHtml = fs.readFileSync(path.join(root, "src", "generated", "views", "view-peran-akun.html"), "utf8");
+    const buatSkHtml = fs.readFileSync(path.join(root, "src", "generated", "views", "view-buat-sk.html"), "utf8");
+    const jasHtml = fs.readFileSync(path.join(root, "src", "generated", "views", "view-jas.html"), "utf8");
+
+    assert.match(profilHtml, /id="prof_side_nip">NIP\/NPPU\/NUPK: -/);
+    assert.match(kontrakHtml, /<label>NIP\/NPPU\/NUPK <span style="color:red;">\*<\/span><\/label>/);
+    assert.match(kontrakHtml, /id="kontrakUser_nip"/);
+    assert.match(pensiunHtml, /<label>NIP\/NPPU\/NUPK<\/label><input type="text" id="pensiun_nip"/);
+    assert.match(peranHtml, /Cari Nama \/ NIP\/NPPU\/NUPK/);
+    assert.match(buatSkHtml, /Nama \/ NIP\/NPPU\/NUPK Pegawai yang Diusulkan/);
+
+    // Pastikan tag merge template & token JAS {NIP} tetap utuh 100%
+    assert.match(buatSkHtml, /<code>\{\{nip\}\}<\/code>/);
+    assert.match(jasHtml, /value="BA_\{NIP\}_\{NAMA\}"/);
+    assert.match(clientJs, /nip:\s*'NIP\/NPPU\/NUPK'/);
+    assert.match(clientJs, /sideNip\.textContent = 'NIP\/NPPU\/NUPK: ' \+ nip/);
+    assert.match(clientJs, /\{\{nip\}\}/);
+  });
+});

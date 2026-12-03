@@ -135,7 +135,7 @@
 
       <div style="text-align:center; margin-bottom:24px;">
         <h1 style="font-family:'Sora',sans-serif; font-size:21px; font-weight:700; margin:0 0 6px 0; color:var(--text); letter-spacing:-0.3px; line-height:1.3;">Sistem Layanan Administrasi Kepegawaian</h1>
-        <p class="subtitle" id="authSubtitle" style="font-size:13.5px; color:var(--text-muted); margin:0;">Silakan masuk menggunakan NIP dan password Anda</p>
+        <p class="subtitle" id="authSubtitle" style="font-size:13.5px; color:var(--text-muted); margin:0;">Silakan masuk menggunakan NIP/NPPU/NUPK dan password Anda</p>
       </div>
 
       <div class="auth-switch" data-auth-group="auth">
@@ -150,7 +150,7 @@
       <div class="auth-pane active" data-auth-group-pane="auth" id="pane-login">
         <form id="loginForm">
           <div class="field">
-            <label for="loginNip">NIP</label>
+            <label for="loginNip">NIP/NPPU/NUPK</label>
             <div class="input-with-icon">
               <span class="input-icon-left">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2" ry="2"></rect><circle cx="9" cy="10" r="2"></circle><path d="M15 8h2"></path><path d="M15 12h2"></path><path d="M7 16h10"></path></svg>
@@ -164,14 +164,15 @@
               <span class="input-icon-left">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
               </span>
-              <input type="password" id="loginPassword" class="has-icon-right" autocomplete="current-password" required placeholder="••••••••" />
+              <input type="password" id="loginPassword" class="has-icon-right" autocomplete="current-password" aria-describedby="loginPasswordNote loginPasswordDefaultInfo" required placeholder="••••••••" />
               <button type="button" class="input-icon-right-btn" onclick="const p=document.getElementById('loginPassword'); const isP=p.type==='password'; p.type=isP?'text':'password'; this.innerHTML=isP?'<svg width=18 height=18 viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'currentColor\' stroke-width=\'2\' stroke-linecap=\'round\' stroke-linejoin=\'round\'><path d=\'M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24\'></path><line x1=\'1\' y1=\'1\' x2=\'23\' y2=\'23\'></line></svg>':'<svg width=18 height=18 viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'currentColor\' stroke-width=\'2\' stroke-linecap=\'round\' stroke-linejoin=\'round\'><path d=\'M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z\'></path><circle cx=\'12\' cy=\'12\' r=\'3\'></circle></svg>';" aria-label="Toggle password visibility">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
               </button>
             </div>
-            <div class="info-banner" style="margin-top:10px;">
+            <p id="loginPasswordNote" class="login-password-note">Untuk PTU NON ASN, password login tidak perlu menginputkan <code>'H.7.'</code>.</p>
+            <div id="loginPasswordDefaultInfo" class="info-banner" style="margin-top:8px;">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0; margin-top:2px;"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
-              <span>Password default = 8 digit angka pertama dari NIP Anda.</span>
+              <span>Password default = 8 digit angka pertama dari NIP/NPPU/NUPK Anda.</span>
             </div>
           </div>
 
@@ -180,7 +181,7 @@
               <input type="checkbox" id="rememberMe" style="width:16px; height:16px; accent-color:#0038b8; cursor:pointer; margin:0;" />
               <span>Ingat Saya</span>
             </label>
-            <a href="#" onclick="alert('Password default sistem Anda adalah 8 digit angka pertama dari NIP Anda. Jika lupa, silakan hubungi Administrator DOSDM.'); return false;" style="color:#0038b8; font-weight:700; text-decoration:none;">Lupa Password?</a>
+            <a href="#" onclick="alert('Password default sistem Anda adalah 8 digit angka pertama dari NIP/NPPU/NUPK Anda (untuk PTU NON ASN, tidak perlu menginputkan \'H.7.\'). Jika lupa, silakan hubungi Administrator DOSDM.'); return false;" style="color:#0038b8; font-weight:700; text-decoration:none;">Lupa Password?</a>
           </div>
 
           <button type="submit" id="loginSubmitBtn" style="width:100%; display:flex; align-items:center; justify-content:center; gap:10px; padding:13px; font-weight:800; font-size:15px; letter-spacing:0.5px; border-radius:8px; background:#0038b8; color:#ffffff; border:none; cursor:pointer; transition:all 0.2s ease;">
@@ -193,7 +194,7 @@
       <!-- ---------- PANE: REGISTER ---------- -->
       <div class="auth-pane" data-auth-group-pane="auth" id="pane-register">
         <div class="helper-text" style="margin-bottom:14px; text-align:left; background:var(--surface-alt); padding:10px 12px; border-radius:6px; font-size:12px;">
-          Gunakan formulir ini bila NIP Anda <strong>belum terdaftar</strong> di sistem. Password akan otomatis mengikuti aturan yang sama seperti login (8 digit pertama NIP).
+          Gunakan formulir ini bila NIP/NPPU/NUPK Anda <strong>belum terdaftar</strong> di sistem. Password akan otomatis mengikuti aturan yang sama seperti login (8 digit pertama NIP/NPPU/NUPK).
         </div>
         <form id="registerForm">
           <div class="field">
@@ -204,10 +205,10 @@
             </div>
           </div>
           <div class="field">
-            <label for="regNip">NIP (akan menjadi username)</label>
+            <label for="regNip">NIP/NPPU/NUPK (akan menjadi username)</label>
             <div style="position:relative;">
               <span class="material-symbols-outlined" style="position:absolute; left:12px; top:50%; transform:translateY(-50%); color:var(--text-muted); font-size:20px; pointer-events:none;">badge</span>
-              <input type="text" id="regNip" autocomplete="username" required placeholder="Masukkan NIP" style="padding-left:40px;" />
+              <input type="text" id="regNip" autocomplete="username" required placeholder="Masukkan NIP/NPPU/NUPK" style="padding-left:40px;" />
             </div>
           </div>
           <div class="field">
@@ -1112,7 +1113,7 @@
 
               <div class="stack-field autocomplete-wrap" style="margin-top:20px;">
                 <label class="kp-label">Search Nama</label>
-                <input type="text" id="subjectCE_input" class="field-input" placeholder="Cari Nama atau NIP pegawai..." autocomplete="off" />
+                <input type="text" id="subjectCE_input" class="field-input" placeholder="Cari Nama atau NIP/NPPU/NUPK pegawai..." autocomplete="off" />
                 <input type="hidden" id="subjectCE_nip" />
                 <div class="autocomplete-list" id="subjectCE_list"></div>
               </div>
@@ -1395,7 +1396,7 @@
                   </div>
 
                   <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:16px;">
-                    <input type="text" id="umModalSearchInput" class="field-input" placeholder="🔍 Cari Nama, NIP, atau Unit pegawai..." onkeyup="filterStatusDetailModalRows()" style="max-width:360px;" />
+                    <input type="text" id="umModalSearchInput" class="field-input" placeholder="🔍 Cari Nama, NIP/NPPU/NUPK, atau Unit pegawai..." onkeyup="filterStatusDetailModalRows()" style="max-width:360px;" />
                     <div style="font-size:13px; font-weight:600; color:var(--text-muted);">
                       Menampilkan <span id="umModalCount" style="color:var(--primary); font-weight:800;">0</span> pegawai
                     </div>
@@ -1407,7 +1408,7 @@
                         <tr>
                           <th style="width:40px;">No</th>
                           <th>Nama Pegawai</th>
-                          <th>NIP / Unit / Jabatan</th>
+                          <th>NIP/NPPU/NUPK / Unit / Jabatan</th>
                           <th>Proyeksi Pangkat/Golongan</th>
                           <th>TMT</th>
                           <th>Status Saat Ini</th>
@@ -1689,8 +1690,8 @@
                         <input type="text" id="editUmNama" class="field-input" placeholder="Nama Lengkap beserta Gelar" required style="width:100%; box-sizing:border-box;" />
                       </div>
                       <div>
-                        <label class="label-tech" style="font-size:11.5px; color:var(--text); margin-bottom:5px; display:block;">NIP Pegawai</label>
-                        <input type="text" id="editUmNip" class="field-input" placeholder="18 digit NIP" style="width:100%; box-sizing:border-box;" />
+                        <label class="label-tech" style="font-size:11.5px; color:var(--text); margin-bottom:5px; display:block;">NIP/NPPU/NUPK Pegawai</label>
+                        <input type="text" id="editUmNip" class="field-input" placeholder="Masukkan NIP/NPPU/NUPK" style="width:100%; box-sizing:border-box;" />
                       </div>
                     </div>
 
@@ -1833,9 +1834,9 @@
                       <div class="autocomplete-list" id="umInputNama_list"></div>
                     </div>
                     <div class="stack-field">
-                      <label class="kp-label" for="umInputNipDisplay">NIP Pegawai</label>
+                      <label class="kp-label" for="umInputNipDisplay">NIP/NPPU/NUPK Pegawai</label>
                       <div style="display:flex; gap:8px;">
-                        <input type="text" id="umInputNipDisplay" class="field-input" style="flex:1;" placeholder="Ketik NIP atau Auto Generate..." oninput="document.getElementById('umInputNip').value=this.value;" />
+                        <input type="text" id="umInputNipDisplay" class="field-input" style="flex:1;" placeholder="Ketik NIP/NPPU/NUPK atau Auto Generate..." oninput="document.getElementById('umInputNip').value=this.value;" />
                         <button type="button" class="btn btn-outline kp-small-btn" onclick="openAutoGenerateNipModal('umInputNipDisplay', 'umInputTglLahir', 'umInputJenisPegawai', 'umInputTglMasuk')" style="border-color:var(--primary); color:var(--primary); font-weight:700; white-space:nowrap;" title="Generate NIP Otomatis (18 Digit)">
                           ⚡ Auto NIP
                         </button>
@@ -2029,7 +2030,7 @@
                           <tr>
                             <th>No</th>
                             <th>Nama Lengkap</th>
-                            <th>NIP</th>
+                            <th>NIP/NPPU/NUPK</th>
                             <th>Unit</th>
                             <th>Jabatan</th>
                             <th>Gol Lama</th>
@@ -2100,8 +2101,8 @@
               </div>
 
               <div id="skKp_manualWrap" class="stack-field autocomplete-wrap" style="display:none; margin-bottom:16px;">
-                <label class="kp-label">Cari Nama / NIP Pegawai Non-ASN</label>
-                <input type="text" id="skKp_manualInput" class="field-input" placeholder="Ketik NIP atau Nama Pegawai Undip Non ASN..." autocomplete="off" />
+                <label class="kp-label">Cari Nama / NIP/NPPU/NUPK Pegawai Non-ASN</label>
+                <input type="text" id="skKp_manualInput" class="field-input" placeholder="Ketik NIP/NPPU/NUPK atau Nama Pegawai Undip Non ASN..." autocomplete="off" />
                 <input type="hidden" id="skKp_manualNip" />
                 <div class="autocomplete-list" id="skKp_manualList"></div>
               </div>
@@ -2261,10 +2262,10 @@
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:14px; align-items:end;">
               <!-- 1. Search Box -->
               <div>
-                <label class="label-tech" style="color:var(--text-muted); font-size:11px; margin-bottom:5px; display:block;">Cari Nama atau NIP</label>
+                <label class="label-tech" style="color:var(--text-muted); font-size:11px; margin-bottom:5px; display:block;">Cari Nama atau NIP/NPPU/NUPK</label>
                 <div style="position:relative;">
                   <span class="material-symbols-outlined" style="position:absolute; left:10px; top:50%; transform:translateY(-50%); font-size:18px; color:var(--text-muted);">search</span>
-                  <input type="text" id="kgbSearchInput" placeholder="Ketik nama atau NIP..." style="width:100%; box-sizing:border-box; padding:9px 12px 9px 34px; font-size:13px; border-radius:8px; border:1px solid var(--border); background:var(--surface-alt); color:var(--text);" oninput="applyCheckKgbFilters()" />
+                  <input type="text" id="kgbSearchInput" placeholder="Ketik nama atau NIP/NPPU/NUPK..." style="width:100%; box-sizing:border-box; padding:9px 12px 9px 34px; font-size:13px; border-radius:8px; border:1px solid var(--border); background:var(--surface-alt); color:var(--text);" oninput="applyCheckKgbFilters()" />
                 </div>
               </div>
 
@@ -2413,7 +2414,7 @@
                 <select id="kgbSortBy" style="width:100%; box-sizing:border-box; padding:9px 12px; font-size:13px; border-radius:8px; border:1px solid var(--border); background:var(--surface-alt); color:var(--text);" onchange="applyCheckKgbFilters()">
                   <option value="nama_asc">Nama Pegawai (A → Z)</option>
                   <option value="nama_desc">Nama Pegawai (Z → A)</option>
-                  <option value="nip_asc">NIP (Terkecil → Terbesar)</option>
+                  <option value="nip_asc">NIP/NPPU/NUPK (Terkecil → Terbesar)</option>
                   <option value="tmt_desc">Periode TMT Usulan (Terbaru → Terlama)</option>
                   <option value="tmt_asc">Periode TMT Usulan (Terlama → Terbaru)</option>
                   <option value="tahun_desc">Tahun Pengangkatan (Terbaru → Terlama)</option>
@@ -2510,7 +2511,7 @@
 
                 <div class="stack-field autocomplete-wrap">
                   <label class="kp-label">Search Nama (atau pilih dari dashboard)</label>
-                  <input type="text" id="subjectPensiun_input" class="field-input" placeholder="Cari Nama atau NIP pegawai..." autocomplete="off" />
+                  <input type="text" id="subjectPensiun_input" class="field-input" placeholder="Cari Nama atau NIP/NPPU/NUPK pegawai..." autocomplete="off" />
                   <input type="hidden" id="subjectPensiun_nip" />
                   <div class="autocomplete-list" id="subjectPensiun_list"></div>
                 </div>
@@ -2528,7 +2529,7 @@
                 </div>
 
                 <div class="grid-2 kp-grid">
-                  <div class="stack-field"><label>NIP</label><input type="text" id="pensiun_nip" class="field-input" /></div>
+                  <div class="stack-field"><label>NIP/NPPU/NUPK</label><input type="text" id="pensiun_nip" class="field-input" /></div>
                   <div class="stack-field"><label>Nama Lengkap</label><input type="text" id="pensiun_namaLengkap" class="field-input" /></div>
                   <div class="stack-field"><label>Nama Panggilan</label><input type="text" id="pensiun_nama" class="field-input" /></div>
                   <div class="stack-field"><label>Tempat Lahir</label><input type="text" id="pensiun_tmpLhr" class="field-input" /></div>
@@ -2639,7 +2640,7 @@
                 <!-- ---------- SUPER ---------- -->
                 <div class="kp-penilaian-block" style="margin-top:28px; padding-top:20px; border-top:1px solid var(--border);">
                   <label style="font-weight:700; font-size:14px;">Dokumen SUPER (Surat Pernyataan Pensiun)</label>
-                  <div class="helper-text" style="margin-bottom:14px;">Memakai NIP, Nama, Pangkat/Golongan, dan Jabatan dari data di atas.</div>
+                  <div class="helper-text" style="margin-bottom:14px;">Memakai NIP/NPPU/NUPK, Nama, Pangkat/Golongan, dan Jabatan dari data di atas.</div>
                   <div class="grid-2 kp-grid">
                     <div class="stack-field">
                       <label>Nomor Surat Tidak Hukdis Sedang/Berat</label>
@@ -2728,8 +2729,8 @@
 
               <!-- Option B: Manual Search -->
               <div id="skNonAsn_manualWrap" class="stack-field autocomplete-wrap" style="display:none; margin-bottom:16px;">
-                <label class="kp-label">Cari Nama / NIP Pegawai Non-ASN</label>
-                <input type="text" id="skNonAsn_manualInput" class="field-input" placeholder="Ketik NIP atau Nama Pegawai Undip Non ASN..." autocomplete="off" />
+                <label class="kp-label">Cari Nama / NIP/NPPU/NUPK Pegawai Non-ASN</label>
+                <input type="text" id="skNonAsn_manualInput" class="field-input" placeholder="Ketik NIP/NPPU/NUPK atau Nama Pegawai Undip Non ASN..." autocomplete="off" />
                 <input type="hidden" id="skNonAsn_manualNip" />
                 <div class="autocomplete-list" id="skNonAsn_manualList"></div>
               </div>
@@ -2915,7 +2916,7 @@
 
               <div class="stack-field autocomplete-wrap" id="kontrakSearchWrap">
                 <label class="kp-label">Cari Pegawai</label>
-                <input type="text" id="kontrak_search" class="field-input" placeholder="Cari nama atau NIP..." autocomplete="off" />
+                <input type="text" id="kontrak_search" class="field-input" placeholder="Cari nama atau NIP/NPPU/NUPK..." autocomplete="off" />
                 <input type="hidden" id="kontrak_nip" />
                 <div class="autocomplete-list" id="kontrak_searchList"></div>
               </div>
@@ -2923,7 +2924,7 @@
               <div class="grid-2 kp-grid">
                 <div class="stack-field">
                   <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-                    <label style="margin-bottom:0;">NIP/NIK</label>
+                    <label style="margin-bottom:0;">NIP/NPPU/NUPK</label>
                     <button type="button" id="kontrak_btnHapusDraftNip" class="btn btn-sm btn-outline-danger" style="display:none; padding:2px 8px; font-size:11px; border-radius:4px; border:1px solid #ef4444; color:#ef4444; background:transparent; cursor:pointer;" onclick="hapusNipFromFormUsulan()" title="Hapus NIP draft ini dan ulangi generate NIP">🗑️ Hapus NIP</button>
                   </div>
                   <input type="text" id="kontrak_nipManual" class="field-input" />
@@ -2983,7 +2984,7 @@
                   <label style="font-weight:700; color:var(--primary); display:flex; align-items:center; gap:6px;">
                     <span>👔 Cari &amp; Pilih Atasan Langsung</span>
                   </label>
-                  <input type="text" id="kontrak_atasanSearch" class="field-input" placeholder="Ketik NIP atau Nama Atasan Langsung..." autocomplete="off" />
+                  <input type="text" id="kontrak_atasanSearch" class="field-input" placeholder="Ketik NIP/NPPU/NUPK atau Nama Atasan Langsung..." autocomplete="off" />
                   <input type="hidden" id="kontrak_atasanNip" />
                   <input type="hidden" id="kontrak_atasanNama" />
                   <div id="kontrak_atasanSearchList" class="autocomplete-list" style="display:none;"></div>
@@ -3177,12 +3178,12 @@
                  <div class="grid-2 kp-grid">
                     <div class="stack-field autocomplete-wrap grid-full">
                       <label style="font-weight:600; color:var(--primary);">🔍 Cari &amp; Pilih Pegawai di Unit Kerja Anda</label>
-                      <input type="text" id="kontrakUser_search" class="field-input" placeholder="Ketik Nama atau NIP pegawai yang diusulkan..." autocomplete="off" />
+                      <input type="text" id="kontrakUser_search" class="field-input" placeholder="Ketik Nama atau NIP/NPPU/NUPK pegawai yang diusulkan..." autocomplete="off" />
                       <div id="kontrakUser_searchList" class="autocomplete-list" style="display:none;"></div>
                     </div>
                     <div class="stack-field">
-                      <label>NIP/NIK <span style="color:red;">*</span></label>
-                      <input type="text" id="kontrakUser_nip" class="field-input" required placeholder="Masukkan NIP/NIK" />
+                      <label>NIP/NPPU/NUPK <span style="color:red;">*</span></label>
+                      <input type="text" id="kontrakUser_nip" class="field-input" required placeholder="Masukkan NIP/NPPU/NUPK" />
                     </div>
                     <div class="stack-field">
                       <label>Nama Lengkap <span style="color:red;">*</span></label>
@@ -3263,7 +3264,7 @@
                       <div id="kontrakUser_atasanFoundCard" style="display:none;">
                         <input type="text" id="kontrakUser_atasanDisplay" class="field-input atasan-readonly-display" readonly value="" />
                         <div class="atasan-meta-strip">
-                          <div><strong>NIP:</strong> <span id="kontrakUser_atasanNipTxt">-</span></div>
+                          <div><strong>NIP/NPPU/NUPK:</strong> <span id="kontrakUser_atasanNipTxt">-</span></div>
                           <div><strong>Unit / Prodi:</strong> <span id="kontrakUser_atasanProdiTxt">-</span></div>
                           <div id="kontrakUser_atasanTutamTxtWrap" style="display:none;"><strong>Jabatan / Tutam:</strong> <span id="kontrakUser_atasanTutamTxt">-</span></div>
                         </div>
@@ -3285,7 +3286,7 @@
                         <label for="kontrakUser_tendikAtasanSearch" class="atasan-search-label">
                           Cari &amp; Pilih Nama Atasan Langsung yang Benar
                         </label>
-                        <input type="text" id="kontrakUser_tendikAtasanSearch" class="field-input" placeholder="Ketik minimal 2 huruf nama atau NIP Atasan Langsung..." autocomplete="off" />
+                        <input type="text" id="kontrakUser_tendikAtasanSearch" class="field-input" placeholder="Ketik minimal 2 huruf nama atau NIP/NPPU/NUPK Atasan Langsung..." autocomplete="off" />
                         <div id="kontrakUser_tendikAtasanSearchList" class="autocomplete-list" style="display:none;"></div>
 
                         <div id="kontrakUser_tendikAtasanCandidateCard" class="atasan-candidate-card" style="display:none;">
@@ -3323,7 +3324,7 @@
                      <div id="kontrakUser_dosenAtasanApprovedCard" style="display:none;">
                        <input type="text" id="kontrakUser_dosenAtasanDisplay" class="field-input atasan-readonly-display" readonly value="" />
                        <div class="atasan-meta-strip">
-                         <div><strong>NIP:</strong> <span id="kontrakUser_dosenAtasanNipTxt">-</span></div>
+                         <div><strong>NIP/NPPU/NUPK:</strong> <span id="kontrakUser_dosenAtasanNipTxt">-</span></div>
                          <div><strong>Unit / Prodi:</strong> <span id="kontrakUser_dosenAtasanUnitTxt">-</span></div>
                          <div id="kontrakUser_dosenAtasanJabWrap" style="display:none;"><strong>Jabatan:</strong> <span id="kontrakUser_dosenAtasanJabTxt">-</span></div>
                        </div>
@@ -3332,7 +3333,7 @@
                      <div id="kontrakUser_dosenAtasanStatusBox" class="atasan-status-box" role="status" aria-live="polite" style="display:none;"></div>
 
                      <div id="kontrakUser_dosenAtasanSearchBlock" class="atasan-dosen-search-block">
-                       <input type="text" id="kontrakUser_atasanSearch" class="field-input" placeholder="Ketik minimal 2 huruf NIP atau Nama Atasan Langsung..." autocomplete="off" />
+                       <input type="text" id="kontrakUser_atasanSearch" class="field-input" placeholder="Ketik minimal 2 huruf NIP/NPPU/NUPK atau Nama Atasan Langsung..." autocomplete="off" />
                        <div id="kontrakUser_atasanSearchList" class="autocomplete-list" style="display:none;"></div>
                        <div id="kontrakUser_atasanSelected" style="display:none;"></div>
 
@@ -3497,7 +3498,7 @@
                   <div class="label-tech" style="position:absolute; bottom:10px; right:10px; background:var(--primary); color:#fff; padding:4px 8px; border-radius:4px; font-size:10px; font-weight:700; letter-spacing:0.5px;">PHOTO VERIFIED</div>
                 </div>
                 <div style="font-weight:700; font-size:16px; color:var(--text);" id="prof_side_nama">Pegawai UNDIP</div>
-                <div style="font-size:13px; color:var(--text-muted); margin-top:2px;" id="prof_side_nip">NIP: -</div>
+                <div style="font-size:13px; color:var(--text-muted); margin-top:2px;" id="prof_side_nip">NIP/NPPU/NUPK: -</div>
                 
                 <button type="button" class="btn btn-outline" onclick="bukaModalGantiFoto()" style="width:100%; margin-top:14px; font-size:12.5px; padding:8px 12px; gap:6px; font-weight:600;">
                   <span class="material-symbols-outlined" style="font-size:17px;">photo_camera</span>
@@ -3597,8 +3598,8 @@
               <h4 style="margin:0 0 16px 0;color:var(--text-muted);font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;">Ajukan Usulan SK / Surat</h4>
               <div class="kp-grid">
                 <div class="stack-field grid-full">
-                  <label class="kp-label">Nama / NIP Pegawai yang Diusulkan <span style="color:#ef4444;">*</span></label>
-                  <input type="text" id="usulSk_searchEmp" class="field-input" placeholder="Ketik nama atau NIP..." autocomplete="off" oninput="usulSkSearchEmployee()" />
+                  <label class="kp-label">Nama / NIP/NPPU/NUPK Pegawai yang Diusulkan <span style="color:#ef4444;">*</span></label>
+                  <input type="text" id="usulSk_searchEmp" class="field-input" placeholder="Ketik nama atau NIP/NPPU/NUPK..." autocomplete="off" oninput="usulSkSearchEmployee()" />
                   <div id="usulSk_searchDropdown" style="display:none;position:relative;z-index:200;"></div>
                   <input type="hidden" id="usulSk_nipTarget" />
                   <div id="usulSk_selectedTarget" style="display:none;padding:8px 12px;background:var(--surface-alt);border-radius:8px;border:1px solid var(--border);font-size:13px;margin-top:6px;"></div>
@@ -3755,7 +3756,7 @@
                 <!-- Step 4: Search Pegawai untuk auto-fill (untuk SK dengan 1 subjek) -->
                 <div class="stack-field grid-full" id="buatSk_searchEmpWrap" style="display:none;position:relative;">
                   <label class="kp-label">Cari Pegawai untuk Auto-fill</label>
-                  <input type="text" id="buatSk_searchEmp" class="field-input" placeholder="Ketik nama atau NIP untuk auto-isi form..." autocomplete="off" oninput="buatSkSearchEmployee()" />
+                  <input type="text" id="buatSk_searchEmp" class="field-input" placeholder="Ketik nama atau NIP/NPPU/NUPK untuk auto-isi form..." autocomplete="off" oninput="buatSkSearchEmployee()" />
                   <div id="buatSk_searchDropdown" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:9999;background:var(--surface,#ffffff);border:1px solid var(--border,#cbd5e1);border-radius:8px;box-shadow:0 10px 25px rgba(0,0,0,0.15);max-height:250px;overflow-y:auto;margin-top:4px;"></div>
                 </div>
               </div>
@@ -3888,7 +3889,7 @@
                             <tr id="cptu_batchTableHeadRow">
                               <th style="padding:6px 10px;">#</th>
                               <th style="padding:6px 10px;">Nama Lengkap</th>
-                              <th style="padding:6px 10px;">NIP</th>
+                              <th style="padding:6px 10px;">NIP/NPPU/NUPK</th>
                               <th style="padding:6px 10px;" id="cptu_th_nomorDoc">Nomor SK / SPMT</th>
                               <th style="padding:6px 10px;">TMT</th>
                               <th style="padding:6px 10px;">Golongan</th>
@@ -3954,7 +3955,7 @@
                       <thead id="buatSk_tabelDilantikHead"><tr style="background:var(--surface-alt);">
                         <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);width:40px;">No</th>
                         <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Nama Lengkap</th>
-                        <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">NIP</th>
+                        <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">NIP/NPPU/NUPK</th>
                         <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Jabatan</th>
                         <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Golongan</th>
                         <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Jenis Tutam</th>
@@ -3984,7 +3985,7 @@
                       <thead id="buatSk_tabelDiberhentikanHead"><tr style="background:var(--surface-alt);">
                         <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);width:40px;">No</th>
                         <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Nama Lengkap</th>
-                        <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">NIP</th>
+                        <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">NIP/NPPU/NUPK</th>
                         <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Jabatan</th>
                         <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Golongan</th>
                         <th style="padding:8px 10px;text-align:left;border:1px solid var(--border);">Jenis Tutam</th>
@@ -4039,7 +4040,7 @@
             </div>
             <div class="stack-field">
               <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:4px;">
-                <label class="kp-label" style="margin:0;">Cari Nama / NIP</label>
+                <label class="kp-label" style="margin:0;">Cari Nama / NIP/NPPU/NUPK</label>
                 <button type="button" class="btn btn-outline kp-small-btn" onclick="loadPeranAkunList()">🔄 Refresh</button>
               </div>
               <input type="text" id="peranAkun_search" class="field-input" placeholder="Ketik untuk menyaring daftar di bawah..." />
@@ -5088,7 +5089,7 @@
               <input type="text" id="editNamaLengkap" required />
             </div>
             <div class="field">
-              <label for="editNip">NIP (Username Sistem)</label>
+              <label for="editNip">NIP/NPPU/NUPK (Username Sistem)</label>
               <input type="text" id="editNip" readonly style="opacity:0.7; cursor:not-allowed;" />
             </div>
             <div class="field">
