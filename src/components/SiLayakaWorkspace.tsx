@@ -13,6 +13,8 @@ import {
   LegacyModalsHost,
   type ViewSliceItem,
 } from "@/components/views/DomainViewPanels";
+import { Kp4Workspace, type Kp4SubTab } from "@/components/kp4/Kp4Workspace";
+import { Kp4MainDashboardPortal } from "@/components/kp4/Kp4MainDashboardSection";
 import type { InitialSilayakaSession } from "@/server/auth-session";
 import { AUTH_ERROR_MESSAGES, resolveAuthErrorMessage } from "@/lib/auth-errors";
 import {
@@ -388,6 +390,16 @@ export function SiLayakaWorkspace({
           <main className="main-content">
             <TopbarHeader activeRoute={activeRoute} />
             <DomainViewPanels views={views} />
+            <div className="view-panel" id="view-kp4" style={{ display: "none" }}>
+              <Kp4Workspace
+                initialSubTab={
+                  initialRoute?.view === "kp4"
+                    ? ((initialRoute.subKey as Kp4SubTab | undefined) ?? "buat")
+                    : null
+                }
+              />
+            </div>
+            <Kp4MainDashboardPortal isDashboardActive={activeRoute.view === "dashboard-utama"} />
           </main>
         </div>
       </div>

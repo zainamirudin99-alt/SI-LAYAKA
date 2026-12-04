@@ -6,6 +6,7 @@ import {
   Banknote,
   Blocks,
   ChevronDown,
+  ClipboardList,
   Clock,
   FileSignature,
   FileText,
@@ -468,6 +469,95 @@ export const SidebarNav = React.memo(
                 >
                   <span className="nav-subitem-bullet" aria-hidden="true">•</span>
                   <span className="nav-subitem-text">Usulan Kontrak Saya</span>
+                </a>
+              </div>
+            </div>
+
+            {/* KP4 (tepat di bawah Kontrak, akses dinamis FE & BE) */}
+            <div className="nav-group" id="navGroupKp4" style={{ display: "none" }}>
+              <button
+                type="button"
+                className={`nav-item nav-parent${activeView === "kp4" ? " active expanded" : ""}`}
+                data-view="kp4"
+                data-route="/kp4"
+                data-title="KP4"
+                id="navKp4"
+                aria-expanded={activeView === "kp4"}
+                aria-controls="navSubmenuKp4"
+                style={{ display: "none" }}
+              >
+                <span className="nav-parent-label">
+                  <ClipboardList size={17} strokeWidth={2} className="nav-svg-icon" aria-hidden="true" />
+                  <span>KP4</span>
+                </span>
+                <ChevronDown size={15} strokeWidth={2.2} className="nav-chevron" aria-hidden="true" />
+              </button>
+              <div className="nav-submenu" id="navSubmenuKp4" style={{ display: "none" }}>
+                <a
+                  href="/kp4/buat"
+                  className={`nav-subitem${activeNavId === "navSubKp4Buat" ? " active" : ""}`}
+                  data-parent-view="kp4"
+                  data-route="/kp4/buat"
+                  data-kp4-tab="buat"
+                  id="navSubKp4Buat"
+                  aria-current={activeNavId === "navSubKp4Buat" ? "page" : undefined}
+                  style={{ display: "none" }}
+                >
+                  <span className="nav-subitem-bullet" aria-hidden="true">•</span>
+                  <span className="nav-subitem-text">Buat KP4</span>
+                </a>
+                <a
+                  href="/kp4/review"
+                  className={`nav-subitem${activeNavId === "navSubKp4Review" ? " active" : ""}`}
+                  data-parent-view="kp4"
+                  data-route="/kp4/review"
+                  data-kp4-tab="review"
+                  id="navSubKp4Review"
+                  aria-current={activeNavId === "navSubKp4Review" ? "page" : undefined}
+                  style={{ display: "none" }}
+                >
+                  <span className="nav-subitem-bullet" aria-hidden="true">•</span>
+                  <span className="nav-subitem-text">Review KP4</span>
+                  <span
+                    id="navSubKp4ReviewBadge"
+                    className="cdli-badge"
+                    style={{
+                      display: "none",
+                      background: "#3b82f6",
+                      color: "#fff",
+                      fontSize: 10,
+                      padding: "1px 5px",
+                      marginLeft: "auto",
+                    }}
+                  >
+                    0
+                  </span>
+                </a>
+                <a
+                  href="/kp4/dashboard"
+                  className={`nav-subitem${activeNavId === "navSubKp4Dashboard" ? " active" : ""}`}
+                  data-parent-view="kp4"
+                  data-route="/kp4/dashboard"
+                  data-kp4-tab="dashboard"
+                  id="navSubKp4Dashboard"
+                  aria-current={activeNavId === "navSubKp4Dashboard" ? "page" : undefined}
+                  style={{ display: "none" }}
+                >
+                  <span className="nav-subitem-bullet" aria-hidden="true">•</span>
+                  <span className="nav-subitem-text">Dashboard</span>
+                </a>
+                <a
+                  href="/kp4/pengaturan"
+                  className={`nav-subitem${activeNavId === "navSubKp4Pengaturan" ? " active" : ""}`}
+                  data-parent-view="kp4"
+                  data-route="/kp4/pengaturan"
+                  data-kp4-tab="pengaturan"
+                  id="navSubKp4Pengaturan"
+                  aria-current={activeNavId === "navSubKp4Pengaturan" ? "page" : undefined}
+                  style={{ display: "none" }}
+                >
+                  <span className="nav-subitem-bullet" aria-hidden="true">•</span>
+                  <span className="nav-subitem-text">Pengaturan Admin</span>
                 </a>
               </div>
             </div>

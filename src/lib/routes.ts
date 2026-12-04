@@ -1,5 +1,5 @@
 export type SilayakaRole = "normal" | "user" | "admin" | "super_admin";
-export type RouteSubType = "none" | "kp" | "pensiun" | "kontrak" | "buatsk" | "jas";
+export type RouteSubType = "none" | "kp" | "pensiun" | "kontrak" | "kp4" | "buatsk" | "jas";
 
 export interface SilayakaRoute {
   path: string;
@@ -324,6 +324,70 @@ export const SILAYAKA_ROUTES: readonly SilayakaRoute[] = [
     parentNavId: "navKontrak",
     allowedRoles: ALL_ROLES,
     aliases: ["/kontrak/user-status"],
+  },
+
+  // KP4 (akses dinamis via kp4_access_settings & pengajuan bawahan — ditegakkan FE & BE)
+  {
+    path: "/kp4",
+    view: "kp4",
+    title: "KP4",
+    pageTitle: "KP4 — SI-LAYAKA",
+    subType: "kp4",
+    navId: "navKp4",
+    parentNavId: "navKp4",
+    allowedRoles: ALL_ROLES,
+  },
+  {
+    path: "/kp4/buat",
+    view: "kp4",
+    title: "KP4",
+    subTitle: "Buat KP4",
+    pageTitle: "Buat KP4 · KP4 — SI-LAYAKA",
+    parentPath: "/kp4",
+    subType: "kp4",
+    subKey: "buat",
+    navId: "navSubKp4Buat",
+    parentNavId: "navKp4",
+    allowedRoles: ALL_ROLES,
+  },
+  {
+    path: "/kp4/review",
+    view: "kp4",
+    title: "KP4",
+    subTitle: "Review KP4",
+    pageTitle: "Review KP4 · KP4 — SI-LAYAKA",
+    parentPath: "/kp4",
+    subType: "kp4",
+    subKey: "review",
+    navId: "navSubKp4Review",
+    parentNavId: "navKp4",
+    allowedRoles: ALL_ROLES,
+  },
+  {
+    path: "/kp4/dashboard",
+    view: "kp4",
+    title: "KP4",
+    subTitle: "Dashboard",
+    pageTitle: "Dashboard · KP4 — SI-LAYAKA",
+    parentPath: "/kp4",
+    subType: "kp4",
+    subKey: "dashboard",
+    navId: "navSubKp4Dashboard",
+    parentNavId: "navKp4",
+    allowedRoles: ADMIN_ROLES,
+  },
+  {
+    path: "/kp4/pengaturan",
+    view: "kp4",
+    title: "KP4",
+    subTitle: "Pengaturan Admin",
+    pageTitle: "Pengaturan Admin · KP4 — SI-LAYAKA",
+    parentPath: "/kp4",
+    subType: "kp4",
+    subKey: "pengaturan",
+    navId: "navSubKp4Pengaturan",
+    parentNavId: "navKp4",
+    allowedRoles: ADMIN_ROLES,
   },
 
   // Usul PMK & PG

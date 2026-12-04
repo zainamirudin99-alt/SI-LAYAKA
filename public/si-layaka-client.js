@@ -958,6 +958,9 @@ function navigateToSilayakaRoute_(pathname, opts) {
           const msg = (err && err.message) || 'Gagal membuka modul Kontrak.';
           showToast('error', msg);
         });
+      } else if (view === 'kp4') {
+        const kp4Tab = route.subKey || (targetSub && targetSub.getAttribute('data-kp4-tab')) || null;
+        window.dispatchEvent(new CustomEvent('silayaka:kp4-navigate', { detail: { subKey: kp4Tab } }));
       } else if (view === 'buat-sk') {
         const preferredTab = route.subKey || (targetSub && targetSub.getAttribute('data-buatsk-tab')) || null;
         onEnterBuatSkView(preferredTab);
@@ -998,6 +1001,7 @@ function terapkanBatasanPeran_() {
   const navKgb = document.querySelector('.nav-item[data-view="check-kgb"]');
   const navPensiun = document.querySelector('.nav-item[data-view="pensiun"]');
   const navKontrak = document.querySelector('.nav-item[data-view="kontrak"]');
+  const navKp4 = document.querySelector('.nav-item[data-view="kp4"]') || document.getElementById('navKp4');
   const navPmk = document.querySelector('.nav-item[data-view="pmk"]');
   const navBuatSk = document.querySelector('.nav-item[data-view="buat-sk"]');
   const navTemplate = document.querySelector('.nav-item[data-view="template"]');
@@ -1007,11 +1011,12 @@ function terapkanBatasanPeran_() {
   const navGroupKp = document.getElementById('navGroupKp');
   const navGroupPensiun = document.getElementById('navGroupPensiun');
   const navGroupKontrak = document.getElementById('navGroupKontrak');
+  const navGroupKp4 = document.getElementById('navGroupKp4');
   const navGroupBuatSk = document.getElementById('navGroupBuatSk');
   const navGroupJas = document.getElementById('navGroupJas');
 
   // Sembunyikan semua dulu (deny-by-default), baru tampilkan sesuai peran.
-  [navProfil, navDashboard, navJas, navKP, navKgb, navPensiun, navKontrak, navPmk, navBuatSk, navTemplate, navPeranAkun, navLainnya, navGroupKp, navGroupPensiun, navGroupKontrak, navGroupBuatSk, navGroupJas].forEach(el => { if (el) el.style.display = 'none'; });
+  [navProfil, navDashboard, navJas, navKP, navKgb, navPensiun, navKontrak, navKp4, navPmk, navBuatSk, navTemplate, navPeranAkun, navLainnya, navGroupKp, navGroupPensiun, navGroupKontrak, navGroupKp4, navGroupBuatSk, navGroupJas].forEach(el => { if (el) el.style.display = 'none'; });
 
   // Menu Profil Saya sekarang ditampilkan di urutan paling atas untuk SEMUA peran
   if (navProfil) navProfil.style.display = 'flex';
@@ -1209,6 +1214,11 @@ function terapkanBatasanPeran_() {
   }
   if (isAdmin || role === 'user') {
     initKontrakViewForUser(null, { preloadOnly: true });
+  }
+
+  // Sinkronisasi dinamis visibilitas menu & sub-menu KP4 dari backend (/api/kp4/access)
+  if (typeof window.__SILAYAKA_REFRESH_KP4_ACCESS__ === 'function') {
+    window.__SILAYAKA_REFRESH_KP4_ACCESS__();
   }
 
   // Tombol akses manual di dashboard Pensiun berubah makna sesuai peran:
@@ -2899,6 +2909,10 @@ function bindSidebarNav() {
                 const action = targetSub.getAttribute('data-kontrak-action');
                 resolvedSubKey = action;
                 initKontrakViewForUser(action);
+              } else if (view === 'kp4') {
+                const kp4Tab = targetSub.getAttribute('data-kp4-tab');
+                resolvedSubKey = kp4Tab;
+                window.dispatchEvent(new CustomEvent('silayaka:kp4-navigate', { detail: { subKey: kp4Tab } }));
               } else if (view === 'buat-sk') {
                 const action = targetSub.getAttribute('data-buatsk-tab');
                 resolvedSubKey = action;
@@ -3024,6 +3038,10 @@ function bindSidebarNav() {
         const action = subitem.getAttribute('data-kontrak-action');
         syncRouteUrlByView_('kontrak', action);
         initKontrakViewForUser(action);
+      } else if (subitem.hasAttribute('data-kp4-tab')) {
+        const tab = subitem.getAttribute('data-kp4-tab');
+        syncRouteUrlByView_('kp4', tab);
+        window.dispatchEvent(new CustomEvent('silayaka:kp4-navigate', { detail: { subKey: tab } }));
       } else if (subitem.hasAttribute('data-buatsk-tab')) {
         const tab = subitem.getAttribute('data-buatsk-tab');
         buatSkSwitchTab(tab);
@@ -26707,6 +26725,7 @@ async function loadDashboardUtamaData(forceRefresh = false) {
     _dashboardUtamaDataCache = res;
     renderDashboardUtamaStats(res);
     if (forceRefresh) {
+      window.dispatchEvent(new CustomEvent('silayaka:dashboard-refresh'));
       showToast('success', 'Data dashboard berhasil disegarkan.');
     }
   } catch (err) {
