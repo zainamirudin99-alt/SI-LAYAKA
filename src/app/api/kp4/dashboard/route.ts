@@ -1,6 +1,11 @@
 import type { NextRequest } from "next/server";
 import { getKp4AuthenticatedUser, loadKp4AccessSettings } from "@/lib/kp4/auth";
-import { KP4_FINAL_DOC_STATUSES, isKp4Status, type Kp4Status } from "@/lib/kp4/constants";
+import {
+  KP4_FINAL_DOC_STATUSES,
+  isKp4Status,
+  type Kp4Status,
+  type Kp4SupportingLinks,
+} from "@/lib/kp4/constants";
 import { computeKp4DashboardAnalytics, type Kp4DashboardRow } from "@/lib/kp4/dashboard";
 import { getKp4Supabase, isMissingTableError } from "@/lib/kp4/db";
 import { kp4Json } from "@/lib/kp4/api-helpers";
@@ -59,7 +64,7 @@ async function fetchAllPengajuanForDashboard(
     let query = db
       .from("kp4_pengajuan")
       .select(
-        "id, tahun, nip, nama_lengkap, unit_es_ii, jabatan, kategori_template, link_kp4_lama, ada_perubahan_data, status, atasan_nama, atasan_nip, submitted_at, approved_at, completed_at, created_at, dokumen_filename_base"
+        "id, tahun, nip, nama_lengkap, unit_es_ii, jabatan, kategori_template, link_kp4_lama, ada_perubahan_data, link_cortex_pajak, dokumen_pendukung, status, atasan_nama, atasan_nip, submitted_at, approved_at, completed_at, created_at, dokumen_filename_base"
       )
       .order("created_at", { ascending: false })
       .range(from, from + pageSize - 1);
@@ -158,6 +163,11 @@ export async function GET(req: NextRequest) {
         kategori_template: String(r.kategori_template || "PNS"),
         link_kp4_lama: String(r.link_kp4_lama || ""),
         ada_perubahan_data: Boolean(r.ada_perubahan_data),
+        link_cortex_pajak: (r.link_cortex_pajak as string | null) || null,
+        dokumen_pendukung:
+          r.dokumen_pendukung && typeof r.dokumen_pendukung === "object"
+            ? (r.dokumen_pendukung as Partial<Kp4SupportingLinks>)
+            : null,
         status: st,
         atasan_nama: String(r.atasan_nama || ""),
         atasan_nip: String(r.atasan_nip || ""),

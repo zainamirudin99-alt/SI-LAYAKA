@@ -5,6 +5,7 @@ import {
   isKp4Status,
   sanitizeFilenameSegment,
   type Kp4Status,
+  type Kp4SupportingLinks,
 } from "@/lib/kp4/constants";
 import {
   buildKp4CsvBuffer,
@@ -52,7 +53,7 @@ export async function GET(req: NextRequest) {
       const { data, error } = await db
         .from("kp4_pengajuan")
         .select(
-          "id, tahun, nip, nama_lengkap, unit_es_ii, jabatan, kategori_template, link_kp4_lama, ada_perubahan_data, status, atasan_nama, atasan_nip, submitted_at, approved_at, completed_at, created_at, dokumen_filename_base"
+          "id, tahun, nip, nama_lengkap, unit_es_ii, jabatan, kategori_template, link_kp4_lama, ada_perubahan_data, link_cortex_pajak, dokumen_pendukung, status, atasan_nama, atasan_nip, submitted_at, approved_at, completed_at, created_at, dokumen_filename_base"
         )
         .order("created_at", { ascending: false })
         .range(from, from + pageSize - 1);
@@ -77,6 +78,11 @@ export async function GET(req: NextRequest) {
         kategori_template: String(r.kategori_template || "PNS"),
         link_kp4_lama: String(r.link_kp4_lama || ""),
         ada_perubahan_data: Boolean(r.ada_perubahan_data),
+        link_cortex_pajak: (r.link_cortex_pajak as string | null) || null,
+        dokumen_pendukung:
+          r.dokumen_pendukung && typeof r.dokumen_pendukung === "object"
+            ? (r.dokumen_pendukung as Partial<Kp4SupportingLinks>)
+            : null,
         status: st,
         atasan_nama: String(r.atasan_nama || ""),
         atasan_nip: String(r.atasan_nip || ""),

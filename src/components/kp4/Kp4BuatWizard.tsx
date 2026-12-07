@@ -7,8 +7,10 @@ import {
   ArrowRight,
   CheckCircle2,
   Edit3,
+  ExternalLink,
   Eye,
   FileCheck2,
+  FolderOpen,
   Link2,
   Loader2,
   Plus,
@@ -27,6 +29,7 @@ import {
   type Kp4ExtraFormData,
   type Kp4SupportingLinks,
 } from "@/lib/kp4/constants";
+import { extractKp4CollectedDriveLinks } from "@/lib/kp4/dashboard";
 import type { Kp4SignerResolution } from "@/lib/kp4/signer";
 import { Kp4SignaturePad, type Kp4SignatureResult } from "./Kp4SignaturePad";
 import { Kp4DocumentPreviewModal } from "./Kp4DocumentPreviewModal";
@@ -435,37 +438,38 @@ export function Kp4BuatWizard({
           </span>
         </div>
         <div className="kp4-input-row">
-          <input
-            id={params.id}
-            type="url"
-            className="kp4-input"
-            placeholder="https://drive.google.com/file/d/.../view"
-            value={params.value}
-            onChange={(e) => params.onChange(e.target.value)}
-            required={params.required}
-          />
+          <div className="kp4-url-input-wrap">
+            <span className="kp4-url-icon" aria-hidden="true">
+              <Link2 size={15} />
+            </span>
+            <input
+              id={params.id}
+              type="url"
+              autoComplete="off"
+              spellCheck={false}
+              className="kp4-input"
+              placeholder="https://drive.google.com/file/d/.../view"
+              value={params.value}
+              onChange={(e) => params.onChange(e.target.value)}
+              required={params.required}
+            />
+          </div>
           <button
             type="button"
-            className="kp4-btn kp4-btn-sm"
+            className="kp4-btn kp4-btn-sm kp4-btn-verify"
             disabled={chk?.checking || !params.value.trim()}
             onClick={() => void verifyDriveLink(params.fieldKey, params.value)}
             title="Periksa format dan keterbukaan akses file Google Drive"
           >
-            {chk?.checking ? <Loader2 size={14} className="animate-spin" /> : <Link2 size={14} />}
+            {chk?.checking ? <Loader2 size={14} className="animate-spin" /> : <ExternalLink size={13} />}
             <span>Cek</span>
           </button>
         </div>
         <p className="kp4-helper">{KP4_DRIVE_HELPER_TEXT}</p>
         {chk && !chk.checking && chk.message ? (
-          <div
-            style={{
-              fontSize: 11.8,
-              fontWeight: 600,
-              color: chk.ok ? "#059669" : "#d97706",
-            }}
-          >
-            {chk.ok ? "✓ " : "⚠ "}
-            {chk.message}
+          <div className={`kp4-verify-pill ${chk.ok ? "is-ok" : "is-warn"}`}>
+            <span>{chk.ok ? "✓" : "⚠"}</span>
+            <span>{chk.message}</span>
           </div>
         ) : null}
       </div>
@@ -527,46 +531,53 @@ export function Kp4BuatWizard({
           { num: 2 as const, title: "Data Otomatis & Form", sub: "Data Utama + Kekurangan" },
           { num: 3 as const, title: "Atasan & TTD Digital", sub: "Verifikasi & Tandatangani" },
           { num: 4 as const, title: "Hasil & Download", sub: "Preview, PDF, DOCX, GDocs" },
-        ].map((s) => (
-          <button
-            key={s.num}
-            type="button"
-            role="tab"
-            aria-selected={step === s.num}
-            className={`kp4-step-pill${step === s.num ? " is-active" : step > s.num ? " is-done" : ""}`}
-            onClick={() => {
-              if (s.num <= step || (s.num === 4 && activePengajuan)) setStep(s.num);
-            }}
-          >
-            <span className="kp4-step-num">
-              {step > s.num ? <CheckCircle2 size={15} /> : s.num}
-            </span>
-            <div>
-              <div className="kp4-step-label">{s.title}</div>
-              <div className="kp4-step-sub">{s.sub}</div>
-            </div>
-          </button>
-        ))}
+        ].map((s) => {
+          const canJump = s.num <= step || (s.num === 4 && Boolean(activePengajuan));
+          return (
+            <button
+              key={s.num}
+              type="button"
+              role="tab"
+              aria-selected={step === s.num}
+              className={`kp4-step-pill${
+                step === s.num ? " is-active" : step > s.num ? " is-done" : ""
+              }${!canJump ? " is-locked" : ""}`}
+              onClick={() => {
+                if (canJump) setStep(s.num);
+              }}
+            >
+              <span className="kp4-step-num">
+                {step > s.num ? <CheckCircle2 size={15} /> : s.num}
+              </span>
+              <div style={{ minWidth: 0 }}>
+                <div className="kp4-step-label">{s.title}</div>
+                <div className="kp4-step-sub">{s.sub}</div>
+              </div>
+            </button>
+          );
+        })}
       </div>
 
       {/* STEP 1 */}
       {step === 1 ? (
         <section className="kp4-card">
-          <div className="kp4-card-head">
-            <div>
-              <h3 className="kp4-card-title">Tahap 1: Tautan Dokumen &amp; Prasyarat KP4</h3>
-              <p className="kp4-card-desc">
-                Lengkapi link dokumen Google Drive KP4 lama dan jawab pertanyaan perubahan data.
-              </p>
+          <div className="kp4-card-head kp4-card-head-divider">
+            <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
+              <span className="kp4-section-icon" aria-hidden="true">
+                <FolderOpen size={17} />
+              </span>
+              <div>
+                <h3 className="kp4-card-title">Tahap 1: Tautan Dokumen &amp; Prasyarat KP4</h3>
+                <p className="kp4-card-desc">
+                  Lengkapi link dokumen Google Drive KP4 lama dan jawab pertanyaan perubahan data.
+                </p>
+              </div>
             </div>
-            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              <label htmlFor="kp4TahunSelect" style={{ fontSize: 12.5, fontWeight: 700 }}>
-                Tahun KP4:
-              </label>
+            <div className="kp4-year-pill">
+              <label htmlFor="kp4TahunSelect">Tahun KP4</label>
               <select
                 id="kp4TahunSelect"
                 className="kp4-select"
-                style={{ width: "auto" }}
                 value={tahun}
                 onChange={(e) => setTahun(Number(e.target.value))}
               >
@@ -581,8 +592,9 @@ export function Kp4BuatWizard({
             </div>
           </div>
 
-          <div className="kp4-form-grid">
-            <div className="kp4-field kp4-field-full">
+          <div className="kp4-section-stack">
+            {/* 3.1 Dokumen KP4 Lama */}
+            <div className="kp4-subpanel">
               {renderDriveField({
                 id: "kp4LinkLama",
                 fieldKey: "kp4_lama",
@@ -596,59 +608,49 @@ export function Kp4BuatWizard({
 
             {/* 3.2 Pertanyaan Khusus Pengguna Perempuan (otomatis dari data_utama.jns_kel) */}
             {boot.isFemale ? (
-              <div className="kp4-field kp4-field-full">
-                <div className="kp4-alert kp4-alert-info" style={{ flexDirection: "column", gap: 10 }}>
-                  <div className="kp4-label-row" style={{ width: "100%" }}>
-                    <span className="kp4-label">
-                      {KP4_FEMALE_QUESTION}
-                    </span>
-                    <span className="kp4-badge-req">Wajib (Data Utama: Perempuan)</span>
-                  </div>
-                  <div className="kp4-choice-row" style={{ width: "100%" }}>
-                    <button
-                      type="button"
-                      className={`kp4-choice-card${perempuanTanggung === "ya" ? " is-selected" : ""}`}
-                      onClick={() => setPerempuanTanggung("ya")}
-                    >
-                      <input
-                        type="radio"
-                        readOnly
-                        checked={perempuanTanggung === "ya"}
-                        aria-label="Ya"
-                      />
-                      <div>
-                        <strong>Ya</strong>
-                        <div className="kp4-helper">
-                          Wajib melampirkan link Profil Cortex atau surat keterangan dari kantor pajak.
-                        </div>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      className={`kp4-choice-card${perempuanTanggung === "tidak" ? " is-selected" : ""}`}
-                      onClick={() => {
-                        setPerempuanTanggung("tidak");
-                        setLinkCortexPajak("");
-                      }}
-                    >
-                      <input
-                        type="radio"
-                        readOnly
-                        checked={perempuanTanggung === "tidak"}
-                        aria-label="Tidak"
-                      />
-                      <div>
-                        <strong>Tidak</strong>
-                        <div className="kp4-helper">
-                          Tidak memerlukan dokumen tambahan Profil Cortex / kantor pajak.
-                        </div>
-                      </div>
-                    </button>
-                  </div>
+              <div className="kp4-subpanel">
+                <div className="kp4-label-row">
+                  <span className="kp4-label">{KP4_FEMALE_QUESTION}</span>
+                  <span className="kp4-badge-req">Wajib (Data Utama: Perempuan)</span>
+                </div>
+                <div className="kp4-choice-row" role="radiogroup" aria-label={KP4_FEMALE_QUESTION}>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={perempuanTanggung === "ya"}
+                    className={`kp4-choice-card${perempuanTanggung === "ya" ? " is-selected" : ""}`}
+                    onClick={() => setPerempuanTanggung("ya")}
+                  >
+                    <span className="kp4-radio-dot" aria-hidden="true" />
+                    <div className="kp4-choice-body">
+                      <span className="kp4-choice-title">Ya</span>
+                      <span className="kp4-helper">
+                        Wajib melampirkan link Profil Cortex atau surat keterangan dari kantor pajak.
+                      </span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={perempuanTanggung === "tidak"}
+                    className={`kp4-choice-card${perempuanTanggung === "tidak" ? " is-selected" : ""}`}
+                    onClick={() => {
+                      setPerempuanTanggung("tidak");
+                      setLinkCortexPajak("");
+                    }}
+                  >
+                    <span className="kp4-radio-dot" aria-hidden="true" />
+                    <div className="kp4-choice-body">
+                      <span className="kp4-choice-title">Tidak</span>
+                      <span className="kp4-helper">
+                        Tidak memerlukan dokumen tambahan Profil Cortex / kantor pajak.
+                      </span>
+                    </div>
+                  </button>
                 </div>
 
                 {perempuanTanggung === "ya" ? (
-                  <div style={{ marginTop: 12 }}>
+                  <div style={{ paddingTop: 4, borderTop: "1px solid var(--kp4-border)" }}>
                     {renderDriveField({
                       id: "kp4LinkCortex",
                       fieldKey: "cortex_pajak",
@@ -665,124 +667,132 @@ export function Kp4BuatWizard({
             ) : null}
 
             {/* 3.3 Pertanyaan Perubahan Data KP4 */}
-            <div className="kp4-field kp4-field-full">
+            <div className="kp4-subpanel">
               <div className="kp4-label-row">
                 <span className="kp4-label">{KP4_CHANGE_QUESTION}</span>
                 <span className="kp4-badge-req">Wajib</span>
               </div>
-              <div className="kp4-choice-row">
+              <div className="kp4-choice-row" role="radiogroup" aria-label={KP4_CHANGE_QUESTION}>
                 <button
                   type="button"
+                  role="radio"
+                  aria-checked={adaPerubahan === "ya"}
                   className={`kp4-choice-card${adaPerubahan === "ya" ? " is-selected" : ""}`}
                   onClick={() => setAdaPerubahan("ya")}
                 >
-                  <input type="radio" readOnly checked={adaPerubahan === "ya"} aria-label="Ada Perubahan" />
-                  <div>
-                    <strong>Ada Perubahan</strong>
-                    <div className="kp4-helper">
+                  <span className="kp4-radio-dot" aria-hidden="true" />
+                  <div className="kp4-choice-body">
+                    <span className="kp4-choice-title">Ada Perubahan</span>
+                    <span className="kp4-helper">
                       Perubahan status menikah, anak/tanggungan, atau data lain. Sistem menyediakan
                       pembuatan dokumen KP4 otomatis.
-                    </div>
+                    </span>
                   </div>
                 </button>
                 <button
                   type="button"
+                  role="radio"
+                  aria-checked={adaPerubahan === "tidak"}
                   className={`kp4-choice-card${adaPerubahan === "tidak" ? " is-selected" : ""}`}
                   onClick={() => setAdaPerubahan("tidak")}
                 >
-                  <input
-                    type="radio"
-                    readOnly
-                    checked={adaPerubahan === "tidak"}
-                    aria-label="Tidak Ada Perubahan"
-                  />
-                  <div>
-                    <strong>Tidak Ada Perubahan</strong>
-                    <div className="kp4-helper">
+                  <span className="kp4-radio-dot" aria-hidden="true" />
+                  <div className="kp4-choice-body">
+                    <span className="kp4-choice-title">Tidak Ada Perubahan</span>
+                    <span className="kp4-helper">
                       Data keluarga sama dengan KP4 sebelumnya. Cukup lampirkan link NIK dan KTP.
-                    </div>
+                    </span>
                   </div>
                 </button>
               </div>
             </div>
 
             {adaPerubahan ? (
-              <>
-                {renderDriveField({
-                  id: "kp4NikUrl",
-                  fieldKey: "nik_url",
-                  label: "Link Google Drive Dokumen NIK",
-                  value: nikUrl,
-                  onChange: setNikUrl,
-                  required: true,
-                  tooltip: "Link file dokumen yang memuat NIK Anda di Google Drive.",
-                })}
+              <div className="kp4-subpanel">
+                <div className="kp4-subpanel-title">
+                  <span>Lampiran Dokumen Identitas Wajib (NIK &amp; KTP)</span>
+                  <span className="kp4-badge-req">Wajib Diisi</span>
+                </div>
+                <div className="kp4-form-grid">
+                  {renderDriveField({
+                    id: "kp4NikUrl",
+                    fieldKey: "nik_url",
+                    label: "Link Google Drive Dokumen NIK",
+                    value: nikUrl,
+                    onChange: setNikUrl,
+                    required: true,
+                    tooltip: "Link file dokumen yang memuat NIK Anda di Google Drive.",
+                  })}
 
-                {renderDriveField({
-                  id: "kp4KtpUrl",
-                  fieldKey: "ktp_url",
-                  label: "Link Google Drive KTP",
-                  value: ktpUrl,
-                  onChange: setKtpUrl,
-                  required: true,
-                  tooltip: "Link file scan/foto KTP yang jelas di Google Drive.",
-                })}
+                  {renderDriveField({
+                    id: "kp4KtpUrl",
+                    fieldKey: "ktp_url",
+                    label: "Link Google Drive KTP",
+                    value: ktpUrl,
+                    onChange: setKtpUrl,
+                    required: true,
+                    tooltip: "Link file scan/foto KTP yang jelas di Google Drive.",
+                  })}
+                </div>
 
                 {adaPerubahan === "ya" ? (
                   <>
-                    {renderDriveField({
-                      id: "kp4KkUrl",
-                      fieldKey: "kk_url",
-                      label: "Link Google Drive Kartu Keluarga Terbaru",
-                      value: kkUrl,
-                      onChange: setKkUrl,
-                      required: false,
-                      tooltip: "Isi jika perubahan melibatkan pembaruan Kartu Keluarga.",
-                    })}
-                    {renderDriveField({
-                      id: "kp4BukuNikahUrl",
-                      fieldKey: "buku_nikah_url",
-                      label: "Link Google Drive Buku Nikah",
-                      value: bukuNikahUrl,
-                      onChange: setBukuNikahUrl,
-                      required: false,
-                      tooltip: "Isi jika perubahan terkait pernikahan / pasangan.",
-                    })}
-                    {renderDriveField({
-                      id: "kp4AktaLahirUrl",
-                      fieldKey: "akta_kelahiran_url",
-                      label: "Link Google Drive Akta Kelahiran",
-                      value: aktaKelahiranUrl,
-                      onChange: setAktaKelahiranUrl,
-                      required: false,
-                      tooltip: "Isi jika terdapat penambahan tanggungan anak.",
-                    })}
-                    {renderDriveField({
-                      id: "kp4AktaKematianUrl",
-                      fieldKey: "akta_kematian_url",
-                      label: "Link Google Drive Akta Kematian",
-                      value: aktaKematianUrl,
-                      onChange: setAktaKematianUrl,
-                      required: false,
-                      tooltip: "Isi jika terdapat pengurangan tanggungan karena meninggal dunia.",
-                    })}
+                    <div
+                      className="kp4-subpanel-title"
+                      style={{
+                        marginTop: 6,
+                        paddingTop: 14,
+                        borderTop: "1px solid var(--kp4-border)",
+                      }}
+                    >
+                      <span>Lampiran Pendukung Perubahan Data</span>
+                      <span className="kp4-badge-opt">Isi Sesuai Perubahan</span>
+                    </div>
+                    <div className="kp4-form-grid">
+                      {renderDriveField({
+                        id: "kp4KkUrl",
+                        fieldKey: "kk_url",
+                        label: "Link Google Drive Kartu Keluarga Terbaru",
+                        value: kkUrl,
+                        onChange: setKkUrl,
+                        required: false,
+                        tooltip: "Isi jika perubahan melibatkan pembaruan Kartu Keluarga.",
+                      })}
+                      {renderDriveField({
+                        id: "kp4BukuNikahUrl",
+                        fieldKey: "buku_nikah_url",
+                        label: "Link Google Drive Buku Nikah",
+                        value: bukuNikahUrl,
+                        onChange: setBukuNikahUrl,
+                        required: false,
+                        tooltip: "Isi jika perubahan terkait pernikahan / pasangan.",
+                      })}
+                      {renderDriveField({
+                        id: "kp4AktaLahirUrl",
+                        fieldKey: "akta_kelahiran_url",
+                        label: "Link Google Drive Akta Kelahiran",
+                        value: aktaKelahiranUrl,
+                        onChange: setAktaKelahiranUrl,
+                        required: false,
+                        tooltip: "Isi jika terdapat penambahan tanggungan anak.",
+                      })}
+                      {renderDriveField({
+                        id: "kp4AktaKematianUrl",
+                        fieldKey: "akta_kematian_url",
+                        label: "Link Google Drive Akta Kematian",
+                        value: aktaKematianUrl,
+                        onChange: setAktaKematianUrl,
+                        required: false,
+                        tooltip: "Isi jika terdapat pengurangan tanggungan karena meninggal dunia.",
+                      })}
+                    </div>
                   </>
                 ) : null}
-              </>
+              </div>
             ) : null}
           </div>
 
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              flexWrap: "wrap",
-              gap: 10,
-              marginTop: 20,
-              paddingTop: 16,
-              borderTop: "1px solid var(--border)",
-            }}
-          >
+          <div className="kp4-form-actions">
             <button
               type="button"
               className="kp4-btn"
@@ -814,16 +824,21 @@ export function Kp4BuatWizard({
       {/* STEP 2 */}
       {step === 2 ? (
         <section className="kp4-card">
-          <div className="kp4-card-head">
-            <div>
-              <h3 className="kp4-card-title">
-                Tahap 2: Data Otomatis (Data Utama) &amp; Kelengkapan Template KP4
-              </h3>
-              <p className="kp4-card-desc">
-                Data identitas &amp; kepegawaian di bawah diambil otomatis dari tabel{" "}
-                <code>data_utama</code> dan tidak perlu diketik ulang. Pengisian formulir KP4 tidak
-                mengubah master Data Utama.
-              </p>
+          <div className="kp4-card-head kp4-card-head-divider">
+            <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
+              <span className="kp4-section-icon" aria-hidden="true">
+                <FileCheck2 size={17} />
+              </span>
+              <div>
+                <h3 className="kp4-card-title">
+                  Tahap 2: Data Otomatis (Data Utama) &amp; Kelengkapan Template KP4
+                </h3>
+                <p className="kp4-card-desc">
+                  Data identitas &amp; kepegawaian di bawah diambil otomatis dari tabel{" "}
+                  <code>data_utama</code> dan tidak perlu diketik ulang. Pengisian formulir KP4 tidak
+                  mengubah master Data Utama.
+                </p>
+              </div>
             </div>
           </div>
 
@@ -972,16 +987,7 @@ export function Kp4BuatWizard({
 
             {/* Data Pasangan */}
             <div className="kp4-field kp4-field-full">
-              <label
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 8,
-                  fontSize: 13.5,
-                  fontWeight: 700,
-                  cursor: "pointer",
-                }}
-              >
+              <label className="kp4-check-toggle" style={{ alignSelf: "flex-start" }}>
                 <input
                   type="checkbox"
                   checked={punyaPasangan}
@@ -991,70 +997,63 @@ export function Kp4BuatWizard({
               </label>
 
               {punyaPasangan ? (
-                <div
-                  className="kp4-form-grid"
-                  style={{
-                    marginTop: 10,
-                    padding: 14,
-                    borderRadius: 12,
-                    background: "var(--surface-alt)",
-                    border: "1px solid var(--border)",
-                  }}
-                >
-                  <div className="kp4-field">
-                    <label className="kp4-label">Nama Lengkap Suami / Istri</label>
-                    <input
-                      type="text"
-                      className="kp4-input"
-                      value={pasanganNama}
-                      onChange={(e) => setPasanganNama(e.target.value)}
-                    />
-                  </div>
-                  <div className="kp4-field">
-                    <label className="kp4-label">Tanggal Menikah</label>
-                    <input
-                      type="date"
-                      className="kp4-input"
-                      value={pasanganTglMenikah}
-                      onChange={(e) => setPasanganTglMenikah(e.target.value)}
-                    />
-                  </div>
-                  <div className="kp4-field">
-                    <label className="kp4-label">Tempat Lahir Pasangan</label>
-                    <input
-                      type="text"
-                      className="kp4-input"
-                      value={pasanganTmpLhr}
-                      onChange={(e) => setPasanganTmpLhr(e.target.value)}
-                    />
-                  </div>
-                  <div className="kp4-field">
-                    <label className="kp4-label">Tanggal Lahir Pasangan</label>
-                    <input
-                      type="date"
-                      className="kp4-input"
-                      value={pasanganTglLhr}
-                      onChange={(e) => setPasanganTglLhr(e.target.value)}
-                    />
-                  </div>
-                  <div className="kp4-field">
-                    <label className="kp4-label">Pekerjaan Pasangan</label>
-                    <input
-                      type="text"
-                      className="kp4-input"
-                      value={pasanganPekerjaan}
-                      onChange={(e) => setPasanganPekerjaan(e.target.value)}
-                    />
-                  </div>
-                  <div className="kp4-field">
-                    <label className="kp4-label">Penghasilan Pasangan (Opsional)</label>
-                    <input
-                      type="text"
-                      className="kp4-input"
-                      placeholder="Contoh: Tidak Berpenghasilan / Rp ..."
-                      value={pasanganPenghasilan}
-                      onChange={(e) => setPasanganPenghasilan(e.target.value)}
-                    />
+                <div className="kp4-subpanel" style={{ marginTop: 4 }}>
+                  <div className="kp4-form-grid">
+                    <div className="kp4-field">
+                      <label className="kp4-label">Nama Lengkap Suami / Istri</label>
+                      <input
+                        type="text"
+                        className="kp4-input"
+                        value={pasanganNama}
+                        onChange={(e) => setPasanganNama(e.target.value)}
+                      />
+                    </div>
+                    <div className="kp4-field">
+                      <label className="kp4-label">Tanggal Menikah</label>
+                      <input
+                        type="date"
+                        className="kp4-input"
+                        value={pasanganTglMenikah}
+                        onChange={(e) => setPasanganTglMenikah(e.target.value)}
+                      />
+                    </div>
+                    <div className="kp4-field">
+                      <label className="kp4-label">Tempat Lahir Pasangan</label>
+                      <input
+                        type="text"
+                        className="kp4-input"
+                        value={pasanganTmpLhr}
+                        onChange={(e) => setPasanganTmpLhr(e.target.value)}
+                      />
+                    </div>
+                    <div className="kp4-field">
+                      <label className="kp4-label">Tanggal Lahir Pasangan</label>
+                      <input
+                        type="date"
+                        className="kp4-input"
+                        value={pasanganTglLhr}
+                        onChange={(e) => setPasanganTglLhr(e.target.value)}
+                      />
+                    </div>
+                    <div className="kp4-field">
+                      <label className="kp4-label">Pekerjaan Pasangan</label>
+                      <input
+                        type="text"
+                        className="kp4-input"
+                        value={pasanganPekerjaan}
+                        onChange={(e) => setPasanganPekerjaan(e.target.value)}
+                      />
+                    </div>
+                    <div className="kp4-field">
+                      <label className="kp4-label">Penghasilan Pasangan (Opsional)</label>
+                      <input
+                        type="text"
+                        className="kp4-input"
+                        placeholder="Contoh: Tidak Berpenghasilan / Rp ..."
+                        value={pasanganPenghasilan}
+                        onChange={(e) => setPasanganPenghasilan(e.target.value)}
+                      />
+                    </div>
                   </div>
                 </div>
               ) : null}
@@ -1087,122 +1086,116 @@ export function Kp4BuatWizard({
               </div>
 
               {anakList.map((child, idx) => (
-                <div
-                  key={idx}
-                  className="kp4-form-grid"
-                  style={{
-                    padding: 12,
-                    borderRadius: 10,
-                    background: "var(--surface-alt)",
-                    border: "1px solid var(--border)",
-                  }}
-                >
-                  <div className="kp4-field">
-                    <label className="kp4-label">Nama Anak #{idx + 1}</label>
-                    <input
-                      type="text"
-                      className="kp4-input"
-                      value={child.nama}
-                      onChange={(e) =>
-                        setAnakList((prev) =>
-                          prev.map((a, i) => (i === idx ? { ...a, nama: e.target.value } : a))
-                        )
-                      }
-                    />
-                  </div>
-                  <div className="kp4-field">
-                    <label className="kp4-label">Status Anak</label>
-                    <select
-                      className="kp4-select"
-                      value={child.status_anak}
-                      onChange={(e) =>
-                        setAnakList((prev) =>
-                          prev.map((a, i) =>
-                            i === idx
-                              ? {
-                                  ...a,
-                                  status_anak: e.target.value as Kp4AnakItem["status_anak"],
-                                }
-                              : a
-                          )
-                        )
-                      }
-                    >
-                      <option value="Anak Kandung">Anak Kandung</option>
-                      <option value="Anak Tiri">Anak Tiri</option>
-                      <option value="Anak Angkat">Anak Angkat</option>
-                    </select>
-                  </div>
-                  <div className="kp4-field">
-                    <label className="kp4-label">Tempat Lahir</label>
-                    <input
-                      type="text"
-                      className="kp4-input"
-                      value={child.tmp_lhr}
-                      onChange={(e) =>
-                        setAnakList((prev) =>
-                          prev.map((a, i) => (i === idx ? { ...a, tmp_lhr: e.target.value } : a))
-                        )
-                      }
-                    />
-                  </div>
-                  <div className="kp4-field">
-                    <label className="kp4-label">Tanggal Lahir</label>
-                    <input
-                      type="date"
-                      className="kp4-input"
-                      value={child.tgl_lhr}
-                      onChange={(e) =>
-                        setAnakList((prev) =>
-                          prev.map((a, i) => (i === idx ? { ...a, tgl_lhr: e.target.value } : a))
-                        )
-                      }
-                    />
-                  </div>
-                  <div className="kp4-field">
-                    <label className="kp4-label">Sekolah / Kuliah / Pekerjaan</label>
-                    <input
-                      type="text"
-                      className="kp4-input"
-                      value={child.pendidikan_atau_pekerjaan}
-                      onChange={(e) =>
-                        setAnakList((prev) =>
-                          prev.map((a, i) =>
-                            i === idx ? { ...a, pendidikan_atau_pekerjaan: e.target.value } : a
-                          )
-                        )
-                      }
-                    />
-                  </div>
-                  <div
-                    className="kp4-field"
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                    }}
-                  >
-                    <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+                <div key={idx} className="kp4-subpanel">
+                  <div className="kp4-form-grid">
+                    <div className="kp4-field">
+                      <label className="kp4-label">Nama Anak #{idx + 1}</label>
                       <input
-                        type="checkbox"
-                        checked={child.ditanggung}
+                        type="text"
+                        className="kp4-input"
+                        value={child.nama}
+                        onChange={(e) =>
+                          setAnakList((prev) =>
+                            prev.map((a, i) => (i === idx ? { ...a, nama: e.target.value } : a))
+                          )
+                        }
+                      />
+                    </div>
+                    <div className="kp4-field">
+                      <label className="kp4-label">Status Anak</label>
+                      <select
+                        className="kp4-select"
+                        value={child.status_anak}
                         onChange={(e) =>
                           setAnakList((prev) =>
                             prev.map((a, i) =>
-                              i === idx ? { ...a, ditanggung: e.target.checked } : a
+                              i === idx
+                                ? {
+                                    ...a,
+                                    status_anak: e.target.value as Kp4AnakItem["status_anak"],
+                                  }
+                                : a
+                            )
+                          )
+                        }
+                      >
+                        <option value="Anak Kandung">Anak Kandung</option>
+                        <option value="Anak Tiri">Anak Tiri</option>
+                        <option value="Anak Angkat">Anak Angkat</option>
+                      </select>
+                    </div>
+                    <div className="kp4-field">
+                      <label className="kp4-label">Tempat Lahir</label>
+                      <input
+                        type="text"
+                        className="kp4-input"
+                        value={child.tmp_lhr}
+                        onChange={(e) =>
+                          setAnakList((prev) =>
+                            prev.map((a, i) => (i === idx ? { ...a, tmp_lhr: e.target.value } : a))
+                          )
+                        }
+                      />
+                    </div>
+                    <div className="kp4-field">
+                      <label className="kp4-label">Tanggal Lahir</label>
+                      <input
+                        type="date"
+                        className="kp4-input"
+                        value={child.tgl_lhr}
+                        onChange={(e) =>
+                          setAnakList((prev) =>
+                            prev.map((a, i) => (i === idx ? { ...a, tgl_lhr: e.target.value } : a))
+                          )
+                        }
+                      />
+                    </div>
+                    <div className="kp4-field">
+                      <label className="kp4-label">Sekolah / Kuliah / Pekerjaan</label>
+                      <input
+                        type="text"
+                        className="kp4-input"
+                        value={child.pendidikan_atau_pekerjaan}
+                        onChange={(e) =>
+                          setAnakList((prev) =>
+                            prev.map((a, i) =>
+                              i === idx ? { ...a, pendidikan_atau_pekerjaan: e.target.value } : a
                             )
                           )
                         }
                       />
-                      <span>Masuk Tanggungan</span>
-                    </label>
-                    <button
-                      type="button"
-                      className="kp4-btn kp4-btn-sm kp4-btn-danger"
-                      onClick={() => setAnakList((prev) => prev.filter((_, i) => i !== idx))}
+                    </div>
+                    <div
+                      className="kp4-field"
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "flex-end",
+                        justifyContent: "space-between",
+                        gap: 10,
+                      }}
                     >
-                      <Trash2 size={13} /> Hapus
-                    </button>
+                      <label className="kp4-check-toggle">
+                        <input
+                          type="checkbox"
+                          checked={child.ditanggung}
+                          onChange={(e) =>
+                            setAnakList((prev) =>
+                              prev.map((a, i) =>
+                                i === idx ? { ...a, ditanggung: e.target.checked } : a
+                              )
+                            )
+                          }
+                        />
+                        <span>Masuk Tanggungan</span>
+                      </label>
+                      <button
+                        type="button"
+                        className="kp4-btn kp4-btn-sm kp4-btn-danger"
+                        onClick={() => setAnakList((prev) => prev.filter((_, i) => i !== idx))}
+                      >
+                        <Trash2 size={13} /> Hapus
+                      </button>
+                    </div>
                   </div>
                 </div>
               ))}
@@ -1225,22 +1218,12 @@ export function Kp4BuatWizard({
             ) : null}
           </div>
 
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              flexWrap: "wrap",
-              gap: 10,
-              marginTop: 20,
-              paddingTop: 16,
-              borderTop: "1px solid var(--border)",
-            }}
-          >
+          <div className="kp4-form-actions">
             <button type="button" className="kp4-btn" onClick={() => setStep(1)}>
               <ArrowLeft size={15} />
               <span>Kembali</span>
             </button>
-            <div style={{ display: "flex", gap: 10 }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
               <button
                 type="button"
                 className="kp4-btn"
@@ -1273,15 +1256,20 @@ export function Kp4BuatWizard({
       {/* STEP 3 */}
       {step === 3 ? (
         <section className="kp4-card">
-          <div className="kp4-card-head">
-            <div>
-              <h3 className="kp4-card-title">
-                Tahap 3: Verifikasi Atasan Penandatangan &amp; Tanda Tangan Digital
-              </h3>
-              <p className="kp4-card-desc">
-                Periksa calon pejabat penandatangan yang ditentukan otomatis berdasarkan jenis
-                pegawai, jabatan, dan kesesuaian unit kerja Anda.
-              </p>
+          <div className="kp4-card-head kp4-card-head-divider">
+            <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
+              <span className="kp4-section-icon" aria-hidden="true">
+                <UserCheck size={17} />
+              </span>
+              <div>
+                <h3 className="kp4-card-title">
+                  Tahap 3: Verifikasi Atasan Penandatangan &amp; Tanda Tangan Digital
+                </h3>
+                <p className="kp4-card-desc">
+                  Periksa calon pejabat penandatangan yang ditentukan otomatis berdasarkan jenis
+                  pegawai, jabatan, dan kesesuaian unit kerja Anda.
+                </p>
+              </div>
             </div>
           </div>
 
@@ -1333,17 +1321,7 @@ export function Kp4BuatWizard({
             disabled={submitting || !signerRes?.ok}
           />
 
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              flexWrap: "wrap",
-              gap: 10,
-              marginTop: 20,
-              paddingTop: 16,
-              borderTop: "1px solid var(--border)",
-            }}
-          >
+          <div className="kp4-form-actions">
             <button type="button" className="kp4-btn" onClick={() => setStep(2)}>
               <ArrowLeft size={15} />
               <span>Kembali</span>
@@ -1413,6 +1391,7 @@ export function Kp4BuatWizard({
               <tr>
                 <th>Tahun</th>
                 <th>Kategori / Perubahan</th>
+                <th>Berkas GDrive</th>
                 <th>Atasan Penandatangan</th>
                 <th>Tanggal Pengajuan</th>
                 <th>Status</th>
@@ -1422,7 +1401,7 @@ export function Kp4BuatWizard({
             <tbody>
               {submissions.length === 0 ? (
                 <tr>
-                  <td colSpan={6} style={{ textAlign: "center", color: "var(--text-muted)", padding: 24 }}>
+                  <td colSpan={7} className="kp4-empty-cell">
                     Belum ada pengajuan KP4. Lengkapi formulir di atas untuk membuat KP4 pertama Anda.
                   </td>
                 </tr>
@@ -1432,15 +1411,54 @@ export function Kp4BuatWizard({
                   const canEdit = ["draft", "menunggu_ttd_pengusul", "dikembalikan_perbaikan"].includes(
                     row.status
                   );
+                  const collected = extractKp4CollectedDriveLinks(row);
                   return (
                     <tr key={row.id}>
                       <td>
                         <strong>{row.tahun}</strong>
                       </td>
                       <td>
-                        <div>{row.kategori_template === "PNS" ? "PNS" : "Pegawai Tetap Undip"}</div>
-                        <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-                          {row.ada_perubahan_data ? "Ada Perubahan Data" : "Tidak Ada Perubahan"}
+                        <div>
+                          <strong>
+                            {row.kategori_template === "PNS" ? "PNS" : "Pegawai Tetap Undip Non ASN"}
+                          </strong>
+                        </div>
+                        <div style={{ marginTop: 4 }}>
+                          <span
+                            className={`kp4-change-pill ${
+                              row.ada_perubahan_data ? "is-changed" : "is-unchanged"
+                            }`}
+                          >
+                            {row.ada_perubahan_data ? "Ada Perubahan" : "Tidak Ada Perubahan"}
+                          </span>
+                        </div>
+                      </td>
+                      <td>
+                        <div className="kp4-doc-chips">
+                          {row.link_kp4_lama ? (
+                            <a
+                              href={row.link_kp4_lama}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="kp4-doc-chip kp4-doc-chip-primary"
+                            >
+                              <ExternalLink size={11} />
+                              <span>KP4 Lama</span>
+                            </a>
+                          ) : null}
+                          {collected.map((doc) => (
+                            <a
+                              key={doc.key}
+                              href={doc.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="kp4-doc-chip"
+                              title={`Buka ${doc.label} di Google Drive`}
+                            >
+                              <ExternalLink size={11} />
+                              <span>{doc.shortLabel}</span>
+                            </a>
+                          ))}
                         </div>
                       </td>
                       <td>

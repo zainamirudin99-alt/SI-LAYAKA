@@ -6,7 +6,15 @@ import {
   KP4_UNIT_SUBMITTED_STATUSES,
   isKp4Status,
   type Kp4Status,
+  type Kp4SupportingLinks,
 } from "./constants";
+
+export interface Kp4CollectedDriveLink {
+  key: string;
+  label: string;
+  shortLabel: string;
+  url: string;
+}
 
 export interface Kp4DashboardRow {
   id: string;
@@ -18,6 +26,8 @@ export interface Kp4DashboardRow {
   kategori_template: string;
   link_kp4_lama: string;
   ada_perubahan_data: boolean;
+  link_cortex_pajak?: string | null;
+  dokumen_pendukung?: Partial<Kp4SupportingLinks> | null;
   status: Kp4Status;
   atasan_nama: string;
   atasan_nip: string;
@@ -27,6 +37,64 @@ export interface Kp4DashboardRow {
   created_at: string;
   dokumen_filename_base: string | null;
   dokumen_ready: boolean;
+}
+
+const SUPPORTING_DOC_DEFS: ReadonlyArray<{
+  key: keyof Kp4SupportingLinks;
+  label: string;
+  shortLabel: string;
+  onlyWhenChanged?: boolean;
+}> = [
+  { key: "nik_url", label: "Dokumen NIK", shortLabel: "NIK" },
+  { key: "ktp_url", label: "KTP", shortLabel: "KTP" },
+  { key: "kk_url", label: "Kartu Keluarga Terbaru", shortLabel: "KK", onlyWhenChanged: true },
+  { key: "buku_nikah_url", label: "Buku Nikah", shortLabel: "Buku Nikah", onlyWhenChanged: true },
+  { key: "akta_kelahiran_url", label: "Akta Kelahiran", shortLabel: "Akta Lahir", onlyWhenChanged: true },
+  { key: "akta_kematian_url", label: "Akta Kematian", shortLabel: "Akta Kematian", onlyWhenChanged: true },
+];
+
+function isSafeHttpsUrl(raw: unknown): raw is string {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  return trimmed.startsWith("https://") && trimmed.length > 12;
+}
+
+/**
+ * Mengekstrak daftar tautan Google Drive berkas pendukung yang dikumpulkan
+ * baik untuk status "Tidak Ada Perubahan" (NIK, KTP, + Cortex bila ada)
+ * maupun "Ada Perubahan" (NIK, KTP, KK, Buku Nikah, Akta Lahir, Akta Kematian, + Cortex).
+ */
+export function extractKp4CollectedDriveLinks(row: {
+  ada_perubahan_data?: boolean;
+  link_cortex_pajak?: string | null;
+  dokumen_pendukung?: Partial<Kp4SupportingLinks> | Record<string, unknown> | null;
+}): Kp4CollectedDriveLink[] {
+  const docs = (row.dokumen_pendukung || {}) as Record<string, unknown>;
+  const list: Kp4CollectedDriveLink[] = [];
+
+  for (const def of SUPPORTING_DOC_DEFS) {
+    if (def.onlyWhenChanged && !row.ada_perubahan_data) continue;
+    const rawUrl = docs[def.key];
+    if (isSafeHttpsUrl(rawUrl)) {
+      list.push({
+        key: def.key,
+        label: def.label,
+        shortLabel: def.shortLabel,
+        url: rawUrl.trim(),
+      });
+    }
+  }
+
+  if (isSafeHttpsUrl(row.link_cortex_pajak)) {
+    list.push({
+      key: "link_cortex_pajak",
+      label: "Profil Cortex / Surat Pajak",
+      shortLabel: "Cortex/Pajak",
+      url: row.link_cortex_pajak.trim(),
+    });
+  }
+
+  return list;
 }
 
 export interface Kp4DashboardAnalytics {
@@ -330,27 +398,35 @@ export function sanitizeSpreadsheetCell(value: unknown): string {
 }
 
 export function buildKp4ExportRows(rows: Kp4DashboardRow[]): Array<Record<string, string | number>> {
-  return rows.map((r, idx) => ({
-    No: idx + 1,
-    Nama: sanitizeSpreadsheetCell(r.nama_lengkap),
-    NIP: sanitizeSpreadsheetCell(r.nip),
-    "Unit Kerja": sanitizeSpreadsheetCell(r.unit_es_ii || "-"),
-    Jabatan: sanitizeSpreadsheetCell(r.jabatan || "-"),
-    Kategori: sanitizeSpreadsheetCell(r.kategori_template === "PNS" ? "PNS" : "Pegawai Tetap Undip"),
-    Tahun: r.tahun,
-    "Perubahan Data": r.ada_perubahan_data ? "Ada Perubahan" : "Tidak Ada Perubahan",
-    "Link Google Drive KP4 Lama": sanitizeSpreadsheetCell(r.link_kp4_lama || "-"),
-    "Atasan Penandatangan": sanitizeSpreadsheetCell(
-      r.atasan_nama ? `${r.atasan_nama} (${r.atasan_nip || "-"})` : "-"
-    ),
-    "Status Pengajuan": sanitizeSpreadsheetCell(KP4_STATUS_META[r.status]?.label || r.status),
-    "Tanggal Pengajuan": sanitizeSpreadsheetCell(
-      r.submitted_at || r.created_at
-        ? new Date(r.submitted_at || r.created_at).toLocaleDateString("id-ID")
-        : "-"
-    ),
-    "Status Dokumen Final": KP4_FINAL_DOC_STATUSES.has(r.status) ? "Tersedia" : "Belum Selesai",
-  }));
+  return rows.map((r, idx) => {
+    const supporting = extractKp4CollectedDriveLinks(r);
+    const supportingSummary =
+      supporting.length > 0
+        ? supporting.map((item) => `${item.shortLabel}: ${item.url}`).join(" | ")
+        : "-";
+    return {
+      No: idx + 1,
+      Nama: sanitizeSpreadsheetCell(r.nama_lengkap),
+      NIP: sanitizeSpreadsheetCell(r.nip),
+      "Unit Kerja": sanitizeSpreadsheetCell(r.unit_es_ii || "-"),
+      Jabatan: sanitizeSpreadsheetCell(r.jabatan || "-"),
+      Kategori: sanitizeSpreadsheetCell(r.kategori_template === "PNS" ? "PNS" : "Pegawai Tetap Undip"),
+      Tahun: r.tahun,
+      "Perubahan Data": r.ada_perubahan_data ? "Ada Perubahan" : "Tidak Ada Perubahan",
+      "Link Google Drive KP4 Lama": sanitizeSpreadsheetCell(r.link_kp4_lama || "-"),
+      "Link Berkas Pendukung (GDrive)": sanitizeSpreadsheetCell(supportingSummary),
+      "Atasan Penandatangan": sanitizeSpreadsheetCell(
+        r.atasan_nama ? `${r.atasan_nama} (${r.atasan_nip || "-"})` : "-"
+      ),
+      "Status Pengajuan": sanitizeSpreadsheetCell(KP4_STATUS_META[r.status]?.label || r.status),
+      "Tanggal Pengajuan": sanitizeSpreadsheetCell(
+        r.submitted_at || r.created_at
+          ? new Date(r.submitted_at || r.created_at).toLocaleDateString("id-ID")
+          : "-"
+      ),
+      "Status Dokumen Final": KP4_FINAL_DOC_STATUSES.has(r.status) ? "Tersedia" : "Belum Selesai",
+    };
+  });
 }
 
 export function buildKp4ExcelBuffer(params: {
@@ -380,6 +456,7 @@ export function buildKp4ExcelBuffer(params: {
     "Tahun",
     "Perubahan Data",
     "Link Google Drive KP4 Lama",
+    "Link Berkas Pendukung (GDrive)",
     "Atasan Penandatangan",
     "Status Pengajuan",
     "Tanggal Pengajuan",
@@ -399,6 +476,7 @@ export function buildKp4ExcelBuffer(params: {
     { wch: 8 },
     { wch: 20 },
     { wch: 46 },
+    { wch: 56 },
     { wch: 34 },
     { wch: 28 },
     { wch: 18 },
@@ -426,6 +504,7 @@ export function buildKp4CsvBuffer(params: {
     "Tahun",
     "Perubahan Data",
     "Link Google Drive KP4 Lama",
+    "Link Berkas Pendukung (GDrive)",
     "Atasan Penandatangan",
     "Status Pengajuan",
     "Tanggal Pengajuan",

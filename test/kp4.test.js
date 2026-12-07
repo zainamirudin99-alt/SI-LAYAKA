@@ -915,6 +915,52 @@ describe("KP4 — Dashboard Analytics, Diagram Penyelesaian Non-Tumpang Tindih &
     const csvBuf = dashLib.buildKp4CsvBuffer({ rows, tahun: 2026, unit: null });
     const csvStr = csvBuf.toString("utf8");
     assert.ok(csvStr.includes(`"'=CMD|' /C calc'!A0"`));
+    assert.ok(csvStr.includes("Link Berkas Pendukung (GDrive)"));
+  });
+
+  it("extractKp4CollectedDriveLinks merangkum tautan berkas GDrive untuk Ada Perubahan & Tidak Ada Perubahan", () => {
+    const unchangedLinks = dashLib.extractKp4CollectedDriveLinks({
+      ada_perubahan_data: false,
+      link_cortex_pajak: "https://drive.google.com/file/d/1cortex123456/view",
+      dokumen_pendukung: {
+        nik_url: "https://drive.google.com/file/d/1nik123456789/view",
+        ktp_url: "https://drive.google.com/file/d/1ktp123456789/view",
+        kk_url: "https://drive.google.com/file/d/1kk_should_skip_when_unchanged/view",
+      },
+    });
+    assert.deepStrictEqual(
+      unchangedLinks.map((d) => d.shortLabel),
+      ["NIK", "KTP", "Cortex/Pajak"]
+    );
+
+    const changedLinks = dashLib.extractKp4CollectedDriveLinks({
+      ada_perubahan_data: true,
+      link_cortex_pajak: null,
+      dokumen_pendukung: {
+        nik_url: "https://drive.google.com/file/d/1nik123456789/view",
+        ktp_url: "https://drive.google.com/file/d/1ktp123456789/view",
+        kk_url: "https://drive.google.com/file/d/1kk1234567890/view",
+        buku_nikah_url: "https://drive.google.com/file/d/1nikah1234567/view",
+        akta_kelahiran_url: "https://drive.google.com/file/d/1lahir1234567/view",
+      },
+    });
+    assert.deepStrictEqual(
+      changedLinks.map((d) => d.shortLabel),
+      ["NIK", "KTP", "KK", "Buku Nikah", "Akta Lahir"]
+    );
+
+    const dashPanelSrc = fs.readFileSync(
+      path.resolve(__dirname, "..", "src", "components", "kp4", "Kp4DashboardPanel.tsx"),
+      "utf8"
+    );
+    const wizardSrc = fs.readFileSync(
+      path.resolve(__dirname, "..", "src", "components", "kp4", "Kp4BuatWizard.tsx"),
+      "utf8"
+    );
+    assert.match(dashPanelSrc, /Berkas Pengajuan \(GDrive\)/);
+    assert.match(dashPanelSrc, /extractKp4CollectedDriveLinks/);
+    assert.match(wizardSrc, /kp4-radio-dot/);
+    assert.match(wizardSrc, /autoComplete="off"/);
   });
 });
 

@@ -14,7 +14,10 @@ import {
   Shield,
 } from "lucide-react";
 import type { Kp4RoleToggleState } from "@/lib/kp4/auth";
-import type { Kp4DashboardAnalytics } from "@/lib/kp4/dashboard";
+import {
+  extractKp4CollectedDriveLinks,
+  type Kp4DashboardAnalytics,
+} from "@/lib/kp4/dashboard";
 import { Kp4DonutChart, Kp4HorizontalBarChart } from "./Kp4Charts";
 import { Kp4DocumentPreviewModal } from "./Kp4DocumentPreviewModal";
 import {
@@ -455,6 +458,7 @@ export function Kp4DashboardPanel({
                 <th>NIP</th>
                 <th>Unit Kerja</th>
                 <th>Link Google Drive KP4 Lama</th>
+                <th>Berkas Pengajuan (GDrive)</th>
                 <th>Status Pengajuan</th>
                 <th>Tanggal Pengajuan</th>
                 <th>Aksi</th>
@@ -463,21 +467,19 @@ export function Kp4DashboardPanel({
             <tbody>
               {visibleRows.length === 0 ? (
                 <tr>
-                  <td
-                    colSpan={7}
-                    style={{ textAlign: "center", padding: 28, color: "var(--text-muted)" }}
-                  >
+                  <td colSpan={8} className="kp4-empty-cell">
                     Belum ada data pengajuan KP4 pada filter Tahun/Unit ini.
                   </td>
                 </tr>
               ) : (
                 visibleRows.map((row) => {
                   const st = getStatusBadgeStyle(row.status);
+                  const collectedLinks = extractKp4CollectedDriveLinks(row);
                   return (
                     <tr key={row.id}>
                       <td>
                         <strong>{row.nama_lengkap}</strong>
-                        <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                        <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 2 }}>
                           {row.kategori_template === "PNS" ? "PNS" : "Pegawai Tetap Undip Non ASN"}{" "}
                           · {row.tahun}
                         </div>
@@ -490,14 +492,46 @@ export function Kp4DashboardPanel({
                             href={row.link_kp4_lama}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="kp4-btn kp4-btn-sm"
+                            className="kp4-doc-chip kp4-doc-chip-primary"
                           >
-                            <ExternalLink size={13} />
-                            <span>Buka KP4 Lama</span>
+                            <ExternalLink size={12} />
+                            <span>KP4 Lama</span>
                           </a>
                         ) : (
-                          "-"
+                          <span style={{ fontSize: 12, color: "var(--text-muted)" }}>-</span>
                         )}
+                      </td>
+                      <td>
+                        <div className="kp4-doc-links-stack">
+                          <span
+                            className={`kp4-change-pill ${
+                              row.ada_perubahan_data ? "is-changed" : "is-unchanged"
+                            }`}
+                          >
+                            {row.ada_perubahan_data ? "Ada Perubahan" : "Tidak Ada Perubahan"}
+                          </span>
+                          {collectedLinks.length > 0 ? (
+                            <div className="kp4-doc-chips">
+                              {collectedLinks.map((doc) => (
+                                <a
+                                  key={doc.key}
+                                  href={doc.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="kp4-doc-chip"
+                                  title={`Buka ${doc.label} di Google Drive`}
+                                >
+                                  <ExternalLink size={11} />
+                                  <span>{doc.shortLabel}</span>
+                                </a>
+                              ))}
+                            </div>
+                          ) : (
+                            <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                              Belum dilampirkan
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td>
                         <span className={st.className}>{st.shortLabel}</span>
