@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -17,6 +17,7 @@ import {
   Loader2,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   Trash2,
 } from "lucide-react";
@@ -109,8 +110,10 @@ export function Kp4BuatWizard({
   const [boot, setBoot] = useState<BootstrapResponse | null>(null);
 
   // Wizard state (1..4)
+  const wizardTopRef = useRef<HTMLDivElement | null>(null);
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [isRemaking, setIsRemaking] = useState(false);
   const [activePengajuan, setActivePengajuan] = useState<Kp4SubmissionRow | null>(null);
 
   // Step 1 fields
@@ -138,6 +141,7 @@ export function Kp4BuatWizard({
   const [masaKerjaBulan, setMasaKerjaBulan] = useState("");
   const [gajiPokok, setGajiPokok] = useState("");
   const [tmtGajiPokok, setTmtGajiPokok] = useState("");
+  const [dasarGaji, setDasarGaji] = useState("");
   const [pekerjaanSampingan, setPekerjaanSampingan] = useState("");
   const [penghasilanSampingan, setPenghasilanSampingan] = useState("");
   const [gajiPensiun, setGajiPensiun] = useState("");
@@ -213,9 +217,7 @@ export function Kp4BuatWizard({
     }));
   };
 
-  const loadSubmissionIntoForm = (row: Kp4SubmissionRow) => {
-    setEditingId(row.id);
-    setActivePengajuan(row);
+  const hydrateFormFromSubmission = (row: Kp4SubmissionRow) => {
     setTahun(row.tahun || new Date().getFullYear());
     setLinkKp4Lama(row.link_kp4_lama || "");
     setPerempuanTanggung(
@@ -241,6 +243,7 @@ export function Kp4BuatWizard({
     setMasaKerjaBulan(ex.masa_kerja_bulan || "");
     setGajiPokok(formatRupiahDisplay(ex.gaji_pokok || ""));
     setTmtGajiPokok(ex.tmt_gaji_pokok || "");
+    setDasarGaji(ex.dasar_gaji || "");
     setPekerjaanSampingan(ex.pekerjaan_sampingan || "");
     setPenghasilanSampingan(formatRupiahDisplay(ex.penghasilan_sampingan || ""));
     setGajiPensiun(formatRupiahDisplay(ex.gaji_pensiun || ""));
@@ -262,13 +265,26 @@ export function Kp4BuatWizard({
       setPasanganDitanggung(ex.pasangan.ditanggung !== false);
     } else {
       setPunyaPasangan(false);
+      setPasanganNama("");
+      setPasanganTmpLhr("");
+      setPasanganTglLhr("");
+      setPasanganPekerjaan("");
+      setPasanganPenghasilan("");
+      setPasanganTglMenikah("");
       setPasanganDitanggung(true);
     }
-    setAnakList(Array.isArray(ex.anak) ? ex.anak : []);
+    setAnakList(Array.isArray(ex.anak) ? ex.anak.map((item) => ({ ...item })) : []);
+  };
+
+  const loadSubmissionIntoForm = (row: Kp4SubmissionRow) => {
+    setEditingId(row.id);
+    setIsRemaking(false);
+    setActivePengajuan(row);
+    hydrateFormFromSubmission(row);
     setSignature(null);
     setPengusulSigned(Boolean(row.has_pengusul_signature));
     setHardfileUrl(
-      row.dokumen_pendukung?.hardfile_signed_url || ex.link_hardfile_ttd || ""
+      row.dokumen_pendukung?.hardfile_signed_url || row.data_tambahan?.link_hardfile_ttd || ""
     );
 
     if (row.status === "menunggu_ttd_pengusul" && row.dokumen_generated_at) {
@@ -278,10 +294,39 @@ export function Kp4BuatWizard({
       setStep(1);
       kp4Notify("info", "Data pengajuan dimuat ke formulir untuk diperbarui.");
     }
+    wizardTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const handleRemakeSubmission = (row: Kp4SubmissionRow) => {
+    setEditingId(row.id);
+    setIsRemaking(true);
+    setActivePengajuan(row);
+    hydrateFormFromSubmission(row);
+    setSignature(null);
+    setPengusulSigned(false);
+    setHardfileUrl("");
+    setDriveChecks({});
+
+    const hasStep1Complete =
+      Boolean(row.link_kp4_lama && row.link_kp4_lama.trim()) &&
+      /^\d{16}$/.test(String(row.data_tambahan?.nik || "").trim()) &&
+      Boolean(row.dokumen_pendukung?.ktp_url && row.dokumen_pendukung.ktp_url.trim()) &&
+      (!boot?.isFemale ||
+        (row.perempuan_tanggung_suami_ortu !== null &&
+          (row.perempuan_tanggung_suami_ortu !== true ||
+            Boolean(row.link_cortex_pajak && row.link_cortex_pajak.trim()))));
+
+    setStep(hasStep1Complete ? 2 : 1);
+    kp4Notify(
+      "info",
+      "Mode Buat Ulang aktif: data lama dimuat otomatis. Saat disimpan/digenerate, data baru akan menggantikan data lama pada baris yang sama."
+    );
+    wizardTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   const resetFormNew = () => {
     setEditingId(null);
+    setIsRemaking(false);
     setActivePengajuan(null);
     setLinkKp4Lama("");
     setPerempuanTanggung("");
@@ -297,12 +342,21 @@ export function Kp4BuatWizard({
     setMasaKerjaBulan("");
     setGajiPokok("");
     setTmtGajiPokok("");
+    setDasarGaji("");
     setPekerjaanSampingan("");
     setPenghasilanSampingan("");
     setGajiPensiun("");
     setCatatanPerubahan("");
     setCustomPlaceholders({});
+    setPunyaPasangan(false);
+    setPasanganNama("");
+    setPasanganTmpLhr("");
+    setPasanganTglLhr("");
+    setPasanganPekerjaan("");
+    setPasanganPenghasilan("");
+    setPasanganTglMenikah("");
     setPasanganDitanggung(true);
+    setAnakList([]);
     setSignature(null);
     setPengusulSigned(false);
     setHardfileUrl("");
@@ -312,6 +366,7 @@ export function Kp4BuatWizard({
 
   const buildPayload = (mode: "draft" | "ready_to_sign") => ({
     mode,
+    remake: Boolean(editingId && isRemaking),
     tahun,
     link_kp4_lama: linkKp4Lama.trim(),
     perempuan_tanggung_suami_ortu:
@@ -339,6 +394,7 @@ export function Kp4BuatWizard({
       masa_kerja_bulan: masaKerjaBulan.trim(),
       gaji_pokok: formatRupiahDisplay(gajiPokok),
       tmt_gaji_pokok: tmtGajiPokok.trim(),
+      dasar_gaji: dasarGaji.trim(),
       pekerjaan_sampingan: pekerjaanSampingan.trim(),
       penghasilan_sampingan: formatRupiahDisplay(penghasilanSampingan),
       gaji_pensiun: formatRupiahDisplay(gajiPensiun),
@@ -423,6 +479,7 @@ export function Kp4BuatWizard({
     }
 
     setEditingId(res.data.pengajuan.id);
+    setIsRemaking(false);
     setActivePengajuan(res.data.pengajuan);
     kp4Notify("success", res.data.message || "Draft KP4 berhasil disimpan.");
     void loadBootstrap();
@@ -457,6 +514,7 @@ export function Kp4BuatWizard({
 
     const row = saveRes.data.pengajuan;
     setEditingId(row.id);
+    setIsRemaking(false);
     setActivePengajuan(row);
     setSignature(null);
     setPengusulSigned(false);
@@ -725,9 +783,30 @@ export function Kp4BuatWizard({
   const emp = boot.employee;
   const signerRes = boot.signerResolution;
   const submissions = boot.submissions || [];
+  const isPnsTemplate = boot.templateCategory === "PNS";
+  const templatePlaceholders = boot.templatePlaceholders;
+  const templateScanned = Boolean(
+    templatePlaceholders && templatePlaceholders.allKeys.length > 0
+  );
+  const matchedFieldTags = templatePlaceholders?.matchedFieldTags || {};
+  const hasTemplateField = (groupKey: string) =>
+    !templateScanned ||
+    (Array.isArray(matchedFieldTags[groupKey]) && matchedFieldTags[groupKey].length > 0);
+  const formatTemplateTags = (groupKey: string, fallback: string[]) => {
+    const tags =
+      Array.isArray(matchedFieldTags[groupKey]) && matchedFieldTags[groupKey].length > 0
+        ? matchedFieldTags[groupKey]
+        : fallback;
+    return tags.map((t) => `{{${t}}}`).join(" / ");
+  };
+  const activeLoopTag =
+    templatePlaceholders?.loopNames?.[0] ||
+    (isPnsTemplate ? "keluarga" : "keluarga_loop");
+  const resolvedAtasanTutam =
+    signerRes?.signer?.tutam || signerRes?.signer?.jabatan || "-";
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+    <div ref={wizardTopRef} style={{ display: "flex", flexDirection: "column", gap: 20 }}>
       {boot.migrationPending ? (
         <div className="kp4-alert kp4-alert-warning">
           <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
@@ -738,7 +817,32 @@ export function Kp4BuatWizard({
         </div>
       ) : null}
 
-      {editingId && activePengajuan?.catatan_perbaikan ? (
+      {isRemaking && editingId ? (
+        <div
+          className="kp4-alert kp4-alert-warning"
+          style={{ alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}
+        >
+          <div style={{ display: "flex", alignItems: "flex-start", gap: 10, flex: 1, minWidth: 240 }}>
+            <RotateCcw size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+            <div>
+              <strong>Mode Buat Ulang Aktif (Tahun {tahun}):</strong> Formulir telah diisi otomatis
+              menggunakan data sebelumnya. Saat Anda menekan <strong>Generate Dokumen</strong> atau{" "}
+              <strong>Simpan Draft</strong>, data baru akan{" "}
+              <strong>menggantikan data lama pada baris riwayat yang sama</strong> (tidak membuat
+              baris baru).
+            </div>
+          </div>
+          <button
+            type="button"
+            className="kp4-btn kp4-btn-sm"
+            onClick={resetFormNew}
+          >
+            Batal Buat Ulang
+          </button>
+        </div>
+      ) : null}
+
+      {editingId && !isRemaking && activePengajuan?.catatan_perbaikan ? (
         <div className="kp4-alert kp4-alert-danger">
           <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
           <div>
@@ -756,14 +860,15 @@ export function Kp4BuatWizard({
           { num: 4 as const, title: "Status & Penyelesaian", sub: "TTD Atasan / Hardfile Selesai" },
         ].map((s) => {
           const isSubmittedOrFinal = Boolean(
-            activePengajuan &&
+            !isRemaking &&
+              activePengajuan &&
               ["menunggu_ttd_atasan", "menunggu_review_atasan", "disetujui", "selesai"].includes(
                 activePengajuan.status
               )
           );
           const canJump =
             (s.num <= 2 && !isSubmittedOrFinal) ||
-            (s.num === 3 && Boolean(activePengajuan) && !isSubmittedOrFinal) ||
+            (s.num === 3 && Boolean(activePengajuan) && !isSubmittedOrFinal && !isRemaking) ||
             (s.num === 4 && isSubmittedOrFinal);
           return (
             <button
@@ -1126,7 +1231,7 @@ export function Kp4BuatWizard({
                       : emp.jenis_peg || "-"}
                 </strong>
                 {signerRes?.ok && signerRes.signer
-                  ? ` · Atasan: ${signerRes.signer.nama_lengkap} (${signerRes.targetRoleLabel})`
+                  ? ` · Atasan: ${signerRes.signer.nama_lengkap} (${resolvedAtasanTutam})`
                   : ""}
                 ).
               </div>
@@ -1145,17 +1250,26 @@ export function Kp4BuatWizard({
           <div className="kp4-profile-grid" style={{ marginBottom: 20 }}>
             {[
               ["Nama Lengkap", emp.nama_lengkap || emp.nama || "-"],
-              [boot.templateCategory === "PNS" ? "NIP" : "NIP / NPPU / NUPK", emp.nip],
+              [isPnsTemplate ? "NIP" : "NIP / NPPU / NUPK", emp.nip],
               [
                 "Tempat, Tanggal Lahir",
                 [emp.tmp_lhr, formatDisplayDateId(emp.tgl_lhr)].filter(Boolean).join(", ") || "-",
               ],
               ["Jenis Kelamin / Agama", `${emp.jns_kel || "-"} / ${emp.agama || "-"}`],
               ["Jenis / Status Pegawai", `${emp.jenis_peg || "-"} · ${emp.status_kepegawaian || "-"}`],
-              ["Pangkat / Golongan", [emp.pangkat, emp.golongan].filter(Boolean).join(" / ") || "-"],
+              [
+                isPnsTemplate ? "Pangkat / Golongan (PNS)" : "Pangkat / Golongan Setara (PTU)",
+                [emp.pangkat, emp.golongan].filter(Boolean).join(" / ") || "-",
+              ],
               ["Jabatan", emp.jabatan || "-"],
               ["Unit Kerja II", emp.unit_es_ii || "-"],
               ["Unit Kerja III / IV", [emp.unit_es_iii, emp.unit_es_iv].filter(Boolean).join(" — ") || "-"],
+              [
+                `Pimpinan Unit Kerja (${formatTemplateTags("pimpinan_unit_kerja", ["pimpinan_unit_kerja"])})`,
+                signerRes?.ok && signerRes.signer
+                  ? `${resolvedAtasanTutam} — ${signerRes.signer.nama_lengkap}`
+                  : "-",
+              ],
             ].map(([lbl, val]) => (
               <div key={lbl} className="kp4-kv-box">
                 <div className="kp4-kv-label">{lbl}</div>
@@ -1167,22 +1281,23 @@ export function Kp4BuatWizard({
           {/* Input Kekurangan Placeholder Sesuai Template */}
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, margin: "0 0 12px" }}>
             <h4 style={{ margin: 0, fontSize: 14.5, fontWeight: 700 }}>
-              Isian Placeholder Template KP4 (Kolom Kosong Otomatis &ldquo;-&rdquo;)
+              Isian Kolom Sesuai Placeholder Template{" "}
+              {isPnsTemplate ? "KP4 PNS" : "KP4 Pegawai Tetap Undip Non ASN"} (Kosong = &ldquo;-&rdquo;)
             </h4>
-            {boot.templatePlaceholders && boot.templatePlaceholders.allKeys.length > 0 ? (
+            {templatePlaceholders && templatePlaceholders.allKeys.length > 0 ? (
               <span className="kp4-badge-opt">
-                {boot.templatePlaceholders.allKeys.length} placeholder terdeteksi pada template aktif
+                {templatePlaceholders.allKeys.length} placeholder tersinkron dengan template aktif
               </span>
             ) : null}
           </div>
 
-          {boot.templatePlaceholders && boot.templatePlaceholders.bracketWarnings.length > 0 ? (
+          {templatePlaceholders && templatePlaceholders.bracketWarnings.length > 0 ? (
             <div className="kp4-alert kp4-alert-warning" style={{ marginBottom: 14 }}>
               <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: 2 }} />
               <div style={{ fontSize: 12.5 }}>
                 <strong>Catatan Format Template Google Docs:</strong> Ditemukan penulisan kurung
                 siku{" "}
-                {boot.templatePlaceholders.bracketWarnings.map((k, idx) => (
+                {templatePlaceholders.bracketWarnings.map((k, idx) => (
                   <React.Fragment key={k}>
                     {idx > 0 ? ", " : ""}
                     <code>{`[${k}]`}</code>
@@ -1216,7 +1331,9 @@ export function Kp4BuatWizard({
                 onChange={(e) => setNik(e.target.value.replace(/[^0-9]/g, "").slice(0, 16))}
               />
               <div className="kp4-nik-helper-row">
-                <span className="kp4-helper">Tersinkron otomatis dengan input NIK Tahap 1.</span>
+                <span className="kp4-helper">
+                  Tersinkron Tahap 1 · Placeholder: <code>{formatTemplateTags("nik", ["nik"])}</code>
+                </span>
                 <span className={`kp4-nik-counter${nik.length === 16 ? " is-complete" : ""}`}>
                   {nik.length}/16 digit
                 </span>
@@ -1244,77 +1361,98 @@ export function Kp4BuatWizard({
                 <option value="Cerai Hidup">Cerai Hidup</option>
                 <option value="Cerai Mati">Cerai Mati</option>
               </select>
-            </div>
-
-            <div className="kp4-field">
-              <div className="kp4-label-row">
-                <label className="kp4-label" htmlFor="kp4MkgTahun">
-                  Masa Kerja Golongan (MKG)
-                </label>
-                <span className="kp4-badge-opt">Opsional</span>
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <input
-                    id="kp4MkgTahun"
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={2}
-                    className="kp4-input"
-                    placeholder="0"
-                    aria-label="Masa Kerja Golongan (Tahun)"
-                    value={masaKerjaTahun}
-                    onChange={(e) => setMasaKerjaTahun(e.target.value.replace(/[^0-9]/g, "").slice(0, 2))}
-                  />
-                  <span style={{ fontSize: 12.5, color: "var(--text-muted)", whiteSpace: "nowrap" }}>
-                    tahun
-                  </span>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <input
-                    id="kp4MkgBulan"
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={2}
-                    className="kp4-input"
-                    placeholder="0"
-                    aria-label="Masa Kerja Golongan (Bulan)"
-                    value={masaKerjaBulan}
-                    onChange={(e) => {
-                      const d = e.target.value.replace(/[^0-9]/g, "").slice(0, 2);
-                      if (!d || Number(d) <= 11) setMasaKerjaBulan(d);
-                    }}
-                  />
-                  <span style={{ fontSize: 12.5, color: "var(--text-muted)", whiteSpace: "nowrap" }}>
-                    bulan
-                  </span>
-                </div>
-              </div>
               <span className="kp4-helper">
-                Mengisi placeholder <code>{"{{masa_kerja_tahun}}"}</code> &amp;{" "}
-                <code>{"{{masa_kerja_bulan}}"}</code> (kosong = <code>-</code>).
+                Placeholder: <code>{formatTemplateTags("status_perkawinan", ["status_perkawinan"])}</code>
               </span>
             </div>
 
-            <div className="kp4-field">
-              <div className="kp4-label-row">
-                <label className="kp4-label" htmlFor="kp4Kota">
-                  Kota Penandatanganan
-                </label>
-                <span className="kp4-badge-opt">Default Semarang</span>
+            {hasTemplateField("mkg_tahun") ||
+            hasTemplateField("mkg_bulan") ||
+            Boolean(masaKerjaTahun || masaKerjaBulan) ? (
+              <div className="kp4-field">
+                <div className="kp4-label-row">
+                  <label className="kp4-label" htmlFor="kp4MkgTahun">
+                    Masa Kerja Golongan (MKG)
+                  </label>
+                  <span className="kp4-badge-opt">Opsional</span>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <input
+                      id="kp4MkgTahun"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={2}
+                      className="kp4-input"
+                      placeholder="0"
+                      aria-label="Masa Kerja Golongan (Tahun)"
+                      value={masaKerjaTahun}
+                      onChange={(e) => setMasaKerjaTahun(e.target.value.replace(/[^0-9]/g, "").slice(0, 2))}
+                    />
+                    <span style={{ fontSize: 12.5, color: "var(--text-muted)", whiteSpace: "nowrap" }}>
+                      tahun
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <input
+                      id="kp4MkgBulan"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={2}
+                      className="kp4-input"
+                      placeholder="0"
+                      aria-label="Masa Kerja Golongan (Bulan)"
+                      value={masaKerjaBulan}
+                      onChange={(e) => {
+                        const d = e.target.value.replace(/[^0-9]/g, "").slice(0, 2);
+                        if (!d || Number(d) <= 11) setMasaKerjaBulan(d);
+                      }}
+                    />
+                    <span style={{ fontSize: 12.5, color: "var(--text-muted)", whiteSpace: "nowrap" }}>
+                      bulan
+                    </span>
+                  </div>
+                </div>
+                <span className="kp4-helper">
+                  Placeholder:{" "}
+                  <code>
+                    {Array.from(
+                      new Set([
+                        ...(matchedFieldTags.mkg_tahun || ["masa_kerja_tahun"]),
+                        ...(matchedFieldTags.mkg_bulan || ["masa_kerja_bulan"]),
+                      ])
+                    )
+                      .map((t) => `{{${t}}}`)
+                      .join(" & ")}
+                  </code>{" "}
+                  (kosong = <code>-</code>).
+                </span>
               </div>
-              <input
-                id="kp4Kota"
-                type="text"
-                className="kp4-input"
-                placeholder="Semarang"
-                value={kotaTtd}
-                onChange={(e) => setKotaTtd(e.target.value)}
-              />
-              <span className="kp4-helper">
-                Mengisi <code>{"{{kota}}"}</code> / <code>{"{{kota_ttd}}"}</code> sebelum tanggal surat.
-              </span>
-            </div>
+            ) : null}
+
+            {hasTemplateField("kota_ttd") ? (
+              <div className="kp4-field">
+                <div className="kp4-label-row">
+                  <label className="kp4-label" htmlFor="kp4Kota">
+                    Kota Penandatanganan
+                  </label>
+                  <span className="kp4-badge-opt">Default Semarang</span>
+                </div>
+                <input
+                  id="kp4Kota"
+                  type="text"
+                  className="kp4-input"
+                  placeholder="Semarang"
+                  value={kotaTtd}
+                  onChange={(e) => setKotaTtd(e.target.value)}
+                />
+                <span className="kp4-helper">
+                  Placeholder:{" "}
+                  <code>{formatTemplateTags("kota_ttd", ["kota", "kota_ttd"])}</code> sebelum tanggal
+                  surat.
+                </span>
+              </div>
+            ) : null}
 
             <div className="kp4-field kp4-field-full">
               <div className="kp4-subpanel">
@@ -1323,6 +1461,37 @@ export function Kp4BuatWizard({
                   <span className="kp4-badge-req">Gaji Pokok Wajib</span>
                 </div>
                 <div className="kp4-form-grid">
+                  {hasTemplateField("dasar_gaji") || Boolean(dasarGaji) ? (
+                    <div className="kp4-field">
+                      <div className="kp4-label-row">
+                        <label className="kp4-label" htmlFor="kp4DasarGaji">
+                          Digaji Menurut (Dasar Peraturan Gaji)
+                        </label>
+                        <span className="kp4-badge-opt">Opsional</span>
+                      </div>
+                      <input
+                        id="kp4DasarGaji"
+                        type="text"
+                        autoComplete="off"
+                        className="kp4-input"
+                        placeholder={
+                          isPnsTemplate
+                            ? "Contoh: PP Nomor 5 Tahun 2024"
+                            : "Contoh: Perek Nomor 1 Tahun 2026"
+                        }
+                        value={dasarGaji}
+                        onChange={(e) => setDasarGaji(e.target.value)}
+                      />
+                      <span className="kp4-helper">
+                        Placeholder:{" "}
+                        <code>
+                          {formatTemplateTags("dasar_gaji", ["dasar_gaji", "digaji_menurut"])}
+                        </code>
+                        .
+                      </span>
+                    </div>
+                  ) : null}
+
                   <div className="kp4-field">
                     <div className="kp4-label-row">
                       <label className="kp4-label" htmlFor="kp4Gaji">
@@ -1342,51 +1511,62 @@ export function Kp4BuatWizard({
                       required
                     />
                     <span className="kp4-helper">
-                      Ketik angka nominal. Format Rupiah (<code>Rp</code>) diterapkan otomatis untuk{" "}
-                      <code>{"{{gaji_pokok}}"}</code>.
+                      Format Rupiah (<code>Rp</code>) otomatis · Placeholder:{" "}
+                      <code>{formatTemplateTags("gaji_pokok", ["gaji_pokok"])}</code>.
                     </span>
                   </div>
 
-                  <div className="kp4-field">
-                    <div className="kp4-label-row">
-                      <label className="kp4-label" htmlFor="kp4TmtGaji">
-                        Mulai / TMT Gaji Pokok
-                      </label>
-                      <span className="kp4-badge-opt">Opsional</span>
+                  {hasTemplateField("tmt_gaji") || Boolean(tmtGajiPokok) ? (
+                    <div className="kp4-field">
+                      <div className="kp4-label-row">
+                        <label className="kp4-label" htmlFor="kp4TmtGaji">
+                          Mulai / TMT Gaji Pokok
+                        </label>
+                        <span className="kp4-badge-opt">Opsional</span>
+                      </div>
+                      <input
+                        id="kp4TmtGaji"
+                        type="date"
+                        className="kp4-input"
+                        value={tmtGajiPokok}
+                        onChange={(e) => setTmtGajiPokok(e.target.value)}
+                      />
+                      <span className="kp4-helper">
+                        Placeholder:{" "}
+                        <code>
+                          {formatTemplateTags("tmt_gaji", ["tmt_gaji", "mulai_gaji"])}
+                        </code>
+                        .
+                      </span>
                     </div>
-                    <input
-                      id="kp4TmtGaji"
-                      type="date"
-                      className="kp4-input"
-                      value={tmtGajiPokok}
-                      onChange={(e) => setTmtGajiPokok(e.target.value)}
-                    />
-                    <span className="kp4-helper">
-                      Mengisi <code>{"{{tmt_gaji}}"}</code> / <code>{"{{mulai_gaji}}"}</code> pada
-                      kolom &ldquo;dengan gaji pokok ... mulai ...&rdquo;.
-                    </span>
-                  </div>
+                  ) : null}
 
-                  <div className="kp4-field">
-                    <div className="kp4-label-row">
-                      <label className="kp4-label" htmlFor="kp4PekerjaanSampingan">
-                        Bekerja Pula Sebagai (Jabatan Sampingan)
-                      </label>
-                      <span className="kp4-badge-opt">Opsional</span>
+                  {hasTemplateField("pekerjaan_sampingan") || Boolean(pekerjaanSampingan) ? (
+                    <div className="kp4-field">
+                      <div className="kp4-label-row">
+                        <label className="kp4-label" htmlFor="kp4PekerjaanSampingan">
+                          Bekerja Pula Sebagai (Jabatan Sampingan)
+                        </label>
+                        <span className="kp4-badge-opt">Opsional</span>
+                      </div>
+                      <input
+                        id="kp4PekerjaanSampingan"
+                        type="text"
+                        autoComplete="off"
+                        className="kp4-input"
+                        placeholder="Kosongkan jika tidak ada (otomatis '-')"
+                        value={pekerjaanSampingan}
+                        onChange={(e) => setPekerjaanSampingan(e.target.value)}
+                      />
+                      <span className="kp4-helper">
+                        Placeholder:{" "}
+                        <code>
+                          {formatTemplateTags("pekerjaan_sampingan", ["pekerjaan_sampingan"])}
+                        </code>
+                        .
+                      </span>
                     </div>
-                    <input
-                      id="kp4PekerjaanSampingan"
-                      type="text"
-                      autoComplete="off"
-                      className="kp4-input"
-                      placeholder="Kosongkan jika tidak ada (otomatis '-')"
-                      value={pekerjaanSampingan}
-                      onChange={(e) => setPekerjaanSampingan(e.target.value)}
-                    />
-                    <span className="kp4-helper">
-                      Mengisi <code>{"{{pekerjaan_sampingan}}"}</code> pada poin 12.a.
-                    </span>
-                  </div>
+                  ) : null}
 
                   <div className="kp4-field">
                     <div className="kp4-label-row">
@@ -1406,8 +1586,11 @@ export function Kp4BuatWizard({
                       onChange={(e) => setPenghasilanSampingan(formatRupiahDisplay(e.target.value))}
                     />
                     <span className="kp4-helper">
-                      Boleh dikosongkan. Terformat Rupiah otomatis untuk{" "}
-                      <code>{"{{penghasilan_sampingan}}"}</code>.
+                      Terformat Rupiah otomatis · Placeholder:{" "}
+                      <code>
+                        {formatTemplateTags("penghasilan_sampingan", ["penghasilan_sampingan"])}
+                      </code>
+                      .
                     </span>
                   </div>
 
@@ -1429,8 +1612,8 @@ export function Kp4BuatWizard({
                       onChange={(e) => setGajiPensiun(formatRupiahDisplay(e.target.value))}
                     />
                     <span className="kp4-helper">
-                      Boleh dikosongkan. Terformat Rupiah otomatis untuk{" "}
-                      <code>{"{{gaji_pensiun}}"}</code>.
+                      Terformat Rupiah otomatis · Placeholder:{" "}
+                      <code>{formatTemplateTags("gaji_pensiun", ["gaji_pensiun"])}</code>.
                     </span>
                   </div>
                 </div>
@@ -1504,6 +1687,9 @@ export function Kp4BuatWizard({
                 value={alamat}
                 onChange={(e) => setAlamat(e.target.value)}
               />
+              <span className="kp4-helper">
+                Placeholder: <code>{formatTemplateTags("alamat", ["alamat"])}</code>.
+              </span>
             </div>
 
             {/* Susunan Keluarga (Sinkron Tabel 12.c Template KP4 PNS & PTU Non ASN) */}
@@ -1512,10 +1698,7 @@ export function Kp4BuatWizard({
                 <div className="kp4-subpanel-title">
                   <span>Susunan Keluarga (Tabel 12.c — Suami/Istri &amp; Anak)</span>
                   <span className="kp4-badge-opt">
-                    Loop:{" "}
-                    <code>
-                      {boot.templateCategory === "PNS" ? "{{#keluarga}}" : "{{#keluarga_loop}}"}
-                    </code>
+                    Loop: <code>{`{{#${activeLoopTag}}}`}</code>
                   </span>
                 </div>
 
@@ -1936,7 +2119,7 @@ export function Kp4BuatWizard({
                 onClick={() => void handleSaveDraft()}
               >
                 <Save size={15} />
-                <span>Simpan Draft</span>
+                <span>{isRemaking ? "Simpan Draft (Ganti Data Lama)" : "Simpan Draft"}</span>
               </button>
               <button
                 type="button"
@@ -1949,7 +2132,11 @@ export function Kp4BuatWizard({
                 ) : (
                   <FileCheck2 size={15} />
                 )}
-                <span>Generate Dokumen &amp; Lanjut TTD</span>
+                <span>
+                  {isRemaking
+                    ? "Buat Ulang & Generate Dokumen"
+                    : "Generate Dokumen & Lanjut TTD"}
+                </span>
                 <ArrowRight size={15} />
               </button>
             </div>
@@ -2110,7 +2297,9 @@ export function Kp4BuatWizard({
                         </div>
                       </td>
                       <td style={{ fontSize: 12, whiteSpace: "nowrap" }}>
-                        {formatIdDateTime(row.submitted_at || row.created_at)}
+                        {formatIdDateTime(
+                          row.submitted_at || row.dokumen_generated_at || row.updated_at || row.created_at
+                        )}
                       </td>
                       <td>
                         <span className={st.className}>
@@ -2139,6 +2328,7 @@ export function Kp4BuatWizard({
                               className="kp4-btn kp4-btn-sm"
                               onClick={() => {
                                 setEditingId(row.id);
+                                setIsRemaking(false);
                                 setActivePengajuan(row);
                                 setPengusulSigned(Boolean(row.has_pengusul_signature));
                                 setStep(4);
@@ -2148,6 +2338,15 @@ export function Kp4BuatWizard({
                               <span>Pantau</span>
                             </button>
                           )}
+                          <button
+                            type="button"
+                            className="kp4-btn kp4-btn-sm"
+                            onClick={() => handleRemakeSubmission(row)}
+                            title="Buat ulang KP4 dengan data yang sama dan menggantikan data lama pada baris ini"
+                          >
+                            <RotateCcw size={13} />
+                            <span>Buat Ulang</span>
+                          </button>
                           {row.status !== "draft" ? (
                             <button
                               type="button"

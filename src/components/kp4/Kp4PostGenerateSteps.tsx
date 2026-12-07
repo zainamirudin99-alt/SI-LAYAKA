@@ -155,7 +155,8 @@ export function Kp4Step3PostGenerate({
   const showPad = !pengusulSigned || editingSig;
   const resolvedAtasanNama = signerRes?.signer?.nama_lengkap || pengajuan.atasan_nama;
   const resolvedAtasanNip = signerRes?.signer?.nip || pengajuan.atasan_nip;
-  const resolvedAtasanJabatan = signerRes?.signer?.jabatan || pengajuan.atasan_jabatan;
+  const resolvedAtasanJabatan =
+    signerRes?.signer?.tutam || signerRes?.signer?.jabatan || pengajuan.atasan_jabatan;
   const resolvedAtasanUnit = signerRes?.signer?.unit_kerja || pengajuan.atasan_unit;
   const canForwardAtasan = Boolean(signerRes?.ok && signerRes.signer);
   const jenisLabel =

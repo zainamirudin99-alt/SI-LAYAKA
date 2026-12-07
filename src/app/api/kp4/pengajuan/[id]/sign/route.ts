@@ -356,12 +356,29 @@ export async function POST(
       template = (tRow as Kp4TemplateRecord | null) || null;
     }
 
+    const resolvedAtasanTutam =
+      signerRes.signer?.tutam || signerRes.signer?.jabatan || existing.atasan_jabatan || null;
+    const existingResolutionMeta =
+      existing.atasan_resolution_meta && typeof existing.atasan_resolution_meta === "object"
+        ? (existing.atasan_resolution_meta as Record<string, unknown>)
+        : {};
+    const nextResolutionMeta = {
+      ...existingResolutionMeta,
+      employeeCategory: signerRes.employeeCategory,
+      employeeTier: signerRes.employeeTier,
+      targetRoleLabel: signerRes.targetRoleLabel,
+      resolvedCode: signerRes.code,
+      atasanTutam: resolvedAtasanTutam,
+    };
+
     const docRecord: Kp4PengajuanDocRecord = {
       ...existing,
       atasan_nip: signerRes.signer?.nip || existing.atasan_nip,
       atasan_nama: signerRes.signer?.nama_lengkap || existing.atasan_nama,
-      atasan_jabatan: signerRes.signer?.jabatan || existing.atasan_jabatan,
+      atasan_jabatan: resolvedAtasanTutam,
+      atasan_tutam: resolvedAtasanTutam,
       atasan_unit: signerRes.signer?.unit_kerja || existing.atasan_unit,
+      atasan_resolution_meta: nextResolutionMeta,
     };
 
     const needsRegenerate =
@@ -399,10 +416,11 @@ export async function POST(
         .update({
           atasan_nip: signerRes.signer?.nip || existing.atasan_nip,
           atasan_nama: signerRes.signer?.nama_lengkap || existing.atasan_nama,
-          atasan_jabatan: signerRes.signer?.jabatan || existing.atasan_jabatan,
+          atasan_jabatan: resolvedAtasanTutam,
           atasan_unit: signerRes.signer?.unit_kerja || existing.atasan_unit,
           atasan_level: signerRes.signer?.level || existing.atasan_level,
           atasan_source: signerRes.signer?.source || existing.atasan_source,
+          atasan_resolution_meta: nextResolutionMeta,
           status: "menunggu_ttd_pengusul",
           dokumen_docx_path: generated.docxPath,
           dokumen_pdf_path: generated.pdfPath,
@@ -464,10 +482,11 @@ export async function POST(
       .update({
         atasan_nip: signerRes.signer!.nip,
         atasan_nama: signerRes.signer!.nama_lengkap,
-        atasan_jabatan: signerRes.signer!.jabatan,
+        atasan_jabatan: resolvedAtasanTutam || signerRes.signer!.jabatan,
         atasan_unit: signerRes.signer!.unit_kerja,
         atasan_level: signerRes.signer!.level,
         atasan_source: signerRes.signer!.source,
+        atasan_resolution_meta: nextResolutionMeta,
         data_tambahan: {
           ...existingExtra,
           jalur_ttd: "atasan_digital",
@@ -508,7 +527,7 @@ export async function POST(
         actor_nip: user.nip,
         actor_nama: existing.nama_lengkap,
         actor_role: user.roleNormalized,
-        catatan: `Dokumen KP4 bertanda tangan pengusul diteruskan ke atasan langsung: ${signerRes.signer!.nama_lengkap} (${signerRes.signer!.jabatan}).`,
+        catatan: `Dokumen KP4 bertanda tangan pengusul diteruskan ke atasan langsung: ${signerRes.signer!.nama_lengkap} (${resolvedAtasanTutam || signerRes.signer!.jabatan}).`,
         meta: {
           jalur_ttd: "atasan_digital",
           signature_hash: activeSigHash,
@@ -532,7 +551,7 @@ export async function POST(
 
     return kp4Json({
       success: true,
-      message: `Dokumen bertanda tangan pengusul berhasil diteruskan ke atasan langsung: ${signerRes.signer!.nama_lengkap} (${signerRes.signer!.jabatan}). Status: Menunggu Tanda Tangan Atasan.`,
+      message: `Dokumen bertanda tangan pengusul berhasil diteruskan ke atasan langsung: ${signerRes.signer!.nama_lengkap} (${resolvedAtasanTutam || signerRes.signer!.jabatan}). Status: Menunggu Tanda Tangan Atasan.`,
       pengajuan: { ...updated, has_pengusul_signature: true },
       hasPengusulSignature: true,
       signatureHash: activeSigHash,

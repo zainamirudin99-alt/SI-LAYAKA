@@ -153,6 +153,9 @@ export async function POST(req: NextRequest) {
     const initialStatus: Kp4Status = isDraft ? "draft" : "menunggu_ttd_pengusul";
     const nowIso = new Date().toISOString();
 
+    const resolvedAtasanTutam =
+      signerRes.signer?.tutam || signerRes.signer?.jabatan || null;
+
     const { data: created, error: insertErr } = await db
       .from("kp4_pengajuan")
       .insert({
@@ -185,7 +188,7 @@ export async function POST(req: NextRequest) {
         template_tipe: activeTemplate?.tipe || "builtin",
         atasan_nip: signerRes.signer?.nip || null,
         atasan_nama: signerRes.signer?.nama_lengkap || null,
-        atasan_jabatan: signerRes.signer?.jabatan || null,
+        atasan_jabatan: resolvedAtasanTutam,
         atasan_unit: signerRes.signer?.unit_kerja || null,
         atasan_level: signerRes.signer?.level || null,
         atasan_source: signerRes.signer?.source || null,
@@ -194,6 +197,7 @@ export async function POST(req: NextRequest) {
           employeeTier: signerRes.employeeTier,
           targetRoleLabel: signerRes.targetRoleLabel,
           resolvedCode: signerRes.code,
+          atasanTutam: resolvedAtasanTutam,
         },
         status: initialStatus,
         dokumen_filename_base: filenameBase,

@@ -2,10 +2,11 @@ import type { NextRequest } from "next/server";
 import {
   canEditKp4Pengajuan,
   canReadKp4Pengajuan,
+  canRemakeKp4Pengajuan,
   getKp4AuthenticatedUser,
   resolveUserKp4Access,
 } from "@/lib/kp4/auth";
-import type { Kp4Status } from "@/lib/kp4/constants";
+import { classifyKp4TemplateCategory, type Kp4Status } from "@/lib/kp4/constants";
 import { getKp4Supabase, logKp4Activity, logKp4StatusChange } from "@/lib/kp4/db";
 import {
   buildKp4ExtraProfile,
@@ -113,22 +114,28 @@ export async function PATCH(
       return kp4Json({ success: false, message: "Pengajuan KP4 tidak ditemukan." }, 404);
     }
 
-    if (!canEditKp4Pengajuan(user, existing)) {
-      return kp4Json(
-        {
-          success: false,
-          message:
-            "Pengajuan ini tidak dapat diubah (hanya pengusul pemilik yang dapat mengedit saat status Draft, Menunggu TTD Pengusul, atau Dikembalikan untuk Perbaikan).",
-        },
-        403
-      );
-    }
-
     let body: Record<string, unknown>;
     try {
       body = (await req.json()) as Record<string, unknown>;
     } catch {
       return kp4Json({ success: false, message: "Payload JSON tidak valid." }, 400);
+    }
+
+    const isRemake = body.remake === true || body.remake === "true";
+    const canModify = isRemake
+      ? canRemakeKp4Pengajuan(user, existing)
+      : canEditKp4Pengajuan(user, existing);
+
+    if (!canModify) {
+      return kp4Json(
+        {
+          success: false,
+          message: isRemake
+            ? "Hanya pengusul pemilik pengajuan yang dapat membuat ulang baris pengajuan KP4 ini."
+            : "Pengajuan ini tidak dapat diubah (hanya pengusul pemilik yang dapat mengedit saat status Draft, Menunggu TTD Pengusul, atau Dikembalikan untuk Perbaikan).",
+        },
+        403
+      );
     }
 
     const employee = await fetchEmployeeFromDataUtama(db, user.nip);
@@ -164,45 +171,103 @@ export async function PATCH(
 
     const nextStatus: Kp4Status = isDraft ? "draft" : "menunggu_ttd_pengusul";
     const nowIso = new Date().toISOString();
-    const activeTemplate = await fetchActiveKp4Template(db, existing.kategori_template);
+    const effectiveCategory =
+      classifyKp4TemplateCategory(employee.status_kepegawaian) || existing.kategori_template;
+    const activeTemplate = await fetchActiveKp4Template(db, effectiveCategory);
+    const resolvedAtasanTutam =
+      signerRes.signer?.tutam || signerRes.signer?.jabatan || existing.atasan_jabatan || null;
+    const existingResolutionMeta =
+      existing.atasan_resolution_meta && typeof existing.atasan_resolution_meta === "object"
+        ? (existing.atasan_resolution_meta as Record<string, unknown>)
+        : {};
+    const nextResolutionMeta = {
+      ...existingResolutionMeta,
+      employeeCategory: signerRes.employeeCategory,
+      employeeTier: signerRes.employeeTier,
+      targetRoleLabel: signerRes.targetRoleLabel,
+      resolvedCode: signerRes.code,
+      atasanTutam: resolvedAtasanTutam,
+    };
+
+    const updatePayload: Record<string, unknown> = {
+      tahun: validated.data.tahun,
+      link_kp4_lama: validated.data.link_kp4_lama,
+      perempuan_tanggung_suami_ortu: validated.data.perempuan_tanggung_suami_ortu,
+      link_cortex_pajak: validated.data.link_cortex_pajak,
+      ada_perubahan_data: validated.data.ada_perubahan_data,
+      dokumen_pendukung: validated.data.dokumen_pendukung,
+      data_tambahan: validated.data.data_tambahan,
+      template_id: activeTemplate?.source === "kp4_templates" ? activeTemplate.id : existing.template_id,
+      template_nama: activeTemplate?.nama || existing.template_nama,
+      template_tipe: activeTemplate?.tipe || existing.template_tipe,
+      atasan_nip: signerRes.signer?.nip || existing.atasan_nip,
+      atasan_nama: signerRes.signer?.nama_lengkap || existing.atasan_nama,
+      atasan_jabatan: resolvedAtasanTutam,
+      atasan_unit: signerRes.signer?.unit_kerja || existing.atasan_unit,
+      atasan_level: signerRes.signer?.level || existing.atasan_level,
+      atasan_source: signerRes.signer?.source || existing.atasan_source,
+      atasan_resolution_meta: nextResolutionMeta,
+      status: nextStatus,
+      updated_at: nowIso,
+    };
+
+    if (isRemake) {
+      updatePayload.nama_lengkap = String(
+        employee.nama_lengkap || employee.nama || existing.nama_lengkap || user.nip
+      ).trim();
+      updatePayload.jns_kel = employee.jns_kel || existing.jns_kel || null;
+      updatePayload.jenis_peg = employee.jenis_peg || existing.jenis_peg || null;
+      updatePayload.status_kepegawaian =
+        employee.status_kepegawaian || existing.status_kepegawaian || null;
+      updatePayload.kategori_template = effectiveCategory;
+      updatePayload.pangkat = employee.pangkat || null;
+      updatePayload.golongan = employee.golongan || null;
+      updatePayload.jabatan = employee.jabatan || null;
+      updatePayload.unit_es_ii = employee.unit_es_ii || null;
+      updatePayload.unit_es_iii = employee.unit_es_iii || null;
+      updatePayload.unit_es_iv = employee.unit_es_iv || null;
+      updatePayload.prodi = employee.unit_es_iv || employee.unit_es_iii || null;
+      updatePayload.catatan_perbaikan = null;
+      updatePayload.submitted_at = null;
+      updatePayload.approved_at = null;
+      updatePayload.completed_at = null;
+      updatePayload.dokumen_docx_path = null;
+      updatePayload.dokumen_pdf_path = null;
+      updatePayload.dokumen_gdocs_url = null;
+      updatePayload.dokumen_gdocs_id = null;
+      updatePayload.dokumen_sha256 = null;
+      updatePayload.dokumen_generated_at = null;
+    }
 
     const { data: updated, error: updErr } = await db
       .from("kp4_pengajuan")
-      .update({
-        tahun: validated.data.tahun,
-        link_kp4_lama: validated.data.link_kp4_lama,
-        perempuan_tanggung_suami_ortu: validated.data.perempuan_tanggung_suami_ortu,
-        link_cortex_pajak: validated.data.link_cortex_pajak,
-        ada_perubahan_data: validated.data.ada_perubahan_data,
-        dokumen_pendukung: validated.data.dokumen_pendukung,
-        data_tambahan: validated.data.data_tambahan,
-        template_id: activeTemplate?.source === "kp4_templates" ? activeTemplate.id : existing.template_id,
-        template_nama: activeTemplate?.nama || existing.template_nama,
-        template_tipe: activeTemplate?.tipe || existing.template_tipe,
-        atasan_nip: signerRes.signer?.nip || existing.atasan_nip,
-        atasan_nama: signerRes.signer?.nama_lengkap || existing.atasan_nama,
-        atasan_jabatan: signerRes.signer?.jabatan || existing.atasan_jabatan,
-        atasan_unit: signerRes.signer?.unit_kerja || existing.atasan_unit,
-        atasan_level: signerRes.signer?.level || existing.atasan_level,
-        atasan_source: signerRes.signer?.source || existing.atasan_source,
-        status: nextStatus,
-        updated_at: nowIso,
-      })
+      .update(updatePayload)
       .eq("id", id)
       .select("*")
       .single();
 
     if (updErr) throw updErr;
 
-    let finalRow = updated;
-    if (!isDraft) {
-      // Data pengajuan diperbarui -> nonaktifkan TTD pengusul lama agar dokumen yang ditandatangani selalu versi terbaru
+    if (isRemake) {
+      // Buat ulang pada baris yang sama -> nonaktifkan seluruh TTD lama (pengusul & atasan)
       await db
         .from("kp4_signatures")
         .update({ is_active: false })
         .eq("pengajuan_id", id)
-        .eq("signer_role", "pengusul")
         .eq("is_active", true);
+    }
+
+    let finalRow = updated;
+    if (!isDraft) {
+      if (!isRemake) {
+        // Data pengajuan diperbarui -> nonaktifkan TTD pengusul lama agar dokumen yang ditandatangani selalu versi terbaru
+        await db
+          .from("kp4_signatures")
+          .update({ is_active: false })
+          .eq("pengajuan_id", id)
+          .eq("signer_role", "pengusul")
+          .eq("is_active", true);
+      }
 
       const gen = await generateAndStoreKp4Document({
         db,
@@ -231,7 +296,7 @@ export async function PATCH(
       if (syncedRow) finalRow = syncedRow;
     }
 
-    if (existing.status !== nextStatus) {
+    if (isRemake || existing.status !== nextStatus) {
       await logKp4StatusChange(db, {
         pengajuan_id: id,
         from_status: existing.status,
@@ -239,18 +304,43 @@ export async function PATCH(
         actor_nip: user.nip,
         actor_nama: existing.nama_lengkap,
         actor_role: user.roleNormalized,
-        catatan:
-          existing.status === "dikembalikan_perbaikan"
+        catatan: isRemake
+          ? isDraft
+            ? "Pengusul membuat ulang KP4 pada baris yang sama (disimpan sebagai draft, menggantikan data lama)."
+            : "Pengusul membuat ulang KP4 pada baris yang sama (data lama diganti dan dokumen terbaru digenerate)."
+          : existing.status === "dikembalikan_perbaikan"
             ? "Pengusul memperbarui data berdasarkan catatan perbaikan dan menghasilkan dokumen terbaru."
             : "Pembaruan pengajuan dan generate ulang dokumen KP4.",
       });
     }
 
+    if (isRemake) {
+      await logKp4Activity(db, {
+        event_type: "pengajuan_remade",
+        actor_nip: user.nip,
+        actor_nama: existing.nama_lengkap || user.nama || user.nip,
+        actor_role: user.roleNormalized,
+        target_id: id,
+        summary: `Pengusul membuat ulang KP4 tahun ${validated.data.tahun} pada baris yang sama`,
+        details: {
+          previous_status: existing.status,
+          next_status: nextStatus,
+          tahun: validated.data.tahun,
+          kategori_template: effectiveCategory,
+        },
+      });
+    }
+
     return kp4Json({
       success: true,
-      message: isDraft
-        ? "Draft pengajuan KP4 berhasil diperbarui."
-        : "Data diperbarui dan dokumen KP4 terbaru berhasil digenerate.",
+      remade: isRemake,
+      message: isRemake
+        ? isDraft
+          ? "Draft KP4 buat ulang berhasil disimpan dan menggantikan data lama pada baris yang sama."
+          : "Pengajuan KP4 berhasil dibuat ulang pada baris yang sama dan dokumen terbaru telah digenerate."
+        : isDraft
+          ? "Draft pengajuan KP4 berhasil diperbarui."
+          : "Data diperbarui dan dokumen KP4 terbaru berhasil digenerate.",
       pengajuan: { ...finalRow, has_pengusul_signature: false },
       signerResolution: signerRes,
     });

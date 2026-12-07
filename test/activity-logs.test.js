@@ -31,6 +31,8 @@ registerHooks({
 
 const routes = require("../src/lib/routes.ts");
 const kp4Doc = require("../src/lib/kp4/document.ts");
+const kp4Signer = require("../src/lib/kp4/signer.ts");
+const kp4Perms = require("../src/lib/kp4/permissions.ts");
 const kp4SigImg = require("../src/lib/kp4/signature-image.ts");
 const logLib = require("../src/lib/logs/activity-log.ts");
 const zlib = require("node:zlib");
@@ -388,5 +390,181 @@ describe("Menu LOG (Khusus Super Admin) — RBAC, Posisi Sidebar & 4 Format Eksp
     assert.ok(!html.includes("<script>"));
     assert.ok(html.includes("&lt;script&gt;"));
     assert.ok(html.includes("LAPORAN LOG AKTIVITAS SISTEM"));
+  });
+});
+
+describe("KP4 — Nama Tutam {{pimpinan_unit_kerja}}, Sinkron Kolom Step 2 (PNS vs PTU) & Buat Ulang In-Place", () => {
+  it("resolveKp4SignerFromData mengisi signer.tutam dari detail_tutam / gabungan tutam+unit dan memetakan ke {{pimpinan_unit_kerja}}", () => {
+    const resTendik = kp4Signer.resolveKp4SignerFromData(
+      {
+        nip: "H.7.199505032024052001",
+        nama_lengkap: "Hikmia Rahadini",
+        jenis_peg: "Tendik",
+        status_kepegawaian: "Pegawai Undip Non ASN",
+        unit_es_ii: "Direktorat Organisasi dan Sumber Daya Manusia",
+        unit_es_iii: "Evaluasi dan Pengembangan Karier",
+        unit_es_iv: "Pengembangan Kompetensi",
+      },
+      {
+        tendikRows: [
+          {
+            nip: "197912142008101002",
+            nama_lengkap: "Muhammad Khamim, S.E.",
+            jabatan: "Supervisor",
+            jabatan_level: "supervisor",
+            detail_tutam: "Supervisor Pengembangan Kompetensi",
+            unit_es_ii: "Direktorat Organisasi dan Sumber Daya Manusia",
+            unit_kerja: "Pengembangan Kompetensi",
+            aktif: true,
+          },
+        ],
+        dosenRows: [],
+        atasanRows: [],
+        pimpinanRows: [],
+      }
+    );
+
+    assert.strictEqual(resTendik.ok, true);
+    assert.strictEqual(resTendik.signer.tutam, "Supervisor Pengembangan Kompetensi");
+
+    const resGenericFallback = kp4Signer.resolveKp4SignerFromData(
+      {
+        nip: "199001012020011001",
+        nama_lengkap: "Dosen Contoh",
+        jenis_peg: "Dosen",
+        status_kepegawaian: "PNS",
+        unit_es_ii: "Fakultas Teknik",
+        unit_es_iii: "Departemen Informatika",
+        unit_es_iv: "Prodi S1 Informatika",
+      },
+      {
+        tendikRows: [],
+        dosenRows: [
+          {
+            nip: "197505052000031001",
+            nama_lengkap: "Dr. Kaprodi Contoh",
+            jabatan: "Ketua Program Studi",
+            jabatan_level: "kaprodi",
+            detail_tutam: "",
+            unit_es_ii: "Fakultas Teknik",
+            prodi: "Prodi S1 Informatika",
+            aktif: true,
+          },
+        ],
+        atasanRows: [],
+        pimpinanRows: [],
+      }
+    );
+
+    assert.strictEqual(resGenericFallback.ok, true);
+    assert.strictEqual(
+      resGenericFallback.signer.tutam,
+      "Ketua Program Studi Prodi S1 Informatika"
+    );
+
+    const { placeholders } = kp4Doc.buildKp4DocumentModel(
+      {
+        id: "44444444-4444-4444-8444-444444444444",
+        tahun: 2026,
+        nip: "H.7.199505032024052001",
+        nama_lengkap: "Hikmia Rahadini",
+        kategori_template: "PTU",
+        atasan_nama: "Muhammad Khamim, S.E.",
+        atasan_nip: "197912142008101002",
+        atasan_jabatan: "Supervisor",
+        atasan_resolution_meta: {
+          atasanTutam: "Supervisor Pengembangan Kompetensi",
+        },
+        status: "menunggu_ttd_pengusul",
+        data_tambahan: { gaji_pokok: "Rp 10.000.000" },
+      },
+      { pengusulDataUrl: null, atasanDataUrl: null }
+    );
+
+    assert.strictEqual(placeholders.pimpinan_unit_kerja, "Supervisor Pengembangan Kompetensi");
+    assert.strictEqual(placeholders.PIMPINAN_UNIT_KERJA, "Supervisor Pengembangan Kompetensi");
+    assert.strictEqual(placeholders.tutam_atasan_langsung, "Supervisor Pengembangan Kompetensi");
+  });
+
+  it("extractPlaceholdersFromTemplateText memetakan matchedFieldTags PNS vs PTU Non ASN secara akurat", () => {
+    const pnsText = [
+      "NIK: {{nik}}",
+      "Status: {{status_perkawinan}}",
+      "MKG: {{masa_kerja_tahun}} tahun {{masa_kerja_bulan}} bulan",
+      "Digaji Menurut: {{dasar_gaji}} gaji pokok {{gaji_pokok}} mulai {{tmt_gaji}}",
+      "{{#keluarga}}{{no}} {{nama}} {{tgl_lahir}} {{tgl_perkawinan}} {{pekerjaan_sekolah}} {{status}} {{keterangan}}{{/keluarga}}",
+      "{{kota}}, {{tanggal_surat}}",
+      "{{pimpinan_unit_kerja}}",
+    ].join("\n");
+
+    const pnsScanned = kp4Doc.extractPlaceholdersFromTemplateText(pnsText, "gdocs_txt");
+    assert.deepStrictEqual(pnsScanned.matchedFieldTags.dasar_gaji, ["dasar_gaji"]);
+    assert.ok(pnsScanned.matchedFieldTags.mkg_tahun.includes("masa_kerja_tahun"));
+    assert.ok(pnsScanned.matchedFieldTags.mkg_bulan.includes("masa_kerja_bulan"));
+    assert.ok(pnsScanned.matchedFieldTags.tmt_gaji.includes("tmt_gaji"));
+    assert.ok(pnsScanned.matchedFieldTags.pimpinan_unit_kerja.includes("pimpinan_unit_kerja"));
+    assert.deepStrictEqual(pnsScanned.loopNames, ["keluarga"]);
+    assert.strictEqual(pnsScanned.matchedFieldTags.pekerjaan_sampingan, undefined);
+
+    const ptuText = [
+      "NPPU: {{nip}}",
+      "Gaji: {{gaji_pokok}}",
+      "Sampingan: {{pekerjaan_sampingan}} / {{penghasilan_sampingan}}",
+      "{{#keluarga_loop}}{{no}} {{nama}} {{tgl_lahir}} {{tgl_perkawinan}} {{pekerjaan_sekolah}} {{status_anak}} {{keterangan}}{{/keluarga_loop}}",
+    ].join("\n");
+
+    const ptuScanned = kp4Doc.extractPlaceholdersFromTemplateText(ptuText, "gdocs_txt");
+    assert.deepStrictEqual(ptuScanned.matchedFieldTags.pekerjaan_sampingan, ["pekerjaan_sampingan"]);
+    assert.strictEqual(ptuScanned.matchedFieldTags.dasar_gaji, undefined);
+    assert.deepStrictEqual(ptuScanned.loopNames, ["keluarga_loop"]);
+  });
+
+  it("canRemakeKp4Pengajuan hanya mengizinkan pemilik pengajuan pada semua status (anti-IDOR) dan PATCH mendukung remake in-place", () => {
+    const owner = { nip: "H.7.199505032024052001", isAdmin: false };
+    const otherUser = { nip: "198001012005011001", isAdmin: false };
+    const adminUser = { nip: "197001011995011001", isAdmin: true };
+
+    for (const status of [
+      "draft",
+      "menunggu_ttd_pengusul",
+      "menunggu_ttd_atasan",
+      "dikembalikan_perbaikan",
+      "disetujui",
+      "selesai",
+    ]) {
+      const rec = { nip: "H.7.199505032024052001", status };
+      assert.strictEqual(
+        kp4Perms.canRemakeKp4Pengajuan(owner, rec),
+        true,
+        `Pemilik harus boleh buat ulang pada status ${status}`
+      );
+      assert.strictEqual(kp4Perms.canRemakeKp4Pengajuan(otherUser, rec), false);
+      assert.strictEqual(kp4Perms.canRemakeKp4Pengajuan(adminUser, rec), false);
+    }
+
+    // canEditKp4Pengajuan reguler tetap ketat
+    assert.strictEqual(
+      kp4Perms.canEditKp4Pengajuan(owner, { nip: "H.7.199505032024052001", status: "selesai" }),
+      false
+    );
+
+    const patchRouteSrc = fs.readFileSync(
+      path.resolve(__dirname, "..", "src", "app", "api", "kp4", "pengajuan", "[id]", "route.ts"),
+      "utf8"
+    );
+    const wizardSrc = fs.readFileSync(
+      path.resolve(__dirname, "..", "src", "components", "kp4", "Kp4BuatWizard.tsx"),
+      "utf8"
+    );
+
+    assert.match(patchRouteSrc, /canRemakeKp4Pengajuan\(user, existing\)/);
+    assert.match(patchRouteSrc, /event_type:\s*"pengajuan_remade"/);
+    assert.match(patchRouteSrc, /updatePayload\.completed_at\s*=\s*null/);
+    assert.match(wizardSrc, /handleRemakeSubmission\(row\)/);
+    assert.match(wizardSrc, /<span>Buat Ulang<\/span>/);
+    assert.match(wizardSrc, /Pimpinan Unit Kerja \(\$\{formatTemplateTags\("pimpinan_unit_kerja"/);
+    assert.match(wizardSrc, /hasTemplateField\("mkg_tahun"\)/);
+    assert.match(wizardSrc, /hasTemplateField\("tmt_gaji"\)/);
+    assert.match(wizardSrc, /id="kp4DasarGaji"/);
   });
 });

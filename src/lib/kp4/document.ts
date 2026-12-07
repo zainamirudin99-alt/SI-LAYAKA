@@ -75,7 +75,9 @@ export interface Kp4PengajuanDocRecord {
   atasan_nip?: string | null;
   atasan_nama?: string | null;
   atasan_jabatan?: string | null;
+  atasan_tutam?: string | null;
   atasan_unit?: string | null;
+  atasan_resolution_meta?: Record<string, unknown> | null;
   status: string;
   dokumen_filename_base?: string | null;
   dokumen_sha256?: string | null;
@@ -104,8 +106,25 @@ export interface ScannedKp4TemplateInfo {
   loopNames: string[];
   bracketWarnings: string[];
   extraInputFields: ScannedKp4TemplatePlaceholderField[];
+  matchedFieldTags: Record<string, string[]>;
   source: "gdocs_txt" | "docx_xml" | "gas_scan" | "builtin" | "none";
 }
+
+const STEP2_STANDARD_FIELD_TAG_GROUPS: Readonly<Record<string, readonly string[]>> = {
+  nik: ["nik"],
+  status_perkawinan: ["status_perkawinan", "status_menikah"],
+  mkg_tahun: ["masa_kerja_tahun", "mkg_tahun", "mk_tahun", "tahun_mkg", "tahun_masa_kerja", "mkg_th", "mkg_thn", "masa_kerja_golongan", "mkg", "masa_kerja"],
+  mkg_bulan: ["masa_kerja_bulan", "mkg_bulan", "mk_bulan", "bulan_mkg", "bulan_masa_kerja", "mkg_bln", "masa_kerja_golongan", "mkg", "masa_kerja"],
+  dasar_gaji: ["dasar_gaji", "peraturan_gaji", "digaji_menurut"],
+  gaji_pokok: ["gaji_pokok", "gaji", "gaji_pokok_terakhir"],
+  tmt_gaji: ["tmt_gaji", "tmt_gaji_pokok", "mulai_gaji", "mulai_gaji_pokok", "tmt_mulai_gaji", "tanggal_mulai_gaji", "tgl_mulai_gaji", "mulai", "berlaku_mulai"],
+  pekerjaan_sampingan: ["pekerjaan_sampingan", "jabatan_sampingan", "kerja_sampingan", "pekerjaan_lain", "bekerja_pula_sebagai", "sebagai"],
+  penghasilan_sampingan: ["penghasilan_sampingan", "penghasilan_tambahan", "besar_penghasilan_sampingan"],
+  gaji_pensiun: ["gaji_pensiun", "penghasilan_pensiun", "pensiun", "pensiun_janda"],
+  kota_ttd: ["kota", "kota_ttd", "kota_surat", "tempat", "tempat_ttd", "tempat_surat", "lokasi"],
+  alamat: ["alamat", "alamat_lengkap", "alamat_tempat_tinggal", "tempat_tinggal"],
+  pimpinan_unit_kerja: ["pimpinan_unit_kerja", "tutam_atasan", "tutam_atasan_langsung", "nama_tutam_atasan", "detail_tutam_atasan", "jabatan_pimpinan", "jabatan_pimpinan_unit_kerja", "atasan_jabatan", "jabatan_atasan", "jabatan_atasan_langsung"],
+};
 
 const KP4_SIGNATURE_OR_MEDIA_KEY_RE =
   /(^|_)(ttd|tanda_tangan|signature|foto|pas_foto|photo|pasfoto|qr)($|_)/i;
@@ -281,6 +300,10 @@ const KNOWN_KP4_AUTO_OR_STANDARD_KEYS: ReadonlySet<string> = new Set([
   "tanggal_buat",
   "today",
   "pimpinan_unit_kerja",
+  "tutam_atasan",
+  "tutam_atasan_langsung",
+  "nama_tutam_atasan",
+  "detail_tutam_atasan",
   "jabatan_pimpinan",
   "jabatan_pimpinan_unit_kerja",
   "atasan_jabatan",
@@ -407,11 +430,31 @@ export function extractPlaceholdersFromTemplateText(
     });
   }
 
+  const matchedFieldTags: Record<string, string[]> = {};
+  const keyLowerToRaw = new Map<string, string>();
+  for (const key of allKeys) {
+    const low = key.toLowerCase();
+    if (!keyLowerToRaw.has(low)) keyLowerToRaw.set(low, key);
+  }
+  for (const [groupKey, aliases] of Object.entries(STEP2_STANDARD_FIELD_TAG_GROUPS)) {
+    const matched: string[] = [];
+    for (const alias of aliases) {
+      const original = keyLowerToRaw.get(alias);
+      if (original && !matched.includes(original)) {
+        matched.push(original);
+      }
+    }
+    if (matched.length > 0) {
+      matchedFieldTags[groupKey] = matched;
+    }
+  }
+
   return {
     allKeys,
     loopNames: Array.from(loopNamesSet),
     bracketWarnings: Array.from(bracketWarningsSet),
     extraInputFields,
+    matchedFieldTags,
     source,
   };
 }
@@ -428,6 +471,7 @@ export async function scanKp4TemplatePlaceholders(
     loopNames: [],
     bracketWarnings: [],
     extraInputFields: [],
+    matchedFieldTags: {},
     source: template?.tipe === "builtin" ? "builtin" : "none",
   };
   if (!template || template.tipe === "builtin") return empty;
@@ -769,7 +813,14 @@ export function buildKp4DocumentModel(
   const noHp = nonEmptyOrDash(extraProfile?.no_hp || extraProfile?.nomor_telepon);
   const atasanNama = nonEmptyOrDash(record.atasan_nama);
   const atasanNip = nonEmptyOrDash(record.atasan_nip);
-  const atasanJabatan = nonEmptyOrDash(record.atasan_jabatan || "Atasan Langsung");
+  const metaAtasanTutam =
+    record.atasan_resolution_meta && typeof record.atasan_resolution_meta === "object"
+      ? String(record.atasan_resolution_meta.atasanTutam || "").trim()
+      : "";
+  const atasanTutam = nonEmptyOrDash(
+    record.atasan_tutam || metaAtasanTutam || record.atasan_jabatan || "Atasan Langsung"
+  );
+  const atasanJabatan = atasanTutam;
   const atasanUnit = nonEmptyOrDash(record.atasan_unit || record.unit_es_ii);
   const filenameBase =
     record.dokumen_filename_base ||
@@ -1152,13 +1203,18 @@ export function buildKp4DocumentModel(
     tgl_buat: tanggalSurat,
     tanggal_buat: tanggalSurat,
     today: tanggalSurat,
-    pimpinan_unit_kerja: atasanJabatan,
-    jabatan_pimpinan: atasanJabatan,
-    jabatan_pimpinan_unit_kerja: atasanJabatan,
-    atasan_jabatan: atasanJabatan,
-    jabatan_atasan: atasanJabatan,
-    jabatan_atasan_langsung: atasanJabatan,
-    jabatan_pejabat: atasanJabatan,
+    pimpinan_unit_kerja: atasanTutam,
+    PIMPINAN_UNIT_KERJA: atasanTutam,
+    tutam_atasan: atasanTutam,
+    tutam_atasan_langsung: atasanTutam,
+    nama_tutam_atasan: atasanTutam,
+    detail_tutam_atasan: atasanTutam,
+    jabatan_pimpinan: atasanTutam,
+    jabatan_pimpinan_unit_kerja: atasanTutam,
+    atasan_jabatan: atasanTutam,
+    jabatan_atasan: atasanTutam,
+    jabatan_atasan_langsung: atasanTutam,
+    jabatan_pejabat: atasanTutam,
     nama_pimpinan: atasanNama,
     nama_pimpinan_unit_kerja: atasanNama,
     pimpinan_nama: atasanNama,

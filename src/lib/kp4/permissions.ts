@@ -93,6 +93,19 @@ export function canEditKp4Pengajuan(
   );
 }
 
+/**
+ * Pemilik pengajuan (pengusul) diizinkan melakukan "Buat Ulang" pada baris riwayat
+ * miliknya sendiri untuk menggantikan data lama di baris yang sama tanpa membuat duplikat.
+ * Ketat anti-IDOR: hanya pemilik NIP yang sama.
+ */
+export function canRemakeKp4Pengajuan(
+  user: { nip: string; role?: string | null },
+  record: Kp4RecordOwnership
+): boolean {
+  const uNip = cleanNip(user.nip);
+  return Boolean(uNip && uNip === cleanNip(record.nip));
+}
+
 export function canReviewKp4Pengajuan(
   user: { nip: string; role?: string | null },
   record: Kp4RecordOwnership

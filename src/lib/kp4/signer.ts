@@ -15,6 +15,7 @@ export interface Kp4SignerInfo {
   nip: string;
   nama_lengkap: string;
   jabatan: string;
+  tutam: string;
   unit_kerja: string;
   unit_es_ii: string;
   level: string;
@@ -218,6 +219,47 @@ function isValidOrgValue(raw: string): boolean {
   return Boolean(s && s !== "tidak ada" && s !== "belum diisi" && s !== "kosong");
 }
 
+/**
+ * Menentukan Nama Tugas Tambahan (Tutam) resmi atasan langsung untuk mengisi
+ * placeholder {{pimpinan_unit_kerja}} pada dokumen KP4.
+ * Prioritas: detail_tutam (nama tutam lengkap) -> jabatan tutam (digabung unit
+ * bila masih generik seperti "Supervisor"/"Manajer"/"Ketua Program Studi") -> fallback.
+ */
+function resolveAtasanTutamLabel(params: {
+  detailTutam?: string | null;
+  jabatan?: string | null;
+  unitContext?: string | null;
+  fallback: string;
+}): string {
+  const detail = String(params.detailTutam || "").trim();
+  if (detail && isValidOrgValue(detail)) {
+    return detail;
+  }
+  const jab = String(params.jabatan || "").trim();
+  const unit = String(params.unitContext || "").trim();
+  if (jab && isValidOrgValue(jab)) {
+    const jabNorm = normalizeExactText(jab);
+    const isGenericRoleOnly =
+      jabNorm === "supervisor" ||
+      jabNorm === "manajer" ||
+      jabNorm === "ketua program studi" ||
+      jabNorm === "ketua prodi" ||
+      jabNorm === "kaprodi" ||
+      jabNorm === "dekan" ||
+      jabNorm === "direktur" ||
+      jabNorm === "wakil direktur" ||
+      jabNorm === "kepala";
+    if (isGenericRoleOnly && unit && isValidOrgValue(unit)) {
+      return `${jab} ${unit}`.trim();
+    }
+    return jab;
+  }
+  if (unit && isValidOrgValue(unit) && params.fallback !== "Rektor") {
+    return `${params.fallback} ${unit}`.trim();
+  }
+  return params.fallback;
+}
+
 function isTendikRowLevel(
   row: Pick<AtasanTendikRow, "jabatan_level" | "jabatan" | "detail_tutam">,
   expected: "SUPERVISOR" | "MANAJER"
@@ -379,17 +421,20 @@ function resolvePimpinanCandidateWithNip(
     return Boolean(cleanNipKey(r.nip));
   });
   if (matchedAtasan) {
+    const unitCtx = String(pimpinanRow.unit_es_ii || matchedAtasan.unit_es_ii || "").trim();
+    const tutamLabel = resolveAtasanTutamLabel({
+      detailTutam: matchedAtasan.detail_tutam,
+      jabatan: pimpinanRow.kategori_pimpinan || matchedAtasan.jabatan,
+      unitContext: unitCtx,
+      fallback: levelLabel,
+    });
     return {
       nip: cleanNipKey(matchedAtasan.nip),
       nama_lengkap: String(matchedAtasan.nama_lengkap || pimpinanRow.nama_pimpinan || "").trim(),
-      jabatan: String(
-        matchedAtasan.detail_tutam ||
-          pimpinanRow.kategori_pimpinan ||
-          matchedAtasan.jabatan ||
-          levelLabel
-      ).trim(),
-      unit_kerja: String(pimpinanRow.unit_es_ii || matchedAtasan.unit_es_ii || "").trim(),
-      unit_es_ii: String(pimpinanRow.unit_es_ii || matchedAtasan.unit_es_ii || "").trim(),
+      jabatan: tutamLabel,
+      tutam: tutamLabel,
+      unit_kerja: unitCtx,
+      unit_es_ii: unitCtx,
       level: levelLabel,
       source: "pimpinan",
     };
@@ -407,12 +452,20 @@ function resolvePimpinanCandidateWithNip(
     return Boolean(cleanNipKey(e.nip));
   });
   if (matchedEmp) {
+    const unitCtx = String(pimpinanRow.unit_es_ii || matchedEmp.unit_es_ii || "").trim();
+    const tutamLabel = resolveAtasanTutamLabel({
+      detailTutam: null,
+      jabatan: pimpinanRow.kategori_pimpinan || matchedEmp.jabatan,
+      unitContext: unitCtx,
+      fallback: levelLabel,
+    });
     return {
       nip: cleanNipKey(matchedEmp.nip),
       nama_lengkap: String(matchedEmp.nama_lengkap || pimpinanRow.nama_pimpinan || "").trim(),
-      jabatan: String(pimpinanRow.kategori_pimpinan || matchedEmp.jabatan || levelLabel).trim(),
-      unit_kerja: String(pimpinanRow.unit_es_ii || matchedEmp.unit_es_ii || "").trim(),
-      unit_es_ii: String(pimpinanRow.unit_es_ii || matchedEmp.unit_es_ii || "").trim(),
+      jabatan: tutamLabel,
+      tutam: tutamLabel,
+      unit_kerja: unitCtx,
+      unit_es_ii: unitCtx,
       level: levelLabel,
       source: "pimpinan",
     };
@@ -483,15 +536,25 @@ export function resolveKp4SignerFromData(
               const unitMatch = unitMatchesStrict(r.unit_norm || r.unit_kerja || "", empEs4);
               return unitMatch && matchesEs2ForTendik(r.unit_es_ii, allowFacultyTutamHomebase);
             })
-            .map((r) => ({
-              nip: cleanNipKey(r.nip),
-              nama_lengkap: String(r.nama_lengkap || "").trim(),
-              jabatan: String(r.detail_tutam || r.jabatan || "Supervisor").trim(),
-              unit_kerja: String(r.unit_kerja || empEs4).trim(),
-              unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
-              level: "SUPERVISOR",
-              source: "atasan_langsung_tendik",
-            }));
+            .map((r) => {
+              const unitKerja = String(r.unit_kerja || empEs4).trim();
+              const tutamLabel = resolveAtasanTutamLabel({
+                detailTutam: r.detail_tutam,
+                jabatan: r.jabatan,
+                unitContext: unitKerja,
+                fallback: "Supervisor",
+              });
+              return {
+                nip: cleanNipKey(r.nip),
+                nama_lengkap: String(r.nama_lengkap || "").trim(),
+                jabatan: tutamLabel,
+                tutam: tutamLabel,
+                unit_kerja: unitKerja,
+                unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
+                level: "SUPERVISOR",
+                source: "atasan_langsung_tendik" as const,
+              };
+            });
 
     let fromTendik = findSupervisorFromTendik(false);
     if (fromTendik.length === 0) {
@@ -525,15 +588,25 @@ export function resolveKp4SignerFromData(
               normalizeKp4OrgKey(roleText).includes(normalizeKp4OrgKey(empEs4));
             return subMatch;
           })
-          .map((r) => ({
-            nip: cleanNipKey(r.nip),
-            nama_lengkap: String(r.nama_lengkap || "").trim(),
-            jabatan: String(r.detail_tutam || r.jabatan || "Supervisor").trim(),
-            unit_kerja: String(r.prodi || r.unit_es_iii || empEs4).trim(),
-            unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
-            level: "SUPERVISOR",
-            source: "atasan_langsung",
-          }));
+          .map((r) => {
+            const unitKerja = String(r.prodi || r.unit_es_iii || empEs4).trim();
+            const tutamLabel = resolveAtasanTutamLabel({
+              detailTutam: r.detail_tutam,
+              jabatan: r.jabatan,
+              unitContext: unitKerja,
+              fallback: "Supervisor",
+            });
+            return {
+              nip: cleanNipKey(r.nip),
+              nama_lengkap: String(r.nama_lengkap || "").trim(),
+              jabatan: tutamLabel,
+              tutam: tutamLabel,
+              unit_kerja: unitKerja,
+              unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
+              level: "SUPERVISOR",
+              source: "atasan_langsung" as const,
+            };
+          });
 
     if (fromAtasan.length > 0) {
       return finalizeCandidates({
@@ -559,15 +632,25 @@ export function resolveKp4SignerFromData(
             (hasEs3 && unitMatchesStrict(rUnit, empEs3))
           );
         })
-        .map((r) => ({
-          nip: cleanNipKey(r.nip),
-          nama_lengkap: String(r.nama_lengkap || "").trim(),
-          jabatan: String(r.detail_tutam || r.jabatan || "Manajer").trim(),
-          unit_kerja: String(r.unit_kerja || empEs3 || empEs4).trim(),
-          unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
-          level: "MANAJER",
-          source: "atasan_langsung_tendik",
-        }));
+        .map((r) => {
+          const unitKerja = String(r.unit_kerja || empEs3 || empEs4).trim();
+          const tutamLabel = resolveAtasanTutamLabel({
+            detailTutam: r.detail_tutam,
+            jabatan: r.jabatan,
+            unitContext: unitKerja,
+            fallback: "Manajer",
+          });
+          return {
+            nip: cleanNipKey(r.nip),
+            nama_lengkap: String(r.nama_lengkap || "").trim(),
+            jabatan: tutamLabel,
+            tutam: tutamLabel,
+            unit_kerja: unitKerja,
+            unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
+            level: "MANAJER",
+            source: "atasan_langsung_tendik" as const,
+          };
+        });
 
       if (fromTendikMgr.length > 0) return fromTendikMgr;
 
@@ -588,15 +671,25 @@ export function resolveKp4SignerFromData(
                 normalizeKp4OrgKey(roleText).includes(normalizeKp4OrgKey(empEs3))))
           );
         })
-        .map((r) => ({
-          nip: cleanNipKey(r.nip),
-          nama_lengkap: String(r.nama_lengkap || "").trim(),
-          jabatan: String(r.detail_tutam || r.jabatan || "Manajer").trim(),
-          unit_kerja: String(r.unit_es_iii || r.prodi || empEs3 || empEs4).trim(),
-          unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
-          level: "MANAJER",
-          source: "atasan_langsung",
-        }));
+        .map((r) => {
+          const unitKerja = String(r.unit_es_iii || r.prodi || empEs3 || empEs4).trim();
+          const tutamLabel = resolveAtasanTutamLabel({
+            detailTutam: r.detail_tutam,
+            jabatan: r.jabatan,
+            unitContext: unitKerja,
+            fallback: "Manajer",
+          });
+          return {
+            nip: cleanNipKey(r.nip),
+            nama_lengkap: String(r.nama_lengkap || "").trim(),
+            jabatan: tutamLabel,
+            tutam: tutamLabel,
+            unit_kerja: unitKerja,
+            unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
+            level: "MANAJER",
+            source: "atasan_langsung" as const,
+          };
+        });
     };
 
     const manajerFallback = findSameUnitManajer();
@@ -651,15 +744,25 @@ export function resolveKp4SignerFromData(
             (empEs4 && unitMatchesStrict(rUnit, empEs4))
           );
         })
-        .map((r) => ({
-          nip: cleanNipKey(r.nip),
-          nama_lengkap: String(r.nama_lengkap || "").trim(),
-          jabatan: String(r.detail_tutam || r.jabatan || "Manajer").trim(),
-          unit_kerja: String(r.unit_kerja || empEs3 || empEs2).trim(),
-          unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
-          level: "MANAJER",
-          source: "atasan_langsung_tendik",
-        }));
+        .map((r) => {
+          const unitKerja = String(r.unit_kerja || empEs3 || empEs2).trim();
+          const tutamLabel = resolveAtasanTutamLabel({
+            detailTutam: r.detail_tutam,
+            jabatan: r.jabatan,
+            unitContext: unitKerja,
+            fallback: "Manajer",
+          });
+          return {
+            nip: cleanNipKey(r.nip),
+            nama_lengkap: String(r.nama_lengkap || "").trim(),
+            jabatan: tutamLabel,
+            tutam: tutamLabel,
+            unit_kerja: unitKerja,
+            unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
+            level: "MANAJER",
+            source: "atasan_langsung_tendik" as const,
+          };
+        });
 
     let candidates = matchManajerTendik(true);
     if (candidates.length === 0) {
@@ -688,15 +791,25 @@ export function resolveKp4SignerFromData(
                   normalizeKp4OrgKey(roleText).includes(normalizeKp4OrgKey(empEs4))))
             );
           })
-          .map((r) => ({
-            nip: cleanNipKey(r.nip),
-            nama_lengkap: String(r.nama_lengkap || "").trim(),
-            jabatan: String(r.detail_tutam || r.jabatan || "Manajer").trim(),
-            unit_kerja: String(r.unit_es_iii || r.prodi || r.unit_es_ii || empEs2).trim(),
-            unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
-            level: "MANAJER",
-            source: "atasan_langsung",
-          }));
+          .map((r) => {
+            const unitKerja = String(r.unit_es_iii || r.prodi || r.unit_es_ii || empEs2).trim();
+            const tutamLabel = resolveAtasanTutamLabel({
+              detailTutam: r.detail_tutam,
+              jabatan: r.jabatan,
+              unitContext: unitKerja,
+              fallback: "Manajer",
+            });
+            return {
+              nip: cleanNipKey(r.nip),
+              nama_lengkap: String(r.nama_lengkap || "").trim(),
+              jabatan: tutamLabel,
+              tutam: tutamLabel,
+              unit_kerja: unitKerja,
+              unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
+              level: "MANAJER",
+              source: "atasan_langsung" as const,
+            };
+          });
 
       candidates = matchManajerAtasan(true);
       if (candidates.length === 0) {
@@ -751,15 +864,23 @@ export function resolveKp4SignerFromData(
             normalizeKp4OrgKey(roleText).includes(normalizeKp4OrgKey(empEs3)))) ||
           (empEs4 && normalizeKp4OrgKey(roleText).includes(normalizeKp4OrgKey(empEs4)))
       );
+      const unitKerja = String(r.unit_es_ii || empEs2).trim();
+      const tutamLabel = resolveAtasanTutamLabel({
+        detailTutam: r.detail_tutam,
+        jabatan: r.jabatan,
+        unitContext: unitKerja,
+        fallback: roleKind,
+      });
       sameUnitLeaders.push({
         roleKind,
         subUnitMatched,
         info: {
           nip: cleanNipKey(r.nip),
           nama_lengkap: String(r.nama_lengkap || "").trim(),
-          jabatan: String(r.detail_tutam || r.jabatan || roleKind).trim(),
-          unit_kerja: String(r.unit_es_ii || empEs2).trim(),
-          unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
+          jabatan: tutamLabel,
+          tutam: tutamLabel,
+          unit_kerja: unitKerja,
+          unit_es_ii: unitKerja,
           level: roleKind,
           source: "atasan_langsung",
         },
@@ -838,15 +959,25 @@ export function resolveKp4SignerFromData(
         const es2Match = r.unit_es_ii ? unitEs2MatchesStrict(r.unit_es_ii, empEs2) : false;
         return Boolean(prodiMatch && es2Match);
       })
-      .map((r) => ({
-        nip: cleanNipKey(r.nip),
-        nama_lengkap: String(r.nama_lengkap || "").trim(),
-        jabatan: String(r.detail_tutam || r.jabatan || "Ketua Program Studi").trim(),
-        unit_kerja: String(r.prodi || targetProdi).trim(),
-        unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
-        level: "KETUA_PRODI",
-        source: "atasan_langsung_dosen",
-      }));
+      .map((r) => {
+        const unitKerja = String(r.prodi || targetProdi).trim();
+        const tutamLabel = resolveAtasanTutamLabel({
+          detailTutam: r.detail_tutam,
+          jabatan: r.jabatan,
+          unitContext: unitKerja,
+          fallback: "Ketua Program Studi",
+        });
+        return {
+          nip: cleanNipKey(r.nip),
+          nama_lengkap: String(r.nama_lengkap || "").trim(),
+          jabatan: tutamLabel,
+          tutam: tutamLabel,
+          unit_kerja: unitKerja,
+          unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
+          level: "KETUA_PRODI",
+          source: "atasan_langsung_dosen" as const,
+        };
+      });
 
     if (fromDosen.length > 0) {
       return finalizeCandidates({
@@ -874,15 +1005,25 @@ export function resolveKp4SignerFromData(
               normalizeKp4OrgKey(roleText).includes(normalizeKp4OrgKey(empEs3))));
         return Boolean(prodiMatch);
       })
-      .map((r) => ({
-        nip: cleanNipKey(r.nip),
-        nama_lengkap: String(r.nama_lengkap || "").trim(),
-        jabatan: String(r.detail_tutam || r.jabatan || "Ketua Program Studi").trim(),
-        unit_kerja: String(r.prodi || targetProdi).trim(),
-        unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
-        level: "KETUA_PRODI",
-        source: "atasan_langsung",
-      }));
+      .map((r) => {
+        const unitKerja = String(r.prodi || targetProdi).trim();
+        const tutamLabel = resolveAtasanTutamLabel({
+          detailTutam: r.detail_tutam,
+          jabatan: r.jabatan,
+          unitContext: unitKerja,
+          fallback: "Ketua Program Studi",
+        });
+        return {
+          nip: cleanNipKey(r.nip),
+          nama_lengkap: String(r.nama_lengkap || "").trim(),
+          jabatan: tutamLabel,
+          tutam: tutamLabel,
+          unit_kerja: unitKerja,
+          unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
+          level: "KETUA_PRODI",
+          source: "atasan_langsung" as const,
+        };
+      });
 
     return finalizeCandidates({
       candidates: fromAtasan,
@@ -919,15 +1060,25 @@ export function resolveKp4SignerFromData(
         if (!isDekanRoleText(roleText)) return false;
         return unitEs2MatchesStrict(r.unit_es_ii_norm || r.unit_es_ii || "", empEs2);
       })
-      .map((r) => ({
-        nip: cleanNipKey(r.nip),
-        nama_lengkap: String(r.nama_lengkap || "").trim(),
-        jabatan: String(r.detail_tutam || r.jabatan || "Dekan").trim(),
-        unit_kerja: String(r.unit_es_ii || empEs2).trim(),
-        unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
-        level: "DEKAN",
-        source: "atasan_langsung",
-      }));
+      .map((r) => {
+        const unitKerja = String(r.unit_es_ii || empEs2).trim();
+        const tutamLabel = resolveAtasanTutamLabel({
+          detailTutam: r.detail_tutam,
+          jabatan: r.jabatan,
+          unitContext: unitKerja,
+          fallback: "Dekan",
+        });
+        return {
+          nip: cleanNipKey(r.nip),
+          nama_lengkap: String(r.nama_lengkap || "").trim(),
+          jabatan: tutamLabel,
+          tutam: tutamLabel,
+          unit_kerja: unitKerja,
+          unit_es_ii: unitKerja,
+          level: "DEKAN",
+          source: "atasan_langsung" as const,
+        };
+      });
 
     if (fromAtasan.length > 0) {
       return finalizeCandidates({
@@ -969,15 +1120,24 @@ export function resolveKp4SignerFromData(
       const roleText = `${r.detail_tutam || ""} ${r.jabatan || ""}`;
       return isRektorRoleText(roleText);
     })
-    .map((r) => ({
-      nip: cleanNipKey(r.nip),
-      nama_lengkap: String(r.nama_lengkap || "").trim(),
-      jabatan: String(r.detail_tutam || r.jabatan || "Rektor").trim(),
-      unit_kerja: String(r.unit_es_ii || "Universitas Diponegoro").trim(),
-      unit_es_ii: String(r.unit_es_ii || "Universitas Diponegoro").trim(),
-      level: "REKTOR",
-      source: "atasan_langsung",
-    }));
+    .map((r) => {
+      const tutamLabel = resolveAtasanTutamLabel({
+        detailTutam: r.detail_tutam,
+        jabatan: r.jabatan,
+        unitContext: "",
+        fallback: "Rektor",
+      });
+      return {
+        nip: cleanNipKey(r.nip),
+        nama_lengkap: String(r.nama_lengkap || "").trim(),
+        jabatan: tutamLabel,
+        tutam: tutamLabel,
+        unit_kerja: String(r.unit_es_ii || "Universitas Diponegoro").trim(),
+        unit_es_ii: String(r.unit_es_ii || "Universitas Diponegoro").trim(),
+        level: "REKTOR",
+        source: "atasan_langsung" as const,
+      };
+    });
 
   if (fromAtasanRektor.length > 0) {
     return finalizeCandidates({
