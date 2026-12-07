@@ -197,7 +197,25 @@ export function classifyKp4TemplateCategory(
 }
 
 export function getTemplateCategoryLabel(kategori: Kp4TemplateCategory): string {
-  return kategori === "PNS" ? "PNS" : "Pegawai Tetap Undip";
+  return kategori === "PNS" ? "PNS" : "Pegawai Tetap Undip Non ASN";
+}
+
+export function matchMenuTemplateCategory(
+  subMenu: unknown,
+  kategori: Kp4TemplateCategory
+): boolean {
+  const s = String(subMenu || "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, " ");
+  if (!s) return false;
+  const isPtu =
+    s.includes("NON ASN") ||
+    s.includes("NON-ASN") ||
+    s.includes("TETAP UNDIP") ||
+    s.includes("PTU");
+  if (kategori === "PTU") return isPtu;
+  return !isPtu && (s === "PNS" || /\bPNS\b/.test(s));
 }
 
 /**

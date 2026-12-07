@@ -2080,7 +2080,7 @@ const CONFIG = {
   STATUS_KONTRAK_TKK_LIST: ['Tenaga Profesional','Kontrak Penuh Waktu','Kontrak Paruh Waktu','Tenaga Kontrak Penghargaan'],
   KONTRAK_UPAH_TIER: {tier1:2903600,tier2:3026400},
   ROLE_LIST: ['normal','user','admin','super_admin'],
-  LAYANAN_LIST: {'Kenaikan Pangkat':['AK Konversi Tahunan','AK Konversi Kumulatif','SK KP Dosen Pegawai Tetap Undip NON ASN','SK KP Tendik Pegawai Tetap Undip NON ASN'],'Pensiun':['DPCP','SUPER','SK Pensiun BUP Pegawai Undip Non ASN','SK Pensiun Meninggal Pegawai Undip Non ASN','SK Pensiun Uzur Pegawai Undip Non ASN','SK Pensiun Undur Diri Pegawai Undip Non ASN'],'Kontrak':['Review Usulan Unit','Tenaga Profesional','Kontrak Penuh Waktu','Kontrak Paruh Waktu','Tenaga Kontrak Penghargaan','Formulir Evaluasi','Perjanjian Kerja','Sasaran Kinerja Pegawai'],'Kontrak Tendik':['Review Usulan Unit','Tenaga Profesional','Kontrak Penuh Waktu','Kontrak Paruh Waktu','Tenaga Kontrak Penghargaan','Formulir Evaluasi','Perjanjian Kerja','Sasaran Kinerja Pegawai','Calon Pegawai Tetap Undip NON ASN'],'Kontrak Dosen':['Review Usulan Unit','Kontrak Penuh Waktu','Kontrak Paruh Waktu','Tenaga Kontrak Penghargaan','Perjanjian Kerja','Calon Pegawai Tetap Undip NON ASN'],'Buat SK dan Surat':['SK CPTU','SK PTU 100%','SK Tutam Kadep & Kaprodi','SK Tutam Sekprodi','Surat PLT','Surat PLH','SK Tutam Struktural','SK Tutam Dekan Wadek']},
+  LAYANAN_LIST: {'Kenaikan Pangkat':['AK Konversi Tahunan','AK Konversi Kumulatif','SK KP Dosen Pegawai Tetap Undip NON ASN','SK KP Tendik Pegawai Tetap Undip NON ASN'],'Pensiun':['DPCP','SUPER','SK Pensiun BUP Pegawai Undip Non ASN','SK Pensiun Meninggal Pegawai Undip Non ASN','SK Pensiun Uzur Pegawai Undip Non ASN','SK Pensiun Undur Diri Pegawai Undip Non ASN'],'Kontrak':['Review Usulan Unit','Tenaga Profesional','Kontrak Penuh Waktu','Kontrak Paruh Waktu','Tenaga Kontrak Penghargaan','Formulir Evaluasi','Perjanjian Kerja','Sasaran Kinerja Pegawai'],'Kontrak Tendik':['Review Usulan Unit','Tenaga Profesional','Kontrak Penuh Waktu','Kontrak Paruh Waktu','Tenaga Kontrak Penghargaan','Formulir Evaluasi','Perjanjian Kerja','Sasaran Kinerja Pegawai','Calon Pegawai Tetap Undip NON ASN'],'Kontrak Dosen':['Review Usulan Unit','Kontrak Penuh Waktu','Kontrak Paruh Waktu','Tenaga Kontrak Penghargaan','Perjanjian Kerja','Calon Pegawai Tetap Undip NON ASN'],'KP4':['PNS','Pegawai Tetap Undip Non ASN'],'Buat SK dan Surat':['SK CPTU','SK PTU 100%','SK Tutam Kadep & Kaprodi','SK Tutam Sekprodi','Surat PLT','Surat PLH','SK Tutam Struktural','SK Tutam Dekan Wadek']},
   USULAN_KP_NOTIF_SIASN: 'Siap diusulkan ke-SIASN',
   USULAN_KP_NOTIF_SK:    'Siap Dibuat SK',
   // ---- SK Kenaikan Pangkat (Non-ASN) ----
@@ -8102,7 +8102,7 @@ const methods = {
   },
 
   async getLayananOptions() {
-    const order = ['Kontrak Tendik', 'Kontrak Dosen', 'Kontrak', 'Kenaikan Pangkat', 'Pensiun', 'Buat SK dan Surat'];
+    const order = ['Kontrak Tendik', 'Kontrak Dosen', 'Kontrak', 'KP4', 'Kenaikan Pangkat', 'Pensiun', 'Buat SK dan Surat'];
     const layananMap = {};
     for (const k of order) {
       if (CONFIG.LAYANAN_LIST[k]) layananMap[k] = JSON.parse(JSON.stringify(CONFIG.LAYANAN_LIST[k]));

@@ -180,18 +180,18 @@ export async function GET(
       });
     }
 
-    // format === "docx"
-    let template: Kp4TemplateRecord | null = null;
-    if (record.template_id) {
+    // format === "docx" — prioritaskan template aktif dari Menu Template (layanan KP4)
+    let template: Kp4TemplateRecord | null = await fetchActiveKp4Template(
+      db,
+      record.kategori_template
+    );
+    if (!template && record.template_id) {
       const { data: tRow } = await db
         .from("kp4_templates")
         .select("id, kategori, nama, tipe, file_id, storage_path")
         .eq("id", record.template_id)
         .maybeSingle();
       template = (tRow as Kp4TemplateRecord | null) || null;
-    }
-    if (!template) {
-      template = await fetchActiveKp4Template(db, record.kategori_template);
     }
 
     const docxDoc = await generateKp4DocxBuffer({

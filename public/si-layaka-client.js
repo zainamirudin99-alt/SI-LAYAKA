@@ -1087,6 +1087,13 @@ function terapkanBatasanPeran_() {
     if (role === 'admin' || role === 'super_admin') {
       if (navKgb) navKgb.style.display = 'flex';
       if (navTemplate) navTemplate.style.display = 'flex';
+      // Admin & Super Admin selalu memiliki akses penuh modul KP4 (sinkron tanpa kedip/error sub-menu)
+      if (navKp4) navKp4.style.display = 'flex';
+      if (navGroupKp4) navGroupKp4.style.display = 'block';
+      ['navSubKp4Buat', 'navSubKp4Review', 'navSubKp4Dashboard'].forEach(id => {
+        const subEl = document.getElementById(id);
+        if (subEl) subEl.style.display = 'flex';
+      });
     }
     if (role === 'super_admin' && navPeranAkun) {
       navPeranAkun.style.display = 'flex';
@@ -1217,8 +1224,21 @@ function terapkanBatasanPeran_() {
   }
 
   // Sinkronisasi dinamis visibilitas menu & sub-menu KP4 dari backend (/api/kp4/access)
+  const initialPathnameForKp4 = (window.location && window.location.pathname) || '/';
+  const isNonAdminKp4DeepLink = !isAdmin && (initialPathnameForKp4 === '/kp4' || initialPathnameForKp4.startsWith('/kp4/'));
   if (typeof window.__SILAYAKA_REFRESH_KP4_ACCESS__ === 'function') {
-    window.__SILAYAKA_REFRESH_KP4_ACCESS__();
+    const kp4Promise = window.__SILAYAKA_REFRESH_KP4_ACCESS__({ force: true });
+    if (isNonAdminKp4DeepLink && kp4Promise && typeof kp4Promise.then === 'function') {
+      kp4Promise.then(acc => {
+        if (acc && acc.canSeeMenu) {
+          navigateToSilayakaRoute_(initialPathnameForKp4, { replace: true, fromInit: true, silent: true });
+        } else {
+          navigateToSilayakaRoute_('/profil', { replace: true, fromInit: true, silent: false });
+        }
+      }).catch(() => {
+        navigateToSilayakaRoute_('/profil', { replace: true, fromInit: true, silent: true });
+      });
+    }
   }
 
   // Tombol akses manual di dashboard Pensiun berubah makna sesuai peran:
@@ -1243,7 +1263,7 @@ function terapkanBatasanPeran_() {
   // Arahkan ke rute aktif di URL (mendukung reload, deep-link, dan buka menu di tab baru)
   const initialPathname = (window.location && window.location.pathname) || '/';
   const isNormalKontrakPending = role === 'normal' && (initialPathname === '/kontrak' || initialPathname.startsWith('/kontrak/'));
-  if (!isNormalKontrakPending && window.__SILAYAKA_ROUTER__) {
+  if (!isNormalKontrakPending && !isNonAdminKp4DeepLink && window.__SILAYAKA_ROUTER__) {
     navigateToSilayakaRoute_(initialPathname, { replace: true, fromInit: true, silent: true });
     return;
   }
@@ -2943,6 +2963,10 @@ function bindSidebarNav() {
           if (!wasViewAlreadyVisible || !curKontrakAction) {
             initKontrakViewForUser(curKontrakAction);
           }
+        }
+        if (view === 'kp4' && isCurrentlyExpanded) {
+          const activeKp4Sub = document.querySelector('#navSubmenuKp4 .nav-subitem.active');
+          resolvedSubKey = (activeKp4Sub && activeKp4Sub.getAttribute('data-kp4-tab')) || resolvedSubKey;
         }
         if (view === 'buat-sk' && isCurrentlyExpanded) onEnterBuatSkView();
 
@@ -5065,7 +5089,7 @@ function renderTemplateListRows() {
     tr.innerHTML = `
       <td><strong>${escapeHtml(t.judul)}</strong></td>
       <td>${tipeBadge}</td>
-      <td><span class="badge" style="background:${t.layanan === 'Kontrak Tendik' ? '#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe;' : (t.layanan === 'Kontrak Dosen' ? '#fdf2f8; color:#be185d; border:1px solid #fbcfe8;' : '#f1f5f9; color:#475569;')} padding:3px 8px; font-weight:600; font-size:12px; border-radius:6px;">${escapeHtml(t.layanan)}</span></td>
+      <td><span class="badge" style="background:${t.layanan === 'Kontrak Tendik' ? '#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe;' : (t.layanan === 'Kontrak Dosen' ? '#fdf2f8; color:#be185d; border:1px solid #fbcfe8;' : (t.layanan === 'KP4' ? '#ecfdf5; color:#047857; border:1px solid #a7f3d0;' : '#f1f5f9; color:#475569;'))} padding:3px 8px; font-weight:600; font-size:12px; border-radius:6px;">${escapeHtml(t.layanan)}</span></td>
       <td>${escapeHtml(t.sub_menu || t.subMenu || '')}</td>
       <td style="white-space:nowrap;">
         ${previewBtn}
@@ -5103,7 +5127,7 @@ function bukaModalEditTemplateMetadata(id) {
   }
 
   const layananKeys = cachedLayananOptions ? Object.keys(cachedLayananOptions).filter(k => k !== 'success') : [
-    'Kontrak Tendik', 'Kontrak Dosen', 'Kontrak', 'Kenaikan Pangkat', 'Pensiun', 'Buat SK dan Surat'
+    'Kontrak Tendik', 'Kontrak Dosen', 'Kontrak', 'KP4', 'Kenaikan Pangkat', 'Pensiun', 'Buat SK dan Surat'
   ];
 
   document.getElementById('modalTitle').textContent = 'Sesuaikan Kategori Template: ' + (t.judul || '');
@@ -5142,7 +5166,7 @@ function onEditMetaLayananChange(selectedSub) {
   const subSel = document.getElementById('editMeta_subMenu');
   if (!laySel || !subSel) return;
   const lay = laySel.value;
-  const subs = (cachedLayananOptions && cachedLayananOptions[lay]) || [];
+  const subs = (cachedLayananOptions && cachedLayananOptions[lay]) || (lay === 'KP4' ? ['PNS', 'Pegawai Tetap Undip Non ASN'] : []);
   if (!subs.length) {
     subSel.innerHTML = '<option value="">Pilih Sub-menu...</option>';
     return;

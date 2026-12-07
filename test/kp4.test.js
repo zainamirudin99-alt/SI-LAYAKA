@@ -93,8 +93,8 @@ function makeValidTestPngDataUrl() {
 }
 
 describe("KP4 — Routing, Sidebar Placement & RBAC Access Control", () => {
-  it("semua 5 rute kanonis KP4 terdaftar, dapat di-resolve, dan membentuk breadcrumb 3 level", () => {
-    const paths = ["/kp4", "/kp4/buat", "/kp4/review", "/kp4/dashboard", "/kp4/pengaturan"];
+  it("semua 4 rute kanonis KP4 terdaftar, /kp4/pengaturan dihapus, dan breadcrumb 3 level akurat", () => {
+    const paths = ["/kp4", "/kp4/buat", "/kp4/review", "/kp4/dashboard"];
     for (const p of paths) {
       const r = routes.resolveRouteByPath(p);
       assert.ok(r, `Route ${p} harus terdaftar`);
@@ -102,11 +102,13 @@ describe("KP4 — Routing, Sidebar Placement & RBAC Access Control", () => {
       assert.strictEqual(r.subType, "kp4");
     }
 
-    const crumbs = routes.buildBreadcrumbs(routes.resolveRouteByPath("/kp4/pengaturan"));
+    assert.strictEqual(routes.resolveRouteByPath("/kp4/pengaturan"), null);
+
+    const crumbs = routes.buildBreadcrumbs(routes.resolveRouteByPath("/kp4/dashboard"));
     assert.deepStrictEqual(crumbs, [
       { label: "SI-LAYAKA", href: "/profil", current: false },
       { label: "KP4", href: "/kp4", current: false },
-      { label: "Pengaturan Admin", href: "/kp4/pengaturan", current: true },
+      { label: "Dashboard", href: "/kp4/dashboard", current: true },
     ]);
 
     assert.strictEqual(
@@ -114,7 +116,7 @@ describe("KP4 — Routing, Sidebar Placement & RBAC Access Control", () => {
       false
     );
     assert.strictEqual(
-      routes.canAccessRoute(routes.resolveRouteByPath("/kp4/pengaturan"), { role: "normal" }),
+      routes.canAccessRoute(routes.resolveRouteByPath("/kp4/dashboard"), { role: "normal" }),
       false
     );
     assert.strictEqual(
@@ -122,12 +124,12 @@ describe("KP4 — Routing, Sidebar Placement & RBAC Access Control", () => {
       true
     );
     assert.strictEqual(
-      routes.canAccessRoute(routes.resolveRouteByPath("/kp4/pengaturan"), { role: "super_admin" }),
+      routes.canAccessRoute(routes.resolveRouteByPath("/kp4/dashboard"), { role: "super_admin" }),
       true
     );
   });
 
-  it("menu KP4 pada SidebarNav ditempatkan tepat di bawah menu Kontrak dengan 4 sub-menu wajib", () => {
+  it("menu KP4 pada SidebarNav ditempatkan tepat di bawah menu Kontrak dengan tepat 3 sub-menu (tanpa Pengaturan Admin)", () => {
     const sidebarSrc = fs.readFileSync(
       path.resolve(__dirname, "..", "src", "components", "layout", "SidebarNav.tsx"),
       "utf8"
@@ -140,7 +142,48 @@ describe("KP4 — Routing, Sidebar Placement & RBAC Access Control", () => {
     assert.match(sidebarSrc, /id="navSubKp4Buat"/);
     assert.match(sidebarSrc, /id="navSubKp4Review"/);
     assert.match(sidebarSrc, /id="navSubKp4Dashboard"/);
-    assert.match(sidebarSrc, /id="navSubKp4Pengaturan"/);
+    assert.ok(!sidebarSrc.includes("navSubKp4Pengaturan"), "Sub-menu Pengaturan Admin harus dihapus");
+  });
+
+  it("Kp4Workspace tanpa duplikat header/tab bar, Kontrol Akses dipindah ke Dashboard, dan Template KP4 terintegrasi di Menu Template", () => {
+    const workspaceSrc = fs.readFileSync(
+      path.resolve(__dirname, "..", "src", "components", "kp4", "Kp4Workspace.tsx"),
+      "utf8"
+    );
+    const dashPanelSrc = fs.readFileSync(
+      path.resolve(__dirname, "..", "src", "components", "kp4", "Kp4DashboardPanel.tsx"),
+      "utf8"
+    );
+    const rpcSrc = fs.readFileSync(
+      path.resolve(__dirname, "..", "src", "server", "legacy-api", "rpc.js"),
+      "utf8"
+    );
+    const tplViewSrc = fs.readFileSync(
+      path.resolve(__dirname, "..", "src", "generated", "views", "view-template.html"),
+      "utf8"
+    );
+
+    assert.ok(!workspaceSrc.includes("kp4-hero"), "Header duplikat kp4-hero harus dihapus");
+    assert.ok(!workspaceSrc.includes("kp4-tabs"), "Tab bar duplikat kp4-tabs harus dihapus");
+    assert.ok(
+      !fs.existsSync(path.resolve(__dirname, "..", "src", "components", "kp4", "Kp4AdminSettingsPanel.tsx")),
+      "Kp4AdminSettingsPanel.tsx harus sudah dihapus"
+    );
+
+    // Toggle kontrol akses berpindah ke Dashboard KP4
+    assert.match(dashPanelSrc, /Kontrol Akses Menu KP4/);
+    assert.match(dashPanelSrc, /role="switch"/);
+    assert.match(dashPanelSrc, /\/api\/kp4\/settings/);
+
+    // Template KP4 (PNS & Pegawai Tetap Undip Non ASN) terintegrasi pada Menu Template
+    assert.match(rpcSrc, /'KP4':\['PNS','Pegawai Tetap Undip Non ASN'\]/);
+    assert.match(tplViewSrc, /<option value="KP4">KP4<\/option>/);
+
+    // Pemetaan sub_menu Menu Template ke kategori PNS vs PTU ketat
+    assert.strictEqual(constants.matchMenuTemplateCategory("PNS", "PNS"), true);
+    assert.strictEqual(constants.matchMenuTemplateCategory("PNS", "PTU"), false);
+    assert.strictEqual(constants.matchMenuTemplateCategory("Pegawai Tetap Undip Non ASN", "PTU"), true);
+    assert.strictEqual(constants.matchMenuTemplateCategory("Pegawai Tetap Undip Non ASN", "PNS"), false);
   });
 
   it("evaluateKp4Access menegakkan hak akses Admin, Super Admin, User, Akun Normal, dan Atasan", () => {

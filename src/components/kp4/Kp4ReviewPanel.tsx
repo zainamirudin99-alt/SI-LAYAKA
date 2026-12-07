@@ -85,7 +85,7 @@ export function Kp4ReviewPanel({
   const [processing, setProcessing] = useState(false);
   const [previewDocId, setPreviewDocId] = useState<string | null>(null);
 
-  const loadList = useCallback(async (showSpinner = false) => {
+  const loadList = useCallback(async (showSpinner = false, signal?: AbortSignal) => {
     if (showSpinner) setLoading(true);
     const params = new URLSearchParams();
     if (searchQ.trim()) params.set("q", searchQ.trim());
@@ -97,8 +97,9 @@ export function Kp4ReviewPanel({
     const res = await kp4FetchJson<{
       items?: ReviewItem[];
       availableYears?: number[];
-    }>(`/api/kp4/review?${params.toString()}`);
+    }>(`/api/kp4/review?${params.toString()}`, signal ? { signal } : undefined);
 
+    if (signal?.aborted) return;
     setLoading(false);
     if (!res.ok) {
       setError(res.data.message || "Gagal memuat daftar review KP4.");
@@ -112,11 +113,16 @@ export function Kp4ReviewPanel({
   }, [searchQ, filterTahun, filterStatus, sortDir, isAdmin, adminScope]);
 
   useEffect(() => {
+    const controller = new AbortController();
+    const delayMs = searchQ.trim() ? 250 : 0;
     const timer = window.setTimeout(() => {
-      void loadList(false);
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [loadList]);
+      void loadList(false, controller.signal);
+    }, delayMs);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [loadList, searchQ]);
 
   useEffect(() => {
     if (!selected) return;

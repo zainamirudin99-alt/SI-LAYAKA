@@ -50,6 +50,7 @@ export interface Kp4TemplateRecord {
   tipe: "builtin" | "docx" | "gdocs";
   file_id?: string | null;
   storage_path?: string | null;
+  source?: "templates" | "kp4_templates" | "builtin";
 }
 
 const MAX_SIGNATURE_BYTES = 260 * 1024;
@@ -595,24 +596,75 @@ async function fetchCustomTemplateBuffer(
 ): Promise<Buffer | null> {
   if (!template || template.tipe === "builtin") return null;
 
-  if (template.tipe === "docx" && template.storage_path && db) {
-    try {
-      const { data, error } = await db.storage
-        .from("kp4-dokumen")
-        .download(template.storage_path);
-      if (!error && data) {
-        const buf = Buffer.from(await data.arrayBuffer());
-        if (buf.length > 500 && buf[0] === 0x50 && buf[1] === 0x4b) {
-          return buf;
+  if (template.tipe === "docx") {
+    const rawPath = String(template.storage_path || template.file_id || "").trim();
+    if (!rawPath) return null;
+
+    // 1. Download dari bucket kp4-dokumen atau lampiran-usulan (alur Menu Template SI-LAYAKA)
+    if (db) {
+      let bucket = "kp4-dokumen";
+      let objectPath = rawPath;
+
+      if (rawPath.includes("/storage/v1/object/public/lampiran-usulan/")) {
+        bucket = "lampiran-usulan";
+        objectPath = decodeURIComponent(
+          rawPath.split("/storage/v1/object/public/lampiran-usulan/")[1].split("?")[0]
+        );
+      } else if (rawPath.includes("/storage/v1/object/sign/lampiran-usulan/")) {
+        bucket = "lampiran-usulan";
+        objectPath = decodeURIComponent(
+          rawPath.split("/storage/v1/object/sign/lampiran-usulan/")[1].split("?")[0]
+        );
+      } else if (template.source === "templates" && !rawPath.startsWith("http")) {
+        bucket = "lampiran-usulan";
+      }
+
+      if (!objectPath.startsWith("http://") && !objectPath.startsWith("https://")) {
+        const bucketsToTry =
+          bucket === "lampiran-usulan"
+            ? ["lampiran-usulan", "kp4-dokumen"]
+            : ["kp4-dokumen", "lampiran-usulan"];
+        for (const b of bucketsToTry) {
+          try {
+            const { data, error } = await db.storage.from(b).download(objectPath);
+            if (!error && data) {
+              const buf = Buffer.from(await data.arrayBuffer());
+              if (buf.length > 500 && buf[0] === 0x50 && buf[1] === 0x4b) {
+                return buf;
+              }
+            }
+          } catch {
+            // Try next bucket
+          }
         }
       }
-    } catch {
-      return null;
+    }
+
+    // 2. Fallback: direct HTTPS download untuk publicUrl Supabase Storage
+    if (rawPath.startsWith("https://") && rawPath.includes("/storage/v1/")) {
+      const ctrl = new AbortController();
+      const timeout = setTimeout(() => ctrl.abort(), 8000);
+      try {
+        const res = await fetch(rawPath, { redirect: "follow", signal: ctrl.signal });
+        clearTimeout(timeout);
+        if (res.ok) {
+          const buf = Buffer.from(await res.arrayBuffer());
+          if (buf.length > 500 && buf[0] === 0x50 && buf[1] === 0x4b) {
+            return buf;
+          }
+        }
+      } catch {
+        clearTimeout(timeout);
+      }
     }
   }
 
   if (template.tipe === "gdocs" && template.file_id) {
-    const cleanId = template.file_id.trim();
+    let cleanId = template.file_id.trim();
+    const idMatch =
+      cleanId.match(/\/d\/([a-zA-Z0-9_-]{15,})/) || cleanId.match(/[?&]id=([a-zA-Z0-9_-]{15,})/);
+    if (idMatch?.[1]) cleanId = idMatch[1];
+
     if (/^[a-zA-Z0-9_-]{15,}$/.test(cleanId)) {
       const url = `https://docs.google.com/document/d/${encodeURIComponent(cleanId)}/export?format=docx`;
       const ctrl = new AbortController();

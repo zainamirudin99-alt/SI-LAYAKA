@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { getKp4AuthenticatedUser } from "@/lib/kp4/auth";
+import { getKp4AuthenticatedUser, loadKp4AccessSettings } from "@/lib/kp4/auth";
 import { KP4_FINAL_DOC_STATUSES, isKp4Status, type Kp4Status } from "@/lib/kp4/constants";
 import { computeKp4DashboardAnalytics, type Kp4DashboardRow } from "@/lib/kp4/dashboard";
 import { getKp4Supabase, isMissingTableError } from "@/lib/kp4/db";
@@ -8,7 +8,13 @@ import { kp4Json } from "@/lib/kp4/api-helpers";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const MASTER_UNIT_CACHE_TTL_MS = 5 * 60 * 1000;
+let _masterUnitCache: { ts: number; units: string[] } | null = null;
+
 async function fetchMasterUnitEs2List(db: ReturnType<typeof getKp4Supabase>): Promise<string[]> {
+  if (_masterUnitCache && Date.now() - _masterUnitCache.ts < MASTER_UNIT_CACHE_TTL_MS) {
+    return _masterUnitCache.units;
+  }
   try {
     const unitSet = new Set<string>();
     const { data: pimpinanRows } = await db.from("pimpinan").select("unit_es_ii").limit(500);
@@ -33,7 +39,11 @@ async function fetchMasterUnitEs2List(db: ReturnType<typeof getKp4Supabase>): Pr
       if (batch.length < pageSize) break;
     }
 
-    return Array.from(unitSet);
+    const units = Array.from(unitSet);
+    if (units.length > 0) {
+      _masterUnitCache = { ts: Date.now(), units };
+    }
+    return units;
   } catch {
     return [];
   }
@@ -105,11 +115,14 @@ export async function GET(req: NextRequest) {
 
     const db = getKp4Supabase();
 
-    const [pengajuanRes, masterUnits] = await Promise.all([
+    const [pengajuanRes, masterUnits, accessSettings] = await Promise.all([
       fetchAllPengajuanForDashboard(db, scopedUserUnit),
       user.isAdmin
         ? fetchMasterUnitEs2List(db)
         : Promise.resolve(scopedUserUnit && scopedUserUnit !== "__NO_UNIT__" ? [scopedUserUnit] : []),
+      user.isAdmin && scope === "kp4"
+        ? loadKp4AccessSettings(db)
+        : Promise.resolve(null),
     ]);
 
     if (pengajuanRes.error) {
@@ -126,6 +139,7 @@ export async function GET(req: NextRequest) {
           migrationPending: true,
           role: user.roleNormalized,
           scopedUnit: user.isAdmin ? null : user.unitEsIi || null,
+          toggles: accessSettings?.toggles || null,
           analytics: emptyAnalytics,
         });
       }
@@ -169,6 +183,7 @@ export async function GET(req: NextRequest) {
       migrationPending: false,
       role: user.roleNormalized,
       scopedUnit: user.isAdmin ? null : user.unitEsIi || null,
+      toggles: accessSettings?.toggles || null,
       analytics,
     });
   } catch (err) {

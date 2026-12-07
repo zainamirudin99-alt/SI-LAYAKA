@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { DataUtamaEmployee, Kp4TemplateCategory } from "./constants";
+import {
+  matchMenuTemplateCategory,
+  type DataUtamaEmployee,
+  type Kp4TemplateCategory,
+} from "./constants";
 import type { Kp4TemplateRecord } from "./document";
 import { isMissingTableError } from "./db";
 import {
@@ -9,7 +13,12 @@ import {
   type ValidatedKp4FormPayload,
 } from "./validation";
 
-export { isValidUuid, validateKp4SubmissionPayload, type ValidatedKp4FormPayload };
+export {
+  isValidUuid,
+  matchMenuTemplateCategory,
+  validateKp4SubmissionPayload,
+  type ValidatedKp4FormPayload,
+};
 
 export const KP4_NO_STORE_HEADERS = {
   "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
@@ -35,10 +44,47 @@ export async function fetchEmployeeFromDataUtama(
   return data as DataUtamaEmployee;
 }
 
+/**
+ * Mengambil template aktif KP4 dengan prioritas:
+ * 1) Tabel utama `templates` (Menu Manajemen Template SI-LAYAKA: Layanan = 'KP4',
+ *    Sub-menu = 'PNS' atau 'Pegawai Tetap Undip Non ASN') — terbaru.
+ * 2) Fallback tabel `kp4_templates` (template bawaan sistem).
+ */
 export async function fetchActiveKp4Template(
   db: SupabaseClient,
   kategori: Kp4TemplateCategory
 ): Promise<Kp4TemplateRecord | null> {
+  // 1. Cek Menu Manajemen Template SI-LAYAKA (tabel `templates`)
+  try {
+    const { data: menuTemplates, error: menuErr } = await db
+      .from("templates")
+      .select("id, judul, file_id, layanan, sub_menu, tipe, dibuat_pada")
+      .eq("layanan", "KP4")
+      .order("dibuat_pada", { ascending: false })
+      .limit(20);
+
+    if (!menuErr && Array.isArray(menuTemplates)) {
+      const matched = menuTemplates.find((row) =>
+        matchMenuTemplateCategory(row.sub_menu, kategori)
+      );
+      if (matched) {
+        const tipeNorm = String(matched.tipe || "gdocs").toLowerCase() === "docx" ? "docx" : "gdocs";
+        return {
+          id: String(matched.id),
+          kategori,
+          nama: String(matched.judul || `Template KP4 ${kategori}`),
+          tipe: tipeNorm,
+          file_id: matched.file_id || null,
+          storage_path: tipeNorm === "docx" ? matched.file_id || null : null,
+          source: "templates",
+        };
+      }
+    }
+  } catch {
+    // Fall through to kp4_templates fallback
+  }
+
+  // 2. Fallback ke kp4_templates (bawaan sistem)
   try {
     const { data, error } = await db
       .from("kp4_templates")
@@ -53,7 +99,7 @@ export async function fetchActiveKp4Template(
       if (isMissingTableError(error)) return null;
       throw error;
     }
-    if (data) return data as Kp4TemplateRecord;
+    if (data) return { ...(data as Kp4TemplateRecord), source: "kp4_templates" };
 
     const { data: fallback } = await db
       .from("kp4_templates")
@@ -63,7 +109,7 @@ export async function fetchActiveKp4Template(
       .limit(1)
       .maybeSingle();
 
-    return (fallback as Kp4TemplateRecord | null) || null;
+    return fallback ? { ...(fallback as Kp4TemplateRecord), source: "kp4_templates" } : null;
   } catch {
     return null;
   }

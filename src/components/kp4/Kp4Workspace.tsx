@@ -1,26 +1,18 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
-import {
-  BarChart3,
-  ClipboardCheck,
-  FilePlus2,
-  Loader2,
-  Settings2,
-  ShieldAlert,
-} from "lucide-react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Loader2, RefreshCw, ShieldAlert } from "lucide-react";
 import type { Kp4AccessSummary } from "@/lib/kp4/auth";
 import { Kp4BuatWizard } from "./Kp4BuatWizard";
 import { Kp4ReviewPanel } from "./Kp4ReviewPanel";
 import { Kp4DashboardPanel } from "./Kp4DashboardPanel";
-import { Kp4AdminSettingsPanel } from "./Kp4AdminSettingsPanel";
 import { kp4FetchJson } from "./kp4-client";
 import "./kp4.css";
 
-export type Kp4SubTab = "buat" | "review" | "dashboard" | "pengaturan";
+export type Kp4SubTab = "buat" | "review" | "dashboard";
 
 type Kp4GlobalWindow = Window & {
-  __SILAYAKA_REFRESH_KP4_ACCESS__?: () => Promise<Kp4AccessSummary | null>;
+  __SILAYAKA_REFRESH_KP4_ACCESS__?: (opts?: { force?: boolean }) => Promise<Kp4AccessSummary | null>;
   __SILAYAKA_ROUTER__?: {
     resolveByView: (view: string, subKey?: string | null) => { path: string; title: string; pageTitle: string };
     syncUrl: (route: unknown, opts?: { replace?: boolean }) => void;
@@ -28,7 +20,15 @@ type Kp4GlobalWindow = Window & {
   __SILAYAKA_APPLY_ROUTE__?: (pathname: string, opts?: { replace?: boolean; silent?: boolean }) => void;
 };
 
-function syncKp4SidebarDom(access: Kp4AccessSummary | null) {
+const VALID_KP4_TABS: readonly Kp4SubTab[] = ["buat", "review", "dashboard"];
+
+function normalizeSubTab(raw: unknown): Kp4SubTab | null {
+  const s = String(raw || "").trim().toLowerCase();
+  if (s === "buat" || s === "review" || s === "dashboard") return s;
+  return null;
+}
+
+function syncKp4SidebarDom(access: Kp4AccessSummary | null, activeTab?: Kp4SubTab | null) {
   if (typeof document === "undefined") return;
   const group = document.getElementById("navGroupKp4");
   const parentBtn = document.getElementById("navKp4");
@@ -36,7 +36,6 @@ function syncKp4SidebarDom(access: Kp4AccessSummary | null) {
   const subReview = document.getElementById("navSubKp4Review");
   const subReviewBadge = document.getElementById("navSubKp4ReviewBadge");
   const subDash = document.getElementById("navSubKp4Dashboard");
-  const subSetting = document.getElementById("navSubKp4Pengaturan");
 
   if (!access || !access.canSeeMenu) {
     if (group) group.style.display = "none";
@@ -49,7 +48,6 @@ function syncKp4SidebarDom(access: Kp4AccessSummary | null) {
   if (subBuat) subBuat.style.display = access.canBuat ? "flex" : "none";
   if (subReview) subReview.style.display = access.canReview ? "flex" : "none";
   if (subDash) subDash.style.display = access.canDashboard ? "flex" : "none";
-  if (subSetting) subSetting.style.display = access.canPengaturan ? "flex" : "none";
 
   if (subReviewBadge) {
     if (access.pendingReviewCount > 0) {
@@ -59,205 +57,269 @@ function syncKp4SidebarDom(access: Kp4AccessSummary | null) {
       subReviewBadge.style.display = "none";
     }
   }
+
+  // Pastikan highlight sub-menu aktif pada sidebar tetap akurat saat panel KP4 sedang terbuka
+  const kp4Panel = document.getElementById("view-kp4");
+  if (activeTab && kp4Panel && kp4Panel.style.display !== "none") {
+    const mapId: Record<Kp4SubTab, string> = {
+      buat: "navSubKp4Buat",
+      review: "navSubKp4Review",
+      dashboard: "navSubKp4Dashboard",
+    };
+    const submenu = document.getElementById("navSubmenuKp4");
+    if (parentBtn) {
+      parentBtn.classList.add("active", "expanded");
+      parentBtn.setAttribute("aria-expanded", "true");
+    }
+    if (submenu) {
+      submenu.classList.add("open");
+      submenu.style.display = "flex";
+    }
+    document.querySelectorAll('.nav-subitem[data-parent-view="kp4"]').forEach((el) => {
+      el.classList.remove("active");
+      el.removeAttribute("aria-current");
+    });
+    const targetEl = document.getElementById(mapId[activeTab]);
+    if (targetEl && targetEl.style.display !== "none") {
+      targetEl.classList.add("active");
+      targetEl.setAttribute("aria-current", "page");
+    }
+  }
 }
 
-function pickDefaultTab(access: Kp4AccessSummary, preferred?: Kp4SubTab | null): Kp4SubTab | null {
+function pickAllowedTab(access: Kp4AccessSummary, preferred?: Kp4SubTab | null): Kp4SubTab | null {
   if (preferred) {
     if (preferred === "buat" && access.canBuat) return "buat";
     if (preferred === "review" && access.canReview) return "review";
     if (preferred === "dashboard" && access.canDashboard) return "dashboard";
-    if (preferred === "pengaturan" && access.canPengaturan) return "pengaturan";
   }
   if (access.canBuat) return "buat";
   if (access.canReview) return "review";
   if (access.canDashboard) return "dashboard";
-  if (access.canPengaturan) return "pengaturan";
   return null;
 }
 
+class Kp4ErrorBoundary extends React.Component<
+  { children: React.ReactNode; panelName: string },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode; panelName: string }) {
+    super(props);
+    this.state = { hasError: false, message: "" };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || "Terjadi kesalahan render." };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="kp4-alert kp4-alert-danger" style={{ justifyContent: "space-between", alignItems: "center" }}>
+          <div>
+            <strong>Gagal memuat sub-menu {this.props.panelName}:</strong> {this.state.message}
+          </div>
+          <button
+            type="button"
+            className="kp4-btn kp4-btn-sm"
+            onClick={() => this.setState({ hasError: false, message: "" })}
+          >
+            <RefreshCw size={14} /> Muat Ulang
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export function Kp4Workspace({ initialSubTab }: { initialSubTab?: Kp4SubTab | null }) {
+  const initialResolved = normalizeSubTab(initialSubTab);
+  const defaultTab: Kp4SubTab = initialResolved || "buat";
   const [access, setAccess] = useState<Kp4AccessSummary | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<Kp4SubTab>(initialSubTab || "buat");
+  const [activeTab, setActiveTab] = useState<Kp4SubTab>(defaultTab);
+  // Lazy-mount: hanya render sub-panel ketika user benar-benar membuka /kp4* (hemat query saat login di /profil)
+  const [visitedTabs, setVisitedTabs] = useState<Record<Kp4SubTab, boolean>>({
+    buat: initialResolved === "buat",
+    review: initialResolved === "review",
+    dashboard: initialResolved === "dashboard",
+  });
+
+  // Refs mencegah stale closure, infinite re-fetch, dan race condition saat pindah sub-menu
+  const activeTabRef = useRef<Kp4SubTab>(defaultTab);
+  const accessRef = useRef<Kp4AccessSummary | null>(null);
+  const lastNipRef = useRef<string | null>(null);
+  const lastFetchedTsRef = useRef<number>(0);
+  const inFlightRef = useRef<Promise<Kp4AccessSummary | null> | null>(null);
+
+  const activateTabSafe = useCallback((next: Kp4SubTab, markVisited = true) => {
+    activeTabRef.current = next;
+    setActiveTab(next);
+    if (markVisited) {
+      setVisitedTabs((prev) => (prev[next] ? prev : { ...prev, [next]: true }));
+    }
+    syncKp4SidebarDom(accessRef.current, next);
+  }, []);
+
+  const isKp4PanelOpen = () => {
+    if (typeof document === "undefined") return false;
+    const panel = document.getElementById("view-kp4");
+    if (panel && panel.style.display !== "none") return true;
+    if (typeof window !== "undefined") {
+      const p = window.location.pathname || "";
+      return p === "/kp4" || p.startsWith("/kp4/");
+    }
+    return false;
+  };
 
   const refreshAccess = useCallback(
-    async (requestedSub?: Kp4SubTab | null): Promise<Kp4AccessSummary | null> => {
-      const res = await kp4FetchJson<{ access?: Kp4AccessSummary }>("/api/kp4/access");
-      setLoading(false);
-      if (!res.ok || !res.data.access) {
-        syncKp4SidebarDom(null);
-        setAccess(null);
-        return null;
+    async (opts?: { force?: boolean; requestedSub?: Kp4SubTab | null }): Promise<Kp4AccessSummary | null> => {
+      const requestedSub = opts?.requestedSub ?? null;
+      const shouldMountNow = Boolean(requestedSub) || isKp4PanelOpen();
+
+      // Gunakan cache client 45 detik bila tidak force-refresh agar pindah sub-menu instan
+      if (
+        !opts?.force &&
+        accessRef.current &&
+        Date.now() - lastFetchedTsRef.current < 45_000
+      ) {
+        const resolved = pickAllowedTab(accessRef.current, requestedSub ?? activeTabRef.current);
+        if (resolved) activateTabSafe(resolved, shouldMountNow);
+        return accessRef.current;
       }
 
-      const acc = res.data.access;
-      setAccess(acc);
-      syncKp4SidebarDom(acc);
-
-      const resolved = pickDefaultTab(acc, requestedSub ?? activeTab);
-      if (resolved) {
-        setActiveTab(resolved);
+      if (inFlightRef.current && !opts?.force) {
+        const reused = await inFlightRef.current;
+        if (reused && (requestedSub || isKp4PanelOpen())) {
+          const resolved = pickAllowedTab(reused, requestedSub ?? activeTabRef.current);
+          if (resolved) activateTabSafe(resolved, true);
+        }
+        return reused;
       }
 
-      // Guard deep-link langsung via URL jika pengguna ternyata tidak punya akses KP4
-      if (typeof window !== "undefined") {
-        const curPath = window.location.pathname || "";
-        if (curPath === "/kp4" || curPath.startsWith("/kp4/")) {
-          if (!acc.canSeeMenu) {
-            (window as Kp4GlobalWindow).__SILAYAKA_APPLY_ROUTE__?.("/profil", {
-              replace: true,
-              silent: false,
-            });
-          } else if (curPath === "/kp4/dashboard" && !acc.canDashboard) {
-            (window as Kp4GlobalWindow).__SILAYAKA_APPLY_ROUTE__?.(
-              resolved ? `/kp4/${resolved}` : "/profil",
-              { replace: true, silent: false }
-            );
-          } else if (curPath === "/kp4/pengaturan" && !acc.canPengaturan) {
-            (window as Kp4GlobalWindow).__SILAYAKA_APPLY_ROUTE__?.(
-              resolved ? `/kp4/${resolved}` : "/profil",
-              { replace: true, silent: false }
-            );
-          } else if (curPath === "/kp4/buat" && !acc.canBuat) {
-            (window as Kp4GlobalWindow).__SILAYAKA_APPLY_ROUTE__?.(
-              resolved ? `/kp4/${resolved}` : "/profil",
-              { replace: true, silent: false }
-            );
-          } else if (curPath === "/kp4/review" && !acc.canReview) {
-            (window as Kp4GlobalWindow).__SILAYAKA_APPLY_ROUTE__?.(
-              resolved ? `/kp4/${resolved}` : "/profil",
-              { replace: true, silent: false }
-            );
+      // Tampilkan loading spinner bila belum punya akses agar tidak kedip pesan error saat transisi login
+      if (!accessRef.current) {
+        setLoading(true);
+      }
+
+      const promise = (async () => {
+        const res = await kp4FetchJson<{ access?: Kp4AccessSummary }>("/api/kp4/access");
+        setLoading(false);
+        if (!res.ok || !res.data.access) {
+          accessRef.current = null;
+          lastNipRef.current = null;
+          syncKp4SidebarDom(null);
+          setAccess(null);
+          return null;
+        }
+
+        const acc = res.data.access;
+        const userChanged = lastNipRef.current !== null && lastNipRef.current !== acc.userNip;
+        lastNipRef.current = acc.userNip;
+        accessRef.current = acc;
+        lastFetchedTsRef.current = Date.now();
+        setAccess(acc);
+
+        const targetPreferred = requestedSub ?? activeTabRef.current;
+        const resolved = pickAllowedTab(acc, targetPreferred);
+        syncKp4SidebarDom(acc, resolved);
+
+        const mountActive = Boolean(requestedSub) || isKp4PanelOpen();
+        if (userChanged) {
+          setVisitedTabs({
+            buat: mountActive && resolved === "buat",
+            review: mountActive && resolved === "review",
+            dashboard: mountActive && resolved === "dashboard",
+          });
+        }
+
+        if (resolved) {
+          activeTabRef.current = resolved;
+          setActiveTab(resolved);
+          if (mountActive) {
+            setVisitedTabs((prev) => (prev[resolved] ? prev : { ...prev, [resolved]: true }));
           }
         }
+
+        // Guard deep-link URL hanya saat benar-benar berada pada route /kp4*
+        if (typeof window !== "undefined") {
+          const curPath = window.location.pathname || "";
+          if (curPath === "/kp4" || curPath.startsWith("/kp4/")) {
+            if (!acc.canSeeMenu) {
+              (window as Kp4GlobalWindow).__SILAYAKA_APPLY_ROUTE__?.("/profil", {
+                replace: true,
+                silent: false,
+              });
+            } else if (
+              (curPath === "/kp4/dashboard" && !acc.canDashboard) ||
+              (curPath === "/kp4/buat" && !acc.canBuat) ||
+              (curPath === "/kp4/review" && !acc.canReview)
+            ) {
+              (window as Kp4GlobalWindow).__SILAYAKA_APPLY_ROUTE__?.(
+                resolved ? `/kp4/${resolved}` : "/profil",
+                { replace: true, silent: false }
+              );
+            }
+          }
+        }
+        return acc;
+      })();
+
+      inFlightRef.current = promise;
+      try {
+        return await promise;
+      } finally {
+        if (inFlightRef.current === promise) {
+          inFlightRef.current = null;
+        }
       }
-      return acc;
     },
-    [activeTab]
+    [activateTabSafe]
   );
 
+  // Mount listener SEKALI SAJA (tanpa dependency activeTab!) -> menghilangkan bug sub-menu mental/error
   useEffect(() => {
     const w = window as Kp4GlobalWindow;
-    w.__SILAYAKA_REFRESH_KP4_ACCESS__ = () => refreshAccess(null);
+    w.__SILAYAKA_REFRESH_KP4_ACCESS__ = (opts) =>
+      refreshAccess({ force: Boolean(opts?.force) });
 
     const onKp4Nav = (ev: Event) => {
       const detail = (ev as CustomEvent<{ subKey?: string | null }>).detail;
-      const sub = (detail?.subKey || null) as Kp4SubTab | null;
-      if (sub && ["buat", "review", "dashboard", "pengaturan"].includes(sub)) {
-        setActiveTab(sub);
+      const requested = normalizeSubTab(detail?.subKey);
+
+      // Pindah tab secara sinkron & instan bila akses sudah diketahui
+      if (accessRef.current) {
+        const resolved = pickAllowedTab(accessRef.current, requested ?? activeTabRef.current);
+        if (resolved) {
+          activateTabSafe(resolved);
+          const router = w.__SILAYAKA_ROUTER__;
+          if (router && (!requested || resolved !== requested)) {
+            router.syncUrl(router.resolveByView("kp4", resolved), { replace: true });
+          }
+        }
+        return;
       }
-      void refreshAccess(sub);
+
+      if (requested && VALID_KP4_TABS.includes(requested)) {
+        activateTabSafe(requested);
+      }
+      void refreshAccess({ requestedSub: requested });
     };
 
     window.addEventListener("silayaka:kp4-navigate", onKp4Nav);
     const timer = window.setTimeout(() => {
-      void refreshAccess(initialSubTab || null);
+      void refreshAccess({ requestedSub: normalizeSubTab(initialSubTab) });
     }, 0);
 
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener("silayaka:kp4-navigate", onKp4Nav);
     };
-  }, [initialSubTab, refreshAccess]);
-
-  const switchTab = (next: Kp4SubTab) => {
-    setActiveTab(next);
-    const w = window as Kp4GlobalWindow;
-    if (w.__SILAYAKA_ROUTER__) {
-      const route = w.__SILAYAKA_ROUTER__.resolveByView("kp4", next);
-      w.__SILAYAKA_ROUTER__.syncUrl(route);
-    }
-    // Sync active highlight di sidebar
-    const mapId: Record<Kp4SubTab, string> = {
-      buat: "navSubKp4Buat",
-      review: "navSubKp4Review",
-      dashboard: "navSubKp4Dashboard",
-      pengaturan: "navSubKp4Pengaturan",
-    };
-    document.querySelectorAll('.nav-subitem[data-parent-view="kp4"]').forEach((el) => {
-      el.classList.remove("active");
-      el.removeAttribute("aria-current");
-    });
-    const activeEl = document.getElementById(mapId[next]);
-    if (activeEl) {
-      activeEl.classList.add("active");
-      activeEl.setAttribute("aria-current", "page");
-    }
-  };
+  }, [activateTabSafe, initialSubTab, refreshAccess]);
 
   return (
     <div className="kp4-root">
-      <div className="kp4-hero">
-        <div>
-          <h2 className="kp4-hero-title">
-            <span>Formulir &amp; Layanan KP4</span>
-          </h2>
-          <p className="kp4-hero-sub">
-            Pengajuan, pembuatan dokumen otomatis, pemeriksaan atasan, tanda tangan digital, dan
-            monitoring KP4 Universitas Diponegoro.
-          </p>
-        </div>
-
-        {access && access.canSeeMenu ? (
-          <div className="kp4-tabs" role="tablist" aria-label="Sub-menu KP4">
-            {access.canBuat ? (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === "buat"}
-                className={`kp4-tab-btn${activeTab === "buat" ? " is-active" : ""}`}
-                onClick={() => switchTab("buat")}
-              >
-                <FilePlus2 size={15} />
-                <span>Buat KP4</span>
-              </button>
-            ) : null}
-
-            {access.canReview ? (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === "review"}
-                className={`kp4-tab-btn${activeTab === "review" ? " is-active" : ""}`}
-                onClick={() => switchTab("review")}
-              >
-                <ClipboardCheck size={15} />
-                <span>Review KP4</span>
-                {access.pendingReviewCount > 0 ? (
-                  <span className="kp4-tab-badge">{access.pendingReviewCount}</span>
-                ) : null}
-              </button>
-            ) : null}
-
-            {access.canDashboard ? (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === "dashboard"}
-                className={`kp4-tab-btn${activeTab === "dashboard" ? " is-active" : ""}`}
-                onClick={() => switchTab("dashboard")}
-              >
-                <BarChart3 size={15} />
-                <span>Dashboard</span>
-              </button>
-            ) : null}
-
-            {access.canPengaturan ? (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === "pengaturan"}
-                className={`kp4-tab-btn${activeTab === "pengaturan" ? " is-active" : ""}`}
-                onClick={() => switchTab("pengaturan")}
-              >
-                <Settings2 size={15} />
-                <span>Pengaturan Admin</span>
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-
       {loading ? (
         <div className="kp4-card" style={{ textAlign: "center", padding: 36 }}>
           <Loader2 size={24} className="animate-spin" style={{ margin: "0 auto 8px" }} />
@@ -275,18 +337,40 @@ export function Kp4Workspace({ initialSubTab }: { initialSubTab?: Kp4SubTab | nu
         </div>
       ) : (
         <>
-          {activeTab === "buat" && access.canBuat ? (
-            <Kp4BuatWizard onSubmitted={() => void refreshAccess("buat")} />
+          {access.canBuat && visitedTabs.buat ? (
+            <div style={{ display: activeTab === "buat" ? "block" : "none" }}>
+              <Kp4ErrorBoundary panelName="Buat KP4">
+                <Kp4BuatWizard
+                  key={`buat-${access.userNip}`}
+                  onSubmitted={() => void refreshAccess({ force: true, requestedSub: "buat" })}
+                />
+              </Kp4ErrorBoundary>
+            </div>
           ) : null}
-          {activeTab === "review" && access.canReview ? (
-            <Kp4ReviewPanel
-              isAdmin={access.isAdmin}
-              onReviewed={() => void refreshAccess("review")}
-            />
+
+          {access.canReview && visitedTabs.review ? (
+            <div style={{ display: activeTab === "review" ? "block" : "none" }}>
+              <Kp4ErrorBoundary panelName="Review KP4">
+                <Kp4ReviewPanel
+                  key={`review-${access.userNip}`}
+                  isAdmin={access.isAdmin}
+                  onReviewed={() => void refreshAccess({ force: true, requestedSub: "review" })}
+                />
+              </Kp4ErrorBoundary>
+            </div>
           ) : null}
-          {activeTab === "dashboard" && access.canDashboard ? <Kp4DashboardPanel /> : null}
-          {activeTab === "pengaturan" && access.canPengaturan ? (
-            <Kp4AdminSettingsPanel onAccessChanged={() => void refreshAccess("pengaturan")} />
+
+          {access.canDashboard && visitedTabs.dashboard ? (
+            <div style={{ display: activeTab === "dashboard" ? "block" : "none" }}>
+              <Kp4ErrorBoundary panelName="Dashboard KP4">
+                <Kp4DashboardPanel
+                  key={`dashboard-${access.userNip}`}
+                  onAccessChanged={() =>
+                    void refreshAccess({ force: true, requestedSub: "dashboard" })
+                  }
+                />
+              </Kp4ErrorBoundary>
+            </div>
           ) : null}
         </>
       )}

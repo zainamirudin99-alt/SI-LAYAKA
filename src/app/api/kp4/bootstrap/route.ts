@@ -87,10 +87,11 @@ export async function GET(req: NextRequest) {
             kategori: templateCategory,
             nama:
               templateCategory === "PNS"
-                ? "Template Resmi KP4 PNS (Bawaan Sistem)"
-                : "Template Resmi KP4 Pegawai Tetap Undip (Bawaan Sistem)",
+                ? "Template Resmi KP4 PNS (Bawaan Sistem — dapat diunggah khusus di Menu Template)"
+                : "Template Resmi KP4 Pegawai Tetap Undip Non ASN (Bawaan Sistem — dapat diunggah khusus di Menu Template)",
             tipe: "builtin",
             file_id: null,
+            source: "builtin",
           }
         : null),
       missingFields,

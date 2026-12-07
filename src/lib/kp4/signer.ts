@@ -892,52 +892,82 @@ async function fetchAllTableRows<T>(
   }
 }
 
+const SIGNER_MASTER_CACHE_TTL_MS = 5 * 60 * 1000;
+let _signerMasterCache: {
+  ts: number;
+  tendikRows: AtasanTendikRow[];
+  dosenRows: AtasanDosenRow[];
+  atasanRows: AtasanLangsungRow[];
+  pimpinanRows: PimpinanRow[];
+} | null = null;
+
 export async function resolveKp4SignerFromDb(
   db: SupabaseClient,
   emp: DataUtamaEmployee,
   opts?: { logFailure?: boolean; actorRole?: string }
 ): Promise<Kp4SignerResolution> {
-  const [tendikRows, dosenRows, atasanRows, pimpinanRows] = await Promise.all([
-    fetchAllTableRows<AtasanTendikRow>(
-      db,
-      "atasan_langsung_tendik",
-      "nip, nama_lengkap, jabatan, jabatan_level, unit_es_ii, unit_kerja, unit_norm, detail_tutam, aktif"
-    ),
-    fetchAllTableRows<AtasanDosenRow>(
-      db,
-      "atasan_langsung_dosen",
-      "nip, nama_lengkap, jabatan, jabatan_level, unit_es_ii, prodi, prodi_norm, detail_tutam, aktif"
-    ),
-    fetchAllTableRows<AtasanLangsungRow>(
-      db,
-      "atasan_langsung",
-      "nip, nama_lengkap, jenis_peg, jabatan, unit_es_ii, unit_es_ii_norm, unit_es_iii, unit_es_iii_norm, prodi, prodi_norm, detail_tutam, aktif"
-    ),
-    fetchAllTableRows<PimpinanRow>(
-      db,
-      "pimpinan",
-      "nama_pimpinan, kategori_pimpinan, unit_es_ii"
-    ),
-  ]);
+  let tendikRows: AtasanTendikRow[];
+  let dosenRows: AtasanDosenRow[];
+  let atasanRows: AtasanLangsungRow[];
+  let pimpinanRows: PimpinanRow[];
 
-  // Hanya fetch lookup data_utama untuk nama pimpinan jika diperlukan fallback
-  let dataUtamaLookup: SignerMasterDatasets["dataUtamaLookup"] = [];
-  if (pimpinanRows.length > 0) {
-    const { data: duRows } = await db
-      .from("data_utama")
-      .select("nip, nama_lengkap, nama, jabatan, unit_es_ii")
-      .eq("unit_es_ii", emp.unit_es_ii || "")
-      .limit(500);
-    dataUtamaLookup = Array.isArray(duRows) ? duRows : [];
+  if (_signerMasterCache && Date.now() - _signerMasterCache.ts < SIGNER_MASTER_CACHE_TTL_MS) {
+    ({ tendikRows, dosenRows, atasanRows, pimpinanRows } = _signerMasterCache);
+  } else {
+    [tendikRows, dosenRows, atasanRows, pimpinanRows] = await Promise.all([
+      fetchAllTableRows<AtasanTendikRow>(
+        db,
+        "atasan_langsung_tendik",
+        "nip, nama_lengkap, jabatan, jabatan_level, unit_es_ii, unit_kerja, unit_norm, detail_tutam, aktif"
+      ),
+      fetchAllTableRows<AtasanDosenRow>(
+        db,
+        "atasan_langsung_dosen",
+        "nip, nama_lengkap, jabatan, jabatan_level, unit_es_ii, prodi, prodi_norm, detail_tutam, aktif"
+      ),
+      fetchAllTableRows<AtasanLangsungRow>(
+        db,
+        "atasan_langsung",
+        "nip, nama_lengkap, jenis_peg, jabatan, unit_es_ii, unit_es_ii_norm, unit_es_iii, unit_es_iii_norm, prodi, prodi_norm, detail_tutam, aktif"
+      ),
+      fetchAllTableRows<PimpinanRow>(
+        db,
+        "pimpinan",
+        "nama_pimpinan, kategori_pimpinan, unit_es_ii"
+      ),
+    ]);
+    _signerMasterCache = {
+      ts: Date.now(),
+      tendikRows,
+      dosenRows,
+      atasanRows,
+      pimpinanRows,
+    };
   }
 
-  const result = resolveKp4SignerFromData(emp, {
+  // Hanya query data_utama jika resolver awal tanpa lookup gagal dan tabel pimpinan ada
+  let result = resolveKp4SignerFromData(emp, {
     tendikRows,
     dosenRows,
     atasanRows,
     pimpinanRows,
-    dataUtamaLookup,
+    dataUtamaLookup: [],
   });
+
+  if (!result.ok && pimpinanRows.length > 0 && emp.unit_es_ii) {
+    const { data: duRows } = await db
+      .from("data_utama")
+      .select("nip, nama_lengkap, nama, jabatan, unit_es_ii")
+      .eq("unit_es_ii", emp.unit_es_ii)
+      .limit(500);
+    result = resolveKp4SignerFromData(emp, {
+      tendikRows,
+      dosenRows,
+      atasanRows,
+      pimpinanRows,
+      dataUtamaLookup: Array.isArray(duRows) ? duRows : [],
+    });
+  }
 
   if (!result.ok && opts?.logFailure) {
     await logKp4Activity(db, {

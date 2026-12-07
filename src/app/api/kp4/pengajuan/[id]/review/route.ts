@@ -290,17 +290,17 @@ export async function POST(
         }
       : undefined;
 
-    let template: Kp4TemplateRecord | null = null;
-    if (existing.template_id) {
+    let template: Kp4TemplateRecord | null = await fetchActiveKp4Template(
+      db,
+      existing.kategori_template
+    );
+    if (!template && existing.template_id) {
       const { data: tRow } = await db
         .from("kp4_templates")
         .select("id, kategori, nama, tipe, file_id, storage_path")
         .eq("id", existing.template_id)
         .maybeSingle();
       template = (tRow as Kp4TemplateRecord | null) || null;
-    }
-    if (!template) {
-      template = await fetchActiveKp4Template(db, existing.kategori_template);
     }
 
     const signatures = {

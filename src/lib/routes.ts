@@ -376,19 +376,6 @@ export const SILAYAKA_ROUTES: readonly SilayakaRoute[] = [
     parentNavId: "navKp4",
     allowedRoles: ADMIN_ROLES,
   },
-  {
-    path: "/kp4/pengaturan",
-    view: "kp4",
-    title: "KP4",
-    subTitle: "Pengaturan Admin",
-    pageTitle: "Pengaturan Admin · KP4 — SI-LAYAKA",
-    parentPath: "/kp4",
-    subType: "kp4",
-    subKey: "pengaturan",
-    navId: "navSubKp4Pengaturan",
-    parentNavId: "navKp4",
-    allowedRoles: ADMIN_ROLES,
-  },
 
   // Usul PMK & PG
   {

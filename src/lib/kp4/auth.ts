@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { SilayakaSessionUser } from "@/types/next-auth";
+import { auth } from "@/auth";
 import { getServerSilayakaSession } from "@/server/auth-session";
 import rpcHandler from "@/server/legacy-api/rpc.js";
 import { isMissingTableError } from "./db";
@@ -43,6 +44,7 @@ export interface Kp4RoleToggleState {
 
 export interface Kp4AccessSummary {
   authenticated: boolean;
+  userNip: string;
   role: Kp4NormalizedRole;
   isAdmin: boolean;
   canSeeMenu: boolean;
@@ -67,20 +69,46 @@ interface RpcValidateInternals {
   }>;
 }
 
+const KP4_SETTINGS_CACHE_TTL_MS = 20 * 1000;
+let _kp4SettingsCache: {
+  ts: number;
+  toggles: { user: Kp4RoleToggleState; normal: Kp4RoleToggleState };
+  migrationPending: boolean;
+} | null = null;
+
+export function invalidateKp4SettingsCache(): void {
+  _kp4SettingsCache = null;
+}
+
+const KP4_USER_CACHE_TTL_MS = 30 * 1000;
+const _kp4UserCache = new Map<string, { ts: number; user: Kp4AuthenticatedUser }>();
+
 export async function getKp4AuthenticatedUser(
   req?: NextRequest
 ): Promise<Kp4AuthenticatedUser | null> {
   try {
-    const session = await getServerSilayakaSession();
-    if (session?.user?.nip) {
-      const roleNormalized = normalizeKp4Role(session.user.role);
-      return {
-        ...session.user,
-        nip: cleanNip(session.user.nip),
-        role: roleNormalized,
-        roleNormalized,
-        isAdmin: roleNormalized === "admin" || roleNormalized === "super_admin",
-      };
+    // Fast path: baca JWT HttpOnly NextAuth terenkripsi tanpa roundtrip Supabase berulang
+    const rawSession = await auth();
+    if (rawSession?.user?.nip) {
+      const nipKey = cleanNip(rawSession.user.nip);
+      const cached = _kp4UserCache.get(nipKey);
+      if (cached && Date.now() - cached.ts < KP4_USER_CACHE_TTL_MS) {
+        return cached.user;
+      }
+
+      const session = await getServerSilayakaSession();
+      if (session?.user?.nip) {
+        const roleNormalized = normalizeKp4Role(session.user.role);
+        const hydrated: Kp4AuthenticatedUser = {
+          ...session.user,
+          nip: cleanNip(session.user.nip),
+          role: roleNormalized,
+          roleNormalized,
+          isAdmin: roleNormalized === "admin" || roleNormalized === "super_admin",
+        };
+        _kp4UserCache.set(hydrated.nip, { ts: Date.now(), user: hydrated });
+        return hydrated;
+      }
     }
   } catch {
     // Fall through to Bearer token validation
@@ -119,11 +147,23 @@ export async function getKp4AuthenticatedUser(
 }
 
 export async function loadKp4AccessSettings(
-  db: SupabaseClient
+  db: SupabaseClient,
+  opts?: { bypassCache?: boolean }
 ): Promise<{
   toggles: { user: Kp4RoleToggleState; normal: Kp4RoleToggleState };
   migrationPending: boolean;
 }> {
+  if (
+    !opts?.bypassCache &&
+    _kp4SettingsCache &&
+    Date.now() - _kp4SettingsCache.ts < KP4_SETTINGS_CACHE_TTL_MS
+  ) {
+    return {
+      toggles: _kp4SettingsCache.toggles,
+      migrationPending: _kp4SettingsCache.migrationPending,
+    };
+  }
+
   const defaults: { user: Kp4RoleToggleState; normal: Kp4RoleToggleState } = {
     user: {
       role_key: "user",
@@ -163,6 +203,7 @@ export async function loadKp4AccessSettings(
         };
       }
     }
+    _kp4SettingsCache = { ts: Date.now(), toggles: defaults, migrationPending: false };
     return { toggles: defaults, migrationPending: false };
   } catch (err) {
     if (isMissingTableError(err)) {
@@ -215,6 +256,7 @@ export async function resolveUserKp4Access(
 
   return {
     authenticated: true,
+    userNip: cleanNip(user.nip),
     role: user.roleNormalized,
     isAdmin: user.isAdmin,
     ...perms,

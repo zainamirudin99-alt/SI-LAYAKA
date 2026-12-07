@@ -11,23 +11,35 @@ import {
   Loader2,
   RefreshCw,
   Search,
+  Shield,
 } from "lucide-react";
+import type { Kp4RoleToggleState } from "@/lib/kp4/auth";
 import type { Kp4DashboardAnalytics } from "@/lib/kp4/dashboard";
 import { Kp4DonutChart, Kp4HorizontalBarChart } from "./Kp4Charts";
 import { Kp4DocumentPreviewModal } from "./Kp4DocumentPreviewModal";
 import {
   downloadKp4BinaryFile,
   formatIdDate,
+  formatIdDateTime,
   getStatusBadgeStyle,
   kp4FetchJson,
   kp4Notify,
 } from "./kp4-client";
 
-export function Kp4DashboardPanel() {
+export function Kp4DashboardPanel({
+  onAccessChanged,
+}: {
+  onAccessChanged?: () => void;
+}) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [migrationPending, setMigrationPending] = useState(false);
   const [analytics, setAnalytics] = useState<Kp4DashboardAnalytics | null>(null);
+  const [toggles, setToggles] = useState<{
+    user: Kp4RoleToggleState;
+    normal: Kp4RoleToggleState;
+  } | null>(null);
+  const [savingRole, setSavingRole] = useState<"user" | "normal" | null>(null);
 
   // Filters
   const [filterTahun, setFilterTahun] = useState<string>(String(new Date().getFullYear()));
@@ -37,33 +49,65 @@ export function Kp4DashboardPanel() {
   const [previewDocId, setPreviewDocId] = useState<string | null>(null);
   const [markingId, setMarkingId] = useState<string | null>(null);
 
-  const loadDashboard = useCallback(async (showSpinner = false) => {
-    if (showSpinner) setLoading(true);
-    const params = new URLSearchParams({ scope: "kp4" });
-    if (filterTahun) params.set("tahun", filterTahun);
-    if (filterUnit) params.set("unit", filterUnit);
+  const loadDashboard = useCallback(
+    async (showSpinner = false, signal?: AbortSignal) => {
+      if (showSpinner) setLoading(true);
+      const params = new URLSearchParams({ scope: "kp4" });
+      if (filterTahun) params.set("tahun", filterTahun);
+      if (filterUnit) params.set("unit", filterUnit);
 
-    const res = await kp4FetchJson<{
-      migrationPending?: boolean;
-      analytics?: Kp4DashboardAnalytics;
-    }>(`/api/kp4/dashboard?${params.toString()}`);
+      const res = await kp4FetchJson<{
+        migrationPending?: boolean;
+        toggles?: { user: Kp4RoleToggleState; normal: Kp4RoleToggleState } | null;
+        analytics?: Kp4DashboardAnalytics;
+      }>(`/api/kp4/dashboard?${params.toString()}`, signal ? { signal } : undefined);
 
-    setLoading(false);
-    if (!res.ok || !res.data.analytics) {
-      setError(res.data.message || "Gagal memuat Dashboard KP4.");
-      return;
-    }
-    setError(null);
-    setMigrationPending(Boolean(res.data.migrationPending));
-    setAnalytics(res.data.analytics);
-  }, [filterTahun, filterUnit]);
+      if (signal?.aborted) return;
+      setLoading(false);
+      if (!res.ok || !res.data.analytics) {
+        setError(res.data.message || "Gagal memuat Dashboard KP4.");
+        return;
+      }
+      setError(null);
+      setMigrationPending(Boolean(res.data.migrationPending));
+      setAnalytics(res.data.analytics);
+      if (res.data.toggles) {
+        setToggles(res.data.toggles);
+      }
+    },
+    [filterTahun, filterUnit]
+  );
 
   useEffect(() => {
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      void loadDashboard(false);
+      void loadDashboard(false, controller.signal);
     }, 0);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [loadDashboard]);
+
+  const handleToggleAccess = async (roleKey: "user" | "normal", nextEnabled: boolean) => {
+    setSavingRole(roleKey);
+    const res = await kp4FetchJson<{
+      toggles?: { user: Kp4RoleToggleState; normal: Kp4RoleToggleState };
+    }>("/api/kp4/settings", {
+      method: "PUT",
+      body: JSON.stringify({ role_key: roleKey, enabled: nextEnabled }),
+    });
+    setSavingRole(null);
+
+    if (!res.ok) {
+      kp4Notify("error", res.data.message || "Gagal memperbarui akses KP4.");
+      return;
+    }
+
+    if (res.data.toggles) setToggles(res.data.toggles);
+    kp4Notify("success", res.data.message || "Pengaturan akses KP4 berhasil disimpan.");
+    onAccessChanged?.();
+  };
 
   const handleExport = async (format: "xlsx" | "csv") => {
     setExporting(format);
@@ -92,7 +136,7 @@ export function Kp4DashboardPanel() {
       return;
     }
     kp4Notify("success", "Pengajuan KP4 berhasil ditandai Selesai.");
-    void loadDashboard();
+    void loadDashboard(false);
   };
 
   if (loading && !analytics) {
@@ -107,7 +151,14 @@ export function Kp4DashboardPanel() {
   }
 
   if (error) {
-    return <div className="kp4-alert kp4-alert-danger">{error}</div>;
+    return (
+      <div className="kp4-alert kp4-alert-danger" style={{ justifyContent: "space-between", alignItems: "center" }}>
+        <span>{error}</span>
+        <button type="button" className="kp4-btn kp4-btn-sm" onClick={() => void loadDashboard(true)}>
+          <RefreshCw size={14} /> Coba Lagi
+        </button>
+      </div>
+    );
   }
 
   if (!analytics) return null;
@@ -132,6 +183,94 @@ export function Kp4DashboardPanel() {
         </div>
       ) : null}
 
+      {/* Kontrol Akses Menu KP4 (dipindah ke Dashboard KP4 untuk Admin & Super Admin) */}
+      {toggles ? (
+        <section className="kp4-card">
+          <div className="kp4-card-head" style={{ marginBottom: 14 }}>
+            <div>
+              <h3 className="kp4-card-title">
+                <Shield size={18} />
+                <span>Kontrol Akses Menu KP4</span>
+              </h3>
+              <p className="kp4-card-desc">
+                Aktifkan atau nonaktifkan akses pengajuan KP4 bagi Role User dan Akun Normal.
+                Tersimpan permanen di Supabase dan ditegakkan di frontend serta backend API. Akses
+                Admin &amp; Super Admin selalu aktif.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="kp4-btn kp4-btn-sm"
+              disabled={loading}
+              onClick={() => void loadDashboard(true)}
+            >
+              <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
+              <span>Segarkan</span>
+            </button>
+          </div>
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))",
+              gap: 14,
+            }}
+          >
+            {(["user", "normal"] as const).map((key) => {
+              const state = toggles[key];
+              const enabled = Boolean(state?.enabled);
+              const busy = savingRole === key;
+              const title =
+                key === "user" ? "Role User (Operator / Unit)" : "Akun Normal (Pegawai)";
+              const desc =
+                key === "user"
+                  ? "Izinkan akun dengan peran User mengakses sub-menu Buat KP4."
+                  : "Izinkan seluruh pegawai dengan kategori Akun Normal mengakses sub-menu Buat KP4.";
+              return (
+                <div key={key} className="kp4-toggle-card">
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <strong style={{ fontSize: 14 }}>{title}</strong>
+                      <span
+                        className="kp4-status-badge"
+                        style={{
+                          background: enabled ? "rgba(16,185,129,0.16)" : "rgba(100,116,139,0.16)",
+                          color: enabled ? "#059669" : "var(--text-muted)",
+                        }}
+                      >
+                        {enabled ? "AKTIF" : "NONAKTIF"}
+                      </span>
+                    </div>
+                    <p className="kp4-helper" style={{ marginTop: 4 }}>
+                      {desc}
+                    </p>
+                    <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 8 }}>
+                      Terakhir diubah:{" "}
+                      <strong>
+                        {state?.updated_by_nama || state?.updated_by_nip || "Default Sistem"}
+                      </strong>{" "}
+                      &bull; {formatIdDateTime(state?.updated_at)}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={enabled}
+                    aria-label={`Toggle akses KP4 untuk ${title}`}
+                    disabled={busy || migrationPending}
+                    className={`kp4-switch${enabled ? " is-on" : ""}`}
+                    onClick={() => void handleToggleAccess(key, !enabled)}
+                  >
+                    <span className="kp4-switch-knob" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+
       {/* Filter & Export Toolbar */}
       <section className="kp4-card">
         <div className="kp4-card-head" style={{ marginBottom: 12 }}>
@@ -142,7 +281,8 @@ export function Kp4DashboardPanel() {
             </h3>
             <p className="kp4-card-desc">
               Perubahan filter Tahun dan Unit Kerja otomatis memperbarui pie chart, ringkasan,
-              tabel monitoring, dan hasil ekspor Excel/Spreadsheet.
+              tabel monitoring, dan hasil ekspor Excel/Spreadsheet. Template dokumen KP4 (PNS &amp;
+              Pegawai Tetap Undip Non ASN) dikelola melalui menu <strong>Template</strong>.
             </p>
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
@@ -171,15 +311,6 @@ export function Kp4DashboardPanel() {
                 <Download size={14} />
               )}
               <span>Ekspor Spreadsheet (.csv)</span>
-            </button>
-            <button
-              type="button"
-              className="kp4-btn kp4-btn-sm"
-              disabled={loading}
-              onClick={() => void loadDashboard()}
-            >
-              <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-              <span>Segarkan</span>
             </button>
           </div>
         </div>
@@ -332,7 +463,10 @@ export function Kp4DashboardPanel() {
             <tbody>
               {visibleRows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: "center", padding: 28, color: "var(--text-muted)" }}>
+                  <td
+                    colSpan={7}
+                    style={{ textAlign: "center", padding: 28, color: "var(--text-muted)" }}
+                  >
                     Belum ada data pengajuan KP4 pada filter Tahun/Unit ini.
                   </td>
                 </tr>
@@ -344,8 +478,8 @@ export function Kp4DashboardPanel() {
                       <td>
                         <strong>{row.nama_lengkap}</strong>
                         <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-                          {row.kategori_template === "PNS" ? "PNS" : "Pegawai Tetap Undip"} ·{" "}
-                          {row.tahun}
+                          {row.kategori_template === "PNS" ? "PNS" : "Pegawai Tetap Undip Non ASN"}{" "}
+                          · {row.tahun}
                         </div>
                       </td>
                       <td style={{ fontFamily: "var(--font-mono)", fontSize: 12 }}>{row.nip}</td>
@@ -366,9 +500,7 @@ export function Kp4DashboardPanel() {
                         )}
                       </td>
                       <td>
-                        <span className={st.className}>
-                          {st.shortLabel}
-                        </span>
+                        <span className={st.className}>{st.shortLabel}</span>
                       </td>
                       <td style={{ fontSize: 12, whiteSpace: "nowrap" }}>
                         {formatIdDate(row.submitted_at || row.created_at)}

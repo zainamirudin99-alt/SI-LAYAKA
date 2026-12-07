@@ -1,5 +1,9 @@
 import type { NextRequest } from "next/server";
-import { getKp4AuthenticatedUser, loadKp4AccessSettings } from "@/lib/kp4/auth";
+import {
+  getKp4AuthenticatedUser,
+  invalidateKp4SettingsCache,
+  loadKp4AccessSettings,
+} from "@/lib/kp4/auth";
 import { getKp4Supabase, isMissingTableError, logKp4Activity } from "@/lib/kp4/db";
 import { kp4Json } from "@/lib/kp4/api-helpers";
 
@@ -20,7 +24,7 @@ export async function GET(req: NextRequest) {
     }
 
     const db = getKp4Supabase();
-    const { toggles, migrationPending } = await loadKp4AccessSettings(db);
+    const { toggles, migrationPending } = await loadKp4AccessSettings(db, { bypassCache: true });
 
     let history: unknown[] = [];
     if (!migrationPending) {
@@ -119,7 +123,8 @@ export async function PUT(req: NextRequest) {
       details: { role_key: roleKey, enabled: body.enabled, updated_at: nowIso },
     });
 
-    const { toggles } = await loadKp4AccessSettings(db);
+    invalidateKp4SettingsCache();
+    const { toggles } = await loadKp4AccessSettings(db, { bypassCache: true });
     return kp4Json({
       success: true,
       message: `Akses KP4 untuk ${label} berhasil ${body.enabled ? "diaktifkan" : "dinonaktifkan"}.`,

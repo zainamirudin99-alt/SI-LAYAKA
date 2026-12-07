@@ -142,18 +142,18 @@ export async function POST(
     });
     if (sigInsErr) throw sigInsErr;
 
-    // Generate dokumen sementara (sudah memuat TTD pengusul, menunggu TTD atasan)
-    let template: Kp4TemplateRecord | null = null;
-    if (existing.template_id) {
+    // Prioritaskan template aktif dari Menu Manajemen Template SI-LAYAKA (layanan KP4)
+    let template: Kp4TemplateRecord | null = await fetchActiveKp4Template(
+      db,
+      existing.kategori_template
+    );
+    if (!template && existing.template_id) {
       const { data: tRow } = await db
         .from("kp4_templates")
         .select("id, kategori, nama, tipe, file_id, storage_path")
         .eq("id", existing.template_id)
         .maybeSingle();
       template = (tRow as Kp4TemplateRecord | null) || null;
-    }
-    if (!template) {
-      template = await fetchActiveKp4Template(db, existing.kategori_template);
     }
 
     const docRecord: Kp4PengajuanDocRecord = {

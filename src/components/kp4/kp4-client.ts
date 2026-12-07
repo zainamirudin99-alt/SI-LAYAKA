@@ -25,12 +25,27 @@ export async function kp4FetchJson<T = Record<string, unknown>>(
     ...(init?.headers ? (init.headers as Record<string, string>) : {}),
   };
 
-  const res = await fetch(url, {
-    ...init,
-    credentials: "same-origin",
-    cache: "no-store",
-    headers,
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      ...init,
+      credentials: "same-origin",
+      cache: "no-store",
+      headers,
+    });
+  } catch (err) {
+    const isAbort = err instanceof Error && err.name === "AbortError";
+    return {
+      ok: false,
+      status: 0,
+      data: {
+        success: false,
+        message: isAbort
+          ? "Permintaan dibatalkan."
+          : "Koneksi ke server terganggu. Periksa jaringan lalu coba lagi.",
+      } as T & { success?: boolean; message?: string },
+    };
+  }
 
   let data: T & { success?: boolean; message?: string };
   try {
@@ -98,12 +113,17 @@ export async function downloadKp4BinaryFile(
   url: string,
   fallbackFilename: string
 ): Promise<{ ok: boolean; message?: string }> {
-  const res = await fetch(url, {
-    method: "GET",
-    credentials: "same-origin",
-    cache: "no-store",
-    headers: getKp4AuthHeaders(),
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: getKp4AuthHeaders(),
+    });
+  } catch {
+    return { ok: false, message: "Koneksi terganggu saat mengunduh dokumen." };
+  }
   if (!res.ok) {
     let msg = `Gagal mengunduh file (HTTP ${res.status}).`;
     try {

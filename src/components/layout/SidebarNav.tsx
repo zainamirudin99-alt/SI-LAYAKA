@@ -546,19 +546,6 @@ export const SidebarNav = React.memo(
                   <span className="nav-subitem-bullet" aria-hidden="true">•</span>
                   <span className="nav-subitem-text">Dashboard</span>
                 </a>
-                <a
-                  href="/kp4/pengaturan"
-                  className={`nav-subitem${activeNavId === "navSubKp4Pengaturan" ? " active" : ""}`}
-                  data-parent-view="kp4"
-                  data-route="/kp4/pengaturan"
-                  data-kp4-tab="pengaturan"
-                  id="navSubKp4Pengaturan"
-                  aria-current={activeNavId === "navSubKp4Pengaturan" ? "page" : undefined}
-                  style={{ display: "none" }}
-                >
-                  <span className="nav-subitem-bullet" aria-hidden="true">•</span>
-                  <span className="nav-subitem-text">Pengaturan Admin</span>
-                </a>
               </div>
             </div>
 

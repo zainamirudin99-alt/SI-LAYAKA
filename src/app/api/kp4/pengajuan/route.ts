@@ -170,12 +170,12 @@ export async function POST(req: NextRequest) {
         ada_perubahan_data: validated.data.ada_perubahan_data,
         dokumen_pendukung: validated.data.dokumen_pendukung,
         data_tambahan: validated.data.data_tambahan,
-        template_id: activeTemplate?.id || null,
+        template_id: activeTemplate?.source === "kp4_templates" ? activeTemplate.id : null,
         template_nama:
           activeTemplate?.nama ||
           (templateCategory === "PNS"
             ? "Template Resmi KP4 PNS (Bawaan Sistem)"
-            : "Template Resmi KP4 Pegawai Tetap Undip (Bawaan Sistem)"),
+            : "Template Resmi KP4 Pegawai Tetap Undip Non ASN (Bawaan Sistem)"),
         template_tipe: activeTemplate?.tipe || "builtin",
         atasan_nip: signerRes.signer?.nip || null,
         atasan_nama: signerRes.signer?.nama_lengkap || null,
