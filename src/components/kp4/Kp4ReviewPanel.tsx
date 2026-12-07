@@ -469,6 +469,7 @@ export function Kp4ReviewPanel({
                     ["Buku Nikah", selected.dokumen_pendukung?.buku_nikah_url],
                     ["Akta Kelahiran", selected.dokumen_pendukung?.akta_kelahiran_url],
                     ["Akta Kematian", selected.dokumen_pendukung?.akta_kematian_url],
+                    ["KP4 Hardfile (TTD Basah)", selected.dokumen_pendukung?.hardfile_signed_url],
                     ["NIK (Arsip Lama)", selected.dokumen_pendukung?.nik_url],
                   ]
                     .filter(([, url]) => Boolean(url))

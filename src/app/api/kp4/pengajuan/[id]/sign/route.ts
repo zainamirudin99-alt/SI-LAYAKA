@@ -3,14 +3,14 @@ import { canEditKp4Pengajuan, getKp4AuthenticatedUser, resolveUserKp4Access } fr
 import { KP4_ALLOWED_INK_COLORS } from "@/lib/kp4/constants";
 import { getKp4Supabase, logKp4Activity, logKp4StatusChange } from "@/lib/kp4/db";
 import {
-  computeDocumentHash,
+  buildKp4ExtraProfile,
   computeSignatureHash,
-  generateKp4DocxBuffer,
-  generateKp4PdfDocument,
+  generateAndStoreKp4Document,
   validateSignatureDataUrl,
   type Kp4PengajuanDocRecord,
   type Kp4TemplateRecord,
 } from "@/lib/kp4/document";
+import { checkGoogleDriveAccessibility, validateGoogleDriveFileUrl } from "@/lib/kp4/drive";
 import { resolveKp4SignerFromDb } from "@/lib/kp4/signer";
 import {
   fetchActiveKp4Template,
@@ -22,6 +22,23 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
+
+type SignAction = "sign_only" | "submit_atasan" | "submit_hardfile" | "sign_and_submit";
+
+const ALLOWED_EDITABLE_STATUSES = ["draft", "menunggu_ttd_pengusul", "dikembalikan_perbaikan"];
+
+function parseSignAction(raw: unknown): SignAction | null {
+  const s = String(raw || "sign_and_submit").trim().toLowerCase();
+  if (
+    s === "sign_only" ||
+    s === "submit_atasan" ||
+    s === "submit_hardfile" ||
+    s === "sign_and_submit"
+  ) {
+    return s;
+  }
+  return null;
+}
 
 export async function POST(
   req: NextRequest,
@@ -52,13 +69,13 @@ export async function POST(
       return kp4Json({ success: false, message: "Pengajuan KP4 tidak ditemukan." }, 404);
     }
 
-    // Pengusul HANYA boleh menandatangani miliknya sendiri (tidak pernah bisa mengganti TTD atasan)
+    // Pengusul HANYA boleh menandatangani / menyelesaikan pengajuan miliknya sendiri
     if (!canEditKp4Pengajuan(user, existing)) {
       return kp4Json(
         {
           success: false,
           message:
-            "Tanda tangan pengusul hanya dapat dilakukan oleh pemilik pengajuan saat status Draft, Menunggu TTD Pengusul, atau Dikembalikan untuk Perbaikan.",
+            "Aksi tanda tangan/penyelesaian pengusul hanya dapat dilakukan oleh pemilik pengajuan saat status Draft, Menunggu TTD Pengusul, atau Dikembalikan untuk Perbaikan.",
         },
         403
       );
@@ -71,34 +88,249 @@ export async function POST(
       return kp4Json({ success: false, message: "Payload JSON tidak valid." }, 400);
     }
 
-    const sigCheck = validateSignatureDataUrl(body.signature_data_url);
-    if (!sigCheck.valid || !sigCheck.dataUrl) {
+    const action = parseSignAction(body.action);
+    if (!action) {
       return kp4Json(
-        { success: false, message: sigCheck.error || "Tanda tangan tidak valid." },
+        {
+          success: false,
+          message:
+            "Aksi tidak valid. Gunakan salah satu dari: sign_only, submit_atasan, submit_hardfile, atau sign_and_submit.",
+        },
         400
       );
     }
-
-    const allowedColors = new Set<string>(KP4_ALLOWED_INK_COLORS.map((c) => c.value));
-    const inkColor = allowedColors.has(String(body.ink_color || ""))
-      ? String(body.ink_color)
-      : "#111827";
-    const strokeRaw = Number(body.stroke_width || 2.5);
-    const strokeWidth = Number.isFinite(strokeRaw)
-      ? Math.min(8, Math.max(1, Math.round(strokeRaw * 10) / 10))
-      : 2.5;
 
     const employee = await fetchEmployeeFromDataUtama(db, user.nip);
     if (!employee) {
       return kp4Json({ success: false, message: "Data Utama pegawai tidak ditemukan." }, 404);
     }
 
-    // Re-verifikasi penandatangan sebelum diteruskan ke atasan
+    const nowIso = new Date().toISOString();
+    const extraProfile = buildKp4ExtraProfile(employee);
+
+    // Helper: simpan tanda tangan pengusul baru bila disertakan, atau ambil yang sudah aktif
+    let activePengusulDataUrl: string | null = null;
+    let activeSigHash: string | null = null;
+
+    const rawSigInput = body.signature_data_url;
+    if (typeof rawSigInput === "string" && rawSigInput.trim()) {
+      const sigCheck = validateSignatureDataUrl(rawSigInput);
+      if (!sigCheck.valid || !sigCheck.dataUrl) {
+        return kp4Json(
+          { success: false, message: sigCheck.error || "Tanda tangan tidak valid." },
+          400
+        );
+      }
+
+      const allowedColors = new Set<string>(KP4_ALLOWED_INK_COLORS.map((c) => c.value));
+      const inkColor = allowedColors.has(String(body.ink_color || ""))
+        ? String(body.ink_color)
+        : "#111827";
+      const strokeRaw = Number(body.stroke_width || 2.5);
+      const strokeWidth = Number.isFinite(strokeRaw)
+        ? Math.min(8, Math.max(1, Math.round(strokeRaw * 10) / 10))
+        : 2.5;
+
+      const sigHash = computeSignatureHash({
+        pengajuanId: id,
+        signerRole: "pengusul",
+        signerNip: user.nip,
+        signedAt: nowIso,
+        signatureDataUrl: sigCheck.dataUrl,
+      });
+
+      // Nonaktifkan TTD pengusul versi lama (jika revisi), tanpa menyentuh TTD atasan
+      await db
+        .from("kp4_signatures")
+        .update({ is_active: false })
+        .eq("pengajuan_id", id)
+        .eq("signer_role", "pengusul")
+        .eq("is_active", true);
+
+      const { error: sigInsErr } = await db.from("kp4_signatures").insert({
+        pengajuan_id: id,
+        signer_role: "pengusul",
+        signer_nip: user.nip,
+        signer_nama: existing.nama_lengkap,
+        signer_jabatan: existing.jabatan || null,
+        signature_data_url: sigCheck.dataUrl,
+        ink_color: inkColor,
+        stroke_width: strokeWidth,
+        signature_hash: sigHash,
+        is_active: true,
+        signed_at: nowIso,
+      });
+      if (sigInsErr) throw sigInsErr;
+
+      activePengusulDataUrl = sigCheck.dataUrl;
+      activeSigHash = sigHash;
+    } else if (action === "sign_only" || action === "sign_and_submit") {
+      return kp4Json(
+        { success: false, message: "Tanda tangan digital pengusul wajib dibubuhkan." },
+        400
+      );
+    } else {
+      const { data: existingSig } = await db
+        .from("kp4_signatures")
+        .select("signature_data_url, signature_hash")
+        .eq("pengajuan_id", id)
+        .eq("signer_role", "pengusul")
+        .eq("is_active", true)
+        .order("signed_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (!existingSig?.signature_data_url) {
+        return kp4Json(
+          {
+            success: false,
+            message:
+              "Tanda tangan pengusul wajib disimpan terlebih dahulu sebelum memilih jalur penyelesaian.",
+          },
+          400
+        );
+      }
+      activePengusulDataUrl = existingSig.signature_data_url;
+      activeSigHash = existingSig.signature_hash || null;
+    }
+
+    // =========================================================================
+    // JALUR B: Tanda Tangan Hardfile (Link Google Drive Dokumen Fisik -> Selesai)
+    // =========================================================================
+    if (action === "submit_hardfile") {
+      const urlCheck = validateGoogleDriveFileUrl(body.hardfile_url, {
+        required: true,
+        fieldLabel: "Link Google Drive Dokumen KP4 Hardfile",
+      });
+      if (!urlCheck.valid || !urlCheck.url) {
+        return kp4Json(
+          {
+            success: false,
+            message:
+              urlCheck.error ||
+              "Link Google Drive dokumen hardfile harus valid dan mengarah langsung ke file.",
+          },
+          400
+        );
+      }
+
+      const driveCheck = await checkGoogleDriveAccessibility(urlCheck.url);
+      if (
+        !driveCheck.validFormat ||
+        driveCheck.status === "invalid" ||
+        driveCheck.status === "restricted" ||
+        driveCheck.status === "not_found"
+      ) {
+        return kp4Json(
+          {
+            success: false,
+            message:
+              driveCheck.message ||
+              "Link Google Drive dokumen hardfile tidak dapat diakses. Pastikan akses berbagi dibuka dan mengarah ke file.",
+            driveCheck,
+          },
+          400
+        );
+      }
+
+      const existingDocs =
+        existing.dokumen_pendukung && typeof existing.dokumen_pendukung === "object"
+          ? (existing.dokumen_pendukung as Record<string, unknown>)
+          : {};
+      const existingExtra =
+        existing.data_tambahan && typeof existing.data_tambahan === "object"
+          ? (existing.data_tambahan as Record<string, unknown>)
+          : {};
+
+      const updatedDocs = {
+        ...existingDocs,
+        hardfile_signed_url: urlCheck.url,
+      };
+      const updatedExtra = {
+        ...existingExtra,
+        jalur_ttd: "hardfile",
+        link_hardfile_ttd: urlCheck.url,
+        hardfile_saved_at: nowIso,
+      };
+
+      const { data: completedRow, error: updErr } = await db
+        .from("kp4_pengajuan")
+        .update({
+          dokumen_pendukung: updatedDocs,
+          data_tambahan: updatedExtra,
+          status: "selesai",
+          catatan_perbaikan: null,
+          submitted_at: existing.submitted_at || nowIso,
+          approved_at: nowIso,
+          completed_at: nowIso,
+          updated_at: nowIso,
+        })
+        .eq("id", id)
+        .in("status", ALLOWED_EDITABLE_STATUSES)
+        .select("*")
+        .maybeSingle();
+
+      if (updErr) throw updErr;
+      if (
+        !completedRow ||
+        completedRow.status !== "selesai" ||
+        completedRow.dokumen_pendukung?.hardfile_signed_url !== urlCheck.url
+      ) {
+        return kp4Json(
+          {
+            success: false,
+            message:
+              "Status pengajuan berubah saat menyimpan dokumen hardfile. Muat ulang halaman untuk memastikan status terbaru.",
+          },
+          409
+        );
+      }
+
+      await Promise.all([
+        logKp4StatusChange(db, {
+          pengajuan_id: id,
+          from_status: existing.status,
+          to_status: "selesai",
+          actor_nip: user.nip,
+          actor_nama: existing.nama_lengkap,
+          actor_role: user.roleNormalized,
+          catatan:
+            "Pengajuan KP4 diselesaikan melalui jalur tanda tangan hardfile (link Google Drive tervalidasi dan tersimpan).",
+          meta: {
+            jalur_ttd: "hardfile",
+            hardfile_signed_url: urlCheck.url,
+            drive_check_status: driveCheck.status,
+            signature_hash: activeSigHash,
+          },
+        }),
+        logKp4Activity(db, {
+          event_type: "hardfile_completed",
+          actor_nip: user.nip,
+          actor_nama: existing.nama_lengkap,
+          actor_role: user.roleNormalized,
+          target_id: id,
+          summary: `Pengusul menyelesaikan KP4 via dokumen hardfile (${urlCheck.fileId || "gdrive"})`,
+          details: { hardfile_signed_url: urlCheck.url, drive_check_status: driveCheck.status },
+        }),
+      ]);
+
+      return kp4Json({
+        success: true,
+        message:
+          driveCheck.status === "accessible"
+            ? "Link Google Drive dokumen hardfile terverifikasi dan tersimpan. Proses KP4 selesai."
+            : "Link Google Drive dokumen hardfile berhasil divalidasi formatnya dan tersimpan. Proses KP4 selesai.",
+        pengajuan: { ...completedRow, has_pengusul_signature: true },
+        driveCheck,
+      });
+    }
+
+    // Re-verifikasi penandatangan menggunakan mekanisme existing sistem
     const signerRes = await resolveKp4SignerFromDb(db, employee, {
-      logFailure: true,
+      logFailure: action !== "sign_only",
       actorRole: user.roleNormalized,
     });
-    if (!signerRes.ok || !signerRes.signer) {
+    if (action !== "sign_only" && (!signerRes.ok || !signerRes.signer)) {
       return kp4Json(
         {
           success: false,
@@ -110,39 +342,7 @@ export async function POST(
       );
     }
 
-    const nowIso = new Date().toISOString();
-    const sigHash = computeSignatureHash({
-      pengajuanId: id,
-      signerRole: "pengusul",
-      signerNip: user.nip,
-      signedAt: nowIso,
-      signatureDataUrl: sigCheck.dataUrl,
-    });
-
-    // Nonaktifkan tanda tangan pengusul versi lama (jika revisi), tanpa menyentuh tanda tangan atasan
-    await db
-      .from("kp4_signatures")
-      .update({ is_active: false })
-      .eq("pengajuan_id", id)
-      .eq("signer_role", "pengusul")
-      .eq("is_active", true);
-
-    const { error: sigInsErr } = await db.from("kp4_signatures").insert({
-      pengajuan_id: id,
-      signer_role: "pengusul",
-      signer_nip: user.nip,
-      signer_nama: existing.nama_lengkap,
-      signer_jabatan: existing.jabatan || null,
-      signature_data_url: sigCheck.dataUrl,
-      ink_color: inkColor,
-      stroke_width: strokeWidth,
-      signature_hash: sigHash,
-      is_active: true,
-      signed_at: nowIso,
-    });
-    if (sigInsErr) throw sigInsErr;
-
-    // Prioritaskan template aktif dari Menu Manajemen Template SI-LAYAKA (layanan KP4)
+    // Ambil template aktif dari Menu Template SI-LAYAKA (layanan KP4)
     let template: Kp4TemplateRecord | null = await fetchActiveKp4Template(
       db,
       existing.kategori_template
@@ -158,80 +358,111 @@ export async function POST(
 
     const docRecord: Kp4PengajuanDocRecord = {
       ...existing,
-      atasan_nip: signerRes.signer.nip,
-      atasan_nama: signerRes.signer.nama_lengkap,
-      atasan_jabatan: signerRes.signer.jabatan,
-      atasan_unit: signerRes.signer.unit_kerja,
+      atasan_nip: signerRes.signer?.nip || existing.atasan_nip,
+      atasan_nama: signerRes.signer?.nama_lengkap || existing.atasan_nama,
+      atasan_jabatan: signerRes.signer?.jabatan || existing.atasan_jabatan,
+      atasan_unit: signerRes.signer?.unit_kerja || existing.atasan_unit,
     };
 
-    const extraProfile = {
-      tmp_lhr: employee.tmp_lhr,
-      tgl_lhr: employee.tgl_lhr,
-      agama: employee.agama,
-      status_menikah: employee.status_menikah,
-      alamat: employee.alamat,
-    };
+    const generated = await generateAndStoreKp4Document({
+      db,
+      record: docRecord,
+      signatures: { pengusulDataUrl: activePengusulDataUrl, atasanDataUrl: null },
+      template,
+      extraProfile,
+    });
 
-    const [docxResult, pdfResult] = await Promise.all([
-      generateKp4DocxBuffer({
-        record: docRecord,
-        signatures: { pengusulDataUrl: sigCheck.dataUrl, atasanDataUrl: null },
-        template,
-        db,
-        extraProfile,
-      }),
-      Promise.resolve(
-        generateKp4PdfDocument({
-          record: docRecord,
-          signatures: { pengusulDataUrl: sigCheck.dataUrl, atasanDataUrl: null },
-          extraProfile,
+    // =========================================================================
+    // TAHAP TTD PENGUSUL SAJA (simpan TTD & regenerate dokumen, belum diteruskan)
+    // =========================================================================
+    if (action === "sign_only") {
+      const { data: signedRow, error: updErr } = await db
+        .from("kp4_pengajuan")
+        .update({
+          atasan_nip: signerRes.signer?.nip || existing.atasan_nip,
+          atasan_nama: signerRes.signer?.nama_lengkap || existing.atasan_nama,
+          atasan_jabatan: signerRes.signer?.jabatan || existing.atasan_jabatan,
+          atasan_unit: signerRes.signer?.unit_kerja || existing.atasan_unit,
+          atasan_level: signerRes.signer?.level || existing.atasan_level,
+          atasan_source: signerRes.signer?.source || existing.atasan_source,
+          status: "menunggu_ttd_pengusul",
+          dokumen_docx_path: generated.docxPath,
+          dokumen_pdf_path: generated.pdfPath,
+          dokumen_sha256: generated.sha256,
+          dokumen_generated_at: nowIso,
+          updated_at: nowIso,
         })
-      ),
-    ]);
+        .eq("id", id)
+        .in("status", ALLOWED_EDITABLE_STATUSES)
+        .select("*")
+        .maybeSingle();
 
-    const docHash = computeDocumentHash(docxResult.buffer);
-    const docxStoragePath = `pengajuan/${existing.tahun}/${user.nip}/${id}/${docxResult.filename}`;
-    const pdfStoragePath = `pengajuan/${existing.tahun}/${user.nip}/${id}/${pdfResult.filename}`;
+      if (updErr) throw updErr;
+      if (!signedRow) {
+        return kp4Json(
+          {
+            success: false,
+            message:
+              "Status pengajuan berubah saat menyimpan tanda tangan pengusul. Muat ulang halaman.",
+          },
+          409
+        );
+      }
 
-    // Simpan ke Supabase Storage private bucket (non-fatal jika bucket belum disinkronkan; download route dapat regenerate)
-    let uploadedDocxPath: string | null = null;
-    let uploadedPdfPath: string | null = null;
-    try {
-      const upDocx = await db.storage.from("kp4-dokumen").upload(docxStoragePath, docxResult.buffer, {
-        contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        upsert: true,
+      await logKp4Activity(db, {
+        event_type: "pengusul_signed",
+        actor_nip: user.nip,
+        actor_nama: existing.nama_lengkap,
+        actor_role: user.roleNormalized,
+        target_id: id,
+        summary: "Pengusul membubuhkan tanda tangan pada dokumen KP4",
+        details: { signature_hash: activeSigHash, doc_sha256: generated.sha256 },
       });
-      if (!upDocx.error) uploadedDocxPath = docxStoragePath;
 
-      const upPdf = await db.storage.from("kp4-dokumen").upload(pdfStoragePath, pdfResult.buffer, {
-        contentType: "application/pdf",
-        upsert: true,
+      return kp4Json({
+        success: true,
+        message:
+          "Tanda tangan pengusul berhasil disimpan pada dokumen terbaru. Pilih Lanjut TTD Atasan Langsung atau simpan link dokumen Hardfile.",
+        pengajuan: { ...signedRow, has_pengusul_signature: true },
+        hasPengusulSignature: true,
+        signatureHash: activeSigHash,
+        signerResolution: signerRes,
       });
-      if (!upPdf.error) uploadedPdfPath = pdfStoragePath;
-    } catch (storageErr) {
-      console.warn("[POST /api/kp4/pengajuan/[id]/sign] storage upload warning:", storageErr);
     }
+
+    // =========================================================================
+    // JALUR A: Lanjut TTD Atasan Langsung (atau legacy sign_and_submit)
+    // =========================================================================
+    const targetStatus = action === "submit_atasan" ? "menunggu_ttd_atasan" : "menunggu_review_atasan";
+    const existingExtra =
+      existing.data_tambahan && typeof existing.data_tambahan === "object"
+        ? (existing.data_tambahan as Record<string, unknown>)
+        : {};
 
     const { data: updated, error: updErr } = await db
       .from("kp4_pengajuan")
       .update({
-        atasan_nip: signerRes.signer.nip,
-        atasan_nama: signerRes.signer.nama_lengkap,
-        atasan_jabatan: signerRes.signer.jabatan,
-        atasan_unit: signerRes.signer.unit_kerja,
-        atasan_level: signerRes.signer.level,
-        atasan_source: signerRes.signer.source,
-        status: "menunggu_review_atasan",
+        atasan_nip: signerRes.signer!.nip,
+        atasan_nama: signerRes.signer!.nama_lengkap,
+        atasan_jabatan: signerRes.signer!.jabatan,
+        atasan_unit: signerRes.signer!.unit_kerja,
+        atasan_level: signerRes.signer!.level,
+        atasan_source: signerRes.signer!.source,
+        data_tambahan: {
+          ...existingExtra,
+          jalur_ttd: "atasan_digital",
+        },
+        status: targetStatus,
         catatan_perbaikan: null,
         submitted_at: nowIso,
-        dokumen_docx_path: uploadedDocxPath,
-        dokumen_pdf_path: uploadedPdfPath,
-        dokumen_sha256: docHash,
+        dokumen_docx_path: generated.docxPath,
+        dokumen_pdf_path: generated.pdfPath,
+        dokumen_sha256: generated.sha256,
         dokumen_generated_at: nowIso,
         updated_at: nowIso,
       })
       .eq("id", id)
-      .in("status", ["draft", "menunggu_ttd_pengusul", "dikembalikan_perbaikan"])
+      .in("status", ALLOWED_EDITABLE_STATUSES)
       .select("*")
       .maybeSingle();
 
@@ -251,12 +482,16 @@ export async function POST(
       logKp4StatusChange(db, {
         pengajuan_id: id,
         from_status: existing.status,
-        to_status: "menunggu_review_atasan",
+        to_status: targetStatus,
         actor_nip: user.nip,
         actor_nama: existing.nama_lengkap,
         actor_role: user.roleNormalized,
-        catatan: `Ditandatangani pengusul dan diteruskan ke ${signerRes.signer.nama_lengkap} (${signerRes.signer.jabatan}).`,
-        meta: { signature_hash: sigHash, doc_sha256: docHash },
+        catatan: `Dokumen KP4 bertanda tangan pengusul diteruskan ke atasan langsung: ${signerRes.signer!.nama_lengkap} (${signerRes.signer!.jabatan}).`,
+        meta: {
+          jalur_ttd: "atasan_digital",
+          signature_hash: activeSigHash,
+          doc_sha256: generated.sha256,
+        },
       }),
       logKp4Activity(db, {
         event_type: "pengusul_signed",
@@ -264,19 +499,25 @@ export async function POST(
         actor_nama: existing.nama_lengkap,
         actor_role: user.roleNormalized,
         target_id: id,
-        summary: `Pengusul menandatangani KP4 dan meneruskan ke ${signerRes.signer.nama_lengkap}`,
-        details: { atasan_nip: signerRes.signer.nip, signature_hash: sigHash },
+        summary: `Pengusul meneruskan KP4 bertanda tangan ke ${signerRes.signer!.nama_lengkap}`,
+        details: {
+          atasan_nip: signerRes.signer!.nip,
+          signature_hash: activeSigHash,
+          target_status: targetStatus,
+        },
       }),
     ]);
 
     return kp4Json({
       success: true,
-      message: `Tanda tangan berhasil disimpan. Pengajuan KP4 telah diteruskan ke ${signerRes.signer.nama_lengkap} (${signerRes.signer.jabatan}).`,
-      pengajuan: updated,
-      signatureHash: sigHash,
+      message: `Dokumen bertanda tangan pengusul berhasil diteruskan ke atasan langsung: ${signerRes.signer!.nama_lengkap} (${signerRes.signer!.jabatan}). Status: Menunggu Tanda Tangan Atasan.`,
+      pengajuan: { ...updated, has_pengusul_signature: true },
+      hasPengusulSignature: true,
+      signatureHash: activeSigHash,
+      signerResolution: signerRes,
     });
   } catch (err) {
     console.error("[POST /api/kp4/pengajuan/[id]/sign] error:", err);
-    return kp4Json({ success: false, message: "Gagal menyimpan tanda tangan pengusul." }, 500);
+    return kp4Json({ success: false, message: "Gagal memproses tanda tangan pengusul." }, 500);
   }
 }

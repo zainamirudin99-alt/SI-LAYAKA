@@ -6,6 +6,7 @@ import { downloadKp4BinaryFile, kp4FetchJson, kp4Notify } from "./kp4-client";
 
 interface Kp4DocumentPreviewModalProps {
   pengajuanId: string | null;
+  cacheKey?: string;
   onClose: () => void;
 }
 
@@ -15,6 +16,9 @@ interface PreviewMeta {
   isFinal: boolean;
   hasPengusulSignature: boolean;
   hasAtasanSignature: boolean;
+  jalurTtd?: string | null;
+  hardfileSignedUrl?: string | null;
+  generatedAt?: string | null;
   filenameBase: string | null;
   docxFilename: string;
   pdfFilename: string;
@@ -26,6 +30,7 @@ interface PreviewMeta {
 
 export function Kp4DocumentPreviewModal({
   pengajuanId,
+  cacheKey,
   onClose,
 }: Kp4DocumentPreviewModalProps) {
   const [loading, setLoading] = useState(false);
@@ -48,8 +53,9 @@ export function Kp4DocumentPreviewModal({
       setHtml("");
       setMeta(null);
 
+      const vParam = cacheKey ? `&v=${encodeURIComponent(cacheKey)}` : "";
       void kp4FetchJson<{ html?: string; meta?: PreviewMeta }>(
-        `/api/kp4/pengajuan/${encodeURIComponent(pengajuanId)}/document?format=preview`
+        `/api/kp4/pengajuan/${encodeURIComponent(pengajuanId)}/document?format=preview${vParam}`
       ).then((res) => {
         if (cancelled) return;
         setLoading(false);
@@ -67,16 +73,18 @@ export function Kp4DocumentPreviewModal({
       window.clearTimeout(timer);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [pengajuanId, onClose]);
+  }, [pengajuanId, cacheKey, onClose]);
 
   if (!pengajuanId) return null;
+
+  const vSuffix = cacheKey ? `&v=${encodeURIComponent(cacheKey)}` : "";
 
   const handleDownload = async (format: "pdf" | "docx") => {
     setDownloading(format);
     const fallback =
       format === "pdf" ? meta?.pdfFilename || "KP4.pdf" : meta?.docxFilename || "KP4.docx";
     const result = await downloadKp4BinaryFile(
-      `/api/kp4/pengajuan/${encodeURIComponent(pengajuanId)}/document?format=${format}`,
+      `/api/kp4/pengajuan/${encodeURIComponent(pengajuanId)}/document?format=${format}${vSuffix}`,
       fallback
     );
     setDownloading(null);
@@ -90,7 +98,7 @@ export function Kp4DocumentPreviewModal({
   const handleOpenGdocs = async () => {
     setDownloading("gdocs");
     const res = await kp4FetchJson<{ url?: string; mode?: string; message?: string }>(
-      `/api/kp4/pengajuan/${encodeURIComponent(pengajuanId)}/document?format=gdocs`
+      `/api/kp4/pengajuan/${encodeURIComponent(pengajuanId)}/document?format=gdocs${vSuffix}`
     );
     setDownloading(null);
     if (!res.ok || !res.data.url) {
@@ -152,15 +160,35 @@ export function Kp4DocumentPreviewModal({
                 >
                   <ShieldCheck size={18} style={{ flexShrink: 0, marginTop: 1 }} />
                   <div>
-                    {meta.isFinal ? (
-                      <strong>Dokumen Final Lengkap:</strong>
+                    {meta.jalurTtd === "hardfile" || meta.hardfileSignedUrl ? (
+                      <>
+                        <strong>Selesai (Jalur Hardfile):</strong> TTD Pengusul{" "}
+                        {meta.hasPengusulSignature ? "✓" : "belum ada"} &bull; Dokumen fisik bertanda
+                        tangan tersimpan di Google Drive.{" "}
+                        {meta.hardfileSignedUrl ? (
+                          <a
+                            href={meta.hardfileSignedUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{ fontWeight: 700, textDecoration: "underline" }}
+                          >
+                            Buka File Hardfile
+                          </a>
+                        ) : null}
+                      </>
                     ) : (
-                      <strong>Preview Sementara:</strong>
-                    )}{" "}
-                    {meta.hasPengusulSignature ? "TTD Pengusul ✓" : "TTD Pengusul belum ada"} &bull;{" "}
-                    {meta.hasAtasanSignature
-                      ? "TTD Atasan ✓"
-                      : "Menunggu Review & TTD Atasan untuk dokumen final."}
+                      <>
+                        {meta.isFinal ? (
+                          <strong>Dokumen Final Lengkap:</strong>
+                        ) : (
+                          <strong>Preview Dokumen Terbaru:</strong>
+                        )}{" "}
+                        {meta.hasPengusulSignature ? "TTD Pengusul ✓" : "TTD Pengusul belum ada"} &bull;{" "}
+                        {meta.hasAtasanSignature
+                          ? "TTD Atasan ✓"
+                          : "Menunggu Tanda Tangan Atasan untuk dokumen final."}
+                      </>
+                    )}
                   </div>
                 </div>
               ) : null}

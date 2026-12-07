@@ -116,10 +116,22 @@ export const KP4_FINAL_DOC_STATUSES: ReadonlySet<Kp4Status> = new Set([
 ]);
 
 export const KP4_ALLOWED_TRANSITIONS: Record<Kp4Status, readonly Kp4Status[]> = {
-  draft: ["draft", "menunggu_ttd_pengusul", "menunggu_review_atasan"],
-  menunggu_ttd_pengusul: ["draft", "menunggu_ttd_pengusul", "menunggu_review_atasan"],
+  draft: ["draft", "menunggu_ttd_pengusul", "menunggu_review_atasan", "menunggu_ttd_atasan"],
+  menunggu_ttd_pengusul: [
+    "draft",
+    "menunggu_ttd_pengusul",
+    "menunggu_review_atasan",
+    "menunggu_ttd_atasan",
+    "selesai",
+  ],
   menunggu_review_atasan: ["dikembalikan_perbaikan", "menunggu_ttd_atasan", "disetujui"],
-  dikembalikan_perbaikan: ["draft", "menunggu_ttd_pengusul", "menunggu_review_atasan"],
+  dikembalikan_perbaikan: [
+    "draft",
+    "menunggu_ttd_pengusul",
+    "menunggu_review_atasan",
+    "menunggu_ttd_atasan",
+    "selesai",
+  ],
   menunggu_ttd_atasan: ["dikembalikan_perbaikan", "disetujui"],
   disetujui: ["selesai"],
   selesai: [],
@@ -253,6 +265,7 @@ export interface Kp4SupportingLinks {
   buku_nikah_url?: string;
   akta_kelahiran_url?: string;
   akta_kematian_url?: string;
+  hardfile_signed_url?: string;
 }
 
 export interface Kp4PasanganData {
@@ -280,12 +293,17 @@ export interface Kp4ExtraFormData {
   alamat?: string;
   instansi?: string;
   gaji_pokok?: string;
+  penghasilan_sampingan?: string;
+  gaji_pensiun?: string;
   status_perkawinan?: string;
   pasangan?: Kp4PasanganData | null;
   anak?: Kp4AnakItem[];
   catatan_perubahan?: string;
   kota_ttd?: string;
   tanggal_surat?: string;
+  jalur_ttd?: "atasan_digital" | "hardfile";
+  link_hardfile_ttd?: string;
+  hardfile_saved_at?: string;
 }
 
 export interface Kp4MissingFieldDescriptor {
@@ -366,11 +384,27 @@ export function detectMissingKp4Fields(emp: DataUtamaEmployee | null): Kp4Missin
   missing.push(
     {
       key: "gaji_pokok",
-      label: "Gaji Pokok Terakhir (Opsional)",
+      label: "Gaji Pokok Terakhir",
       placeholder: "{{gaji_pokok}}",
+      required: true,
+      type: "text",
+      helpText: "Wajib diisi berupa angka nominal (otomatis terformat Rupiah, contoh: Rp 4.150.000).",
+    },
+    {
+      key: "penghasilan_sampingan",
+      label: "Penghasilan Sampingan (Opsional)",
+      placeholder: "{{penghasilan_sampingan}}",
       required: false,
       type: "text",
-      helpText: "Contoh: Rp 3.850.000 (sesuai SK/slip gaji terakhir bila diperlukan template).",
+      helpText: "Opsional. Isi angka nominal jika memiliki penghasilan sampingan (otomatis terformat Rupiah).",
+    },
+    {
+      key: "gaji_pensiun",
+      label: "Gaji Pensiun (Opsional)",
+      placeholder: "{{gaji_pensiun}}",
+      required: false,
+      type: "text",
+      helpText: "Opsional. Isi angka nominal jika menerima gaji pensiun (otomatis terformat Rupiah).",
     },
     {
       key: "pasangan",

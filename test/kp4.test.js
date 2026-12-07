@@ -23,6 +23,7 @@ registerHooks({
 
 const routes = require("../src/lib/routes.ts");
 const constants = require("../src/lib/kp4/constants.ts");
+const currency = require("../src/lib/kp4/currency.ts");
 const drive = require("../src/lib/kp4/drive.ts");
 const kp4Auth = require("../src/lib/kp4/permissions.ts");
 const signer = require("../src/lib/kp4/signer.ts");
@@ -671,12 +672,14 @@ describe("KP4 — Validasi Form Gender, Perubahan Data, Google Drive & Template 
         dokumen_pendukung: baseDocs,
         data_tambahan: {
           nik: "3374010101910001",
+          gaji_pokok: "4150000",
         },
       },
       femaleEmp
     );
     assert.strictEqual(fYesValid.ok, true);
     assert.strictEqual(fYesValid.data.perempuan_tanggung_suami_ortu, true);
+    assert.strictEqual(fYesValid.data.data_tambahan.gaji_pokok, "Rp 4.150.000");
 
     // Laki-laki -> pertanyaan & link cortex diabaikan meski client mencoba manipulasi
     const mSubmit = apiHelpers.validateKp4SubmissionPayload(
@@ -693,6 +696,13 @@ describe("KP4 — Validasi Form Gender, Perubahan Data, Google Drive & Template 
           nik: "3374010101910002",
           alamat: "Jl. Tembalang No. 2",
           status_perkawinan: "Kawin",
+          gaji_pokok: "Rp 5.250.000,00",
+          penghasilan_sampingan: "1500000",
+          gaji_pensiun: "",
+          pasangan: {
+            nama: "Rina",
+            penghasilan: "2000000",
+          },
         },
       },
       maleEmp
@@ -700,6 +710,95 @@ describe("KP4 — Validasi Form Gender, Perubahan Data, Google Drive & Template 
     assert.strictEqual(mSubmit.ok, true);
     assert.strictEqual(mSubmit.data.perempuan_tanggung_suami_ortu, null);
     assert.strictEqual(mSubmit.data.link_cortex_pajak, null);
+    assert.strictEqual(mSubmit.data.data_tambahan.gaji_pokok, "Rp 5.250.000");
+    assert.strictEqual(mSubmit.data.data_tambahan.penghasilan_sampingan, "Rp 1.500.000");
+    assert.strictEqual(mSubmit.data.data_tambahan.gaji_pensiun, undefined);
+    assert.strictEqual(mSubmit.data.data_tambahan.pasangan.penghasilan, "Rp 2.000.000");
+  });
+
+  it("validasi penghasilan (gaji_pokok wajib, penghasilan_sampingan & gaji_pensiun opsional) & format Rupiah akurat", () => {
+    // Format Rupiah helper tidak memotong/merusak angka termasuk desimal ,00
+    assert.strictEqual(currency.formatRupiahDisplay("4150000"), "Rp 4.150.000");
+    assert.strictEqual(currency.formatRupiahDisplay("Rp 4.150.000,00"), "Rp 4.150.000");
+    assert.strictEqual(currency.formatRupiahDisplay("123456789012"), "Rp 123.456.789.012");
+    assert.strictEqual(currency.formatRupiahForDocument(""), "-");
+    assert.strictEqual(currency.formatOptionalMixedIncome("2000000"), "Rp 2.000.000");
+    assert.strictEqual(
+      currency.formatOptionalMixedIncome("Tidak Berpenghasilan"),
+      "Tidak Berpenghasilan"
+    );
+
+    const basePayload = {
+      tahun: 2026,
+      link_kp4_lama: "https://drive.google.com/file/d/1Kp4Lama1234567890abc/view",
+      ada_perubahan_data: false,
+      dokumen_pendukung: {
+        ktp_url: "https://drive.google.com/file/d/1KtpDocId1234567890abc/view",
+      },
+    };
+
+    // Gaji pokok kosong -> DITOLAK saat non-draft
+    const missingGaji = apiHelpers.validateKp4SubmissionPayload(
+      {
+        ...basePayload,
+        data_tambahan: { nik: "3374010101910002", gaji_pokok: "" },
+      },
+      maleEmp
+    );
+    assert.strictEqual(missingGaji.ok, false);
+
+    // Gaji pokok 0 -> DITOLAK
+    const zeroGaji = apiHelpers.validateKp4SubmissionPayload(
+      {
+        ...basePayload,
+        data_tambahan: { nik: "3374010101910002", gaji_pokok: "0" },
+      },
+      maleEmp
+    );
+    assert.strictEqual(zeroGaji.ok, false);
+
+    // Penghasilan sampingan non-angka -> DITOLAK
+    const badSideIncome = apiHelpers.validateKp4SubmissionPayload(
+      {
+        ...basePayload,
+        data_tambahan: {
+          nik: "3374010101910002",
+          gaji_pokok: "4000000",
+          penghasilan_sampingan: "tidak valid",
+        },
+      },
+      maleEmp
+    );
+    assert.strictEqual(badSideIncome.ok, false);
+
+    // Gaji pokok terisi, penghasilan_sampingan & gaji_pensiun kosong -> DITERIMA
+    const validOptionalEmpty = apiHelpers.validateKp4SubmissionPayload(
+      {
+        ...basePayload,
+        data_tambahan: {
+          nik: "3374010101910002",
+          gaji_pokok: "3850000",
+          penghasilan_sampingan: "",
+          gaji_pensiun: "",
+        },
+      },
+      maleEmp
+    );
+    assert.strictEqual(validOptionalEmpty.ok, true);
+    assert.strictEqual(validOptionalEmpty.data.data_tambahan.gaji_pokok, "Rp 3.850.000");
+    assert.strictEqual(validOptionalEmpty.data.data_tambahan.penghasilan_sampingan, undefined);
+    assert.strictEqual(validOptionalEmpty.data.data_tambahan.gaji_pensiun, undefined);
+
+    // Draft tetap diizinkan dengan gaji_pokok kosong
+    const draftOk = apiHelpers.validateKp4SubmissionPayload(
+      {
+        ...basePayload,
+        data_tambahan: { nik: "3374010101910002", gaji_pokok: "" },
+      },
+      maleEmp,
+      { allowIncompleteDraft: true }
+    );
+    assert.strictEqual(draftOk.ok, true);
   });
 
   it("klasifikasi template PNS vs Pegawai Tetap Undip ketat dan tidak pernah tertukar", () => {
@@ -821,6 +920,102 @@ describe("KP4 — Dokumen DOCX, PDF, Tanda Tangan PNG, Anti-XSS Preview & Nama F
       signatureDataUrl: pngSig,
     });
     assert.strictEqual(h1.length, 64);
+  });
+
+  it("model dokumen & preview memformat Rupiah, tanggal Indonesia, PNS vs PTU, dan bebas undefined/null", () => {
+    const ptuModel = docLib.buildKp4DocumentModel(
+      {
+        ...sampleRec,
+        kategori_template: "PTU",
+        status_kepegawaian: "Pegawai Undip Non ASN",
+        nip: "H.7.199505032024052001",
+        data_tambahan: {
+          ...sampleRec.data_tambahan,
+          gaji_pokok: "4150000",
+          penghasilan_sampingan: "",
+          gaji_pensiun: "1250000",
+          pasangan: {
+            ...sampleRec.data_tambahan.pasangan,
+            penghasilan: "2000000",
+          },
+        },
+      },
+      { pengusulDataUrl: null, atasanDataUrl: null },
+      { tmp_lhr: "Semarang", tgl_lhr: "1995-05-03", agama: "Islam" }
+    );
+
+    assert.strictEqual(ptuModel.placeholders.gaji_pokok, "Rp 4.150.000");
+    assert.strictEqual(ptuModel.placeholders.penghasilan_sampingan, "-");
+    assert.strictEqual(ptuModel.placeholders.gaji_pensiun, "Rp 1.250.000");
+    assert.strictEqual(ptuModel.placeholders.penghasilan_pasangan, "Rp 2.000.000");
+    assert.strictEqual(ptuModel.placeholders.nppu, "H.7.199505032024052001");
+    assert.strictEqual(ptuModel.placeholders.kategori_template, "Pegawai Tetap Undip Non ASN");
+    assert.ok(String(ptuModel.placeholders.tgl_lhr).includes("1995"));
+    assert.ok(!String(ptuModel.placeholders.tgl_lhr).includes("1995-05-03"));
+    assert.strictEqual(ptuModel.placeholders.ttd_pengusul, "");
+    assert.strictEqual(ptuModel.placeholders.ttd_atasan, "");
+
+    const html = docLib.renderKp4PreviewHtml({
+      record: {
+        ...sampleRec,
+        kategori_template: "PTU",
+        data_tambahan: {
+          ...sampleRec.data_tambahan,
+          gaji_pokok: "4150000",
+          penghasilan_sampingan: undefined,
+          gaji_pensiun: undefined,
+        },
+      },
+      signatures: { pengusulDataUrl: null, atasanDataUrl: null },
+    });
+    assert.ok(html.includes("Rp 4.150.000"));
+    assert.ok(html.includes("12. Penghasilan Sampingan"));
+    assert.ok(html.includes("13. Gaji Pensiun"));
+    assert.ok(html.includes("Pangkat / Golongan Setara (PTU)"));
+    assert.ok(!html.includes("undefined"));
+    assert.ok(!html.includes("{{"));
+  });
+
+  it("alur pasca Step 2 mendukung generate dokumen, TTD pengusul, Jalur A (Lanjut TTD Atasan) & Jalur B (Hardfile)", () => {
+    assert.strictEqual(constants.isValidKp4Transition("menunggu_ttd_pengusul", "menunggu_ttd_atasan"), true);
+    assert.strictEqual(constants.isValidKp4Transition("menunggu_ttd_pengusul", "selesai"), true);
+
+    const withHardfile = dashLib.extractKp4CollectedDriveLinks({
+      ada_perubahan_data: false,
+      dokumen_pendukung: {
+        ktp_url: "https://drive.google.com/file/d/1ktp123456789/view",
+        hardfile_signed_url: "https://drive.google.com/file/d/1hardfileSigned12345/view",
+      },
+    });
+    assert.deepStrictEqual(
+      withHardfile.map((d) => d.shortLabel),
+      ["KTP", "KP4 Hardfile"]
+    );
+
+    const signRouteSrc = fs.readFileSync(
+      path.resolve(__dirname, "..", "src", "app", "api", "kp4", "pengajuan", "[id]", "sign", "route.ts"),
+      "utf8"
+    );
+    const postStepsSrc = fs.readFileSync(
+      path.resolve(__dirname, "..", "src", "components", "kp4", "Kp4PostGenerateSteps.tsx"),
+      "utf8"
+    );
+    const wizardSrc = fs.readFileSync(
+      path.resolve(__dirname, "..", "src", "components", "kp4", "Kp4BuatWizard.tsx"),
+      "utf8"
+    );
+
+    assert.match(signRouteSrc, /sign_only/);
+    assert.match(signRouteSrc, /submit_atasan/);
+    assert.match(signRouteSrc, /submit_hardfile/);
+    assert.match(signRouteSrc, /checkGoogleDriveAccessibility/);
+    assert.match(signRouteSrc, /hardfile_signed_url/);
+    assert.match(postStepsSrc, /Lanjut TTD Atasan Langsung/);
+    assert.match(postStepsSrc, /<span>Simpan<\/span>/);
+    assert.match(postStepsSrc, /Menunggu Tanda Tangan Atasan Langsung/);
+    assert.match(wizardSrc, /kp4PenghasilanSampingan/);
+    assert.match(wizardSrc, /kp4GajiPensiun/);
+    assert.match(wizardSrc, /handleGenerateDocument/);
   });
 });
 

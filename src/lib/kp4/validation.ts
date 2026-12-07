@@ -4,6 +4,12 @@ import {
   type Kp4ExtraFormData,
   type Kp4SupportingLinks,
 } from "./constants";
+import {
+  formatOptionalMixedIncome,
+  formatRupiahDisplay,
+  hasPositiveRupiahAmount,
+  parseRupiahDigits,
+} from "./currency";
 import { validateGoogleDriveFileUrl } from "./drive";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -171,6 +177,43 @@ export function validateKp4SubmissionPayload(
     return { ok: false, error: "Status perkawinan wajib diisi." };
   }
 
+  // Validasi & format Rupiah untuk {{gaji_pokok}} (WAJIB), {{penghasilan_sampingan}} (OPSIONAL), {{gaji_pensiun}} (OPSIONAL)
+  const rawGajiPokok = String(rawExtra.gaji_pokok ?? "").trim();
+  const gajiPokokFormatted = formatRupiahDisplay(rawGajiPokok);
+  if (!allowDraft) {
+    if (!rawGajiPokok || !hasPositiveRupiahAmount(rawGajiPokok)) {
+      return {
+        ok: false,
+        error: "Gaji pokok wajib diisi berupa angka nominal Rupiah yang valid (lebih dari 0).",
+      };
+    }
+  } else if (rawGajiPokok && !parseRupiahDigits(rawGajiPokok)) {
+    return {
+      ok: false,
+      error: "Gaji pokok harus berupa angka nominal Rupiah yang valid.",
+    };
+  }
+
+  const rawPenghasilanSampingan = String(rawExtra.penghasilan_sampingan ?? "").trim();
+  if (rawPenghasilanSampingan && !parseRupiahDigits(rawPenghasilanSampingan)) {
+    return {
+      ok: false,
+      error: "Penghasilan sampingan harus berupa angka nominal Rupiah yang valid.",
+    };
+  }
+  const penghasilanSampinganFormatted = rawPenghasilanSampingan
+    ? formatRupiahDisplay(rawPenghasilanSampingan)
+    : undefined;
+
+  const rawGajiPensiun = String(rawExtra.gaji_pensiun ?? "").trim();
+  if (rawGajiPensiun && !parseRupiahDigits(rawGajiPensiun)) {
+    return {
+      ok: false,
+      error: "Gaji pensiun harus berupa angka nominal Rupiah yang valid.",
+    };
+  }
+  const gajiPensiunFormatted = rawGajiPensiun ? formatRupiahDisplay(rawGajiPensiun) : undefined;
+
   const rawPasangan =
     rawExtra.pasangan && typeof rawExtra.pasangan === "object"
       ? (rawExtra.pasangan as Record<string, unknown>)
@@ -183,7 +226,7 @@ export function validateKp4SubmissionPayload(
           tmp_lhr: String(rawPasangan.tmp_lhr || "").trim().slice(0, 80),
           tgl_lhr: String(rawPasangan.tgl_lhr || "").trim().slice(0, 30),
           pekerjaan: String(rawPasangan.pekerjaan || "").trim().slice(0, 100),
-          penghasilan: String(rawPasangan.penghasilan || "").trim().slice(0, 60),
+          penghasilan: formatOptionalMixedIncome(rawPasangan.penghasilan).slice(0, 60),
           tgl_menikah: String(rawPasangan.tgl_menikah || "").trim().slice(0, 30),
           nip_pasangan: String(rawPasangan.nip_pasangan || "").trim().slice(0, 40),
           instansi_pasangan: String(rawPasangan.instansi_pasangan || "").trim().slice(0, 120),
@@ -215,7 +258,9 @@ export function validateKp4SubmissionPayload(
     nik: nikText || undefined,
     alamat: alamatText.slice(0, 400) || undefined,
     instansi: String(rawExtra.instansi || "Universitas Diponegoro").trim().slice(0, 150),
-    gaji_pokok: String(rawExtra.gaji_pokok || "").trim().slice(0, 60) || undefined,
+    gaji_pokok: gajiPokokFormatted || undefined,
+    penghasilan_sampingan: penghasilanSampinganFormatted,
+    gaji_pensiun: gajiPensiunFormatted,
     status_perkawinan: statusPerkawinanText.slice(0, 60) || undefined,
     pasangan,
     anak,

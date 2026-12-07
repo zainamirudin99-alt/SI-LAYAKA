@@ -18,6 +18,8 @@ export interface Kp4PdfDocumentInput {
   statusMenikah: string;
   alamat: string;
   gajiPokok: string;
+  penghasilanSampingan: string;
+  gajiPensiun: string;
   pasangan: Kp4PasanganData | null;
   anak: Kp4AnakItem[];
   kotaTtd: string;
@@ -278,33 +280,36 @@ export function generateKp4PdfBuffer(doc: Kp4PdfDocumentInput): Buffer {
   drawText(marginX, y, "Saya yang bertanda tangan di bawah ini:", { font: "F1", size: 9.2 });
   y -= 15;
 
-  // Tabel Identitas Pegawai
+  // Tabel Identitas Pegawai (PNS vs Pegawai Tetap Undip Non ASN)
+  const isPns = doc.kategoriTemplate === "PNS";
   const rows: Array<[string, string]> = [
     ["1. Nama Lengkap", doc.namaLengkap],
-    ["2. NIP / NPPU / NUPK", doc.nip],
+    [isPns ? "2. NIP" : "2. NIP / NPPU / NUPK", doc.nip],
     ["3. NIK", doc.nik || "-"],
     ["4. Tempat, Tanggal Lahir", doc.tempatTanggalLahir || "-"],
     ["5. Jenis Kelamin / Agama", `${doc.jenisKelamin || "-"} / ${doc.agama || "-"}`],
     ["6. Status Kepegawaian", doc.statusKepegawaian || "-"],
-    ["7. Pangkat / Golongan", doc.pangkatGolongan || "-"],
+    [isPns ? "7. Pangkat / Golongan (PNS)" : "7. Pangkat / Golongan Setara (PTU)", doc.pangkatGolongan || "-"],
     ["8. Jabatan", doc.jabatan || "-"],
     ["9. Unit Kerja / Instansi", `${doc.unitKerja || "-"} - ${doc.instansi || "Universitas Diponegoro"}`],
     ["10. Status Perkawinan", doc.statusMenikah || "-"],
     ["11. Gaji Pokok Terakhir", doc.gajiPokok || "-"],
-    ["12. Alamat Lengkap", doc.alamat || "-"],
+    ["12. Penghasilan Sampingan", doc.penghasilanSampingan || "-"],
+    ["13. Gaji Pensiun", doc.gajiPensiun || "-"],
+    ["14. Alamat Lengkap", doc.alamat || "-"],
   ];
 
   for (const [label, value] of rows) {
     const wrapped = wrapText(value, 62);
-    drawText(marginX + 4, y, label, { font: "F1", size: 9 });
-    drawText(marginX + 160, y, ":", { font: "F1", size: 9 });
+    drawText(marginX + 4, y, label, { font: "F1", size: 8.8 });
+    drawText(marginX + 166, y, ":", { font: "F1", size: 8.8 });
     for (let i = 0; i < Math.min(wrapped.length, 2); i++) {
-      drawText(marginX + 170, y - i * 11, wrapped[i], { font: "F2", size: 9 });
+      drawText(marginX + 175, y - i * 10.5, wrapped[i], { font: "F2", size: 8.8 });
     }
-    y -= wrapped.length > 1 ? 24 : 14;
+    y -= wrapped.length > 1 ? 22 : 12.8;
   }
 
-  y -= 6;
+  y -= 5;
   drawText(marginX, y, "Susunan Keluarga / Tanggungan (Suami / Istri dan Anak):", {
     font: "F2",
     size: 9.3,
@@ -325,13 +330,18 @@ export function generateKp4PdfBuffer(doc: Kp4PdfDocumentInput): Buffer {
 
   const familyRows: Array<[string, string, string, string, string, string]> = [];
   if (doc.pasangan && doc.pasangan.nama) {
+    const ketParts: string[] = [];
+    if (doc.pasangan.tgl_menikah) ketParts.push(`Nikah ${doc.pasangan.tgl_menikah}`);
+    if (doc.pasangan.penghasilan && doc.pasangan.penghasilan !== "-") {
+      ketParts.push(doc.pasangan.penghasilan);
+    }
     familyRows.push([
       "1",
       doc.pasangan.nama,
       "Suami/Istri",
       `${doc.pasangan.tmp_lhr || "-"}, ${doc.pasangan.tgl_lhr || "-"}`,
       doc.pasangan.pekerjaan || "-",
-      doc.pasangan.tgl_menikah ? `Nikah ${doc.pasangan.tgl_menikah}` : "Ya",
+      ketParts.join(" / ") || "Ya",
     ]);
   }
   for (const child of doc.anak || []) {

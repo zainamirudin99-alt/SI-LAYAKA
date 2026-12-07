@@ -3,12 +3,9 @@ import { canReviewKp4Pengajuan, cleanNip, getKp4AuthenticatedUser } from "@/lib/
 import { KP4_ALLOWED_INK_COLORS } from "@/lib/kp4/constants";
 import { getKp4Supabase, logKp4Activity, logKp4StatusChange } from "@/lib/kp4/db";
 import {
-  buildKp4DocumentModel,
-  computeDocumentHash,
+  buildKp4ExtraProfile,
   computeSignatureHash,
-  generateKp4DocxBuffer,
-  generateKp4PdfDocument,
-  tryCreateGoogleDocsCopy,
+  generateAndStoreKp4Document,
   validateSignatureDataUrl,
   type Kp4PengajuanDocRecord,
   type Kp4TemplateRecord,
@@ -280,15 +277,7 @@ export async function POST(
     }
 
     const employee = await fetchEmployeeFromDataUtama(db, existing.nip);
-    const extraProfile = employee
-      ? {
-          tmp_lhr: employee.tmp_lhr,
-          tgl_lhr: employee.tgl_lhr,
-          agama: employee.agama,
-          status_menikah: employee.status_menikah,
-          alamat: employee.alamat,
-        }
-      : undefined;
+    const extraProfile = buildKp4ExtraProfile(employee);
 
     let template: Kp4TemplateRecord | null = await fetchActiveKp4Template(
       db,
@@ -313,66 +302,19 @@ export async function POST(
       status: "disetujui",
     };
 
-    const [docxResult, pdfResult] = await Promise.all([
-      generateKp4DocxBuffer({
-        record: docRecord,
-        signatures,
-        template,
-        db,
-        extraProfile,
-      }),
-      Promise.resolve(
-        generateKp4PdfDocument({
-          record: docRecord,
-          signatures,
-          extraProfile,
-        })
-      ),
-    ]);
-
-    const finalSha256 = computeDocumentHash(docxResult.buffer);
-
-    // Opsional: buat Google Docs bila template gdocs & GAS bridge aktif
-    const { placeholders, filenameBase } = buildKp4DocumentModel(
-      docRecord,
+    const generated = await generateAndStoreKp4Document({
+      db,
+      record: docRecord,
       signatures,
-      extraProfile
-    );
-    const gdocsCopy = await tryCreateGoogleDocsCopy({
       template,
-      placeholders: {
-        ...placeholders,
-        ttd_pengusul: signatures.pengusulDataUrl || "",
-        ttd_atasan: signatures.atasanDataUrl || "",
-      },
-      filenameBase,
+      extraProfile,
+      createGdocsCopy: true,
       actor: { nip: user.nip, nama: user.nama || user.nip },
     });
 
-    const docxStoragePath = `pengajuan/${existing.tahun}/${existing.nip}/${id}/${docxResult.filename}`;
-    const pdfStoragePath = `pengajuan/${existing.tahun}/${existing.nip}/${id}/${pdfResult.filename}`;
-
-    let uploadedDocxPath: string | null = existing.dokumen_docx_path || null;
-    let uploadedPdfPath: string | null = existing.dokumen_pdf_path || null;
-    try {
-      const upDocx = await db.storage
-        .from("kp4-dokumen")
-        .upload(docxStoragePath, docxResult.buffer, {
-          contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-          upsert: true,
-        });
-      if (!upDocx.error) uploadedDocxPath = docxStoragePath;
-
-      const upPdf = await db.storage
-        .from("kp4-dokumen")
-        .upload(pdfStoragePath, pdfResult.buffer, {
-          contentType: "application/pdf",
-          upsert: true,
-        });
-      if (!upPdf.error) uploadedPdfPath = pdfStoragePath;
-    } catch (storageErr) {
-      console.warn("[POST /api/kp4/pengajuan/[id]/review] storage upload warning:", storageErr);
-    }
+    const finalSha256 = generated.sha256;
+    const uploadedDocxPath = generated.docxPath || existing.dokumen_docx_path || null;
+    const uploadedPdfPath = generated.pdfPath || existing.dokumen_pdf_path || null;
 
     const { data: approvedRow, error: appErr } = await db
       .from("kp4_pengajuan")
@@ -382,8 +324,8 @@ export async function POST(
         catatan_perbaikan: null,
         dokumen_docx_path: uploadedDocxPath,
         dokumen_pdf_path: uploadedPdfPath,
-        dokumen_gdocs_url: gdocsCopy.gdocsUrl || existing.dokumen_gdocs_url || null,
-        dokumen_gdocs_id: gdocsCopy.gdocsId || existing.dokumen_gdocs_id || null,
+        dokumen_gdocs_url: generated.gdocsUrl || existing.dokumen_gdocs_url || null,
+        dokumen_gdocs_id: generated.gdocsId || existing.dokumen_gdocs_id || null,
         dokumen_sha256: finalSha256,
         dokumen_generated_at: nowIso,
         updated_at: nowIso,

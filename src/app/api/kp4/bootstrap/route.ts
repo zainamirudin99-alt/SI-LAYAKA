@@ -68,10 +68,32 @@ export async function GET(req: NextRequest) {
             .limit(20),
     ]);
 
-    const submissions =
+    const rawSubmissions =
       ownSubmissionsRes.error && !isMissingTableError(ownSubmissionsRes.error)
         ? []
         : ownSubmissionsRes.data || [];
+
+    // Ambil status keberadaan TTD pengusul aktif secara batch (tanpa N+1) agar resume Step 3 akurat
+    const pengusulSignedSet = new Set<string>();
+    if (!access.migrationPending && rawSubmissions.length > 0) {
+      const ids = rawSubmissions.map((r) => r.id).filter(Boolean);
+      if (ids.length > 0) {
+        const { data: sigRows } = await db
+          .from("kp4_signatures")
+          .select("pengajuan_id")
+          .in("pengajuan_id", ids)
+          .eq("signer_role", "pengusul")
+          .eq("is_active", true);
+        for (const s of sigRows || []) {
+          if (s.pengajuan_id) pengusulSignedSet.add(String(s.pengajuan_id));
+        }
+      }
+    }
+
+    const submissions = rawSubmissions.map((row) => ({
+      ...row,
+      has_pengusul_signature: pengusulSignedSet.has(String(row.id)),
+    }));
 
     return kp4Json({
       success: true,

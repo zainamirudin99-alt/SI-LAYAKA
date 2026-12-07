@@ -3,6 +3,7 @@ import { canReadKp4Pengajuan, getKp4AuthenticatedUser } from "@/lib/kp4/auth";
 import { KP4_FINAL_DOC_STATUSES, isKp4Status } from "@/lib/kp4/constants";
 import { getKp4Supabase, logKp4Activity } from "@/lib/kp4/db";
 import {
+  buildKp4ExtraProfile,
   generateKp4DocxBuffer,
   generateKp4PdfDocument,
   renderKp4PreviewHtml,
@@ -76,18 +77,15 @@ export async function GET(
       atasanDataUrl: atasanSig?.signature_data_url || null,
     };
 
-    const extraProfile = employee
-      ? {
-          tmp_lhr: employee.tmp_lhr,
-          tgl_lhr: employee.tgl_lhr,
-          agama: employee.agama,
-          status_menikah: employee.status_menikah,
-          alamat: employee.alamat,
-        }
-      : undefined;
+    const extraProfile = buildKp4ExtraProfile(employee);
 
     const docRecord = record as Kp4PengajuanDocRecord;
     const isFinal = isKp4Status(record.status) && KP4_FINAL_DOC_STATUSES.has(record.status);
+    const hardfileSignedUrl =
+      record.dokumen_pendukung?.hardfile_signed_url ||
+      record.data_tambahan?.link_hardfile_ttd ||
+      null;
+    const jalurTtd = record.data_tambahan?.jalur_ttd || null;
 
     if (format === "preview") {
       const html = renderKp4PreviewHtml({
@@ -104,6 +102,9 @@ export async function GET(
           isFinal,
           hasPengusulSignature: Boolean(signatures.pengusulDataUrl),
           hasAtasanSignature: Boolean(signatures.atasanDataUrl),
+          jalurTtd,
+          hardfileSignedUrl,
+          generatedAt: record.dokumen_generated_at || record.updated_at || null,
           filenameBase: record.dokumen_filename_base,
           docxFilename: `${record.dokumen_filename_base || `KP4-${record.nip}-${record.tahun}`}.docx`,
           pdfFilename: `${record.dokumen_filename_base || `KP4-${record.nip}-${record.tahun}`}.pdf`,

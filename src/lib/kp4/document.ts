@@ -4,12 +4,51 @@ import Docxtemplater from "docxtemplater";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   buildKp4FilenameBase,
+  type DataUtamaEmployee,
   type Kp4AnakItem,
   type Kp4ExtraFormData,
   type Kp4PasanganData,
   type Kp4TemplateCategory,
 } from "./constants";
+import { formatOptionalMixedIncome, formatRupiahForDocument } from "./currency";
 import { generateKp4PdfBuffer, type Kp4PdfDocumentInput } from "./pdf";
+
+export interface Kp4EmployeeExtraProfile {
+  tmp_lhr?: string | null;
+  tgl_lhr?: string | null;
+  agama?: string | null;
+  status_menikah?: string | null;
+  alamat?: string | null;
+  tmt_pengangkatan?: string | null;
+  tmt_gol?: string | null;
+  tmt_awal_bekerja_di_undip?: string | null;
+  pendidikan?: string | null;
+  jurusan?: string | null;
+  jenis_jab?: string | null;
+  nomor_telepon?: string | null;
+  no_hp?: string | null;
+}
+
+export function buildKp4ExtraProfile(
+  employee: DataUtamaEmployee | null | undefined
+): Kp4EmployeeExtraProfile | undefined {
+  if (!employee) return undefined;
+  return {
+    tmp_lhr: employee.tmp_lhr,
+    tgl_lhr: employee.tgl_lhr,
+    agama: employee.agama,
+    status_menikah: employee.status_menikah,
+    alamat: employee.alamat,
+    tmt_pengangkatan: employee.tmt_pengangkatan,
+    tmt_gol: employee.tmt_gol,
+    tmt_awal_bekerja_di_undip: employee.tmt_awal_bekerja_di_undip,
+    pendidikan: employee.pendidikan,
+    jurusan: employee.jurusan,
+    jenis_jab: employee.jenis_jab,
+    nomor_telepon: employee.nomor_telepon,
+    no_hp: employee.no_hp,
+  };
+}
 
 export interface Kp4PengajuanDocRecord {
   id: string;
@@ -140,8 +179,12 @@ function formatDateId(dateInput?: string | null): string {
       timeZone: "Asia/Jakarta",
     }).format(new Date());
   }
-  const d = new Date(dateInput);
-  if (Number.isNaN(d.getTime())) return String(dateInput);
+  const trimmed = String(dateInput).trim();
+  const isoDateOnly = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const d = isoDateOnly
+    ? new Date(Date.UTC(Number(isoDateOnly[1]), Number(isoDateOnly[2]) - 1, Number(isoDateOnly[3]), 12))
+    : new Date(trimmed);
+  if (Number.isNaN(d.getTime())) return trimmed;
   return new Intl.DateTimeFormat("id-ID", {
     day: "numeric",
     month: "long",
@@ -150,19 +193,22 @@ function formatDateId(dateInput?: string | null): string {
   }).format(d);
 }
 
+function formatOptionalDateId(dateInput?: string | null): string {
+  const trimmed = String(dateInput || "").trim();
+  if (!trimmed) return "";
+  if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
+    return formatDateId(trimmed);
+  }
+  return trimmed;
+}
+
 export function buildKp4DocumentModel(
   record: Kp4PengajuanDocRecord,
   signatures: {
     pengusulDataUrl?: string | null;
     atasanDataUrl?: string | null;
   },
-  extraProfile?: {
-    tmp_lhr?: string | null;
-    tgl_lhr?: string | null;
-    agama?: string | null;
-    status_menikah?: string | null;
-    alamat?: string | null;
-  }
+  extraProfile?: Kp4EmployeeExtraProfile
 ): {
   pdfInput: Kp4PdfDocumentInput;
   placeholders: Record<string, unknown>;
@@ -170,7 +216,8 @@ export function buildKp4DocumentModel(
 } {
   const extra: Kp4ExtraFormData = record.data_tambahan || {};
   const tmpLhr = String(extraProfile?.tmp_lhr ?? record.tmp_lhr ?? "").trim();
-  const tglLhr = String(extraProfile?.tgl_lhr ?? record.tgl_lhr ?? "").trim();
+  const tglLhrRaw = String(extraProfile?.tgl_lhr ?? record.tgl_lhr ?? "").trim();
+  const tglLhr = formatOptionalDateId(tglLhrRaw);
   const ttl = [tmpLhr, tglLhr].filter(Boolean).join(", ") || "-";
   const agama = String(extraProfile?.agama ?? record.agama ?? "-").trim() || "-";
   const statusMenikah =
@@ -184,16 +231,37 @@ export function buildKp4DocumentModel(
     [record.unit_es_iv, record.unit_es_iii, record.unit_es_ii]
       .filter((x) => String(x || "").trim())
       .join(" — ") || "-";
-  const pasangan: Kp4PasanganData | null =
+  const rawPasangan =
     extra.pasangan && String(extra.pasangan.nama || "").trim() ? extra.pasangan : null;
+  const pasangan: Kp4PasanganData | null = rawPasangan
+    ? {
+        ...rawPasangan,
+        tgl_lhr: formatOptionalDateId(rawPasangan.tgl_lhr),
+        tgl_menikah: formatOptionalDateId(rawPasangan.tgl_menikah),
+        penghasilan: rawPasangan.penghasilan
+          ? formatOptionalMixedIncome(rawPasangan.penghasilan)
+          : "",
+      }
+    : null;
   const anak: Kp4AnakItem[] = Array.isArray(extra.anak)
-    ? extra.anak.filter((a) => a && String(a.nama || "").trim())
+    ? extra.anak
+        .filter((a) => a && String(a.nama || "").trim())
+        .map((a) => ({
+          ...a,
+          tgl_lhr: formatOptionalDateId(a.tgl_lhr),
+        }))
     : [];
   const kotaTtd = String(extra.kota_ttd || "Semarang").trim() || "Semarang";
   const tanggalSurat = formatDateId(extra.tanggal_surat || record.created_at);
   const instansi = String(extra.instansi || "Universitas Diponegoro").trim();
-  const gajiPokok = String(extra.gaji_pokok || "-").trim() || "-";
+  const gajiPokok = formatRupiahForDocument(extra.gaji_pokok, "-");
+  const penghasilanSampingan = formatRupiahForDocument(extra.penghasilan_sampingan, "-");
+  const gajiPensiun = formatRupiahForDocument(extra.gaji_pensiun, "-");
   const nik = String(extra.nik || "-").trim() || "-";
+  const tmtPengangkatan = formatOptionalDateId(extraProfile?.tmt_pengangkatan) || "-";
+  const tmtGol = formatOptionalDateId(extraProfile?.tmt_gol) || "-";
+  const tmtUndip = formatOptionalDateId(extraProfile?.tmt_awal_bekerja_di_undip) || "-";
+  const noHp = String(extraProfile?.no_hp || extraProfile?.nomor_telepon || "-").trim() || "-";
   const filenameBase =
     record.dokumen_filename_base ||
     buildKp4FilenameBase(record.nama_lengkap, record.nip, record.tahun);
@@ -215,6 +283,8 @@ export function buildKp4DocumentModel(
     statusMenikah,
     alamat,
     gajiPokok,
+    penghasilanSampingan,
+    gajiPensiun,
     pasangan,
     anak,
     kotaTtd,
@@ -228,57 +298,121 @@ export function buildKp4DocumentModel(
     verificationHash: record.dokumen_sha256 || null,
   };
 
+  const anakLoop = anak.map((c, idx) => ({
+    no: String(idx + 1),
+    nama: c.nama,
+    tmp_lhr: c.tmp_lhr || "-",
+    tgl_lhr: c.tgl_lhr || "-",
+    ttl: [c.tmp_lhr, c.tgl_lhr].filter(Boolean).join(", ") || "-",
+    status_anak: c.status_anak || "Anak Kandung",
+    pendidikan_atau_pekerjaan: c.pendidikan_atau_pekerjaan || "-",
+    ditanggung: c.ditanggung ? "Ya" : "Tidak",
+  }));
+
+  const indexedAnakAliases: Record<string, string> = {};
+  for (let i = 0; i < 3; i += 1) {
+    const slot = anakLoop[i];
+    const n = i + 1;
+    indexedAnakAliases[`anak_${n}_nama`] = slot?.nama || "";
+    indexedAnakAliases[`anak_${n}_tmp_lhr`] = slot?.tmp_lhr || "";
+    indexedAnakAliases[`anak_${n}_tgl_lhr`] = slot?.tgl_lhr || "";
+    indexedAnakAliases[`anak_${n}_ttl`] = slot?.ttl || "";
+    indexedAnakAliases[`anak_${n}_status`] = slot?.status_anak || "";
+    indexedAnakAliases[`anak_${n}_pekerjaan`] = slot?.pendidikan_atau_pekerjaan || "";
+    indexedAnakAliases[`anak_${n}_ditanggung`] = slot?.ditanggung || "";
+  }
+
+  const pasanganTtl = pasangan ? [pasangan.tmp_lhr, pasangan.tgl_lhr].filter(Boolean).join(", ") || "-" : "-";
+  const penghasilanPasanganText = pasangan?.penghasilan || "-";
+
   const placeholders: Record<string, unknown> = {
     tahun: String(record.tahun),
-    kategori_template: record.kategori_template === "PNS" ? "PNS" : "Pegawai Tetap Undip",
+    kategori_template: record.kategori_template === "PNS" ? "PNS" : "Pegawai Tetap Undip Non ASN",
     nama_lengkap: record.nama_lengkap,
     nama: record.nama_lengkap,
+    nama_pegawai: record.nama_lengkap,
     nip: record.nip,
+    nppu: record.nip,
+    nupk: record.nip,
+    nip_nppu: record.nip,
+    nip_pegawai: record.nip,
     nik,
     tmp_lhr: tmpLhr || "-",
+    tempat_lahir: tmpLhr || "-",
     tgl_lhr: tglLhr || "-",
+    tanggal_lahir: tglLhr || "-",
     tempat_tanggal_lahir: ttl,
+    ttl,
     jns_kel: String(record.jns_kel || "-"),
     jenis_kelamin: String(record.jns_kel || "-"),
     agama,
+    jenis_peg: String(record.jenis_peg || "-"),
+    jenis_pegawai: String(record.jenis_peg || "-"),
     status_kepegawaian: String(record.status_kepegawaian || "-"),
+    tmt_pengangkatan: tmtPengangkatan,
+    tmt_cpns: tmtPengangkatan,
+    tmt_gol: tmtGol,
+    tmt_awal_bekerja_di_undip: tmtUndip,
+    pendidikan: String(extraProfile?.pendidikan || "-").trim() || "-",
+    jurusan: String(extraProfile?.jurusan || "-").trim() || "-",
+    no_hp: noHp,
+    nomor_telepon: noHp,
     pangkat: String(record.pangkat || "-"),
     golongan: String(record.golongan || "-"),
+    gol: String(record.golongan || "-"),
     pangkat_golongan: pangkatGol,
+    pangkat_gol: pangkatGol,
     jabatan: String(record.jabatan || "-"),
+    jenis_jab: String(extraProfile?.jenis_jab || "-").trim() || "-",
     unit_es_ii: String(record.unit_es_ii || "-"),
     unit_es_iii: String(record.unit_es_iii || "-"),
     unit_es_iv: String(record.unit_es_iv || "-"),
     unit_kerja: unitKerja,
+    unit: String(record.unit_es_ii || unitKerja || "-"),
+    fakultas: String(record.unit_es_ii || "-"),
     instansi,
     status_menikah: statusMenikah,
     status_perkawinan: statusMenikah,
     alamat,
+    alamat_lengkap: alamat,
     gaji_pokok: gajiPokok,
+    gaji: gajiPokok,
+    gaji_pokok_terakhir: gajiPokok,
+    penghasilan_sampingan: penghasilanSampingan,
+    penghasilan_tambahan: penghasilanSampingan,
+    gaji_pensiun: gajiPensiun,
+    penghasilan_pensiun: gajiPensiun,
     nama_pasangan: pasangan?.nama || "-",
+    nama_suami_istri: pasangan?.nama || "-",
     tmp_lhr_pasangan: pasangan?.tmp_lhr || "-",
+    tempat_lahir_pasangan: pasangan?.tmp_lhr || "-",
     tgl_lhr_pasangan: pasangan?.tgl_lhr || "-",
+    tanggal_lahir_pasangan: pasangan?.tgl_lhr || "-",
+    ttl_pasangan: pasanganTtl,
     pekerjaan_pasangan: pasangan?.pekerjaan || "-",
-    penghasilan_pasangan: pasangan?.penghasilan || "-",
+    penghasilan_pasangan: penghasilanPasanganText,
     tgl_menikah: pasangan?.tgl_menikah || "-",
+    tanggal_menikah: pasangan?.tgl_menikah || "-",
     nip_pasangan: pasangan?.nip_pasangan || "-",
     instansi_pasangan: pasangan?.instansi_pasangan || "-",
     jumlah_anak: String(anak.length),
-    anak: anak.map((c, idx) => ({
-      no: String(idx + 1),
-      nama: c.nama,
-      tmp_lhr: c.tmp_lhr || "-",
-      tgl_lhr: c.tgl_lhr || "-",
-      status_anak: c.status_anak || "Anak Kandung",
-      pendidikan_atau_pekerjaan: c.pendidikan_atau_pekerjaan || "-",
-      ditanggung: c.ditanggung ? "Ya" : "Tidak",
-    })),
+    anak: anakLoop,
+    ...indexedAnakAliases,
     kota_ttd: kotaTtd,
     tanggal_surat: tanggalSurat,
+    tgl_surat: tanggalSurat,
     atasan_nama: String(record.atasan_nama || "-"),
+    nama_atasan: String(record.atasan_nama || "-"),
     atasan_nip: String(record.atasan_nip || "-"),
+    nip_atasan: String(record.atasan_nip || "-"),
     atasan_jabatan: String(record.atasan_jabatan || "Atasan Langsung"),
+    jabatan_atasan: String(record.atasan_jabatan || "Atasan Langsung"),
     atasan_unit: String(record.atasan_unit || record.unit_es_ii || "-"),
+    unit_atasan: String(record.atasan_unit || record.unit_es_ii || "-"),
+    ttd_pengusul: "",
+    ttd_pegawai: "",
+    ttd_atasan: "",
+    ttd_atasan_langsung: "",
   };
 
   return { pdfInput, placeholders, filenameBase };
@@ -301,6 +435,54 @@ function createDocxInlinePngXml(relId: string, docPrId: number, widthPx: number,
     `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
     `</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>`
   );
+}
+
+/**
+ * Menyatukan tag run Word/Google Docs yang terpecah di dalam {{placeholder}}
+ * agar Docxtemplater dan injeksi gambar TTD selalu akurat.
+ */
+function cleanKp4WordXmlBraces(zip: PizZip): void {
+  const xmlFiles = Object.keys(zip.files).filter((name) =>
+    /^word\/(document|header\d*|footer\d*)\.xml$/i.test(name)
+  );
+  for (const name of xmlFiles) {
+    const file = zip.file(name);
+    if (!file) continue;
+    const rawXml = file.asText();
+    if (!rawXml.includes("{") || !rawXml.includes("}")) continue;
+
+    const cleaned = rawXml.replace(/(<w:p\b[^>]*>)([\s\S]*?)(<\/w:p>)/gi, (pMatch, pOpen, pBody, pClose) => {
+      if (!pBody.includes("{") || !pBody.includes("}")) return pMatch;
+      let body = pBody.replace(/<w:proofErr[^>]*\/>|<w:noProof[^>]*\/>|<w:lang[^>]*\/>/gi, "");
+      let prev = "";
+      let guard = 0;
+      do {
+        prev = body;
+        guard += 1;
+        body = body.replace(
+          /<w:r\b([^>]*)>(?:<w:rPr>([\s\S]*?)<\/w:rPr>)?(<w:t\b[^>]*>\{+[^{}]*?)<\/w:t>\s*<\/w:r><w:r\b[^>]*>(?:<w:rPr>([\s\S]*?)<\/w:rPr>)?\s*<w:t\b[^>]*>([^{}]*?\}+)/gi,
+          (_m: string, rAttrs: string, rPr1: string | undefined, t1: string, rPr2: string | undefined, t2: string) => {
+            let rPr = rPr1 || "";
+            if (rPr2 && (rPr2.includes("<w:b/>") || rPr2.includes("<w:b ") || rPr2.includes("<w:bCs/>"))) {
+              if (!rPr.includes("<w:b/>") && !rPr.includes("<w:b ") && !rPr.includes("<w:bCs/>")) {
+                rPr = "<w:b/>" + rPr;
+              }
+            }
+            const rPrStr = rPr ? `<w:rPr>${rPr}</w:rPr>` : "";
+            return `<w:r${rAttrs}>${rPrStr}${t1}${t2}`;
+          }
+        );
+      } while (body !== prev && guard < 12);
+
+      body = body.replace(/\{\{([^{}]+)\}\}/g, (_m: string, inner: string) => {
+        const cleanInner = inner.replace(/<[^>]+>/g, "").trim();
+        return `{{${cleanInner}}}`;
+      });
+      return `${pOpen}${body}${pClose}`;
+    });
+
+    zip.file(name, cleaned);
+  }
 }
 
 function injectKp4SignaturesIntoZip(
@@ -401,19 +583,22 @@ function buildBuiltinKp4DocxBuffer(
     return `<w:p><w:pPr>${jc}<w:spacing w:after="${sa}"/></w:pPr><w:r><w:rPr>${b}<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr><w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r></w:p>`;
   };
 
+  const isPns = pdfInput.kategoriTemplate === "PNS";
   const identityRows: Array<[string, string]> = [
     ["1. Nama Lengkap", pdfInput.namaLengkap],
-    ["2. NIP / NPPU / NUPK", pdfInput.nip],
+    [isPns ? "2. NIP" : "2. NIP / NPPU / NUPK", pdfInput.nip],
     ["3. NIK", pdfInput.nik],
     ["4. Tempat, Tanggal Lahir", pdfInput.tempatTanggalLahir],
     ["5. Jenis Kelamin / Agama", `${pdfInput.jenisKelamin} / ${pdfInput.agama}`],
     ["6. Status Kepegawaian", pdfInput.statusKepegawaian],
-    ["7. Pangkat / Golongan", pdfInput.pangkatGolongan],
+    [isPns ? "7. Pangkat / Golongan (PNS)" : "7. Pangkat / Golongan Setara (PTU)", pdfInput.pangkatGolongan],
     ["8. Jabatan", pdfInput.jabatan],
     ["9. Unit Kerja / Instansi", `${pdfInput.unitKerja} — ${pdfInput.instansi}`],
     ["10. Status Perkawinan", pdfInput.statusMenikah],
     ["11. Gaji Pokok Terakhir", pdfInput.gajiPokok],
-    ["12. Alamat Lengkap", pdfInput.alamat],
+    ["12. Penghasilan Sampingan", pdfInput.penghasilanSampingan],
+    ["13. Gaji Pensiun", pdfInput.gajiPensiun],
+    ["14. Alamat Lengkap", pdfInput.alamat],
   ];
 
   const idTableRows = identityRows
@@ -429,13 +614,18 @@ function buildBuiltinKp4DocxBuffer(
 
   const familyData: Array<[string, string, string, string, string, string]> = [];
   if (pdfInput.pasangan?.nama) {
+    const ketParts: string[] = [];
+    if (pdfInput.pasangan.tgl_menikah) ketParts.push(`Nikah ${pdfInput.pasangan.tgl_menikah}`);
+    if (pdfInput.pasangan.penghasilan && pdfInput.pasangan.penghasilan !== "-") {
+      ketParts.push(pdfInput.pasangan.penghasilan);
+    }
     familyData.push([
       "1",
       pdfInput.pasangan.nama,
       "Suami/Istri",
       `${pdfInput.pasangan.tmp_lhr || "-"}, ${pdfInput.pasangan.tgl_lhr || "-"}`,
       pdfInput.pasangan.pekerjaan || "-",
-      pdfInput.pasangan.tgl_menikah ? `Nikah ${pdfInput.pasangan.tgl_menikah}` : "Ya",
+      ketParts.join(" · ") || "Ya",
     ]);
   }
   for (const child of pdfInput.anak || []) {
@@ -692,13 +882,7 @@ export async function generateKp4DocxBuffer(params: {
   signatures: { pengusulDataUrl?: string | null; atasanDataUrl?: string | null };
   template?: Kp4TemplateRecord | null;
   db?: SupabaseClient | null;
-  extraProfile?: {
-    tmp_lhr?: string | null;
-    tgl_lhr?: string | null;
-    agama?: string | null;
-    status_menikah?: string | null;
-    alamat?: string | null;
-  };
+  extraProfile?: Kp4EmployeeExtraProfile;
 }): Promise<{ buffer: Buffer; filename: string; usedCustomTemplate: boolean }> {
   const { pdfInput, placeholders, filenameBase } = buildKp4DocumentModel(
     params.record,
@@ -711,6 +895,7 @@ export async function generateKp4DocxBuffer(params: {
   if (customBuf) {
     try {
       const zip = new PizZip(customBuf);
+      cleanKp4WordXmlBraces(zip);
       injectKp4SignaturesIntoZip(zip, params.signatures);
       const doc = new Docxtemplater(zip, {
         paragraphLoop: true,
@@ -733,13 +918,7 @@ export async function generateKp4DocxBuffer(params: {
 export function generateKp4PdfDocument(params: {
   record: Kp4PengajuanDocRecord;
   signatures: { pengusulDataUrl?: string | null; atasanDataUrl?: string | null };
-  extraProfile?: {
-    tmp_lhr?: string | null;
-    tgl_lhr?: string | null;
-    agama?: string | null;
-    status_menikah?: string | null;
-    alamat?: string | null;
-  };
+  extraProfile?: Kp4EmployeeExtraProfile;
 }): { buffer: Buffer; filename: string } {
   const { pdfInput, filenameBase } = buildKp4DocumentModel(
     params.record,
@@ -751,19 +930,107 @@ export function generateKp4PdfDocument(params: {
 }
 
 /**
+ * Helper terpusat untuk menghasilkan DOCX + PDF terbaru, menghitung SHA-256,
+ * dan mengunggah ke bucket private kp4-dokumen (non-fatal jika bucket belum tersedia).
+ */
+export async function generateAndStoreKp4Document(params: {
+  db: SupabaseClient;
+  record: Kp4PengajuanDocRecord;
+  signatures: { pengusulDataUrl?: string | null; atasanDataUrl?: string | null };
+  template?: Kp4TemplateRecord | null;
+  extraProfile?: Kp4EmployeeExtraProfile;
+  createGdocsCopy?: boolean;
+  actor?: { nip: string; nama: string };
+}): Promise<{
+  docxPath: string | null;
+  pdfPath: string | null;
+  sha256: string;
+  filenameBase: string;
+  usedCustomTemplate: boolean;
+  gdocsUrl: string | null;
+  gdocsId: string | null;
+}> {
+  const { placeholders, filenameBase } = buildKp4DocumentModel(
+    params.record,
+    params.signatures,
+    params.extraProfile
+  );
+  const [docxResult, pdfResult] = await Promise.all([
+    generateKp4DocxBuffer({
+      record: params.record,
+      signatures: params.signatures,
+      template: params.template,
+      db: params.db,
+      extraProfile: params.extraProfile,
+    }),
+    Promise.resolve(
+      generateKp4PdfDocument({
+        record: params.record,
+        signatures: params.signatures,
+        extraProfile: params.extraProfile,
+      })
+    ),
+  ]);
+
+  const sha256 = computeDocumentHash(docxResult.buffer);
+  const docxStoragePath = `pengajuan/${params.record.tahun}/${params.record.nip}/${params.record.id}/${docxResult.filename}`;
+  const pdfStoragePath = `pengajuan/${params.record.tahun}/${params.record.nip}/${params.record.id}/${pdfResult.filename}`;
+
+  let docxPath: string | null = null;
+  let pdfPath: string | null = null;
+  try {
+    const [upDocx, upPdf] = await Promise.all([
+      params.db.storage.from("kp4-dokumen").upload(docxStoragePath, docxResult.buffer, {
+        contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        upsert: true,
+      }),
+      params.db.storage.from("kp4-dokumen").upload(pdfStoragePath, pdfResult.buffer, {
+        contentType: "application/pdf",
+        upsert: true,
+      }),
+    ]);
+    if (!upDocx.error) docxPath = docxStoragePath;
+    if (!upPdf.error) pdfPath = pdfStoragePath;
+  } catch (storageErr) {
+    console.warn("[kp4/document] storage upload warning:", storageErr);
+  }
+
+  let gdocsUrl: string | null = null;
+  let gdocsId: string | null = null;
+  if (params.createGdocsCopy && params.actor) {
+    const gdocsRes = await tryCreateGoogleDocsCopy({
+      template: params.template,
+      placeholders: {
+        ...placeholders,
+        ttd_pengusul: params.signatures.pengusulDataUrl || "",
+        ttd_atasan: params.signatures.atasanDataUrl || "",
+      },
+      filenameBase,
+      actor: params.actor,
+    });
+    gdocsUrl = gdocsRes.gdocsUrl;
+    gdocsId = gdocsRes.gdocsId;
+  }
+
+  return {
+    docxPath,
+    pdfPath,
+    sha256,
+    filenameBase,
+    usedCustomTemplate: docxResult.usedCustomTemplate,
+    gdocsUrl,
+    gdocsId,
+  };
+}
+
+/**
  * Render preview HTML resmi KP4 yang aman (seluruh variabel ter-escape anti-XSS)
  * untuk ditampilkan sebelum pengguna mengunduh DOCX/PDF.
  */
 export function renderKp4PreviewHtml(params: {
   record: Kp4PengajuanDocRecord;
   signatures: { pengusulDataUrl?: string | null; atasanDataUrl?: string | null };
-  extraProfile?: {
-    tmp_lhr?: string | null;
-    tgl_lhr?: string | null;
-    agama?: string | null;
-    status_menikah?: string | null;
-    alamat?: string | null;
-  };
+  extraProfile?: Kp4EmployeeExtraProfile;
 }): string {
   const { pdfInput } = buildKp4DocumentModel(
     params.record,
@@ -786,11 +1053,16 @@ export function renderKp4PreviewHtml(params: {
   let rowNo = 0;
   if (pdfInput.pasangan?.nama) {
     rowNo += 1;
+    const ketParts: string[] = [];
+    if (pdfInput.pasangan.tgl_menikah) ketParts.push(`Menikah ${pdfInput.pasangan.tgl_menikah}`);
+    if (pdfInput.pasangan.penghasilan && pdfInput.pasangan.penghasilan !== "-") {
+      ketParts.push(pdfInput.pasangan.penghasilan);
+    }
     familyRows.push(
       `<tr><td>${rowNo}</td><td>${escapeHtml(pdfInput.pasangan.nama)}</td><td>Suami / Istri</td><td>${escapeHtml(
         `${pdfInput.pasangan.tmp_lhr || "-"}, ${pdfInput.pasangan.tgl_lhr || "-"}`
       )}</td><td>${escapeHtml(pdfInput.pasangan.pekerjaan || "-")}</td><td>${escapeHtml(
-        pdfInput.pasangan.tgl_menikah ? `Menikah ${pdfInput.pasangan.tgl_menikah}` : "Ya"
+        ketParts.join(" · ") || "Ya"
       )}</td></tr>`
     );
   }
@@ -830,17 +1102,19 @@ export function renderKp4PreviewHtml(params: {
   <table class="kp4-doc-kv">
     <tbody>
       <tr><td>1. Nama Lengkap</td><td>:</td><td><strong>${escapeHtml(pdfInput.namaLengkap)}</strong></td></tr>
-      <tr><td>2. NIP / NPPU / NUPK</td><td>:</td><td>${escapeHtml(pdfInput.nip)}</td></tr>
+      <tr><td>${pdfInput.kategoriTemplate === "PNS" ? "2. NIP" : "2. NIP / NPPU / NUPK"}</td><td>:</td><td>${escapeHtml(pdfInput.nip)}</td></tr>
       <tr><td>3. NIK</td><td>:</td><td>${escapeHtml(pdfInput.nik)}</td></tr>
       <tr><td>4. Tempat, Tanggal Lahir</td><td>:</td><td>${escapeHtml(pdfInput.tempatTanggalLahir)}</td></tr>
       <tr><td>5. Jenis Kelamin / Agama</td><td>:</td><td>${escapeHtml(`${pdfInput.jenisKelamin} / ${pdfInput.agama}`)}</td></tr>
       <tr><td>6. Status Kepegawaian</td><td>:</td><td>${escapeHtml(pdfInput.statusKepegawaian)}</td></tr>
-      <tr><td>7. Pangkat / Golongan</td><td>:</td><td>${escapeHtml(pdfInput.pangkatGolongan)}</td></tr>
+      <tr><td>${pdfInput.kategoriTemplate === "PNS" ? "7. Pangkat / Golongan (PNS)" : "7. Pangkat / Golongan Setara (PTU)"}</td><td>:</td><td>${escapeHtml(pdfInput.pangkatGolongan)}</td></tr>
       <tr><td>8. Jabatan</td><td>:</td><td>${escapeHtml(pdfInput.jabatan)}</td></tr>
       <tr><td>9. Unit Kerja / Instansi</td><td>:</td><td>${escapeHtml(`${pdfInput.unitKerja} — ${pdfInput.instansi}`)}</td></tr>
       <tr><td>10. Status Perkawinan</td><td>:</td><td>${escapeHtml(pdfInput.statusMenikah)}</td></tr>
-      <tr><td>11. Gaji Pokok Terakhir</td><td>:</td><td>${escapeHtml(pdfInput.gajiPokok)}</td></tr>
-      <tr><td>12. Alamat Lengkap</td><td>:</td><td>${escapeHtml(pdfInput.alamat)}</td></tr>
+      <tr><td>11. Gaji Pokok Terakhir</td><td>:</td><td><strong>${escapeHtml(pdfInput.gajiPokok)}</strong></td></tr>
+      <tr><td>12. Penghasilan Sampingan</td><td>:</td><td>${escapeHtml(pdfInput.penghasilanSampingan)}</td></tr>
+      <tr><td>13. Gaji Pensiun</td><td>:</td><td>${escapeHtml(pdfInput.gajiPensiun)}</td></tr>
+      <tr><td>14. Alamat Lengkap</td><td>:</td><td>${escapeHtml(pdfInput.alamat)}</td></tr>
     </tbody>
   </table>
   <div class="kp4-doc-section-title">Susunan Keluarga / Tanggungan (Suami / Istri dan Anak)</div>

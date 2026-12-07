@@ -23,6 +23,8 @@ const DEFAULT_PLACEHOLDERS = [
   "unit_es_ii",
   "alamat",
   "gaji_pokok",
+  "penghasilan_sampingan",
+  "gaji_pensiun",
   "instansi",
   "nama_pasangan",
   "anak",

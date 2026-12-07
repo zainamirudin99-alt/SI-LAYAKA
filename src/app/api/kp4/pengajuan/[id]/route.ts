@@ -7,8 +7,14 @@ import {
 } from "@/lib/kp4/auth";
 import type { Kp4Status } from "@/lib/kp4/constants";
 import { getKp4Supabase, logKp4StatusChange } from "@/lib/kp4/db";
+import {
+  buildKp4ExtraProfile,
+  generateAndStoreKp4Document,
+  type Kp4PengajuanDocRecord,
+} from "@/lib/kp4/document";
 import { resolveKp4SignerFromDb } from "@/lib/kp4/signer";
 import {
+  fetchActiveKp4Template,
   fetchEmployeeFromDataUtama,
   isValidUuid,
   kp4Json,
@@ -17,6 +23,7 @@ import {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 export async function GET(
   req: NextRequest,
@@ -157,6 +164,7 @@ export async function PATCH(
 
     const nextStatus: Kp4Status = isDraft ? "draft" : "menunggu_ttd_pengusul";
     const nowIso = new Date().toISOString();
+    const activeTemplate = await fetchActiveKp4Template(db, existing.kategori_template);
 
     const { data: updated, error: updErr } = await db
       .from("kp4_pengajuan")
@@ -168,6 +176,9 @@ export async function PATCH(
         ada_perubahan_data: validated.data.ada_perubahan_data,
         dokumen_pendukung: validated.data.dokumen_pendukung,
         data_tambahan: validated.data.data_tambahan,
+        template_id: activeTemplate?.source === "kp4_templates" ? activeTemplate.id : existing.template_id,
+        template_nama: activeTemplate?.nama || existing.template_nama,
+        template_tipe: activeTemplate?.tipe || existing.template_tipe,
         atasan_nip: signerRes.signer?.nip || existing.atasan_nip,
         atasan_nama: signerRes.signer?.nama_lengkap || existing.atasan_nama,
         atasan_jabatan: signerRes.signer?.jabatan || existing.atasan_jabatan,
@@ -183,6 +194,39 @@ export async function PATCH(
 
     if (updErr) throw updErr;
 
+    let finalRow = updated;
+    if (!isDraft) {
+      // Data pengajuan diperbarui -> nonaktifkan TTD pengusul lama agar dokumen yang ditandatangani selalu versi terbaru
+      await db
+        .from("kp4_signatures")
+        .update({ is_active: false })
+        .eq("pengajuan_id", id)
+        .eq("signer_role", "pengusul")
+        .eq("is_active", true);
+
+      const gen = await generateAndStoreKp4Document({
+        db,
+        record: updated as Kp4PengajuanDocRecord,
+        signatures: { pengusulDataUrl: null, atasanDataUrl: null },
+        template: activeTemplate,
+        extraProfile: buildKp4ExtraProfile(employee),
+      });
+      const genAt = new Date().toISOString();
+      const { data: syncedRow } = await db
+        .from("kp4_pengajuan")
+        .update({
+          dokumen_docx_path: gen.docxPath,
+          dokumen_pdf_path: gen.pdfPath,
+          dokumen_sha256: gen.sha256,
+          dokumen_generated_at: genAt,
+          updated_at: genAt,
+        })
+        .eq("id", id)
+        .select("*")
+        .maybeSingle();
+      if (syncedRow) finalRow = syncedRow;
+    }
+
     if (existing.status !== nextStatus) {
       await logKp4StatusChange(db, {
         pengajuan_id: id,
@@ -193,15 +237,17 @@ export async function PATCH(
         actor_role: user.roleNormalized,
         catatan:
           existing.status === "dikembalikan_perbaikan"
-            ? "Pengusul memperbarui data berdasarkan catatan perbaikan."
-            : "Pembaruan pengajuan KP4.",
+            ? "Pengusul memperbarui data berdasarkan catatan perbaikan dan menghasilkan dokumen terbaru."
+            : "Pembaruan pengajuan dan generate ulang dokumen KP4.",
       });
     }
 
     return kp4Json({
       success: true,
-      message: "Data pengajuan KP4 berhasil diperbarui.",
-      pengajuan: updated,
+      message: isDraft
+        ? "Draft pengajuan KP4 berhasil diperbarui."
+        : "Data diperbarui dan dokumen KP4 terbaru berhasil digenerate.",
+      pengajuan: { ...finalRow, has_pengusul_signature: false },
       signerResolution: signerRes,
     });
   } catch (err) {

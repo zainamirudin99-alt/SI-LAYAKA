@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  Clock,
   Edit3,
   ExternalLink,
   Eye,
@@ -17,9 +18,7 @@ import {
   Plus,
   RefreshCw,
   Save,
-  Send,
   Trash2,
-  UserCheck,
 } from "lucide-react";
 import {
   KP4_CHANGE_QUESTION,
@@ -27,36 +26,37 @@ import {
   KP4_FEMALE_QUESTION,
   type DataUtamaEmployee,
   type Kp4AnakItem,
-  type Kp4ExtraFormData,
-  type Kp4SupportingLinks,
 } from "@/lib/kp4/constants";
+import {
+  formatOptionalMixedIncome,
+  formatRupiahDisplay,
+  hasPositiveRupiahAmount,
+  parseRupiahDigits,
+} from "@/lib/kp4/currency";
 import { extractKp4CollectedDriveLinks } from "@/lib/kp4/dashboard";
 import type { Kp4SignerResolution } from "@/lib/kp4/signer";
-import { Kp4SignaturePad, type Kp4SignatureResult } from "./Kp4SignaturePad";
+import { type Kp4SignatureResult } from "./Kp4SignaturePad";
+import {
+  Kp4Step3PostGenerate,
+  Kp4Step4StatusSummary,
+  type Kp4SubmissionRow,
+} from "./Kp4PostGenerateSteps";
 import { Kp4DocumentPreviewModal } from "./Kp4DocumentPreviewModal";
 import { formatIdDateTime, getStatusBadgeStyle, kp4FetchJson, kp4Notify } from "./kp4-client";
 
-interface Kp4SubmissionRow {
-  id: string;
-  tahun: number;
-  status: string;
-  kategori_template: "PNS" | "PTU";
-  ada_perubahan_data: boolean;
-  link_kp4_lama: string;
-  perempuan_tanggung_suami_ortu: boolean | null;
-  link_cortex_pajak: string | null;
-  dokumen_pendukung: Partial<Kp4SupportingLinks>;
-  data_tambahan: Kp4ExtraFormData;
-  template_nama: string | null;
-  atasan_nip: string | null;
-  atasan_nama: string | null;
-  atasan_jabatan: string | null;
-  atasan_unit: string | null;
-  catatan_perbaikan: string | null;
-  dokumen_filename_base: string | null;
-  submitted_at: string | null;
-  approved_at: string | null;
-  created_at: string;
+function formatDisplayDateId(raw?: string | null): string {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return s;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12));
+  if (Number.isNaN(d.getTime())) return s;
+  return new Intl.DateTimeFormat("id-ID", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "Asia/Jakarta",
+  }).format(d);
 }
 
 interface BootstrapResponse {
@@ -112,6 +112,8 @@ export function Kp4BuatWizard({
   const [alamat, setAlamat] = useState("");
   const [statusPerkawinan, setStatusPerkawinan] = useState("");
   const [gajiPokok, setGajiPokok] = useState("");
+  const [penghasilanSampingan, setPenghasilanSampingan] = useState("");
+  const [gajiPensiun, setGajiPensiun] = useState("");
   const [kotaTtd, setKotaTtd] = useState("Semarang");
   const [catatanPerubahan, setCatatanPerubahan] = useState("");
   const [punyaPasangan, setPunyaPasangan] = useState(false);
@@ -123,10 +125,14 @@ export function Kp4BuatWizard({
   const [pasanganTglMenikah, setPasanganTglMenikah] = useState("");
   const [anakList, setAnakList] = useState<Kp4AnakItem[]>([]);
 
-  // Step 3 signature
+  // Step 3 & 4 state (signature + jalur hardfile / atasan)
   const [signature, setSignature] = useState<Kp4SignatureResult | null>(null);
+  const [pengusulSigned, setPengusulSigned] = useState(false);
+  const [hardfileUrl, setHardfileUrl] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [refreshingStatus, setRefreshingStatus] = useState(false);
   const [previewDocId, setPreviewDocId] = useState<string | null>(null);
+  const [previewCacheKey, setPreviewCacheKey] = useState<string>("");
 
   const loadBootstrap = useCallback(async (showSpinner = false) => {
     if (showSpinner) setLoading(true);
@@ -198,7 +204,9 @@ export function Kp4BuatWizard({
     setNik(ex.nik || "");
     setAlamat(ex.alamat || String(boot?.employee?.alamat || ""));
     setStatusPerkawinan(ex.status_perkawinan || String(boot?.employee?.status_menikah || ""));
-    setGajiPokok(ex.gaji_pokok || "");
+    setGajiPokok(formatRupiahDisplay(ex.gaji_pokok || ""));
+    setPenghasilanSampingan(formatRupiahDisplay(ex.penghasilan_sampingan || ""));
+    setGajiPensiun(formatRupiahDisplay(ex.gaji_pensiun || ""));
     setKotaTtd(ex.kota_ttd || "Semarang");
     setCatatanPerubahan(ex.catatan_perubahan || "");
     if (ex.pasangan && ex.pasangan.nama) {
@@ -207,15 +215,25 @@ export function Kp4BuatWizard({
       setPasanganTmpLhr(ex.pasangan.tmp_lhr || "");
       setPasanganTglLhr(ex.pasangan.tgl_lhr || "");
       setPasanganPekerjaan(ex.pasangan.pekerjaan || "");
-      setPasanganPenghasilan(ex.pasangan.penghasilan || "");
+      setPasanganPenghasilan(formatOptionalMixedIncome(ex.pasangan.penghasilan || ""));
       setPasanganTglMenikah(ex.pasangan.tgl_menikah || "");
     } else {
       setPunyaPasangan(false);
     }
     setAnakList(Array.isArray(ex.anak) ? ex.anak : []);
     setSignature(null);
-    setStep(1);
-    kp4Notify("info", "Data pengajuan dimuat ke formulir untuk diperbarui.");
+    setPengusulSigned(Boolean(row.has_pengusul_signature));
+    setHardfileUrl(
+      row.dokumen_pendukung?.hardfile_signed_url || ex.link_hardfile_ttd || ""
+    );
+
+    if (row.status === "menunggu_ttd_pengusul" && row.dokumen_generated_at) {
+      setStep(3);
+      kp4Notify("info", "Melanjutkan tahap pemeriksaan dokumen & tanda tangan pengusul.");
+    } else {
+      setStep(1);
+      kp4Notify("info", "Data pengajuan dimuat ke formulir untuk diperbarui.");
+    }
   };
 
   const resetFormNew = () => {
@@ -231,8 +249,13 @@ export function Kp4BuatWizard({
     setAktaKelahiranUrl("");
     setAktaKematianUrl("");
     setNik("");
+    setGajiPokok("");
+    setPenghasilanSampingan("");
+    setGajiPensiun("");
     setCatatanPerubahan("");
     setSignature(null);
+    setPengusulSigned(false);
+    setHardfileUrl("");
     setDriveChecks({});
     setStep(1);
   };
@@ -262,7 +285,9 @@ export function Kp4BuatWizard({
       nik: nik.trim(),
       alamat: alamat.trim(),
       status_perkawinan: statusPerkawinan.trim(),
-      gaji_pokok: gajiPokok.trim(),
+      gaji_pokok: formatRupiahDisplay(gajiPokok),
+      penghasilan_sampingan: formatRupiahDisplay(penghasilanSampingan),
+      gaji_pensiun: formatRupiahDisplay(gajiPensiun),
       kota_ttd: kotaTtd.trim() || "Semarang",
       catatan_perubahan: catatanPerubahan.trim(),
       pasangan: punyaPasangan && pasanganNama.trim()
@@ -271,7 +296,7 @@ export function Kp4BuatWizard({
             tmp_lhr: pasanganTmpLhr.trim(),
             tgl_lhr: pasanganTglLhr.trim(),
             pekerjaan: pasanganPekerjaan.trim(),
-            penghasilan: pasanganPenghasilan.trim(),
+            penghasilan: formatOptionalMixedIncome(pasanganPenghasilan),
             tgl_menikah: pasanganTglMenikah.trim(),
           }
         : null,
@@ -306,6 +331,15 @@ export function Kp4BuatWizard({
     if (!/^\d{16}$/.test(nik.trim())) {
       return "NIK wajib diisi 16 digit angka (lengkapi pada Tahap 1 atau kolom NIK).";
     }
+    if (!hasPositiveRupiahAmount(gajiPokok)) {
+      return "Gaji pokok wajib diisi berupa nominal angka Rupiah yang valid.";
+    }
+    if (penghasilanSampingan.trim() && !parseRupiahDigits(penghasilanSampingan)) {
+      return "Penghasilan sampingan harus berupa angka nominal Rupiah yang valid.";
+    }
+    if (gajiPensiun.trim() && !parseRupiahDigits(gajiPensiun)) {
+      return "Gaji pensiun harus berupa angka nominal Rupiah yang valid.";
+    }
     if (adaPerubahan === "ya") {
       if (!alamat.trim()) return "Alamat lengkap wajib diisi.";
       if (!statusPerkawinan.trim()) return "Status perkawinan wajib diisi.";
@@ -338,7 +372,7 @@ export function Kp4BuatWizard({
     void loadBootstrap();
   };
 
-  const handleSignAndSubmit = async () => {
+  const handleGenerateDocument = async () => {
     const err1 = validateStep1Client();
     if (err1) {
       kp4Notify("error", err1);
@@ -348,46 +382,56 @@ export function Kp4BuatWizard({
     const err2 = validateStep2Client();
     if (err2) {
       kp4Notify("error", err2);
-      setStep(2);
-      return;
-    }
-    if (!boot?.signerResolution?.ok || !boot.signerResolution.signer) {
-      kp4Notify(
-        "error",
-        boot?.signerResolution?.message ||
-          "Penandatangan atasan belum dapat ditentukan secara pasti. Pengajuan diblokir."
-      );
-      return;
-    }
-    if (!signature?.dataUrl) {
-      kp4Notify("error", "Bubuhkan tanda tangan digital Anda terlebih dahulu sebelum mengirim.");
       return;
     }
 
     setSubmitting(true);
-    // 1. Simpan / perbarui pengajuan sebagai ready_to_sign
     const saveUrl = editingId ? `/api/kp4/pengajuan/${editingId}` : "/api/kp4/pengajuan";
     const saveMethod = editingId ? "PATCH" : "POST";
     const saveRes = await kp4FetchJson<{ pengajuan?: Kp4SubmissionRow }>(saveUrl, {
       method: saveMethod,
       body: JSON.stringify(buildPayload("ready_to_sign")),
     });
+    setSubmitting(false);
 
     if (!saveRes.ok || !saveRes.data.pengajuan) {
-      setSubmitting(false);
-      kp4Notify("error", saveRes.data.message || "Validasi pengajuan KP4 gagal.");
+      kp4Notify("error", saveRes.data.message || "Gagal memvalidasi atau menggenerate dokumen KP4.");
       return;
     }
 
-    const pengajuanId = saveRes.data.pengajuan.id;
-    setEditingId(pengajuanId);
+    const row = saveRes.data.pengajuan;
+    setEditingId(row.id);
+    setActivePengajuan(row);
+    setSignature(null);
+    setPengusulSigned(false);
+    setPreviewCacheKey(row.dokumen_generated_at || row.updated_at || String(Date.now()));
+    kp4Notify(
+      "success",
+      saveRes.data.message ||
+        "Dokumen KP4 terbaru berhasil digenerate. Periksa/unduh dokumen sebelum menandatangani."
+    );
+    setStep(3);
+    void loadBootstrap();
+  };
 
-    // 2. Simpan tanda tangan pengusul & teruskan ke atasan (status -> menunggu_review_atasan)
+  const handleSavePengusulSignature = async () => {
+    if (!activePengajuan?.id) {
+      kp4Notify("error", "Generate dokumen KP4 pada Tahap 2 terlebih dahulu.");
+      setStep(2);
+      return;
+    }
+    if (!signature?.dataUrl) {
+      kp4Notify("error", "Bubuhkan tanda tangan digital pengusul terlebih dahulu.");
+      return;
+    }
+
+    setSubmitting(true);
     const signRes = await kp4FetchJson<{ pengajuan?: Kp4SubmissionRow }>(
-      `/api/kp4/pengajuan/${encodeURIComponent(pengajuanId)}/sign`,
+      `/api/kp4/pengajuan/${encodeURIComponent(activePengajuan.id)}/sign`,
       {
         method: "POST",
         body: JSON.stringify({
+          action: "sign_only",
           signature_data_url: signature.dataUrl,
           ink_color: signature.inkColor,
           stroke_width: signature.strokeWidth,
@@ -397,18 +441,144 @@ export function Kp4BuatWizard({
     setSubmitting(false);
 
     if (!signRes.ok || !signRes.data.pengajuan) {
-      kp4Notify("error", signRes.data.message || "Gagal membubuhkan tanda tangan pengusul.");
+      kp4Notify("error", signRes.data.message || "Gagal menyimpan tanda tangan pengusul.");
       return;
     }
 
-    setActivePengajuan(signRes.data.pengajuan);
+    const updated = signRes.data.pengajuan;
+    setActivePengajuan(updated);
+    setPengusulSigned(true);
+    setPreviewCacheKey(updated.dokumen_generated_at || updated.updated_at || String(Date.now()));
     kp4Notify(
       "success",
-      signRes.data.message || "Pengajuan KP4 berhasil ditandatangani dan dikirim ke atasan."
+      signRes.data.message ||
+        "Tanda tangan pengusul tersimpan. Pilih Lanjut TTD Atasan Langsung atau jalur Hardfile."
+    );
+    void loadBootstrap();
+  };
+
+  const handleForwardToAtasan = async () => {
+    if (!activePengajuan?.id) return;
+    if (!pengusulSigned) {
+      kp4Notify("error", "Simpan tanda tangan pengusul terlebih dahulu.");
+      return;
+    }
+    if (!boot?.signerResolution?.ok || !boot.signerResolution.signer) {
+      kp4Notify(
+        "error",
+        boot?.signerResolution?.message ||
+          "Atasan langsung penandatangan belum dapat ditentukan secara otomatis."
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    const res = await kp4FetchJson<{ pengajuan?: Kp4SubmissionRow }>(
+      `/api/kp4/pengajuan/${encodeURIComponent(activePengajuan.id)}/sign`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          action: "submit_atasan",
+        }),
+      }
+    );
+    setSubmitting(false);
+
+    if (!res.ok || !res.data.pengajuan) {
+      kp4Notify("error", res.data.message || "Gagal meneruskan dokumen ke atasan langsung.");
+      return;
+    }
+
+    const updated = res.data.pengajuan;
+    setActivePengajuan(updated);
+    setPreviewCacheKey(updated.dokumen_generated_at || updated.updated_at || String(Date.now()));
+    kp4Notify(
+      "success",
+      res.data.message ||
+        `Dokumen KP4 diteruskan ke ${updated.atasan_nama}. Status: Menunggu Tanda Tangan Atasan.`
     );
     setStep(4);
     void loadBootstrap();
     onSubmitted?.();
+  };
+
+  const handleSubmitHardfile = async () => {
+    if (!activePengajuan?.id) return;
+    if (!pengusulSigned) {
+      kp4Notify("error", "Simpan tanda tangan pengusul terlebih dahulu.");
+      return;
+    }
+    if (!hardfileUrl.trim()) {
+      kp4Notify("error", "Masukkan link Google Drive dokumen KP4 hardfile yang sudah ditandatangani.");
+      return;
+    }
+
+    setSubmitting(true);
+    const res = await kp4FetchJson<{
+      pengajuan?: Kp4SubmissionRow;
+      driveCheck?: { validFormat: boolean; accessible: boolean; status: string; message: string };
+    }>(`/api/kp4/pengajuan/${encodeURIComponent(activePengajuan.id)}/sign`, {
+      method: "POST",
+      body: JSON.stringify({
+        action: "submit_hardfile",
+        hardfile_url: hardfileUrl.trim(),
+      }),
+    });
+    setSubmitting(false);
+
+    if (res.data.driveCheck) {
+      setDriveChecks((prev) => ({
+        ...prev,
+        hardfile_url: {
+          checking: false,
+          ok: res.data.driveCheck?.accessible || res.data.driveCheck?.status === "unverified",
+          message: res.data.driveCheck?.message,
+        },
+      }));
+    }
+
+    if (!res.ok || !res.data.pengajuan || res.data.pengajuan.status !== "selesai") {
+      kp4Notify(
+        "error",
+        res.data.message || "Gagal memvalidasi atau menyimpan link dokumen KP4 hardfile."
+      );
+      return;
+    }
+
+    const updated = res.data.pengajuan;
+    setActivePengajuan(updated);
+    setPreviewCacheKey(updated.updated_at || String(Date.now()));
+    kp4Notify(
+      "success",
+      res.data.message || "Link dokumen KP4 hardfile berhasil disimpan. Proses KP4 selesai."
+    );
+    setStep(4);
+    void loadBootstrap();
+    onSubmitted?.();
+  };
+
+  const handleRefreshActiveStatus = async () => {
+    if (!activePengajuan?.id) return;
+    setRefreshingStatus(true);
+    const res = await kp4FetchJson<{
+      pengajuan?: Kp4SubmissionRow;
+      signatures?: Array<{ signer_role: string }>;
+    }>(`/api/kp4/pengajuan/${encodeURIComponent(activePengajuan.id)}`);
+    setRefreshingStatus(false);
+
+    if (!res.ok || !res.data.pengajuan) {
+      kp4Notify("error", res.data.message || "Gagal memuat pembaruan status KP4.");
+      return;
+    }
+    const latest = res.data.pengajuan;
+    const hasPengusul = Array.isArray(res.data.signatures)
+      ? res.data.signatures.some((s) => s.signer_role === "pengusul")
+      : pengusulSigned;
+    setActivePengajuan({ ...latest, has_pengusul_signature: hasPengusul });
+    setPengusulSigned(hasPengusul);
+    setPreviewCacheKey(latest.dokumen_generated_at || latest.updated_at || String(Date.now()));
+    kp4Notify("info", `Status terkini: ${getStatusBadgeStyle(latest.status).label}`);
+    void loadBootstrap();
   };
 
   const renderDriveField = (params: {
@@ -525,11 +695,20 @@ export function Kp4BuatWizard({
       <div className="kp4-stepper" role="tablist" aria-label="Tahapan Pengisian KP4">
         {[
           { num: 1 as const, title: "Dokumen & Prasyarat", sub: "Link GDrive & Status Perubahan" },
-          { num: 2 as const, title: "Data Otomatis & Form", sub: "Data Utama + Kekurangan" },
-          { num: 3 as const, title: "Atasan & TTD Digital", sub: "Verifikasi & Tandatangani" },
-          { num: 4 as const, title: "Hasil & Download", sub: "Preview, PDF, DOCX, GDocs" },
+          { num: 2 as const, title: "Data Otomatis & Form", sub: "Validasi & Generate Dokumen" },
+          { num: 3 as const, title: "Dokumen & TTD Pengusul", sub: "Preview, Unduh & Pilih Jalur" },
+          { num: 4 as const, title: "Status & Penyelesaian", sub: "TTD Atasan / Hardfile Selesai" },
         ].map((s) => {
-          const canJump = s.num <= step || (s.num === 4 && Boolean(activePengajuan));
+          const isSubmittedOrFinal = Boolean(
+            activePengajuan &&
+              ["menunggu_ttd_atasan", "menunggu_review_atasan", "disetujui", "selesai"].includes(
+                activePengajuan.status
+              )
+          );
+          const canJump =
+            (s.num <= 2 && !isSubmittedOrFinal) ||
+            (s.num === 3 && Boolean(activePengajuan) && !isSubmittedOrFinal) ||
+            (s.num === 4 && isSubmittedOrFinal);
           return (
             <button
               key={s.num}
@@ -898,8 +1077,11 @@ export function Kp4BuatWizard({
           <div className="kp4-profile-grid" style={{ marginBottom: 20 }}>
             {[
               ["Nama Lengkap", emp.nama_lengkap || emp.nama || "-"],
-              ["NIP / NPPU / NUPK", emp.nip],
-              ["Tempat, Tanggal Lahir", [emp.tmp_lhr, emp.tgl_lhr].filter(Boolean).join(", ") || "-"],
+              [boot.templateCategory === "PNS" ? "NIP" : "NIP / NPPU / NUPK", emp.nip],
+              [
+                "Tempat, Tanggal Lahir",
+                [emp.tmp_lhr, formatDisplayDateId(emp.tgl_lhr)].filter(Boolean).join(", ") || "-",
+              ],
               ["Jenis Kelamin / Agama", `${emp.jns_kel || "-"} / ${emp.agama || "-"}`],
               ["Jenis / Status Pegawai", `${emp.jenis_peg || "-"} · ${emp.status_kepegawaian || "-"}`],
               ["Pangkat / Golongan", [emp.pangkat, emp.golongan].filter(Boolean).join(" / ") || "-"],
@@ -970,21 +1152,84 @@ export function Kp4BuatWizard({
               </select>
             </div>
 
-            <div className="kp4-field">
-              <div className="kp4-label-row">
-                <label className="kp4-label" htmlFor="kp4Gaji">
-                  Gaji Pokok Terakhir
-                </label>
-                <span className="kp4-badge-opt">Opsional</span>
+            <div className="kp4-field kp4-field-full">
+              <div className="kp4-subpanel">
+                <div className="kp4-subpanel-title">
+                  <span>Data Penghasilan (Format Rupiah Otomatis)</span>
+                  <span className="kp4-badge-req">Gaji Pokok Wajib</span>
+                </div>
+                <div className="kp4-income-grid">
+                  <div className="kp4-field">
+                    <div className="kp4-label-row">
+                      <label className="kp4-label" htmlFor="kp4Gaji">
+                        Gaji Pokok Terakhir
+                      </label>
+                      <span className="kp4-badge-req">Wajib</span>
+                    </div>
+                    <input
+                      id="kp4Gaji"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      className="kp4-input kp4-currency-input"
+                      placeholder="Contoh: Rp 4.150.000"
+                      value={gajiPokok}
+                      onChange={(e) => setGajiPokok(formatRupiahDisplay(e.target.value))}
+                      required
+                    />
+                    <span className="kp4-helper">
+                      Ketik angka nominal. Format Rupiah (<code>Rp</code>) diterapkan otomatis untuk{" "}
+                      <code>{"{{gaji_pokok}}"}</code>.
+                    </span>
+                  </div>
+
+                  <div className="kp4-field">
+                    <div className="kp4-label-row">
+                      <label className="kp4-label" htmlFor="kp4PenghasilanSampingan">
+                        Penghasilan Sampingan
+                      </label>
+                      <span className="kp4-badge-opt">Opsional</span>
+                    </div>
+                    <input
+                      id="kp4PenghasilanSampingan"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      className="kp4-input kp4-currency-input"
+                      placeholder="Kosongkan jika tidak ada"
+                      value={penghasilanSampingan}
+                      onChange={(e) => setPenghasilanSampingan(formatRupiahDisplay(e.target.value))}
+                    />
+                    <span className="kp4-helper">
+                      Boleh dikosongkan. Terformat Rupiah otomatis untuk{" "}
+                      <code>{"{{penghasilan_sampingan}}"}</code>.
+                    </span>
+                  </div>
+
+                  <div className="kp4-field">
+                    <div className="kp4-label-row">
+                      <label className="kp4-label" htmlFor="kp4GajiPensiun">
+                        Gaji Pensiun
+                      </label>
+                      <span className="kp4-badge-opt">Opsional</span>
+                    </div>
+                    <input
+                      id="kp4GajiPensiun"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      className="kp4-input kp4-currency-input"
+                      placeholder="Kosongkan jika tidak ada"
+                      value={gajiPensiun}
+                      onChange={(e) => setGajiPensiun(formatRupiahDisplay(e.target.value))}
+                    />
+                    <span className="kp4-helper">
+                      Boleh dikosongkan. Terformat Rupiah otomatis untuk{" "}
+                      <code>{"{{gaji_pensiun}}"}</code>.
+                    </span>
+                  </div>
+                </div>
               </div>
-              <input
-                id="kp4Gaji"
-                type="text"
-                className="kp4-input"
-                placeholder="Contoh: Rp 4.150.000"
-                value={gajiPokok}
-                onChange={(e) => setGajiPokok(e.target.value)}
-              />
             </div>
 
             <div className="kp4-field">
@@ -1082,13 +1327,22 @@ export function Kp4BuatWizard({
                       />
                     </div>
                     <div className="kp4-field">
-                      <label className="kp4-label">Penghasilan Pasangan (Opsional)</label>
+                      <div className="kp4-label-row">
+                        <label className="kp4-label" htmlFor="kp4PasanganPenghasilan">
+                          Penghasilan Pasangan
+                        </label>
+                        <span className="kp4-badge-opt">Opsional</span>
+                      </div>
                       <input
+                        id="kp4PasanganPenghasilan"
                         type="text"
-                        className="kp4-input"
-                        placeholder="Contoh: Tidak Berpenghasilan / Rp ..."
+                        autoComplete="off"
+                        className="kp4-input kp4-currency-input"
+                        placeholder="Ketik angka (otomatis Rp) atau Tidak Berpenghasilan"
                         value={pasanganPenghasilan}
-                        onChange={(e) => setPasanganPenghasilan(e.target.value)}
+                        onChange={(e) =>
+                          setPasanganPenghasilan(formatOptionalMixedIncome(e.target.value))
+                        }
                       />
                     </div>
                   </div>
@@ -1273,16 +1527,15 @@ export function Kp4BuatWizard({
               <button
                 type="button"
                 className="kp4-btn kp4-btn-primary"
-                onClick={() => {
-                  const errMsg = validateStep2Client();
-                  if (errMsg) {
-                    kp4Notify("error", errMsg);
-                    return;
-                  }
-                  setStep(3);
-                }}
+                disabled={submitting || Boolean(boot.migrationPending)}
+                onClick={() => void handleGenerateDocument()}
               >
-                <span>Lanjut ke Penandatangan &amp; TTD</span>
+                {submitting ? (
+                  <Loader2 size={15} className="animate-spin" />
+                ) : (
+                  <FileCheck2 size={15} />
+                )}
+                <span>Generate Dokumen &amp; Lanjut TTD</span>
                 <ArrowRight size={15} />
               </button>
             </div>
@@ -1290,120 +1543,53 @@ export function Kp4BuatWizard({
         </section>
       ) : null}
 
-      {/* STEP 3 */}
-      {step === 3 ? (
-        <section className="kp4-card">
-          <div className="kp4-card-head kp4-card-head-divider">
-            <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
-              <span className="kp4-section-icon" aria-hidden="true">
-                <UserCheck size={17} />
-              </span>
-              <div>
-                <h3 className="kp4-card-title">
-                  Tahap 3: Verifikasi Atasan Penandatangan &amp; Tanda Tangan Digital
-                </h3>
-                <p className="kp4-card-desc">
-                  Periksa calon pejabat penandatangan yang ditentukan otomatis berdasarkan jenis
-                  pegawai, jabatan, dan kesesuaian unit kerja Anda.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Kartu Informasi Calon Penandatangan */}
-          {signerRes?.ok && signerRes.signer ? (
-            <div
-              className="kp4-alert kp4-alert-success"
-              style={{ flexDirection: "column", gap: 10, marginBottom: 18 }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <UserCheck size={18} />
-                <strong>Calon Atasan Penandatangan KP4 ({signerRes.targetRoleLabel})</strong>
-              </div>
-              <div className="kp4-profile-grid" style={{ width: "100%" }}>
-                <div className="kp4-kv-box">
-                  <div className="kp4-kv-label">Nama Lengkap</div>
-                  <div className="kp4-kv-value">{signerRes.signer.nama_lengkap}</div>
-                </div>
-                <div className="kp4-kv-box">
-                  <div className="kp4-kv-label">NIP</div>
-                  <div className="kp4-kv-value">{signerRes.signer.nip}</div>
-                </div>
-                <div className="kp4-kv-box">
-                  <div className="kp4-kv-label">Jabatan</div>
-                  <div className="kp4-kv-value">{signerRes.signer.jabatan}</div>
-                </div>
-                <div className="kp4-kv-box">
-                  <div className="kp4-kv-label">Unit Kerja</div>
-                  <div className="kp4-kv-value">{signerRes.signer.unit_kerja}</div>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="kp4-alert kp4-alert-danger" style={{ marginBottom: 18 }}>
-              <AlertTriangle size={20} style={{ flexShrink: 0, marginTop: 2 }} />
-              <div>
-                <strong>Pengajuan Diblokir — Atasan Penandatangan Belum Dapat Ditentukan:</strong>
-                <div style={{ marginTop: 4 }}>{signerRes?.message}</div>
-              </div>
-            </div>
-          )}
-
-          {/* Area Tanda Tangan Digital Pengusul */}
-          <Kp4SignaturePad
-            signerLabel="Pengusul"
-            signerName={emp.nama_lengkap || emp.nama || emp.nip}
-            signerNip={emp.nip}
-            onChange={setSignature}
-            disabled={submitting || !signerRes?.ok}
-          />
-
-          <div className="kp4-form-actions">
-            <button type="button" className="kp4-btn" onClick={() => setStep(2)}>
-              <ArrowLeft size={15} />
-              <span>Kembali</span>
-            </button>
-            <button
-              type="button"
-              className="kp4-btn kp4-btn-success"
-              disabled={submitting || !signerRes?.ok || !signature?.dataUrl || Boolean(boot.migrationPending)}
-              onClick={() => void handleSignAndSubmit()}
-            >
-              {submitting ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
-              <span>Simpan TTD &amp; Kirim ke Atasan</span>
-            </button>
-          </div>
-        </section>
+      {/* STEP 3: Pemeriksaan Dokumen Hasil Generate + TTD Pengusul + Pilihan Jalur */}
+      {step === 3 && activePengajuan ? (
+        <Kp4Step3PostGenerate
+          pengajuan={activePengajuan}
+          employeeName={emp.nama_lengkap || emp.nama || emp.nip}
+          employeeNip={emp.nip}
+          signerRes={signerRes}
+          migrationPending={boot.migrationPending}
+          pengusulSigned={pengusulSigned}
+          signature={signature}
+          onSignatureChange={setSignature}
+          submitting={submitting}
+          hardfileUrl={hardfileUrl}
+          onHardfileUrlChange={setHardfileUrl}
+          hardfileCheck={driveChecks.hardfile_url}
+          onVerifyHardfile={() => verifyDriveLink("hardfile_url", hardfileUrl)}
+          onSavePengusulSignature={handleSavePengusulSignature}
+          onForwardToAtasan={handleForwardToAtasan}
+          onSubmitHardfile={handleSubmitHardfile}
+          onOpenPreview={(docId) => {
+            setPreviewCacheKey(
+              activePengajuan.dokumen_generated_at ||
+                activePengajuan.updated_at ||
+                String(Date.now())
+            );
+            setPreviewDocId(docId);
+          }}
+          onBackToStep2={() => setStep(2)}
+        />
       ) : null}
 
-      {/* STEP 4 */}
+      {/* STEP 4: Status Menunggu TTD Atasan / Selesai Hardfile / Final */}
       {step === 4 && activePengajuan ? (
-        <section className="kp4-card">
-          <div className="kp4-alert kp4-alert-success" style={{ marginBottom: 16 }}>
-            <CheckCircle2 size={20} style={{ flexShrink: 0, marginTop: 2 }} />
-            <div>
-              <strong>Pengajuan KP4 Berhasil Dikirim!</strong> Dokumen telah ditandatangani oleh
-              pengusul dan diteruskan ke <strong>{activePengajuan.atasan_nama}</strong> (
-              {activePengajuan.atasan_jabatan}). Status saat ini:{" "}
-              <strong>{getStatusBadgeStyle(activePengajuan.status).label}</strong>.
-            </div>
-          </div>
-
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
-            <button
-              type="button"
-              className="kp4-btn kp4-btn-primary"
-              onClick={() => setPreviewDocId(activePengajuan.id)}
-            >
-              <Eye size={15} />
-              <span>Preview &amp; Unduh Dokumen (PDF / DOCX / Google Docs)</span>
-            </button>
-            <button type="button" className="kp4-btn" onClick={resetFormNew}>
-              <Plus size={15} />
-              <span>Buat Pengajuan KP4 Baru</span>
-            </button>
-          </div>
-        </section>
+        <Kp4Step4StatusSummary
+          pengajuan={activePengajuan}
+          refreshing={refreshingStatus}
+          onRefreshStatus={handleRefreshActiveStatus}
+          onOpenPreview={(docId) => {
+            setPreviewCacheKey(
+              activePengajuan.dokumen_generated_at ||
+                activePengajuan.updated_at ||
+                String(Date.now())
+            );
+            setPreviewDocId(docId);
+          }}
+          onResetNew={resetFormNew}
+        />
       ) : null}
 
       {/* Riwayat Pengajuan KP4 Milik Sendiri */}
@@ -1531,12 +1717,31 @@ export function Kp4BuatWizard({
                               <Edit3 size={13} />
                               <span>{row.status === "dikembalikan_perbaikan" ? "Perbaiki" : "Lanjutkan"}</span>
                             </button>
-                          ) : null}
+                          ) : (
+                            <button
+                              type="button"
+                              className="kp4-btn kp4-btn-sm"
+                              onClick={() => {
+                                setEditingId(row.id);
+                                setActivePengajuan(row);
+                                setPengusulSigned(Boolean(row.has_pengusul_signature));
+                                setStep(4);
+                              }}
+                            >
+                              <Clock size={13} />
+                              <span>Pantau</span>
+                            </button>
+                          )}
                           {row.status !== "draft" ? (
                             <button
                               type="button"
                               className="kp4-btn kp4-btn-sm kp4-btn-primary"
-                              onClick={() => setPreviewDocId(row.id)}
+                              onClick={() => {
+                                setPreviewCacheKey(
+                                  row.dokumen_generated_at || row.updated_at || String(Date.now())
+                                );
+                                setPreviewDocId(row.id);
+                              }}
                             >
                               <Eye size={13} />
                               <span>Dokumen</span>
@@ -1553,7 +1758,11 @@ export function Kp4BuatWizard({
         </div>
       </section>
 
-      <Kp4DocumentPreviewModal pengajuanId={previewDocId} onClose={() => setPreviewDocId(null)} />
+      <Kp4DocumentPreviewModal
+        pengajuanId={previewDocId}
+        cacheKey={previewCacheKey}
+        onClose={() => setPreviewDocId(null)}
+      />
     </div>
   );
 }

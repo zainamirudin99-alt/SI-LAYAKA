@@ -52,6 +52,7 @@ const SUPPORTING_DOC_DEFS: ReadonlyArray<{
   { key: "buku_nikah_url", label: "Buku Nikah", shortLabel: "Buku Nikah", onlyWhenChanged: true },
   { key: "akta_kelahiran_url", label: "Akta Kelahiran", shortLabel: "Akta Lahir", onlyWhenChanged: true },
   { key: "akta_kematian_url", label: "Akta Kematian", shortLabel: "Akta Kematian", onlyWhenChanged: true },
+  { key: "hardfile_signed_url", label: "KP4 Hardfile (TTD Basah)", shortLabel: "KP4 Hardfile" },
 ];
 
 function isSafeHttpsUrl(raw: unknown): raw is string {
