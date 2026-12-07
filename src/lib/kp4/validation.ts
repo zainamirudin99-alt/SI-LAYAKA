@@ -296,6 +296,7 @@ export function validateKp4SubmissionPayload(
         nama: String(item.nama || "").trim().slice(0, 120),
         tmp_lhr: String(item.tmp_lhr || "").trim().slice(0, 80),
         tgl_lhr: String(item.tgl_lhr || "").trim().slice(0, 30),
+        tgl_perkawinan: String(item.tgl_perkawinan || "").trim().slice(0, 30) || undefined,
         status_anak,
         pendidikan_atau_pekerjaan: String(item.pendidikan_atau_pekerjaan || "")
           .trim()

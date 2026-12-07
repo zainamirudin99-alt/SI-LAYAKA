@@ -60,6 +60,27 @@ function formatDisplayDateId(raw?: string | null): string {
   }).format(d);
 }
 
+function formatBirthDateWithAgePreview(raw?: string | null): string {
+  const s = String(raw || "").trim();
+  if (!s) return "-";
+  const formatted = formatDisplayDateId(s) || "-";
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return formatted;
+  const now = new Date();
+  let age = now.getFullYear() - Number(m[1]);
+  const monthDiff = now.getMonth() + 1 - Number(m[2]);
+  if (monthDiff < 0 || (monthDiff === 0 && now.getDate() < Number(m[3]))) {
+    age -= 1;
+  }
+  return age >= 0 && age <= 120 ? `${formatted} / ${age} th` : formatted;
+}
+
+function getChildStatusCodeLabel(statusAnak?: string): string {
+  if (statusAnak === "Anak Tiri") return "AT";
+  if (statusAnak === "Anak Angkat") return "AA";
+  return "AK";
+}
+
 interface BootstrapResponse {
   migrationPending?: boolean;
   employee?: DataUtamaEmployee;
@@ -1485,66 +1506,108 @@ export function Kp4BuatWizard({
               />
             </div>
 
-            {/* Data Pasangan */}
+            {/* Susunan Keluarga (Sinkron Tabel 12.c Template KP4 PNS & PTU Non ASN) */}
             <div className="kp4-field kp4-field-full">
-              <label className="kp4-check-toggle" style={{ alignSelf: "flex-start" }}>
-                <input
-                  type="checkbox"
-                  checked={punyaPasangan}
-                  onChange={(e) => setPunyaPasangan(e.target.checked)}
-                />
-                <span>Sertakan Data Suami / Istri pada Dokumen KP4</span>
-              </label>
+              <div className="kp4-subpanel">
+                <div className="kp4-subpanel-title">
+                  <span>Susunan Keluarga (Tabel 12.c — Suami/Istri &amp; Anak)</span>
+                  <span className="kp4-badge-opt">
+                    Loop:{" "}
+                    <code>
+                      {boot.templateCategory === "PNS" ? "{{#keluarga}}" : "{{#keluarga_loop}}"}
+                    </code>
+                  </span>
+                </div>
 
-              {punyaPasangan ? (
-                <div className="kp4-subpanel" style={{ marginTop: 4 }}>
-                  <div className="kp4-form-grid">
+                <label className="kp4-check-toggle" style={{ alignSelf: "flex-start" }}>
+                  <input
+                    type="checkbox"
+                    checked={punyaPasangan}
+                    onChange={(e) => setPunyaPasangan(e.target.checked)}
+                  />
+                  <span>Sertakan Data Suami / Istri pada Tabel Susunan Keluarga KP4</span>
+                </label>
+
+                {punyaPasangan ? (
+                  <div
+                    className="kp4-form-grid"
+                    style={{ paddingTop: 10, borderTop: "1px solid var(--kp4-border)" }}
+                  >
                     <div className="kp4-field">
-                      <label className="kp4-label">Nama Lengkap Suami / Istri</label>
+                      <label className="kp4-label">Nama Istri / Suami</label>
                       <input
                         type="text"
                         className="kp4-input"
+                        placeholder="Nama lengkap pasangan"
                         value={pasanganNama}
                         onChange={(e) => setPasanganNama(e.target.value)}
                       />
                     </div>
                     <div className="kp4-field">
-                      <label className="kp4-label">Tanggal Menikah</label>
-                      <input
-                        type="date"
-                        className="kp4-input"
-                        value={pasanganTglMenikah}
-                        onChange={(e) => setPasanganTglMenikah(e.target.value)}
-                      />
-                    </div>
-                    <div className="kp4-field">
-                      <label className="kp4-label">Tempat Lahir Pasangan</label>
-                      <input
-                        type="text"
-                        className="kp4-input"
-                        value={pasanganTmpLhr}
-                        onChange={(e) => setPasanganTmpLhr(e.target.value)}
-                      />
-                    </div>
-                    <div className="kp4-field">
-                      <label className="kp4-label">Tanggal Lahir Pasangan</label>
+                      <label className="kp4-label">Tanggal Kelahiran Pasangan</label>
                       <input
                         type="date"
                         className="kp4-input"
                         value={pasanganTglLhr}
                         onChange={(e) => setPasanganTglLhr(e.target.value)}
                       />
+                      <span className="kp4-helper">
+                        Umur dihitung otomatis ke <code>{"{{tgl_lahir}}"}</code>.
+                      </span>
                     </div>
                     <div className="kp4-field">
-                      <label className="kp4-label">Pekerjaan Pasangan</label>
+                      <label className="kp4-label">Tanggal Perkawinan</label>
+                      <input
+                        type="date"
+                        className="kp4-input"
+                        value={pasanganTglMenikah}
+                        onChange={(e) => setPasanganTglMenikah(e.target.value)}
+                      />
+                      <span className="kp4-helper">
+                        Mengisi kolom <code>{"{{tgl_perkawinan}}"}</code>.
+                      </span>
+                    </div>
+                    <div className="kp4-field">
+                      <label className="kp4-label">Pekerjaan / Sekolah Pasangan</label>
                       <input
                         type="text"
                         className="kp4-input"
+                        placeholder="Contoh: Ibu Rumah Tangga / Wiraswasta / PNS"
                         value={pasanganPekerjaan}
                         onChange={(e) => setPasanganPekerjaan(e.target.value)}
                       />
+                      <span className="kp4-helper">
+                        Mengisi kolom <code>{"{{pekerjaan_sekolah}}"}</code>.
+                      </span>
                     </div>
                     <div className="kp4-field">
+                      <label className="kp4-label" htmlFor="kp4PasanganKet">
+                        Keterangan (Tanggungan / Bukan T.)
+                      </label>
+                      <select
+                        id="kp4PasanganKet"
+                        className="kp4-select"
+                        value={pasanganDitanggung ? "tanggungan" : "bukan"}
+                        onChange={(e) => setPasanganDitanggung(e.target.value === "tanggungan")}
+                      >
+                        <option value="tanggungan">Tanggungan</option>
+                        <option value="bukan">Bukan Tanggungan</option>
+                      </select>
+                      <span className="kp4-helper">
+                        Mengisi kolom <code>{"{{keterangan}}"}</code>.
+                      </span>
+                    </div>
+                    <div className="kp4-field">
+                      <label className="kp4-label">Tempat Lahir Pasangan (Opsional)</label>
+                      <input
+                        type="text"
+                        className="kp4-input"
+                        placeholder="Kota/Kabupaten lahir"
+                        value={pasanganTmpLhr}
+                        onChange={(e) => setPasanganTmpLhr(e.target.value)}
+                      />
+                    </div>
+                    <div className="kp4-field kp4-field-full">
                       <div className="kp4-label-row">
                         <label className="kp4-label" htmlFor="kp4PasanganPenghasilan">
                           Penghasilan Pasangan
@@ -1563,161 +1626,284 @@ export function Kp4BuatWizard({
                         }
                       />
                     </div>
-                    <div className="kp4-field kp4-field-full">
-                      <label className="kp4-check-toggle" style={{ alignSelf: "flex-start" }}>
-                        <input
-                          type="checkbox"
-                          checked={pasanganDitanggung}
-                          onChange={(e) => setPasanganDitanggung(e.target.checked)}
-                        />
-                        <span>Suami / Istri Masuk Tanggungan (Kolom Keterangan Tabel Susunan Keluarga)</span>
-                      </label>
-                    </div>
                   </div>
-                </div>
-              ) : null}
-            </div>
+                ) : null}
 
-            {/* Daftar Anak / Tanggungan */}
-            <div className="kp4-field kp4-field-full">
-              <div className="kp4-label-row">
-                <span className="kp4-label">Daftar Anak / Tanggungan ({anakList.length})</span>
-                <button
-                  type="button"
-                  className="kp4-btn kp4-btn-sm"
-                  onClick={() =>
-                    setAnakList((prev) => [
-                      ...prev,
-                      {
-                        nama: "",
-                        tmp_lhr: "",
-                        tgl_lhr: "",
-                        status_anak: "Anak Kandung",
-                        pendidikan_atau_pekerjaan: "",
-                        ditanggung: true,
-                      },
-                    ])
-                  }
+                {/* Daftar Anak / Tanggungan */}
+                <div
+                  style={{
+                    marginTop: 6,
+                    paddingTop: 12,
+                    borderTop: "1px solid var(--kp4-border)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 10,
+                  }}
                 >
-                  <Plus size={14} />
-                  <span>Tambah Anak</span>
-                </button>
-              </div>
+                  <div className="kp4-label-row">
+                    <span className="kp4-label">Daftar Anak / Tanggungan ({anakList.length})</span>
+                    <button
+                      type="button"
+                      className="kp4-btn kp4-btn-sm"
+                      onClick={() =>
+                        setAnakList((prev) => [
+                          ...prev,
+                          {
+                            nama: "",
+                            tmp_lhr: "",
+                            tgl_lhr: "",
+                            tgl_perkawinan: "",
+                            status_anak: "Anak Kandung",
+                            pendidikan_atau_pekerjaan: "",
+                            ditanggung: true,
+                          },
+                        ])
+                      }
+                    >
+                      <Plus size={14} />
+                      <span>Tambah Anak</span>
+                    </button>
+                  </div>
 
-              {anakList.map((child, idx) => (
-                <div key={idx} className="kp4-subpanel">
-                  <div className="kp4-form-grid">
-                    <div className="kp4-field">
-                      <label className="kp4-label">Nama Anak #{idx + 1}</label>
-                      <input
-                        type="text"
-                        className="kp4-input"
-                        value={child.nama}
-                        onChange={(e) =>
-                          setAnakList((prev) =>
-                            prev.map((a, i) => (i === idx ? { ...a, nama: e.target.value } : a))
-                          )
-                        }
-                      />
-                    </div>
-                    <div className="kp4-field">
-                      <label className="kp4-label">Status Anak</label>
-                      <select
-                        className="kp4-select"
-                        value={child.status_anak}
-                        onChange={(e) =>
-                          setAnakList((prev) =>
-                            prev.map((a, i) =>
-                              i === idx
-                                ? {
-                                    ...a,
-                                    status_anak: e.target.value as Kp4AnakItem["status_anak"],
-                                  }
-                                : a
-                            )
-                          )
-                        }
-                      >
-                        <option value="Anak Kandung">Anak Kandung</option>
-                        <option value="Anak Tiri">Anak Tiri</option>
-                        <option value="Anak Angkat">Anak Angkat</option>
-                      </select>
-                    </div>
-                    <div className="kp4-field">
-                      <label className="kp4-label">Tempat Lahir</label>
-                      <input
-                        type="text"
-                        className="kp4-input"
-                        value={child.tmp_lhr}
-                        onChange={(e) =>
-                          setAnakList((prev) =>
-                            prev.map((a, i) => (i === idx ? { ...a, tmp_lhr: e.target.value } : a))
-                          )
-                        }
-                      />
-                    </div>
-                    <div className="kp4-field">
-                      <label className="kp4-label">Tanggal Lahir</label>
-                      <input
-                        type="date"
-                        className="kp4-input"
-                        value={child.tgl_lhr}
-                        onChange={(e) =>
-                          setAnakList((prev) =>
-                            prev.map((a, i) => (i === idx ? { ...a, tgl_lhr: e.target.value } : a))
-                          )
-                        }
-                      />
-                    </div>
-                    <div className="kp4-field">
-                      <label className="kp4-label">Sekolah / Kuliah / Pekerjaan</label>
-                      <input
-                        type="text"
-                        className="kp4-input"
-                        value={child.pendidikan_atau_pekerjaan}
-                        onChange={(e) =>
-                          setAnakList((prev) =>
-                            prev.map((a, i) =>
-                              i === idx ? { ...a, pendidikan_atau_pekerjaan: e.target.value } : a
-                            )
-                          )
-                        }
-                      />
-                    </div>
+                  {anakList.map((child, idx) => (
                     <div
-                      className="kp4-field"
+                      key={idx}
                       style={{
-                        flexDirection: "row",
-                        alignItems: "flex-end",
-                        justifyContent: "space-between",
-                        gap: 10,
+                        padding: 14,
+                        borderRadius: 12,
+                        border: "1px solid var(--kp4-border)",
+                        background: "var(--kp4-card-bg)",
                       }}
                     >
-                      <label className="kp4-check-toggle">
-                        <input
-                          type="checkbox"
-                          checked={child.ditanggung}
-                          onChange={(e) =>
-                            setAnakList((prev) =>
-                              prev.map((a, i) =>
-                                i === idx ? { ...a, ditanggung: e.target.checked } : a
+                      <div className="kp4-form-grid">
+                        <div className="kp4-field">
+                          <label className="kp4-label">Nama Anak #{idx + 1}</label>
+                          <input
+                            type="text"
+                            className="kp4-input"
+                            placeholder="Nama lengkap anak"
+                            value={child.nama}
+                            onChange={(e) =>
+                              setAnakList((prev) =>
+                                prev.map((a, i) => (i === idx ? { ...a, nama: e.target.value } : a))
                               )
-                            )
-                          }
-                        />
-                        <span>Masuk Tanggungan</span>
-                      </label>
-                      <button
-                        type="button"
-                        className="kp4-btn kp4-btn-sm kp4-btn-danger"
-                        onClick={() => setAnakList((prev) => prev.filter((_, i) => i !== idx))}
-                      >
-                        <Trash2 size={13} /> Hapus
-                      </button>
+                            }
+                          />
+                        </div>
+                        <div className="kp4-field">
+                          <label className="kp4-label">Status (AK, AT, AA)</label>
+                          <select
+                            className="kp4-select"
+                            value={child.status_anak}
+                            onChange={(e) =>
+                              setAnakList((prev) =>
+                                prev.map((a, i) =>
+                                  i === idx
+                                    ? {
+                                        ...a,
+                                        status_anak: e.target.value as Kp4AnakItem["status_anak"],
+                                      }
+                                    : a
+                                )
+                              )
+                            }
+                          >
+                            <option value="Anak Kandung">Anak Kandung (AK)</option>
+                            <option value="Anak Tiri">Anak Tiri (AT)</option>
+                            <option value="Anak Angkat">Anak Angkat (AA)</option>
+                          </select>
+                        </div>
+                        <div className="kp4-field">
+                          <label className="kp4-label">Tanggal Kelahiran</label>
+                          <input
+                            type="date"
+                            className="kp4-input"
+                            value={child.tgl_lhr}
+                            onChange={(e) =>
+                              setAnakList((prev) =>
+                                prev.map((a, i) =>
+                                  i === idx ? { ...a, tgl_lhr: e.target.value } : a
+                                )
+                              )
+                            }
+                          />
+                        </div>
+                        <div className="kp4-field">
+                          <label className="kp4-label">Tanggal Perkawinan (Opsional)</label>
+                          <input
+                            type="date"
+                            className="kp4-input"
+                            value={child.tgl_perkawinan || ""}
+                            onChange={(e) =>
+                              setAnakList((prev) =>
+                                prev.map((a, i) =>
+                                  i === idx ? { ...a, tgl_perkawinan: e.target.value } : a
+                                )
+                              )
+                            }
+                          />
+                        </div>
+                        <div className="kp4-field">
+                          <label className="kp4-label">Pekerjaan / Sekolah</label>
+                          <input
+                            type="text"
+                            className="kp4-input"
+                            placeholder="Contoh: Pelajar SD / Mahasiswa / Belum Sekolah"
+                            value={child.pendidikan_atau_pekerjaan}
+                            onChange={(e) =>
+                              setAnakList((prev) =>
+                                prev.map((a, i) =>
+                                  i === idx
+                                    ? { ...a, pendidikan_atau_pekerjaan: e.target.value }
+                                    : a
+                                )
+                              )
+                            }
+                          />
+                        </div>
+                        <div
+                          className="kp4-field"
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "flex-end",
+                            justifyContent: "space-between",
+                            gap: 10,
+                          }}
+                        >
+                          <div style={{ flex: 1 }}>
+                            <label className="kp4-label">Ket (Tanggungan / Bukan T.)</label>
+                            <select
+                              className="kp4-select"
+                              value={child.ditanggung ? "tanggungan" : "bukan"}
+                              onChange={(e) =>
+                                setAnakList((prev) =>
+                                  prev.map((a, i) =>
+                                    i === idx
+                                      ? { ...a, ditanggung: e.target.value === "tanggungan" }
+                                      : a
+                                  )
+                                )
+                              }
+                            >
+                              <option value="tanggungan">Tanggungan</option>
+                              <option value="bukan">Bukan Tanggungan</option>
+                            </select>
+                          </div>
+                          <button
+                            type="button"
+                            className="kp4-btn kp4-btn-sm kp4-btn-danger"
+                            style={{ minHeight: 42 }}
+                            onClick={() => setAnakList((prev) => prev.filter((_, i) => i !== idx))}
+                          >
+                            <Trash2 size={13} /> Hapus
+                          </button>
+                        </div>
+                      </div>
                     </div>
+                  ))}
+                </div>
+
+                {/* Live Pratinjau Tabel 7 Kolom Sesuai Template KP4 */}
+                <div
+                  style={{
+                    marginTop: 6,
+                    paddingTop: 12,
+                    borderTop: "1px solid var(--kp4-border)",
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: 12,
+                      fontWeight: 700,
+                      color: "var(--text-muted)",
+                      marginBottom: 8,
+                    }}
+                  >
+                    Pratinjau Isi Tabel 12.c yang Akan Digenerate ke Template KP4:
+                  </div>
+                  <div className="kp4-table-wrap">
+                    <table className="kp4-table" style={{ fontSize: 12 }}>
+                      <thead>
+                        <tr>
+                          <th>No</th>
+                          <th>Nama Istri/Suami/Anak</th>
+                          <th>Kelahiran (Umur)</th>
+                          <th>Perkawinan</th>
+                          <th>Pekerjaan/Sekolah</th>
+                          <th>Status (AK, AT, AA)</th>
+                          <th>Ket (Tanggungan/Bukan T.)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(() => {
+                          const previewRows: Array<{
+                            no: string;
+                            nama: string;
+                            tglLahir: string;
+                            tglKawin: string;
+                            pekerjaan: string;
+                            status: string;
+                            ket: string;
+                          }> = [];
+                          const empGender = String(emp.jns_kel || "").trim().toUpperCase();
+                          const spouseRel = empGender.startsWith("P")
+                            ? "Suami"
+                            : empGender.startsWith("L")
+                              ? "Istri"
+                              : "Suami/Istri";
+                          if (punyaPasangan && pasanganNama.trim()) {
+                            previewRows.push({
+                              no: "1",
+                              nama: pasanganNama.trim(),
+                              tglLahir: formatBirthDateWithAgePreview(pasanganTglLhr),
+                              tglKawin: formatDisplayDateId(pasanganTglMenikah) || "-",
+                              pekerjaan: pasanganPekerjaan.trim() || "-",
+                              status: spouseRel,
+                              ket: pasanganDitanggung ? "Tanggungan" : "Bukan Tanggungan",
+                            });
+                          }
+                          for (const c of anakList) {
+                            if (!c.nama.trim()) continue;
+                            previewRows.push({
+                              no: String(previewRows.length + 1),
+                              nama: c.nama.trim(),
+                              tglLahir: formatBirthDateWithAgePreview(c.tgl_lhr),
+                              tglKawin: formatDisplayDateId(c.tgl_perkawinan) || "-",
+                              pekerjaan: c.pendidikan_atau_pekerjaan.trim() || "-",
+                              status: getChildStatusCodeLabel(c.status_anak),
+                              ket: c.ditanggung ? "Tanggungan" : "Bukan Tanggungan",
+                            });
+                          }
+                          if (previewRows.length === 0) {
+                            return (
+                              <tr>
+                                <td>-</td>
+                                <td>-</td>
+                                <td>-</td>
+                                <td>-</td>
+                                <td>-</td>
+                                <td>-</td>
+                                <td>-</td>
+                              </tr>
+                            );
+                          }
+                          return previewRows.map((r) => (
+                            <tr key={`${r.no}-${r.nama}`}>
+                              <td>{r.no}</td>
+                              <td style={{ fontWeight: 600 }}>{r.nama}</td>
+                              <td>{r.tglLahir}</td>
+                              <td>{r.tglKawin}</td>
+                              <td>{r.pekerjaan}</td>
+                              <td>{r.status}</td>
+                              <td>{r.ket}</td>
+                            </tr>
+                          ));
+                        })()}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
-              ))}
+              </div>
             </div>
 
             {adaPerubahan === "ya" ? (

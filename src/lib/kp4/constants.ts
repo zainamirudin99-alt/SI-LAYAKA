@@ -288,6 +288,7 @@ export interface Kp4AnakItem {
   nama: string;
   tmp_lhr: string;
   tgl_lhr: string;
+  tgl_perkawinan?: string;
   status_anak: "Anak Kandung" | "Anak Tiri" | "Anak Angkat";
   pendidikan_atau_pekerjaan: string;
   ditanggung: boolean;

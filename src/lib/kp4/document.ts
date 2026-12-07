@@ -12,6 +12,7 @@ import {
 } from "./constants";
 import { formatOptionalMixedIncome, formatRupiahForDocument } from "./currency";
 import { generateKp4PdfBuffer, type Kp4PdfDocumentInput } from "./pdf";
+import { normalizeSignaturePngDataUrl } from "./signature-image";
 
 export interface Kp4EmployeeExtraProfile {
   tmp_lhr?: string | null;
@@ -228,9 +229,12 @@ const KNOWN_KP4_AUTO_OR_STANDARD_KEYS: ReadonlySet<string> = new Set([
   "instansi_pasangan",
   "jumlah_anak",
   "anak",
+  "anak_loop",
   "daftar_anak",
   "keluarga",
+  "keluarga_loop",
   "susunan_keluarga",
+  "susunan_keluarga_loop",
   "daftar_keluarga",
   "anggota_keluarga",
   "tanggungan",
@@ -694,6 +698,7 @@ export function buildKp4DocumentModel(
   extraProfile?: Kp4EmployeeExtraProfile,
   opts?: {
     templatePlaceholderKeys?: string[];
+    templateLoopNames?: string[];
   }
 ): {
   pdfInput: Kp4PdfDocumentInput;
@@ -809,10 +814,13 @@ export function buildKp4DocumentModel(
     const formattedBirth = formatOptionalDateId(rawChild.tgl_lhr) || "-";
     const age = computeAgeYears(rawChild.tgl_lhr);
     const ageLabel = age !== null ? `${age} th` : "-";
+    // Format "1 Januari 2020 / 6 th" (bukan tanda kurung) agar V8/GAS toDate_() tidak
+    // menafsirkan "(6 th)" sebagai komentar RFC-2822 lalu menghapus umur atau menggeser hari.
     const kelahiranUmur =
       formattedBirth !== "-" && age !== null
-        ? `${formattedBirth} (${age} th)`
+        ? `${formattedBirth} / ${age} th`
         : formattedBirth;
+    const childMarriage = nonEmptyOrDash(formatOptionalDateId(rawChild.tgl_perkawinan));
     const statusFull = rawChild.status_anak || "Anak Kandung";
     const statusKode = getChildStatusCode(statusFull);
     const pekerjaan = nonEmptyOrDash(rawChild.pendidikan_atau_pekerjaan);
@@ -828,21 +836,21 @@ export function buildKp4DocumentModel(
       tmp_lhr: nonEmptyOrDash(rawChild.tmp_lhr),
       tempat_lahir: nonEmptyOrDash(rawChild.tmp_lhr),
       tgl_lhr: formattedBirth,
-      tgl_lahir: formattedBirth,
-      tanggal_lahir: formattedBirth,
-      kelahiran: formattedBirth,
+      tgl_lahir: kelahiranUmur,
+      tanggal_lahir: kelahiranUmur,
+      kelahiran: kelahiranUmur,
       umur: ageLabel,
       usia: ageLabel,
       kelahiran_umur: kelahiranUmur,
       tgl_lahir_umur: kelahiranUmur,
       tanggal_lahir_umur: kelahiranUmur,
       ttl: [rawChild.tmp_lhr, formattedBirth !== "-" ? formattedBirth : ""].filter(Boolean).join(", ") || "-",
-      tgl_perkawinan: "-",
-      tanggal_perkawinan: "-",
-      tgl_kawin: "-",
-      tgl_menikah: "-",
-      tanggal_menikah: "-",
-      perkawinan: "-",
+      tgl_perkawinan: childMarriage,
+      tanggal_perkawinan: childMarriage,
+      tgl_kawin: childMarriage,
+      tgl_menikah: childMarriage,
+      tanggal_menikah: childMarriage,
+      perkawinan: childMarriage,
       pekerjaan,
       pekerjaan_sekolah: pekerjaan,
       sekolah: pekerjaan,
@@ -859,12 +867,14 @@ export function buildKp4DocumentModel(
   });
 
   // Loop terpadu Susunan Keluarga (Suami/Istri + Anak) sesuai tabel 12.c KP4 resmi
+  // Mendukung baik template KP4 PNS ({{#keluarga}} + {{status}}) maupun
+  // template KP4 PTU Non ASN ({{#keluarga_loop}} + {{status_anak}}).
   const keluargaRows: Array<Record<string, string>> = [];
   if (pasangan && pasangan.nama) {
     const pBirth = pasangan.tgl_lhr || "-";
     const pAge = computeAgeYears(pasanganRawTglLhr);
     const pAgeLabel = pAge !== null ? `${pAge} th` : "-";
-    const pKelahiranUmur = pBirth !== "-" && pAge !== null ? `${pBirth} (${pAge} th)` : pBirth;
+    const pKelahiranUmur = pBirth !== "-" && pAge !== null ? `${pBirth} / ${pAge} th` : pBirth;
     const pNikah = nonEmptyOrDash(pasangan.tgl_menikah);
     const pKerja = nonEmptyOrDash(pasangan.pekerjaan);
     const pKet = pasangan.ditanggung !== false ? "Tanggungan" : "Bukan Tanggungan";
@@ -881,9 +891,9 @@ export function buildKp4DocumentModel(
       tmp_lhr: nonEmptyOrDash(pasangan.tmp_lhr),
       tempat_lahir: nonEmptyOrDash(pasangan.tmp_lhr),
       tgl_lhr: pBirth,
-      tgl_lahir: pBirth,
-      tanggal_lahir: pBirth,
-      kelahiran: pBirth,
+      tgl_lahir: pKelahiranUmur,
+      tanggal_lahir: pKelahiranUmur,
+      kelahiran: pKelahiranUmur,
       umur: pAgeLabel,
       usia: pAgeLabel,
       kelahiran_umur: pKelahiranUmur,
@@ -902,7 +912,7 @@ export function buildKp4DocumentModel(
       pendidikan_atau_pekerjaan: pKerja,
       status: spouseRelation,
       status_kode: spouseRelation,
-      status_anak: "-",
+      status_anak: spouseRelation,
       status_keluarga: spouseRelation,
       ket: pKet,
       keterangan: pKet,
@@ -914,6 +924,9 @@ export function buildKp4DocumentModel(
     keluargaRows.push({
       ...childRow,
       no: String(keluargaRows.length + 1),
+      // Pada tabel 12.c KP4 (baik PNS {{status}} maupun PTU {{status_anak}}),
+      // gunakan kode singkat AK / AT / AA sesuai judul kolom "Status (AK, AT, AA)".
+      status_anak: childRow.status_kode,
     });
   }
   if (keluargaRows.length === 0) {
@@ -1106,15 +1119,20 @@ export function buildKp4DocumentModel(
     instansi_pasangan: nonEmptyOrDash(pasangan?.instansi_pasangan),
     jumlah_anak: String(anak.length),
     anak: anakLoop,
+    anak_loop: anakLoop,
     daftar_anak: anakLoop,
     ANAK: anakLoop,
+    ANAK_LOOP: anakLoop,
     keluarga: keluargaRows,
+    keluarga_loop: keluargaRows,
     susunan_keluarga: keluargaRows,
+    susunan_keluarga_loop: keluargaRows,
     daftar_keluarga: keluargaRows,
     anggota_keluarga: keluargaRows,
     tanggungan: keluargaRows,
     data_keluarga: keluargaRows,
     KELUARGA: keluargaRows,
+    KELUARGA_LOOP: keluargaRows,
     SUSUNAN_KELUARGA: keluargaRows,
     ...indexedFamilyAliases,
     ...indexedAnakAliases,
@@ -1176,6 +1194,22 @@ export function buildKp4DocumentModel(
     const resolvedVal = nonEmptyOrDash(formatted);
     placeholders[k] = resolvedVal;
     placeholders[k.toLowerCase()] = resolvedVal;
+  }
+
+  // Ikat otomatis setiap nama loop tabel yang dipindai dari template aktif (mis. keluarga_loop / keluarga)
+  if (Array.isArray(opts?.templateLoopNames)) {
+    for (const loopName of opts.templateLoopNames) {
+      const cleanLoop = String(loopName || "").trim();
+      if (!cleanLoop) continue;
+      if (!Array.isArray(placeholders[cleanLoop])) {
+        const isAnakOnly =
+          cleanLoop.toLowerCase().includes("anak") &&
+          !cleanLoop.toLowerCase().includes("keluarga");
+        const targetArr = isAnakOnly ? anakLoop : keluargaRows;
+        placeholders[cleanLoop] = targetArr;
+        placeholders[cleanLoop.toLowerCase()] = targetArr;
+      }
+    }
   }
 
   // Pastikan setiap placeholder yang dipindai dari template aktif memiliki nilai (otomatis "-" jika belum terisi)
@@ -1386,7 +1420,8 @@ function injectKp4SignaturesIntoZip(
     const docFile = zip.file("word/document.xml");
     if (docFile) {
       let xml = docFile.asText();
-      const drawingXml = createDocxInlinePngXml(relId, docPrId, 145, 58, fileName);
+      // 186x86 px = rasio tepat 465:216 agar tanda tangan besar, jelas, dan proporsional di DOCX
+      const drawingXml = createDocxInlinePngXml(relId, docPrId, 186, 86, fileName);
       for (const token of tokens) {
         if (xml.includes(token)) {
           xml = xml.split(token).join(`</w:t>${drawingXml}<w:t>`);
@@ -1542,10 +1577,10 @@ function buildBuiltinKp4DocxBuffer(
     .join("");
 
   const atasanSigRun = atasanSigValid.valid
-    ? `<w:p><w:r>${createDocxInlinePngXml("rIdKp4Atasan", 910, 140, 56, "Tanda Tangan Atasan")}</w:r></w:p>`
+    ? `<w:p><w:r>${createDocxInlinePngXml("rIdKp4Atasan", 910, 186, 86, "Tanda Tangan Atasan")}</w:r></w:p>`
     : p("[Menunggu Tanda Tangan Atasan]", { sizeHalfPt: 17, spaceAfter: 240 });
   const pengusulSigRun = pengusulSigValid.valid
-    ? `<w:p><w:r>${createDocxInlinePngXml("rIdKp4Pengusul", 911, 140, 56, "Tanda Tangan Pengusul")}</w:r></w:p>`
+    ? `<w:p><w:r>${createDocxInlinePngXml("rIdKp4Pengusul", 911, 186, 86, "Tanda Tangan Pengusul")}</w:r></w:p>`
     : p("[Menunggu Tanda Tangan Pengusul]", { sizeHalfPt: 17, spaceAfter: 240 });
 
   const kop1 =
@@ -1814,12 +1849,20 @@ export async function generateKp4DocxBuffer(params: {
   db?: SupabaseClient | null;
   extraProfile?: Kp4EmployeeExtraProfile;
   templatePlaceholderKeys?: string[];
+  templateLoopNames?: string[];
 }): Promise<{ buffer: Buffer; filename: string; usedCustomTemplate: boolean }> {
+  const normalizedSignatures = {
+    pengusulDataUrl: normalizeSignaturePngDataUrl(params.signatures.pengusulDataUrl),
+    atasanDataUrl: normalizeSignaturePngDataUrl(params.signatures.atasanDataUrl),
+  };
   const { pdfInput, placeholders, filenameBase } = buildKp4DocumentModel(
     params.record,
-    params.signatures,
+    normalizedSignatures,
     params.extraProfile,
-    { templatePlaceholderKeys: params.templatePlaceholderKeys }
+    {
+      templatePlaceholderKeys: params.templatePlaceholderKeys,
+      templateLoopNames: params.templateLoopNames,
+    }
   );
   const filename = `${filenameBase}.docx`;
 
@@ -1828,7 +1871,7 @@ export async function generateKp4DocxBuffer(params: {
     try {
       const zip = new PizZip(customBuf);
       cleanKp4WordXmlBraces(zip);
-      injectKp4SignaturesIntoZip(zip, params.signatures);
+      injectKp4SignaturesIntoZip(zip, normalizedSignatures);
       replaceKnownBracketTagsInZip(zip, placeholders);
       const doc = new Docxtemplater(zip, {
         paragraphLoop: true,
@@ -1847,7 +1890,7 @@ export async function generateKp4DocxBuffer(params: {
     }
   }
 
-  const builtin = buildBuiltinKp4DocxBuffer(pdfInput, params.signatures);
+  const builtin = buildBuiltinKp4DocxBuffer(pdfInput, normalizedSignatures);
   return { buffer: builtin, filename, usedCustomTemplate: false };
 }
 
@@ -1856,9 +1899,13 @@ export function generateKp4PdfDocument(params: {
   signatures: { pengusulDataUrl?: string | null; atasanDataUrl?: string | null };
   extraProfile?: Kp4EmployeeExtraProfile;
 }): { buffer: Buffer; filename: string } {
+  const normalizedSignatures = {
+    pengusulDataUrl: normalizeSignaturePngDataUrl(params.signatures.pengusulDataUrl),
+    atasanDataUrl: normalizeSignaturePngDataUrl(params.signatures.atasanDataUrl),
+  };
   const { pdfInput, filenameBase } = buildKp4DocumentModel(
     params.record,
-    params.signatures,
+    normalizedSignatures,
     params.extraProfile
   );
   const buffer = generateKp4PdfBuffer(pdfInput);
@@ -1886,12 +1933,19 @@ export async function generateAndStoreKp4Document(params: {
   gdocsUrl: string | null;
   gdocsId: string | null;
 }> {
+  const normalizedSignatures = {
+    pengusulDataUrl: normalizeSignaturePngDataUrl(params.signatures.pengusulDataUrl),
+    atasanDataUrl: normalizeSignaturePngDataUrl(params.signatures.atasanDataUrl),
+  };
   const scanned = await scanKp4TemplatePlaceholders(params.db, params.template);
   const { placeholders, filenameBase } = buildKp4DocumentModel(
     params.record,
-    params.signatures,
+    normalizedSignatures,
     params.extraProfile,
-    { templatePlaceholderKeys: scanned.allKeys }
+    {
+      templatePlaceholderKeys: scanned.allKeys,
+      templateLoopNames: scanned.loopNames,
+    }
   );
 
   // 1. Jika template aktif berupa Google Docs (dari Menu Template), generate salinan Google Docs asli via GAS
@@ -1908,10 +1962,10 @@ export async function generateAndStoreKp4Document(params: {
       template: params.template,
       placeholders: {
         ...placeholders,
-        ttd_pengusul: params.signatures.pengusulDataUrl || "",
-        ttd_pegawai: params.signatures.pengusulDataUrl || "",
-        ttd_atasan: params.signatures.atasanDataUrl || "",
-        ttd_atasan_langsung: params.signatures.atasanDataUrl || "",
+        ttd_pengusul: normalizedSignatures.pengusulDataUrl || "",
+        ttd_pegawai: normalizedSignatures.pengusulDataUrl || "",
+        ttd_atasan: normalizedSignatures.atasanDataUrl || "",
+        ttd_atasan_langsung: normalizedSignatures.atasanDataUrl || "",
       },
       filenameBase,
       actor: params.actor || {
@@ -1957,11 +2011,12 @@ export async function generateAndStoreKp4Document(params: {
   if (!docxBuffer) {
     const docxResult = await generateKp4DocxBuffer({
       record: params.record,
-      signatures: params.signatures,
+      signatures: normalizedSignatures,
       template: params.template,
       db: params.db,
       extraProfile: params.extraProfile,
       templatePlaceholderKeys: scanned.allKeys,
+      templateLoopNames: scanned.loopNames,
     });
     docxBuffer = docxResult.buffer;
     usedCustomTemplate = usedCustomTemplate || docxResult.usedCustomTemplate;
@@ -1970,7 +2025,7 @@ export async function generateAndStoreKp4Document(params: {
   if (!pdfBuffer) {
     const pdfResult = generateKp4PdfDocument({
       record: params.record,
-      signatures: params.signatures,
+      signatures: normalizedSignatures,
       extraProfile: params.extraProfile,
     });
     pdfBuffer = pdfResult.buffer;
@@ -2019,13 +2074,19 @@ export function renderKp4PreviewHtml(params: {
   signatures: { pengusulDataUrl?: string | null; atasanDataUrl?: string | null };
   extraProfile?: Kp4EmployeeExtraProfile;
 }): string {
+  const normalizedSignatures = {
+    pengusulDataUrl: normalizeSignaturePngDataUrl(params.signatures.pengusulDataUrl),
+    atasanDataUrl: normalizeSignaturePngDataUrl(params.signatures.atasanDataUrl),
+  };
   const { pdfInput } = buildKp4DocumentModel(
     params.record,
-    params.signatures,
+    normalizedSignatures,
     params.extraProfile
   );
-  const validPengusul = validateSignatureDataUrl(signaturesSafe(params.signatures.pengusulDataUrl));
-  const validAtasan = validateSignatureDataUrl(signaturesSafe(params.signatures.atasanDataUrl));
+  const validPengusul = validateSignatureDataUrl(
+    signaturesSafe(normalizedSignatures.pengusulDataUrl)
+  );
+  const validAtasan = validateSignatureDataUrl(signaturesSafe(normalizedSignatures.atasanDataUrl));
 
   const kop1 =
     pdfInput.kategoriTemplate === "PNS"

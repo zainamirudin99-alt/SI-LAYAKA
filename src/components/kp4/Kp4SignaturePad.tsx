@@ -31,7 +31,7 @@ export function Kp4SignaturePad({
   const hasStrokeRef = useRef(false);
 
   const [inkColor, setInkColor] = useState<Kp4InkColor>("#111827");
-  const [strokeWidth, setStrokeWidth] = useState<number>(2.5);
+  const [strokeWidth, setStrokeWidth] = useState<number>(3.5);
   const [hasStroke, setHasStroke] = useState(false);
   const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
   const [showPreview, setShowPreview] = useState(false);
@@ -59,6 +59,59 @@ export function Kp4SignaturePad({
     setupCanvas();
   }, [setupCanvas]);
 
+  const exportNormalizedPng = useCallback((source: HTMLCanvasElement): string => {
+    try {
+      const ctx = source.getContext("2d");
+      if (!ctx) return source.toDataURL("image/png");
+      const { width, height } = source;
+      const imgData = ctx.getImageData(0, 0, width, height).data;
+
+      let minX = width;
+      let minY = height;
+      let maxX = -1;
+      let maxY = -1;
+      for (let y = 0; y < height; y += 1) {
+        for (let x = 0; x < width; x += 1) {
+          if (imgData[(y * width + x) * 4 + 3] > 12) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      if (maxX < minX || maxY < minY) return source.toDataURL("image/png");
+
+      const cropW = Math.max(4, maxX - minX + 1);
+      const cropH = Math.max(4, maxY - minY + 1);
+
+      // Kanvas 465x216 (rasio tepat 155:72 sesuai penyisipan Google Docs & DOCX)
+      // dengan pemangkasan margin kosong + penskalaan proporsional (1:1, tanpa gepeng).
+      const targetW = 465;
+      const targetH = 216;
+      const out = document.createElement("canvas");
+      out.width = targetW;
+      out.height = targetH;
+      const outCtx = out.getContext("2d");
+      if (!outCtx) return source.toDataURL("image/png");
+
+      const padX = Math.round(targetW * 0.05);
+      const padY = Math.round(targetH * 0.06);
+      const scale = Math.min((targetW - padX * 2) / cropW, (targetH - padY * 2) / cropH);
+      const drawW = Math.max(1, Math.round(cropW * scale));
+      const drawH = Math.max(1, Math.round(cropH * scale));
+      const dx = Math.floor((targetW - drawW) / 2);
+      const dy = Math.floor((targetH - drawH) / 2);
+
+      outCtx.imageSmoothingEnabled = true;
+      outCtx.imageSmoothingQuality = "high";
+      outCtx.drawImage(source, minX, minY, cropW, cropH, dx, dy, drawW, drawH);
+      return out.toDataURL("image/png");
+    } catch {
+      return source.toDataURL("image/png");
+    }
+  }, []);
+
   const emitSnapshot = useCallback(
     (color: Kp4InkColor, width: number) => {
       const canvas = canvasRef.current;
@@ -67,11 +120,11 @@ export function Kp4SignaturePad({
         onChange(null);
         return;
       }
-      const dataUrl = canvas.toDataURL("image/png");
+      const dataUrl = exportNormalizedPng(canvas);
       setPreviewDataUrl(dataUrl);
       onChange({ dataUrl, inkColor: color, strokeWidth: width });
     },
-    [onChange]
+    [exportNormalizedPng, onChange]
   );
 
   const getRelativePoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -186,8 +239,8 @@ export function Kp4SignaturePad({
           <span>Ketebalan ({strokeWidth.toFixed(1)}px):</span>
           <input
             type="range"
-            min={1.5}
-            max={6}
+            min={2}
+            max={7}
             step={0.5}
             value={strokeWidth}
             disabled={disabled}

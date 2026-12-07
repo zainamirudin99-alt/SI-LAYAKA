@@ -396,7 +396,7 @@ export function generateKp4PdfBuffer(doc: Kp4PdfDocumentInput): Buffer {
   }
 
   // Area Tanda Tangan (Kiri: Atasan Langsung, Kanan: Pengusul)
-  const sigTopY = Math.max(155, y - 16);
+  const sigTopY = Math.max(166, y - 14);
   const leftX = marginX + 10;
   const rightX = marginX + 275;
 
@@ -408,16 +408,16 @@ export function generateKp4PdfBuffer(doc: Kp4PdfDocumentInput): Buffer {
   });
   drawText(rightX, sigTopY - 12, "Yang Menerangkan,", { font: "F2", size: 8.8 });
 
-  const sigImgY = sigTopY - 76;
+  const sigImgY = sigTopY - 90;
   if (imgAtasan) {
-    ops.push(`q 132 0 0 54 ${leftX.toFixed(1)} ${sigImgY.toFixed(1)} cm /ImAtasan Do Q`);
+    ops.push(`q 155 0 0 72 ${leftX.toFixed(1)} ${sigImgY.toFixed(1)} cm /ImAtasan Do Q`);
   } else {
-    drawText(leftX, sigImgY + 22, "[Menunggu Tanda Tangan Atasan]", { font: "F1", size: 8 });
+    drawText(leftX, sigImgY + 30, "[Menunggu Tanda Tangan Atasan]", { font: "F1", size: 8 });
   }
   if (imgPengusul) {
-    ops.push(`q 132 0 0 54 ${rightX.toFixed(1)} ${sigImgY.toFixed(1)} cm /ImPengusul Do Q`);
+    ops.push(`q 155 0 0 72 ${rightX.toFixed(1)} ${sigImgY.toFixed(1)} cm /ImPengusul Do Q`);
   } else {
-    drawText(rightX, sigImgY + 22, "[Menunggu Tanda Tangan Pengusul]", { font: "F1", size: 8 });
+    drawText(rightX, sigImgY + 30, "[Menunggu Tanda Tangan Pengusul]", { font: "F1", size: 8 });
   }
 
   const nameY = sigImgY - 14;

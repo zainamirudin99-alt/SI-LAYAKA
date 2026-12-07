@@ -31,7 +31,9 @@ registerHooks({
 
 const routes = require("../src/lib/routes.ts");
 const kp4Doc = require("../src/lib/kp4/document.ts");
+const kp4SigImg = require("../src/lib/kp4/signature-image.ts");
 const logLib = require("../src/lib/logs/activity-log.ts");
+const zlib = require("node:zlib");
 
 describe("KP4 — Step 2 Template Placeholder Sync, Font Preservation, Auto-Dash & Admin Delete", () => {
   it("extractPlaceholdersFromTemplateText mendeteksi placeholder custom, loop keluarga, dan kurung siku [pimpinan_unit_kerja]", () => {
@@ -117,12 +119,76 @@ describe("KP4 — Step 2 Template Placeholder Sync, Font Preservation, Auto-Dash
     assert.strictEqual(placeholders.nomor_sk_terakhir, "-");
     assert.strictEqual(placeholders.ttd_pengusul, "");
 
-    // Loop susunan keluarga terisi pasangan (muhamad) lengkap dengan umur & status
+    // Loop susunan keluarga (baik {{#keluarga}} PNS maupun {{#keluarga_loop}} PTU) terisi lengkap
     assert.ok(Array.isArray(placeholders.keluarga) && placeholders.keluarga.length === 1);
-    assert.strictEqual(placeholders.keluarga[0].nama, "muhamad");
-    assert.strictEqual(placeholders.keluarga[0].status, "Suami");
-    assert.strictEqual(placeholders.keluarga[0].ket, "Tanggungan");
-    assert.match(placeholders.keluarga[0].kelahiran_umur, /1 Januari 1994/);
+    assert.ok(Array.isArray(placeholders.keluarga_loop) && placeholders.keluarga_loop.length === 1);
+    assert.strictEqual(placeholders.keluarga_loop[0].nama, "muhamad");
+    assert.strictEqual(placeholders.keluarga_loop[0].status, "Suami");
+    assert.strictEqual(placeholders.keluarga_loop[0].status_anak, "Suami");
+    assert.strictEqual(placeholders.keluarga_loop[0].keterangan, "Tanggungan");
+    assert.strictEqual(placeholders.keluarga_loop[0].pekerjaan_sekolah, "wiraswasta");
+    assert.match(placeholders.keluarga_loop[0].tgl_lahir, /1 Januari 1994 \/ \d+ th/);
+    assert.ok(
+      Number.isNaN(new Date(placeholders.keluarga_loop[0].tgl_lahir).getTime()),
+      "tgl_lahir dengan umur tidak boleh ter-parse V8 Date agar GAS formatTanggalIndonesia_ tidak menghapus umur"
+    );
+  });
+
+  it("normalizeSignaturePngDataUrl memangkas margin kosong TTD kecil dan menskalakan proporsional ke 465x216 (rasio 155:72)", () => {
+    // Buat PNG 320x160 transparan dengan goresan kecil 36x28 di tengah (meniru TTD kecil di kanvas lebar)
+    const w = 320;
+    const h = 160;
+    const raw = Buffer.alloc(h * (1 + w * 4));
+    for (let y = 66; y < 94; y += 1) {
+      for (let x = 142; x < 178; x += 1) {
+        const idx = y * (1 + w * 4) + 1 + x * 4;
+        raw[idx] = 17;
+        raw[idx + 1] = 24;
+        raw[idx + 2] = 39;
+        raw[idx + 3] = 255;
+      }
+    }
+    const crcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n += 1) {
+      let c = n;
+      for (let k = 0; k < 8; k += 1) c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      crcTable[n] = c >>> 0;
+    }
+    const crc32 = (b) => {
+      let c = 0xffffffff;
+      for (let i = 0; i < b.length; i += 1) c = crcTable[(c ^ b[i]) & 0xff] ^ (c >>> 8);
+      return (c ^ 0xffffffff) >>> 0;
+    };
+    const chunk = (type, data) => {
+      const len = Buffer.alloc(4);
+      len.writeUInt32BE(data.length, 0);
+      const t = Buffer.from(type, "ascii");
+      const crc = Buffer.alloc(4);
+      crc.writeUInt32BE(crc32(Buffer.concat([t, data])), 0);
+      return Buffer.concat([len, t, data, crc]);
+    };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(w, 0);
+    ihdr.writeUInt32BE(h, 4);
+    ihdr[8] = 8;
+    ihdr[9] = 6;
+    const srcPng = Buffer.concat([
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      chunk("IHDR", ihdr),
+      chunk("IDAT", zlib.deflateSync(raw)),
+      chunk("IEND", Buffer.alloc(0)),
+    ]);
+    const srcDataUrl = `data:image/png;base64,${srcPng.toString("base64")}`;
+
+    const outDataUrl = kp4SigImg.normalizeSignaturePngDataUrl(srcDataUrl);
+    assert.ok(outDataUrl && outDataUrl.startsWith("data:image/png;base64,"));
+    const outBuf = Buffer.from(outDataUrl.split(",")[1], "base64");
+    assert.strictEqual(outBuf.readUInt32BE(16), 465);
+    assert.strictEqual(outBuf.readUInt32BE(20), 216);
+
+    // Pastikan validSignature menerima hasil normalisasi
+    const valid = kp4Doc.validateSignatureDataUrl(outDataUrl);
+    assert.strictEqual(valid.valid, true);
   });
 
   it("DELETE /api/kp4/pengajuan/[id] tersedia, terbatas Admin/Super Admin, dan tombol Hapus Ajuan ada di Dashboard dan Pengaturan KP4", () => {
