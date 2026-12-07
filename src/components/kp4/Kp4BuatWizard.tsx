@@ -1060,7 +1060,19 @@ export function Kp4BuatWizard({
                 <strong>Template KP4 Terpilih Otomatis:</strong> {boot.activeTemplate.nama} &bull;{" "}
                 Kategori: <strong>{boot.templateCategoryLabel}</strong> (Format:{" "}
                 <code>{boot.activeTemplate.tipe.toUpperCase()}</code>) — disesuaikan ketat dengan{" "}
-                <code>status_kepegawaian</code> Anda (<strong>{emp.status_kepegawaian}</strong>).
+                <code>status_kepegawaian</code> Anda (<strong>{emp.status_kepegawaian}</strong>) &amp;{" "}
+                <code>jenis_peg</code> (
+                <strong>
+                  {signerRes?.employeeCategory === "DOSEN"
+                    ? "Dosen"
+                    : signerRes?.employeeCategory === "TENDIK"
+                      ? "Tenaga Kependidikan (Tendik)"
+                      : emp.jenis_peg || "-"}
+                </strong>
+                {signerRes?.ok && signerRes.signer
+                  ? ` · Atasan: ${signerRes.signer.nama_lengkap} (${signerRes.targetRoleLabel})`
+                  : ""}
+                ).
               </div>
             </div>
           ) : (
@@ -1549,6 +1561,8 @@ export function Kp4BuatWizard({
           pengajuan={activePengajuan}
           employeeName={emp.nama_lengkap || emp.nama || emp.nip}
           employeeNip={emp.nip}
+          employeeJenisPeg={emp.jenis_peg}
+          employeeStatusKepegawaian={emp.status_kepegawaian}
           signerRes={signerRes}
           migrationPending={boot.migrationPending}
           pengusulSigned={pengusulSigned}

@@ -140,7 +140,8 @@ function isKaprodiRoleText(text: string): boolean {
   return (
     /\bketua\s+program\s+studi\b/.test(s) ||
     /\bketua\s+prodi\b/.test(s) ||
-    /\bkaprodi\b/.test(s)
+    /\bkaprodi\b/.test(s) ||
+    /\bkps\b/.test(s)
   );
 }
 
@@ -175,8 +176,22 @@ function classifyManajerLeaderRole(text: string): "WAKIL_DIREKTUR" | "DIREKTUR" 
 
 export function detectEmployeeCategory(emp: DataUtamaEmployee): Kp4EmployeeCategory {
   const jenis = normalizeExactText(emp.jenis_peg || "");
-  if (jenis.includes("dosen") || jenis.includes("pendidik")) return "DOSEN";
-  if (jenis.includes("tendik") || jenis.includes("kependidikan")) return "TENDIK";
+  // Cek Tendik / Tenaga Kependidikan LEBIH DULU agar kata "kependidikan" tidak pernah
+  // salah cocok sebagai substring "pendidik" (Dosen).
+  if (/\b(tendik|kependidikan|tenaga\s+kependidikan)\b/.test(jenis) || jenis === "02") {
+    return "TENDIK";
+  }
+  if (/\b(dosen|pendidik|tenaga\s+pendidik|tenaga\s+pengajar)\b/.test(jenis) || jenis === "01") {
+    return "DOSEN";
+  }
+
+  const statusKep = normalizeExactText(emp.status_kepegawaian || "");
+  if (/\b(tendik|kependidikan)\b/.test(statusKep)) {
+    return "TENDIK";
+  }
+  if (/\b(dosen)\b/.test(statusKep)) {
+    return "DOSEN";
+  }
 
   const jab = normalizeExactText(emp.jabatan || "");
   if (
@@ -185,6 +200,33 @@ export function detectEmployeeCategory(emp: DataUtamaEmployee): Kp4EmployeeCateg
     return "DOSEN";
   }
   return "TENDIK";
+}
+
+function getTopLevelOrgType(unitEs2Raw: string): string {
+  const s = normalizeExactText(unitEs2Raw);
+  if (!s) return "";
+  if (/^(fakultas|sekolah)\b/.test(s)) return "fakultas";
+  if (/^direktorat\b/.test(s)) return "direktorat";
+  if (/^biro\b/.test(s)) return "biro";
+  if (/^lembaga\b/.test(s)) return "lembaga";
+  if (/^upt\b/.test(s)) return "upt";
+  return "";
+}
+
+function isValidOrgValue(raw: string): boolean {
+  const s = normalizeExactText(raw);
+  return Boolean(s && s !== "tidak ada" && s !== "belum diisi" && s !== "kosong");
+}
+
+function isTendikRowLevel(
+  row: Pick<AtasanTendikRow, "jabatan_level" | "jabatan" | "detail_tutam">,
+  expected: "SUPERVISOR" | "MANAJER"
+): boolean {
+  const lvl = String(row.jabatan_level || "").trim().toUpperCase();
+  if (lvl === expected) return true;
+  if (lvl && lvl !== expected) return false;
+  const combined = `${row.jabatan || ""} ${row.detail_tutam || ""}`;
+  return expected === "SUPERVISOR" ? isSupervisorRoleText(combined) : isManajerRoleText(combined);
 }
 
 function unitMatchesStrict(candidateUnit: string, targetUnit: string): boolean {
@@ -397,11 +439,14 @@ export function resolveKp4SignerFromData(
   const empEs4 = String(emp.unit_es_iv || "").trim();
 
   // =========================================================================
-  // 1. TENDIK — STAFF (non-pejabat) -> SUPERVISOR (match unit_es_ii + unit_es_iv)
+  // 1. TENDIK — STAFF (non-pejabat) -> SUPERVISOR (match unit_es_ii + unit_es_iv),
+  //    fallback MANAJER unit kerja yang sama jika unit tidak memiliki Supervisor.
   // =========================================================================
   if (tier === "TENDIK_STAFF") {
     const targetRoleLabel = "Supervisor";
-    if (!empEs2 || !empEs4) {
+    const hasEs4 = isValidOrgValue(empEs4);
+    const hasEs3 = isValidOrgValue(empEs3);
+    if (!empEs2 || (!hasEs4 && !hasEs3)) {
       return {
         ok: false,
         code: "MISSING_ORG_UNIT",
@@ -415,24 +460,43 @@ export function resolveKp4SignerFromData(
       };
     }
 
-    const fromTendik: Kp4SignerInfo[] = datasets.tendikRows
-      .filter((r) => {
-        if (r.aktif === false) return false;
-        if (cleanNipKey(r.nip) === selfNip) return false;
-        if (String(r.jabatan_level || "").toUpperCase() !== "SUPERVISOR") return false;
-        const unitMatch = unitMatchesStrict(r.unit_norm || r.unit_kerja || "", empEs4);
-        const es2Match = r.unit_es_ii ? unitEs2MatchesStrict(r.unit_es_ii, empEs2) : false;
-        return unitMatch && es2Match;
-      })
-      .map((r) => ({
-        nip: cleanNipKey(r.nip),
-        nama_lengkap: String(r.nama_lengkap || "").trim(),
-        jabatan: String(r.detail_tutam || r.jabatan || "Supervisor").trim(),
-        unit_kerja: String(r.unit_kerja || empEs4).trim(),
-        unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
-        level: "SUPERVISOR",
-        source: "atasan_langsung_tendik",
-      }));
+    const empOrgType = getTopLevelOrgType(empEs2);
+    const matchesEs2ForTendik = (rowEs2Raw: string | null | undefined, allowFacultyTutamHomebase: boolean): boolean => {
+      const rowEs2 = String(rowEs2Raw || "").trim();
+      if (!rowEs2) return allowFacultyTutamHomebase;
+      if (unitEs2MatchesStrict(rowEs2, empEs2)) return true;
+      // Izinkan khusus pejabat tugas tambahan ber-homebase Fakultas yang memimpin subbagian di Direktorat/Biro/UPT/Lembaga
+      if (allowFacultyTutamHomebase && empOrgType && empOrgType !== "fakultas") {
+        return getTopLevelOrgType(rowEs2) === "fakultas";
+      }
+      return false;
+    };
+
+    const findSupervisorFromTendik = (allowFacultyTutamHomebase: boolean): Kp4SignerInfo[] =>
+      !hasEs4
+        ? []
+        : datasets.tendikRows
+            .filter((r) => {
+              if (r.aktif === false) return false;
+              if (cleanNipKey(r.nip) === selfNip) return false;
+              if (!isTendikRowLevel(r, "SUPERVISOR")) return false;
+              const unitMatch = unitMatchesStrict(r.unit_norm || r.unit_kerja || "", empEs4);
+              return unitMatch && matchesEs2ForTendik(r.unit_es_ii, allowFacultyTutamHomebase);
+            })
+            .map((r) => ({
+              nip: cleanNipKey(r.nip),
+              nama_lengkap: String(r.nama_lengkap || "").trim(),
+              jabatan: String(r.detail_tutam || r.jabatan || "Supervisor").trim(),
+              unit_kerja: String(r.unit_kerja || empEs4).trim(),
+              unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
+              level: "SUPERVISOR",
+              source: "atasan_langsung_tendik",
+            }));
+
+    let fromTendik = findSupervisorFromTendik(false);
+    if (fromTendik.length === 0) {
+      fromTendik = findSupervisorFromTendik(true);
+    }
 
     if (fromTendik.length > 0) {
       return finalizeCandidates({
@@ -444,37 +508,114 @@ export function resolveKp4SignerFromData(
       });
     }
 
-    // Fallback: tabel atasan_langsung (semua pejabat tutam) dengan filter ketat unit_es_ii + unit_es_iv
-    const fromAtasan: Kp4SignerInfo[] = datasets.atasanRows
-      .filter((r) => {
-        if (r.aktif === false) return false;
-        if (cleanNipKey(r.nip) === selfNip) return false;
-        const roleText = `${r.detail_tutam || ""} ${r.jabatan || ""}`;
-        if (!isSupervisorRoleText(roleText)) return false;
-        const es2Match = unitEs2MatchesStrict(r.unit_es_ii_norm || r.unit_es_ii || "", empEs2);
-        if (!es2Match) return false;
-        const subMatch =
-          unitMatchesStrict(r.prodi_norm || r.prodi || "", empEs4) ||
-          unitMatchesStrict(r.unit_es_iii_norm || r.unit_es_iii || "", empEs4) ||
-          normalizeKp4OrgKey(roleText).includes(normalizeKp4OrgKey(empEs4));
-        return subMatch;
-      })
-      .map((r) => ({
-        nip: cleanNipKey(r.nip),
-        nama_lengkap: String(r.nama_lengkap || "").trim(),
-        jabatan: String(r.detail_tutam || r.jabatan || "Supervisor").trim(),
-        unit_kerja: String(r.prodi || r.unit_es_iii || empEs4).trim(),
-        unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
-        level: "SUPERVISOR",
-        source: "atasan_langsung",
-      }));
+    // Fallback 1: tabel atasan_langsung (Supervisor pada unit_es_ii + unit_es_iv yang sama)
+    const fromAtasan: Kp4SignerInfo[] = !hasEs4
+      ? []
+      : datasets.atasanRows
+          .filter((r) => {
+            if (r.aktif === false) return false;
+            if (cleanNipKey(r.nip) === selfNip) return false;
+            const roleText = `${r.detail_tutam || ""} ${r.jabatan || ""}`;
+            if (!isSupervisorRoleText(roleText)) return false;
+            const es2Match = unitEs2MatchesStrict(r.unit_es_ii_norm || r.unit_es_ii || "", empEs2);
+            if (!es2Match) return false;
+            const subMatch =
+              unitMatchesStrict(r.prodi_norm || r.prodi || "", empEs4) ||
+              unitMatchesStrict(r.unit_es_iii_norm || r.unit_es_iii || "", empEs4) ||
+              normalizeKp4OrgKey(roleText).includes(normalizeKp4OrgKey(empEs4));
+            return subMatch;
+          })
+          .map((r) => ({
+            nip: cleanNipKey(r.nip),
+            nama_lengkap: String(r.nama_lengkap || "").trim(),
+            jabatan: String(r.detail_tutam || r.jabatan || "Supervisor").trim(),
+            unit_kerja: String(r.prodi || r.unit_es_iii || empEs4).trim(),
+            unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
+            level: "SUPERVISOR",
+            source: "atasan_langsung",
+          }));
+
+    if (fromAtasan.length > 0) {
+      return finalizeCandidates({
+        candidates: fromAtasan,
+        employeeCategory: category,
+        employeeTier: tier,
+        targetRoleLabel,
+        unitContextLabel: `${empEs4} (${empEs2})`,
+      });
+    }
+
+    // Fallback 2: jika unit tidak memiliki Supervisor, cari Manajer pada unit_es_ii + (unit_es_iv / unit_es_iii) yang SAMA
+    const findSameUnitManajer = (): Kp4SignerInfo[] => {
+      const fromTendikMgr: Kp4SignerInfo[] = datasets.tendikRows
+        .filter((r) => {
+          if (r.aktif === false) return false;
+          if (cleanNipKey(r.nip) === selfNip) return false;
+          if (!isTendikRowLevel(r, "MANAJER")) return false;
+          if (!r.unit_es_ii || !unitEs2MatchesStrict(r.unit_es_ii, empEs2)) return false;
+          const rUnit = r.unit_norm || r.unit_kerja || "";
+          return (
+            (hasEs4 && unitMatchesStrict(rUnit, empEs4)) ||
+            (hasEs3 && unitMatchesStrict(rUnit, empEs3))
+          );
+        })
+        .map((r) => ({
+          nip: cleanNipKey(r.nip),
+          nama_lengkap: String(r.nama_lengkap || "").trim(),
+          jabatan: String(r.detail_tutam || r.jabatan || "Manajer").trim(),
+          unit_kerja: String(r.unit_kerja || empEs3 || empEs4).trim(),
+          unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
+          level: "MANAJER",
+          source: "atasan_langsung_tendik",
+        }));
+
+      if (fromTendikMgr.length > 0) return fromTendikMgr;
+
+      return datasets.atasanRows
+        .filter((r) => {
+          if (r.aktif === false) return false;
+          if (cleanNipKey(r.nip) === selfNip) return false;
+          const roleText = `${r.detail_tutam || ""} ${r.jabatan || ""}`;
+          if (!isManajerRoleText(roleText)) return false;
+          if (!unitEs2MatchesStrict(r.unit_es_ii_norm || r.unit_es_ii || "", empEs2)) return false;
+          return (
+            (hasEs4 &&
+              (unitMatchesStrict(r.prodi_norm || r.prodi || "", empEs4) ||
+                normalizeKp4OrgKey(roleText).includes(normalizeKp4OrgKey(empEs4)))) ||
+            (hasEs3 &&
+              (unitMatchesStrict(r.unit_es_iii_norm || r.unit_es_iii || "", empEs3) ||
+                unitMatchesStrict(r.prodi_norm || r.prodi || "", empEs3) ||
+                normalizeKp4OrgKey(roleText).includes(normalizeKp4OrgKey(empEs3))))
+          );
+        })
+        .map((r) => ({
+          nip: cleanNipKey(r.nip),
+          nama_lengkap: String(r.nama_lengkap || "").trim(),
+          jabatan: String(r.detail_tutam || r.jabatan || "Manajer").trim(),
+          unit_kerja: String(r.unit_es_iii || r.prodi || empEs3 || empEs4).trim(),
+          unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
+          level: "MANAJER",
+          source: "atasan_langsung",
+        }));
+    };
+
+    const manajerFallback = findSameUnitManajer();
+    if (manajerFallback.length > 0) {
+      return finalizeCandidates({
+        candidates: manajerFallback,
+        employeeCategory: category,
+        employeeTier: tier,
+        targetRoleLabel: "Manajer",
+        unitContextLabel: `${hasEs4 ? empEs4 : empEs3} (${empEs2})`,
+      });
+    }
 
     return finalizeCandidates({
-      candidates: fromAtasan,
+      candidates: [],
       employeeCategory: category,
       employeeTier: tier,
       targetRoleLabel,
-      unitContextLabel: `${empEs4} (${empEs2})`,
+      unitContextLabel: `${hasEs4 ? empEs4 : empEs3} (${empEs2})`,
     });
   }
 

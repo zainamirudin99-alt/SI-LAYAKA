@@ -192,7 +192,11 @@ export function classifyKp4TemplateCategory(
     s.includes("NON ASN") ||
     s.includes("NON-ASN") ||
     s.includes("NONASN") ||
+    s.includes("NON ANS") ||
+    s.includes("NON-ANS") ||
     s.includes("TETAP UNDIP") ||
+    s.includes("CALON PEGAWAI TETAP") ||
+    s.includes("PEGAWAI TETAP NON") ||
     s.includes("PTU") ||
     s.includes("PEGAWAI UNDIP") ||
     s.includes("CPTU");

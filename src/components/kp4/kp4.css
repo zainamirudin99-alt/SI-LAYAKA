@@ -581,6 +581,30 @@ body.theme-dark .kp4-badge-done {
   word-break: break-word;
 }
 
+.kp4-class-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.kp4-class-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: var(--kp4-card-bg);
+  border: 1px solid var(--kp4-border);
+}
+
+.kp4-class-pill strong {
+  color: var(--kp4-heading);
+  font-weight: 700;
+}
+
 .kp4-doc-action-bar {
   display: flex;
   flex-wrap: wrap;

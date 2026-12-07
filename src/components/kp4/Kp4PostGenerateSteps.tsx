@@ -74,6 +74,8 @@ interface Kp4Step3PostGenerateProps {
   pengajuan: Kp4SubmissionRow;
   employeeName: string;
   employeeNip: string;
+  employeeJenisPeg?: string | null;
+  employeeStatusKepegawaian?: string | null;
   signerRes?: Kp4SignerResolution;
   migrationPending?: boolean;
   pengusulSigned: boolean;
@@ -95,6 +97,8 @@ export function Kp4Step3PostGenerate({
   pengajuan,
   employeeName,
   employeeNip,
+  employeeJenisPeg,
+  employeeStatusKepegawaian,
   signerRes,
   migrationPending,
   pengusulSigned,
@@ -154,6 +158,17 @@ export function Kp4Step3PostGenerate({
   const resolvedAtasanJabatan = signerRes?.signer?.jabatan || pengajuan.atasan_jabatan;
   const resolvedAtasanUnit = signerRes?.signer?.unit_kerja || pengajuan.atasan_unit;
   const canForwardAtasan = Boolean(signerRes?.ok && signerRes.signer);
+  const jenisLabel =
+    signerRes?.employeeCategory === "DOSEN"
+      ? "Dosen"
+      : signerRes?.employeeCategory === "TENDIK"
+        ? "Tenaga Kependidikan (Tendik)"
+        : employeeJenisPeg || "-";
+  const statusKepLabel =
+    employeeStatusKepegawaian ||
+    (pengajuan.kategori_template === "PNS" ? "PNS" : "Pegawai Tetap Undip Non ASN");
+  const templateCatLabel =
+    pengajuan.kategori_template === "PNS" ? "PNS" : "Pegawai Tetap Undip Non ASN";
 
   return (
     <section className="kp4-card">
@@ -205,6 +220,17 @@ export function Kp4Step3PostGenerate({
                       : "KP4 Pegawai Tetap Undip Non ASN")}
                 </strong>{" "}
                 &bull; Diperbarui: <strong>{formatIdDateTime(docVersionTs)}</strong>
+              </div>
+              <div className="kp4-class-pills">
+                <span className="kp4-class-pill">
+                  Jenis Pegawai: <strong>{jenisLabel}</strong>
+                </span>
+                <span className="kp4-class-pill">
+                  Status Data Utama: <strong>{statusKepLabel}</strong>
+                </span>
+                <span className="kp4-class-pill">
+                  Kategori Template: <strong>{templateCatLabel}</strong>
+                </span>
               </div>
             </div>
           </div>

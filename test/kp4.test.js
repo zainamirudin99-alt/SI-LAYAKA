@@ -580,6 +580,94 @@ describe("KP4 — Penentuan Atasan & Penandatangan Otomatis (6 Tier Tendik & Dos
     assert.strictEqual(ambig.code, "AMBIGUOUS");
     assert.strictEqual(ambig.candidates.length, 2);
   });
+
+  it("Tenaga Kependidikan tidak pernah salah terdeteksi sebagai Dosen (Kaprodi) & menghormati fallback Manajer unit sama", () => {
+    // Regresi bug substring "kependidikan" mengandung "pendidik"
+    assert.strictEqual(
+      signer.detectEmployeeCategory({
+        nip: "H.7.199505032024052001",
+        jenis_peg: "Tenaga Kependidikan",
+        status_kepegawaian: "Pegawai Undip Non ASN",
+        jabatan: "Pengadministrasi Data dan Informasi",
+      }),
+      "TENDIK"
+    );
+    assert.strictEqual(
+      signer.detectEmployeeCategory({
+        nip: "199001012018011001",
+        jenis_peg: "Tenaga Pendidik",
+        status_kepegawaian: "PNS",
+        jabatan: "Lektor",
+      }),
+      "DOSEN"
+    );
+
+    const ds = {
+      tendikRows: [
+        {
+          nip: "198201012006012001",
+          nama_lengkap: "Siti Supervisor Pengembangan Kompetensi",
+          jabatan: "Supervisor Pengembangan Kompetensi",
+          jabatan_level: "SUPERVISOR",
+          unit_es_ii: "Direktorat Organisasi dan Sumber Daya Manusia",
+          unit_kerja: "Pengembangan Kompetensi",
+          unit_norm: "pengembangan kompetensi",
+          aktif: true,
+        },
+        {
+          nip: "197701012002011001",
+          nama_lengkap: "Hendra Manajer Evaluasi",
+          jabatan: "Manajer Evaluasi dan Pengembangan Karier",
+          jabatan_level: "MANAJER",
+          unit_es_ii: "Direktorat Organisasi dan Sumber Daya Manusia",
+          unit_kerja: "Evaluasi dan Pengembangan Karier",
+          unit_norm: "evaluasi dan pengembangan karier",
+          aktif: true,
+        },
+      ],
+      dosenRows: [],
+      atasanRows: [],
+      pimpinanRows: [],
+    };
+
+    const resSup = signer.resolveKp4SignerFromData(
+      {
+        nip: "H.7.199505032024052001",
+        nama_lengkap: "Hikmia Rahadini Pradipta, S.I.P.",
+        jenis_peg: "Tenaga Kependidikan",
+        status_kepegawaian: "Pegawai Undip Non ASN",
+        jabatan: "Pengadministrasi Data dan Informasi",
+        unit_es_ii: "Direktorat Organisasi dan Sumber Daya Manusia",
+        unit_es_iii: "Evaluasi dan Pengembangan Karier",
+        unit_es_iv: "Pengembangan Kompetensi",
+      },
+      ds
+    );
+    assert.strictEqual(resSup.ok, true);
+    assert.strictEqual(resSup.employeeCategory, "TENDIK");
+    assert.strictEqual(resSup.employeeTier, "TENDIK_STAFF");
+    assert.strictEqual(resSup.targetRoleLabel, "Supervisor");
+    assert.strictEqual(resSup.signer.nip, "198201012006012001");
+
+    // Jika subbagian tidak punya Supervisor, fallback ke Manajer di unit_es_ii + unit_es_iii yang sama
+    const resMgr = signer.resolveKp4SignerFromData(
+      {
+        nip: "H.7.199901012025011001",
+        nama_lengkap: "Staff Tanpa Supervisor",
+        jenis_peg: "Tenaga Kependidikan",
+        status_kepegawaian: "Calon Pegawai Tetap Undip NON ASN",
+        jabatan: "Pengadministrasi Umum",
+        unit_es_ii: "Direktorat Organisasi dan Sumber Daya Manusia",
+        unit_es_iii: "Evaluasi dan Pengembangan Karier",
+        unit_es_iv: "Subbagian Tanpa Supervisor",
+      },
+      ds
+    );
+    assert.strictEqual(resMgr.ok, true);
+    assert.strictEqual(resMgr.employeeCategory, "TENDIK");
+    assert.strictEqual(resMgr.targetRoleLabel, "Manajer");
+    assert.strictEqual(resMgr.signer.nip, "197701012002011001");
+  });
 });
 
 describe("KP4 — Validasi Form Gender, Perubahan Data, Google Drive & Template PNS/PTU", () => {
@@ -805,8 +893,10 @@ describe("KP4 — Validasi Form Gender, Perubahan Data, Google Drive & Template 
     assert.strictEqual(constants.classifyKp4TemplateCategory("PNS"), "PNS");
     assert.strictEqual(constants.classifyKp4TemplateCategory("CPNS"), "PNS");
     assert.strictEqual(constants.classifyKp4TemplateCategory("Pegawai Tetap Undip"), "PTU");
+    assert.strictEqual(constants.classifyKp4TemplateCategory("Pegawai Tetap NonASN"), "PTU");
     assert.strictEqual(constants.classifyKp4TemplateCategory("Pegawai Undip Non ASN"), "PTU");
     assert.strictEqual(constants.classifyKp4TemplateCategory("Calon Pegawai Tetap Undip NON ASN"), "PTU");
+    assert.strictEqual(constants.classifyKp4TemplateCategory("Calon Pegawai Tetap Undip NON ANS"), "PTU");
     assert.strictEqual(constants.classifyKp4TemplateCategory(""), null);
   });
 });
