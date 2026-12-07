@@ -92,6 +92,446 @@ export interface Kp4TemplateRecord {
   source?: "templates" | "kp4_templates" | "builtin";
 }
 
+export interface ScannedKp4TemplatePlaceholderField {
+  key: string;
+  label: string;
+  inputType: "text" | "date" | "currency";
+}
+
+export interface ScannedKp4TemplateInfo {
+  allKeys: string[];
+  loopNames: string[];
+  bracketWarnings: string[];
+  extraInputFields: ScannedKp4TemplatePlaceholderField[];
+  source: "gdocs_txt" | "docx_xml" | "gas_scan" | "builtin" | "none";
+}
+
+const KP4_SIGNATURE_OR_MEDIA_KEY_RE =
+  /(^|_)(ttd|tanda_tangan|signature|foto|pas_foto|photo|pasfoto|qr)($|_)/i;
+
+const KNOWN_KP4_AUTO_OR_STANDARD_KEYS: ReadonlySet<string> = new Set([
+  // Identitas & kepegawaian (auto dari data_utama)
+  "tahun",
+  "kategori_template",
+  "nama_lengkap",
+  "nama",
+  "nama_pegawai",
+  "nip",
+  "nppu",
+  "nupk",
+  "nip_nppu",
+  "nip_pegawai",
+  "nik",
+  "tmp_lhr",
+  "tempat_lahir",
+  "tgl_lhr",
+  "tanggal_lahir",
+  "tempat_tanggal_lahir",
+  "ttl",
+  "jns_kel",
+  "jenis_kelamin",
+  "agama",
+  "jenis_peg",
+  "jenis_pegawai",
+  "status_kepegawaian",
+  "status_pegawai",
+  "tmt_pengangkatan",
+  "tmt_cpns",
+  "tmt_gol",
+  "tmt_golongan",
+  "tmt_awal_bekerja_di_undip",
+  "pendidikan",
+  "jurusan",
+  "no_hp",
+  "nomor_telepon",
+  "pangkat",
+  "golongan",
+  "gol",
+  "pangkat_golongan",
+  "pangkat_gol",
+  "jabatan",
+  "jenis_jab",
+  "unit_es_ii",
+  "unit_es_iii",
+  "unit_es_iv",
+  "unit_kerja",
+  "unit",
+  "fakultas",
+  "instansi",
+  "status_menikah",
+  "status_perkawinan",
+  "alamat",
+  "alamat_lengkap",
+  "alamat_tempat_tinggal",
+  "tempat_tinggal",
+  // Form standar Tahap 2 (MKG, gaji, sampingan, pensiun, kota/tanggal)
+  "masa_kerja_tahun",
+  "mkg_tahun",
+  "mk_tahun",
+  "tahun_mkg",
+  "tahun_masa_kerja",
+  "mkg_th",
+  "mkg_thn",
+  "masa_kerja_bulan",
+  "mkg_bulan",
+  "mk_bulan",
+  "bulan_mkg",
+  "bulan_masa_kerja",
+  "mkg_bln",
+  "masa_kerja_golongan",
+  "mkg",
+  "masa_kerja",
+  "gaji_pokok",
+  "gaji",
+  "gaji_pokok_terakhir",
+  "tmt_gaji",
+  "tmt_gaji_pokok",
+  "mulai_gaji",
+  "mulai_gaji_pokok",
+  "tmt_mulai_gaji",
+  "tanggal_mulai_gaji",
+  "tgl_mulai_gaji",
+  "mulai",
+  "berlaku_mulai",
+  "dasar_gaji",
+  "peraturan_gaji",
+  "digaji_menurut",
+  "pekerjaan_sampingan",
+  "jabatan_sampingan",
+  "kerja_sampingan",
+  "pekerjaan_lain",
+  "bekerja_pula_sebagai",
+  "sebagai",
+  "penghasilan_sampingan",
+  "penghasilan_tambahan",
+  "besar_penghasilan_sampingan",
+  "gaji_pensiun",
+  "penghasilan_pensiun",
+  "pensiun",
+  "pensiun_janda",
+  // Keluarga & loop item fields
+  "nama_pasangan",
+  "nama_suami_istri",
+  "tmp_lhr_pasangan",
+  "tempat_lahir_pasangan",
+  "tgl_lhr_pasangan",
+  "tanggal_lahir_pasangan",
+  "ttl_pasangan",
+  "pekerjaan_pasangan",
+  "penghasilan_pasangan",
+  "tgl_menikah",
+  "tanggal_menikah",
+  "tgl_kawin",
+  "tanggal_perkawinan",
+  "tgl_perkawinan",
+  "nip_pasangan",
+  "instansi_pasangan",
+  "jumlah_anak",
+  "anak",
+  "daftar_anak",
+  "keluarga",
+  "susunan_keluarga",
+  "daftar_keluarga",
+  "anggota_keluarga",
+  "tanggungan",
+  "data_keluarga",
+  "no",
+  "nama_keluarga",
+  "nama_anggota",
+  "nama_istri_suami_anak",
+  "hubungan",
+  "relasi",
+  "tgl_lahir",
+  "kelahiran",
+  "umur",
+  "usia",
+  "kelahiran_umur",
+  "tgl_lahir_umur",
+  "tanggal_lahir_umur",
+  "perkawinan",
+  "pekerjaan",
+  "pekerjaan_sekolah",
+  "sekolah",
+  "pendidikan_atau_pekerjaan",
+  "status",
+  "status_kode",
+  "status_anak",
+  "status_keluarga",
+  "ket",
+  "keterangan",
+  "ditanggung",
+  // Tanggal, kota & atasan langsung
+  "kota",
+  "kota_ttd",
+  "kota_surat",
+  "tempat",
+  "tempat_ttd",
+  "tempat_surat",
+  "lokasi",
+  "tanggal_surat",
+  "tgl_surat",
+  "tanggal",
+  "tanggal_ttd",
+  "tgl_ttd",
+  "tgl_buat",
+  "tanggal_buat",
+  "today",
+  "pimpinan_unit_kerja",
+  "jabatan_pimpinan",
+  "jabatan_pimpinan_unit_kerja",
+  "atasan_jabatan",
+  "jabatan_atasan",
+  "jabatan_atasan_langsung",
+  "jabatan_pejabat",
+  "nama_pimpinan",
+  "nama_pimpinan_unit_kerja",
+  "pimpinan_nama",
+  "atasan_nama",
+  "nama_atasan",
+  "nama_atasan_langsung",
+  "nama_pejabat",
+  "pejabat_nama",
+  "nip_pimpinan",
+  "nppu_pimpinan",
+  "nip_nppu_pimpinan",
+  "nip_nppu_atasan",
+  "atasan_nip",
+  "nip_atasan",
+  "nip_atasan_langsung",
+  "nppu_atasan",
+  "nip_pejabat",
+  "atasan_unit",
+  "unit_atasan",
+  "unit_pimpinan",
+  "ttd_pengusul",
+  "ttd_pegawai",
+  "tanda_tangan_pegawai",
+  "ttd_atasan",
+  "ttd_atasan_langsung",
+  "ttd",
+  "signature",
+  "foto",
+  "pas_foto",
+]);
+
+function formatPlaceholderLabel(key: string): string {
+  return String(key || "")
+    .replace(/[_.-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function inferPlaceholderInputType(key: string): "text" | "date" | "currency" {
+  const lower = key.toLowerCase();
+  if (/^(tgl|tmt|tanggal|mulai)_|_(tgl|tmt|tanggal)$/.test(lower)) return "date";
+  if (/(gaji|penghasilan|tunjangan|nominal|honor|upah)/.test(lower)) return "currency";
+  return "text";
+}
+
+function isIndexedFamilyKey(key: string): boolean {
+  return /^(anak|keluarga|susunan_keluarga|anggota)_\d+_/i.test(key);
+}
+
+/**
+ * Mengekstrak daftar placeholder {{...}}, loop tabel {{#...}}, serta peringatan
+ * penulisan kurung siku [...] (seperti [pimpinan_unit_kerja]) dari teks template KP4.
+ */
+export function extractPlaceholdersFromTemplateText(
+  rawText: string,
+  source: ScannedKp4TemplateInfo["source"] = "gdocs_txt"
+): ScannedKp4TemplateInfo {
+  const text = String(rawText || "");
+  const allKeysSet = new Set<string>();
+  const loopNamesSet = new Set<string>();
+  const bracketWarningsSet = new Set<string>();
+
+  // 1. Loop markers {{#name}} atau {#name}
+  const loopRe = /\{\{?\s*#\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}?\}/g;
+  let lm: RegExpExecArray | null;
+  while ((lm = loopRe.exec(text)) !== null) {
+    if (lm[1]) loopNamesSet.add(lm[1].trim());
+  }
+
+  // 2. Placeholder {{ key }} (termasuk variasi dengan filter "| ..." atau dropdown "[...]")
+  const tagRe = /\{\{\s*([^{}]+?)\s*\}\}/g;
+  let tm: RegExpExecArray | null;
+  while ((tm = tagRe.exec(text)) !== null) {
+    const rawExpr = String(tm[1] || "").trim();
+    if (!rawExpr) continue;
+    if (rawExpr.startsWith("#") || rawExpr.startsWith("/") || rawExpr.startsWith("^")) continue;
+    if (/^set\s+/i.test(rawExpr)) continue;
+
+    // Ambil identifier utama sebelum filter "|" atau dropdown "[...]"
+    const baseSegment = rawExpr.split("|")[0].trim().replace(/\s*\[[^\]]*\]$/, "").trim();
+    if (/^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/.test(baseSegment)) {
+      allKeysSet.add(baseSegment);
+    }
+  }
+
+  // 3. Deteksi potensi placeholder kurung siku tunggal seperti [pimpinan_unit_kerja]
+  //    (hanya snake_case dengan underscore agar tidak menangkap teks biasa seperti [1] / [OPSIONAL])
+  const bracketRe = /\[([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\]/g;
+  let bm: RegExpExecArray | null;
+  while ((bm = bracketRe.exec(text)) !== null) {
+    if (bm[1] && bm[1].length <= 48) {
+      bracketWarningsSet.add(bm[1]);
+    }
+  }
+
+  const allKeys = Array.from(allKeysSet);
+  const extraInputFields: ScannedKp4TemplatePlaceholderField[] = [];
+  const seenExtraLower = new Set<string>();
+
+  for (const key of allKeys) {
+    const lower = key.toLowerCase();
+    if (
+      KNOWN_KP4_AUTO_OR_STANDARD_KEYS.has(lower) ||
+      KP4_SIGNATURE_OR_MEDIA_KEY_RE.test(lower) ||
+      loopNamesSet.has(key) ||
+      loopNamesSet.has(lower) ||
+      isIndexedFamilyKey(lower) ||
+      seenExtraLower.has(lower)
+    ) {
+      continue;
+    }
+    seenExtraLower.add(lower);
+    extraInputFields.push({
+      key,
+      label: formatPlaceholderLabel(key),
+      inputType: inferPlaceholderInputType(key),
+    });
+  }
+
+  return {
+    allKeys,
+    loopNames: Array.from(loopNamesSet),
+    bracketWarnings: Array.from(bracketWarningsSet),
+    extraInputFields,
+    source,
+  };
+}
+
+const TEMPLATE_SCAN_CACHE = new Map<string, { expiresAt: number; info: ScannedKp4TemplateInfo }>();
+const TEMPLATE_SCAN_TTL_MS = 2 * 60 * 1000;
+
+export async function scanKp4TemplatePlaceholders(
+  db: SupabaseClient | null,
+  template: Kp4TemplateRecord | null | undefined
+): Promise<ScannedKp4TemplateInfo> {
+  const empty: ScannedKp4TemplateInfo = {
+    allKeys: [],
+    loopNames: [],
+    bracketWarnings: [],
+    extraInputFields: [],
+    source: template?.tipe === "builtin" ? "builtin" : "none",
+  };
+  if (!template || template.tipe === "builtin") return empty;
+
+  const cacheKey = `${template.id || ""}|${template.tipe}|${template.file_id || template.storage_path || ""}`;
+  const cached = TEMPLATE_SCAN_CACHE.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.info;
+  }
+
+  let result: ScannedKp4TemplateInfo = empty;
+
+  if (template.tipe === "docx") {
+    try {
+      const buf = await fetchCustomTemplateBuffer(db, template);
+      if (buf) {
+        const zip = new PizZip(buf);
+        cleanKp4WordXmlBraces(zip);
+        const xmlFiles = Object.keys(zip.files).filter((name) =>
+          /^word\/(document|header\d*|footer\d*)\.xml$/i.test(name)
+        );
+        const combinedText = xmlFiles
+          .map((name) => {
+            const raw = zip.file(name)?.asText() || "";
+            return raw.replace(/<[^>]+>/g, " ");
+          })
+          .join("\n");
+        result = extractPlaceholdersFromTemplateText(combinedText, "docx_xml");
+      }
+    } catch {
+      // Non-fatal fallback
+    }
+  } else if (template.tipe === "gdocs" && template.file_id) {
+    const cleanId = extractCleanGoogleFileId(template.file_id);
+    if (cleanId) {
+      // 1. Fast direct export?format=txt
+      const ctrl = new AbortController();
+      const timeout = setTimeout(() => ctrl.abort(), 4500);
+      try {
+        const res = await fetch(
+          `https://docs.google.com/document/d/${encodeURIComponent(cleanId)}/export?format=txt`,
+          {
+            redirect: "follow",
+            signal: ctrl.signal,
+            headers: { "User-Agent": BROWSER_USER_AGENT },
+          }
+        );
+        clearTimeout(timeout);
+        if (res.ok) {
+          const txt = await res.text();
+          if (txt && !/^<!DOCTYPE html/i.test(txt.trim())) {
+            result = extractPlaceholdersFromTemplateText(txt, "gdocs_txt");
+          }
+        }
+      } catch {
+        clearTimeout(timeout);
+      }
+
+      // 2. Fallback GAS scanTemplateFormulas bila dokumen private
+      if (result.allKeys.length === 0 && process.env.GOOGLE_SCRIPT_URL) {
+        const gasCtrl = new AbortController();
+        const gasTimeout = setTimeout(() => gasCtrl.abort(), 5500);
+        try {
+          const gasRes = await fetch(process.env.GOOGLE_SCRIPT_URL, {
+            method: "POST",
+            redirect: "follow",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              method: "scanTemplateFormulas",
+              params: [crypto.randomUUID(), cleanId],
+              remoteSession: {
+                id: crypto.randomUUID(),
+                data: { nip: "system", nama_lengkap: "System", role: "admin" },
+              },
+            }),
+            signal: gasCtrl.signal,
+          });
+          clearTimeout(gasTimeout);
+          if (gasRes.ok) {
+            const json = (await gasRes.json().catch(() => null)) as {
+              success?: boolean;
+              variables?: string[];
+              tags?: string[];
+            } | null;
+            const rawVars = Array.isArray(json?.variables)
+              ? json.variables
+              : Array.isArray(json?.tags)
+                ? json.tags
+                : [];
+            if (rawVars.length > 0) {
+              const synthetic = rawVars.map((v) => `{{${String(v || "").trim()}}}`).join(" ");
+              result = extractPlaceholdersFromTemplateText(synthetic, "gas_scan");
+            }
+          }
+        } catch {
+          clearTimeout(gasTimeout);
+        }
+      }
+    }
+  }
+
+  TEMPLATE_SCAN_CACHE.set(cacheKey, {
+    expiresAt: Date.now() + TEMPLATE_SCAN_TTL_MS,
+    info: result,
+  });
+  return result;
+}
+
 const MAX_SIGNATURE_BYTES = 260 * 1024;
 const PNG_SIGNATURE_MAGIC = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
@@ -202,13 +642,59 @@ function formatOptionalDateId(dateInput?: string | null): string {
   return trimmed;
 }
 
+function nonEmptyOrDash(val: unknown): string {
+  const s = String(val ?? "").trim();
+  if (!s || s.toLowerCase() === "undefined" || s.toLowerCase() === "null") {
+    return "-";
+  }
+  return s;
+}
+
+function computeAgeYears(dateInput?: string | null): number | null {
+  const trimmed = String(dateInput || "").trim();
+  if (!trimmed) return null;
+  const isoMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  let year: number;
+  let month: number;
+  let day: number;
+  if (isoMatch) {
+    year = Number(isoMatch[1]);
+    month = Number(isoMatch[2]);
+    day = Number(isoMatch[3]);
+  } else {
+    const parsed = new Date(trimmed);
+    if (Number.isNaN(parsed.getTime())) return null;
+    year = parsed.getUTCFullYear();
+    month = parsed.getUTCMonth() + 1;
+    day = parsed.getUTCDate();
+  }
+  if (!year || year < 1900 || year > 2100) return null;
+  const now = new Date();
+  let age = now.getUTCFullYear() - year;
+  const mDiff = now.getUTCMonth() + 1 - month;
+  if (mDiff < 0 || (mDiff === 0 && now.getUTCDate() < day)) {
+    age -= 1;
+  }
+  return age >= 0 && age <= 120 ? age : null;
+}
+
+function getChildStatusCode(statusAnak?: string | null): string {
+  const s = String(statusAnak || "").trim().toLowerCase();
+  if (s.includes("tiri") || s === "at") return "AT";
+  if (s.includes("angkat") || s === "aa") return "AA";
+  return "AK";
+}
+
 export function buildKp4DocumentModel(
   record: Kp4PengajuanDocRecord,
   signatures: {
     pengusulDataUrl?: string | null;
     atasanDataUrl?: string | null;
   },
-  extraProfile?: Kp4EmployeeExtraProfile
+  extraProfile?: Kp4EmployeeExtraProfile,
+  opts?: {
+    templatePlaceholderKeys?: string[];
+  }
 ): {
   pdfInput: Kp4PdfDocumentInput;
   placeholders: Record<string, unknown>;
@@ -219,20 +705,21 @@ export function buildKp4DocumentModel(
   const tglLhrRaw = String(extraProfile?.tgl_lhr ?? record.tgl_lhr ?? "").trim();
   const tglLhr = formatOptionalDateId(tglLhrRaw);
   const ttl = [tmpLhr, tglLhr].filter(Boolean).join(", ") || "-";
-  const agama = String(extraProfile?.agama ?? record.agama ?? "-").trim() || "-";
-  const statusMenikah =
-    String(extra.status_perkawinan || extraProfile?.status_menikah || record.status_menikah || "-")
-      .trim() || "-";
-  const alamat =
-    String(extra.alamat || extraProfile?.alamat || record.alamat || "-").trim() || "-";
+  const agama = nonEmptyOrDash(extraProfile?.agama ?? record.agama);
+  const statusMenikah = nonEmptyOrDash(
+    extra.status_perkawinan || extraProfile?.status_menikah || record.status_menikah
+  );
+  const alamat = nonEmptyOrDash(extra.alamat || extraProfile?.alamat || record.alamat);
   const pangkatGol =
     [record.pangkat, record.golongan].filter((x) => String(x || "").trim()).join(" / ") || "-";
   const unitKerja =
     [record.unit_es_iv, record.unit_es_iii, record.unit_es_ii]
       .filter((x) => String(x || "").trim())
       .join(" — ") || "-";
+
   const rawPasangan =
     extra.pasangan && String(extra.pasangan.nama || "").trim() ? extra.pasangan : null;
+  const pasanganRawTglLhr = rawPasangan ? String(rawPasangan.tgl_lhr || "").trim() : "";
   const pasangan: Kp4PasanganData | null = rawPasangan
     ? {
         ...rawPasangan,
@@ -241,27 +728,44 @@ export function buildKp4DocumentModel(
         penghasilan: rawPasangan.penghasilan
           ? formatOptionalMixedIncome(rawPasangan.penghasilan)
           : "",
+        ditanggung: rawPasangan.ditanggung !== false,
       }
     : null;
-  const anak: Kp4AnakItem[] = Array.isArray(extra.anak)
-    ? extra.anak
-        .filter((a) => a && String(a.nama || "").trim())
-        .map((a) => ({
-          ...a,
-          tgl_lhr: formatOptionalDateId(a.tgl_lhr),
-        }))
+
+  const rawAnakList = Array.isArray(extra.anak)
+    ? extra.anak.filter((a) => a && String(a.nama || "").trim())
     : [];
-  const kotaTtd = String(extra.kota_ttd || "Semarang").trim() || "Semarang";
+  const anak: Kp4AnakItem[] = rawAnakList.map((a) => ({
+    ...a,
+    tgl_lhr: formatOptionalDateId(a.tgl_lhr),
+  }));
+
+  const kotaTtd = nonEmptyOrDash(extra.kota_ttd || "Semarang");
   const tanggalSurat = formatDateId(extra.tanggal_surat || record.created_at);
-  const instansi = String(extra.instansi || "Universitas Diponegoro").trim();
+  const instansi = nonEmptyOrDash(extra.instansi || "Universitas Diponegoro");
+  const mkgTahun = nonEmptyOrDash(extra.masa_kerja_tahun);
+  const mkgBulan = nonEmptyOrDash(extra.masa_kerja_bulan);
+  const masaKerjaGolongan =
+    mkgTahun !== "-" || mkgBulan !== "-"
+      ? `${mkgTahun === "-" ? "0" : mkgTahun} tahun ${mkgBulan === "-" ? "0" : mkgBulan} bulan`
+      : "-";
   const gajiPokok = formatRupiahForDocument(extra.gaji_pokok, "-");
+  const tmtGajiPokok = nonEmptyOrDash(
+    formatOptionalDateId(extra.tmt_gaji_pokok) || formatOptionalDateId(extraProfile?.tmt_gol)
+  );
+  const dasarGaji = nonEmptyOrDash(extra.dasar_gaji);
+  const pekerjaanSampingan = nonEmptyOrDash(extra.pekerjaan_sampingan);
   const penghasilanSampingan = formatRupiahForDocument(extra.penghasilan_sampingan, "-");
   const gajiPensiun = formatRupiahForDocument(extra.gaji_pensiun, "-");
-  const nik = String(extra.nik || "-").trim() || "-";
+  const nik = nonEmptyOrDash(extra.nik);
   const tmtPengangkatan = formatOptionalDateId(extraProfile?.tmt_pengangkatan) || "-";
   const tmtGol = formatOptionalDateId(extraProfile?.tmt_gol) || "-";
   const tmtUndip = formatOptionalDateId(extraProfile?.tmt_awal_bekerja_di_undip) || "-";
-  const noHp = String(extraProfile?.no_hp || extraProfile?.nomor_telepon || "-").trim() || "-";
+  const noHp = nonEmptyOrDash(extraProfile?.no_hp || extraProfile?.nomor_telepon);
+  const atasanNama = nonEmptyOrDash(record.atasan_nama);
+  const atasanNip = nonEmptyOrDash(record.atasan_nip);
+  const atasanJabatan = nonEmptyOrDash(record.atasan_jabatan || "Atasan Langsung");
+  const atasanUnit = nonEmptyOrDash(record.atasan_unit || record.unit_es_ii);
   const filenameBase =
     record.dokumen_filename_base ||
     buildKp4FilenameBase(record.nama_lengkap, record.nip, record.tahun);
@@ -273,69 +777,227 @@ export function buildKp4DocumentModel(
     nip: record.nip,
     nik,
     tempatTanggalLahir: ttl,
-    jenisKelamin: String(record.jns_kel || "-"),
+    jenisKelamin: nonEmptyOrDash(record.jns_kel),
     agama,
-    statusKepegawaian: String(record.status_kepegawaian || record.kategori_template),
+    statusKepegawaian: nonEmptyOrDash(record.status_kepegawaian || record.kategori_template),
     pangkatGolongan: pangkatGol,
-    jabatan: String(record.jabatan || "-"),
+    jabatan: nonEmptyOrDash(record.jabatan),
     unitKerja,
     instansi,
     statusMenikah,
     alamat,
+    masaKerjaGolongan,
     gajiPokok,
+    tmtGajiPokok,
+    pekerjaanSampingan,
     penghasilanSampingan,
     gajiPensiun,
     pasangan,
     anak,
     kotaTtd,
     tanggalSurat,
-    atasanNama: String(record.atasan_nama || "-"),
-    atasanNip: String(record.atasan_nip || "-"),
-    atasanJabatan: String(record.atasan_jabatan || "Atasan Langsung"),
-    atasanUnit: String(record.atasan_unit || record.unit_es_ii || "-"),
+    atasanNama,
+    atasanNip,
+    atasanJabatan,
+    atasanUnit,
     ttdPengusulDataUrl: signatures.pengusulDataUrl || null,
     ttdAtasanDataUrl: signatures.atasanDataUrl || null,
     verificationHash: record.dokumen_sha256 || null,
   };
 
-  const anakLoop = anak.map((c, idx) => ({
-    no: String(idx + 1),
-    nama: c.nama,
-    tmp_lhr: c.tmp_lhr || "-",
-    tgl_lhr: c.tgl_lhr || "-",
-    ttl: [c.tmp_lhr, c.tgl_lhr].filter(Boolean).join(", ") || "-",
-    status_anak: c.status_anak || "Anak Kandung",
-    pendidikan_atau_pekerjaan: c.pendidikan_atau_pekerjaan || "-",
-    ditanggung: c.ditanggung ? "Ya" : "Tidak",
-  }));
+  const anakLoop = rawAnakList.map((rawChild, idx) => {
+    const formattedBirth = formatOptionalDateId(rawChild.tgl_lhr) || "-";
+    const age = computeAgeYears(rawChild.tgl_lhr);
+    const ageLabel = age !== null ? `${age} th` : "-";
+    const kelahiranUmur =
+      formattedBirth !== "-" && age !== null
+        ? `${formattedBirth} (${age} th)`
+        : formattedBirth;
+    const statusFull = rawChild.status_anak || "Anak Kandung";
+    const statusKode = getChildStatusCode(statusFull);
+    const pekerjaan = nonEmptyOrDash(rawChild.pendidikan_atau_pekerjaan);
+    const ketTanggungan = rawChild.ditanggung ? "Tanggungan" : "Bukan Tanggungan";
+    return {
+      no: String(idx + 1),
+      nama: nonEmptyOrDash(rawChild.nama),
+      nama_keluarga: nonEmptyOrDash(rawChild.nama),
+      nama_anggota: nonEmptyOrDash(rawChild.nama),
+      nama_istri_suami_anak: nonEmptyOrDash(rawChild.nama),
+      hubungan: statusFull,
+      relasi: statusFull,
+      tmp_lhr: nonEmptyOrDash(rawChild.tmp_lhr),
+      tempat_lahir: nonEmptyOrDash(rawChild.tmp_lhr),
+      tgl_lhr: formattedBirth,
+      tgl_lahir: formattedBirth,
+      tanggal_lahir: formattedBirth,
+      kelahiran: formattedBirth,
+      umur: ageLabel,
+      usia: ageLabel,
+      kelahiran_umur: kelahiranUmur,
+      tgl_lahir_umur: kelahiranUmur,
+      tanggal_lahir_umur: kelahiranUmur,
+      ttl: [rawChild.tmp_lhr, formattedBirth !== "-" ? formattedBirth : ""].filter(Boolean).join(", ") || "-",
+      tgl_perkawinan: "-",
+      tanggal_perkawinan: "-",
+      tgl_kawin: "-",
+      tgl_menikah: "-",
+      tanggal_menikah: "-",
+      perkawinan: "-",
+      pekerjaan,
+      pekerjaan_sekolah: pekerjaan,
+      sekolah: pekerjaan,
+      pendidikan_atau_pekerjaan: pekerjaan,
+      status: statusKode,
+      status_kode: statusKode,
+      status_anak: statusFull,
+      status_keluarga: statusKode,
+      ket: ketTanggungan,
+      keterangan: ketTanggungan,
+      tanggungan: ketTanggungan,
+      ditanggung: rawChild.ditanggung ? "Ya" : "Tidak",
+    };
+  });
+
+  // Loop terpadu Susunan Keluarga (Suami/Istri + Anak) sesuai tabel 12.c KP4 resmi
+  const keluargaRows: Array<Record<string, string>> = [];
+  if (pasangan && pasangan.nama) {
+    const pBirth = pasangan.tgl_lhr || "-";
+    const pAge = computeAgeYears(pasanganRawTglLhr);
+    const pAgeLabel = pAge !== null ? `${pAge} th` : "-";
+    const pKelahiranUmur = pBirth !== "-" && pAge !== null ? `${pBirth} (${pAge} th)` : pBirth;
+    const pNikah = nonEmptyOrDash(pasangan.tgl_menikah);
+    const pKerja = nonEmptyOrDash(pasangan.pekerjaan);
+    const pKet = pasangan.ditanggung !== false ? "Tanggungan" : "Bukan Tanggungan";
+    const empGender = String(record.jns_kel || "").trim().toUpperCase();
+    const spouseRelation = empGender.startsWith("P") ? "Suami" : empGender.startsWith("L") ? "Istri" : "Suami/Istri";
+    keluargaRows.push({
+      no: "1",
+      nama: nonEmptyOrDash(pasangan.nama),
+      nama_keluarga: nonEmptyOrDash(pasangan.nama),
+      nama_anggota: nonEmptyOrDash(pasangan.nama),
+      nama_istri_suami_anak: nonEmptyOrDash(pasangan.nama),
+      hubungan: spouseRelation,
+      relasi: spouseRelation,
+      tmp_lhr: nonEmptyOrDash(pasangan.tmp_lhr),
+      tempat_lahir: nonEmptyOrDash(pasangan.tmp_lhr),
+      tgl_lhr: pBirth,
+      tgl_lahir: pBirth,
+      tanggal_lahir: pBirth,
+      kelahiran: pBirth,
+      umur: pAgeLabel,
+      usia: pAgeLabel,
+      kelahiran_umur: pKelahiranUmur,
+      tgl_lahir_umur: pKelahiranUmur,
+      tanggal_lahir_umur: pKelahiranUmur,
+      ttl: [pasangan.tmp_lhr, pBirth !== "-" ? pBirth : ""].filter(Boolean).join(", ") || "-",
+      tgl_perkawinan: pNikah,
+      tanggal_perkawinan: pNikah,
+      tgl_kawin: pNikah,
+      tgl_menikah: pNikah,
+      tanggal_menikah: pNikah,
+      perkawinan: pNikah,
+      pekerjaan: pKerja,
+      pekerjaan_sekolah: pKerja,
+      sekolah: pKerja,
+      pendidikan_atau_pekerjaan: pKerja,
+      status: spouseRelation,
+      status_kode: spouseRelation,
+      status_anak: "-",
+      status_keluarga: spouseRelation,
+      ket: pKet,
+      keterangan: pKet,
+      tanggungan: pKet,
+      ditanggung: pasangan.ditanggung !== false ? "Ya" : "Tidak",
+    });
+  }
+  for (const childRow of anakLoop) {
+    keluargaRows.push({
+      ...childRow,
+      no: String(keluargaRows.length + 1),
+    });
+  }
+  if (keluargaRows.length === 0) {
+    keluargaRows.push({
+      no: "-",
+      nama: "-",
+      nama_keluarga: "-",
+      nama_anggota: "-",
+      nama_istri_suami_anak: "-",
+      hubungan: "-",
+      relasi: "-",
+      tmp_lhr: "-",
+      tempat_lahir: "-",
+      tgl_lhr: "-",
+      tgl_lahir: "-",
+      tanggal_lahir: "-",
+      kelahiran: "-",
+      umur: "-",
+      usia: "-",
+      kelahiran_umur: "-",
+      tgl_lahir_umur: "-",
+      tanggal_lahir_umur: "-",
+      ttl: "-",
+      tgl_perkawinan: "-",
+      tanggal_perkawinan: "-",
+      tgl_kawin: "-",
+      tgl_menikah: "-",
+      tanggal_menikah: "-",
+      perkawinan: "-",
+      pekerjaan: "-",
+      pekerjaan_sekolah: "-",
+      sekolah: "-",
+      pendidikan_atau_pekerjaan: "-",
+      status: "-",
+      status_kode: "-",
+      status_anak: "-",
+      status_keluarga: "-",
+      ket: "-",
+      keterangan: "-",
+      tanggungan: "-",
+      ditanggung: "-",
+    });
+  }
+
+  const indexedFamilyAliases: Record<string, string> = {};
+  for (let i = 0; i < 6; i += 1) {
+    const slot = keluargaRows[i];
+    const n = i + 1;
+    indexedFamilyAliases[`keluarga_${n}_no`] = slot?.no || "-";
+    indexedFamilyAliases[`keluarga_${n}_nama`] = slot?.nama || "-";
+    indexedFamilyAliases[`keluarga_${n}_tgl_lahir`] = slot?.kelahiran_umur || "-";
+    indexedFamilyAliases[`keluarga_${n}_tgl_perkawinan`] = slot?.tgl_perkawinan || "-";
+    indexedFamilyAliases[`keluarga_${n}_pekerjaan`] = slot?.pekerjaan_sekolah || "-";
+    indexedFamilyAliases[`keluarga_${n}_status`] = slot?.status || "-";
+    indexedFamilyAliases[`keluarga_${n}_ket`] = slot?.ket || "-";
+  }
 
   const indexedAnakAliases: Record<string, string> = {};
   for (let i = 0; i < 3; i += 1) {
     const slot = anakLoop[i];
     const n = i + 1;
-    indexedAnakAliases[`anak_${n}_nama`] = slot?.nama || "";
-    indexedAnakAliases[`anak_${n}_tmp_lhr`] = slot?.tmp_lhr || "";
-    indexedAnakAliases[`anak_${n}_tgl_lhr`] = slot?.tgl_lhr || "";
-    indexedAnakAliases[`anak_${n}_ttl`] = slot?.ttl || "";
-    indexedAnakAliases[`anak_${n}_status`] = slot?.status_anak || "";
-    indexedAnakAliases[`anak_${n}_pekerjaan`] = slot?.pendidikan_atau_pekerjaan || "";
-    indexedAnakAliases[`anak_${n}_ditanggung`] = slot?.ditanggung || "";
+    indexedAnakAliases[`anak_${n}_nama`] = slot?.nama || "-";
+    indexedAnakAliases[`anak_${n}_tmp_lhr`] = slot?.tmp_lhr || "-";
+    indexedAnakAliases[`anak_${n}_tgl_lhr`] = slot?.tgl_lhr || "-";
+    indexedAnakAliases[`anak_${n}_ttl`] = slot?.ttl || "-";
+    indexedAnakAliases[`anak_${n}_status`] = slot?.status_anak || "-";
+    indexedAnakAliases[`anak_${n}_pekerjaan`] = slot?.pendidikan_atau_pekerjaan || "-";
+    indexedAnakAliases[`anak_${n}_ditanggung`] = slot?.ditanggung || "-";
   }
 
   const pasanganTtl = pasangan ? [pasangan.tmp_lhr, pasangan.tgl_lhr].filter(Boolean).join(", ") || "-" : "-";
-  const penghasilanPasanganText = pasangan?.penghasilan || "-";
+  const penghasilanPasanganText = nonEmptyOrDash(pasangan?.penghasilan);
 
   const placeholders: Record<string, unknown> = {
     tahun: String(record.tahun),
     kategori_template: record.kategori_template === "PNS" ? "PNS" : "Pegawai Tetap Undip Non ASN",
-    nama_lengkap: record.nama_lengkap,
-    nama: record.nama_lengkap,
-    nama_pegawai: record.nama_lengkap,
-    nip: record.nip,
-    nppu: record.nip,
-    nupk: record.nip,
-    nip_nppu: record.nip,
-    nip_pegawai: record.nip,
+    nama_lengkap: nonEmptyOrDash(record.nama_lengkap),
+    nama: nonEmptyOrDash(record.nama_lengkap),
+    nama_pegawai: nonEmptyOrDash(record.nama_lengkap),
+    nip: nonEmptyOrDash(record.nip),
+    nppu: nonEmptyOrDash(record.nip),
+    nupk: nonEmptyOrDash(record.nip),
+    nip_nppu: nonEmptyOrDash(record.nip),
+    nip_pegawai: nonEmptyOrDash(record.nip),
     nik,
     tmp_lhr: tmpLhr || "-",
     tempat_lahir: tmpLhr || "-",
@@ -343,77 +1005,194 @@ export function buildKp4DocumentModel(
     tanggal_lahir: tglLhr || "-",
     tempat_tanggal_lahir: ttl,
     ttl,
-    jns_kel: String(record.jns_kel || "-"),
-    jenis_kelamin: String(record.jns_kel || "-"),
+    jns_kel: nonEmptyOrDash(record.jns_kel),
+    jenis_kelamin: nonEmptyOrDash(record.jns_kel),
     agama,
-    jenis_peg: String(record.jenis_peg || "-"),
-    jenis_pegawai: String(record.jenis_peg || "-"),
-    status_kepegawaian: String(record.status_kepegawaian || "-"),
+    jenis_peg: nonEmptyOrDash(record.jenis_peg),
+    jenis_pegawai: nonEmptyOrDash(record.jenis_peg),
+    status_kepegawaian: nonEmptyOrDash(record.status_kepegawaian),
+    status_pegawai: nonEmptyOrDash(record.status_kepegawaian),
     tmt_pengangkatan: tmtPengangkatan,
     tmt_cpns: tmtPengangkatan,
     tmt_gol: tmtGol,
+    tmt_golongan: tmtGol,
     tmt_awal_bekerja_di_undip: tmtUndip,
-    pendidikan: String(extraProfile?.pendidikan || "-").trim() || "-",
-    jurusan: String(extraProfile?.jurusan || "-").trim() || "-",
+    pendidikan: nonEmptyOrDash(extraProfile?.pendidikan),
+    jurusan: nonEmptyOrDash(extraProfile?.jurusan),
     no_hp: noHp,
     nomor_telepon: noHp,
-    pangkat: String(record.pangkat || "-"),
-    golongan: String(record.golongan || "-"),
-    gol: String(record.golongan || "-"),
+    pangkat: nonEmptyOrDash(record.pangkat),
+    golongan: nonEmptyOrDash(record.golongan),
+    gol: nonEmptyOrDash(record.golongan),
     pangkat_golongan: pangkatGol,
     pangkat_gol: pangkatGol,
-    jabatan: String(record.jabatan || "-"),
-    jenis_jab: String(extraProfile?.jenis_jab || "-").trim() || "-",
-    unit_es_ii: String(record.unit_es_ii || "-"),
-    unit_es_iii: String(record.unit_es_iii || "-"),
-    unit_es_iv: String(record.unit_es_iv || "-"),
+    jabatan: nonEmptyOrDash(record.jabatan),
+    jenis_jab: nonEmptyOrDash(extraProfile?.jenis_jab),
+    unit_es_ii: nonEmptyOrDash(record.unit_es_ii),
+    unit_es_iii: nonEmptyOrDash(record.unit_es_iii),
+    unit_es_iv: nonEmptyOrDash(record.unit_es_iv),
     unit_kerja: unitKerja,
-    unit: String(record.unit_es_ii || unitKerja || "-"),
-    fakultas: String(record.unit_es_ii || "-"),
+    unit: nonEmptyOrDash(record.unit_es_ii || unitKerja),
+    fakultas: nonEmptyOrDash(record.unit_es_ii),
     instansi,
     status_menikah: statusMenikah,
     status_perkawinan: statusMenikah,
     alamat,
     alamat_lengkap: alamat,
+    alamat_tempat_tinggal: alamat,
+    tempat_tinggal: alamat,
+    // Masa Kerja Golongan (Poin 9 KP4)
+    masa_kerja_tahun: mkgTahun,
+    mkg_tahun: mkgTahun,
+    mk_tahun: mkgTahun,
+    tahun_mkg: mkgTahun,
+    tahun_masa_kerja: mkgTahun,
+    mkg_th: mkgTahun,
+    mkg_thn: mkgTahun,
+    masa_kerja_bulan: mkgBulan,
+    mkg_bulan: mkgBulan,
+    mk_bulan: mkgBulan,
+    bulan_mkg: mkgBulan,
+    bulan_masa_kerja: mkgBulan,
+    mkg_bln: mkgBulan,
+    masa_kerja_golongan: masaKerjaGolongan,
+    mkg: masaKerjaGolongan,
+    masa_kerja: masaKerjaGolongan,
+    // Penghasilan & Gaji Pokok (Poin 10 & 12 KP4)
     gaji_pokok: gajiPokok,
     gaji: gajiPokok,
     gaji_pokok_terakhir: gajiPokok,
+    tmt_gaji: tmtGajiPokok,
+    tmt_gaji_pokok: tmtGajiPokok,
+    mulai_gaji: tmtGajiPokok,
+    mulai_gaji_pokok: tmtGajiPokok,
+    tmt_mulai_gaji: tmtGajiPokok,
+    tanggal_mulai_gaji: tmtGajiPokok,
+    tgl_mulai_gaji: tmtGajiPokok,
+    mulai: tmtGajiPokok,
+    berlaku_mulai: tmtGajiPokok,
+    dasar_gaji: dasarGaji,
+    peraturan_gaji: dasarGaji,
+    digaji_menurut: dasarGaji,
+    pekerjaan_sampingan: pekerjaanSampingan,
+    jabatan_sampingan: pekerjaanSampingan,
+    kerja_sampingan: pekerjaanSampingan,
+    pekerjaan_lain: pekerjaanSampingan,
+    bekerja_pula_sebagai: pekerjaanSampingan,
+    sebagai: pekerjaanSampingan,
     penghasilan_sampingan: penghasilanSampingan,
     penghasilan_tambahan: penghasilanSampingan,
+    besar_penghasilan_sampingan: penghasilanSampingan,
     gaji_pensiun: gajiPensiun,
     penghasilan_pensiun: gajiPensiun,
-    nama_pasangan: pasangan?.nama || "-",
-    nama_suami_istri: pasangan?.nama || "-",
-    tmp_lhr_pasangan: pasangan?.tmp_lhr || "-",
-    tempat_lahir_pasangan: pasangan?.tmp_lhr || "-",
-    tgl_lhr_pasangan: pasangan?.tgl_lhr || "-",
-    tanggal_lahir_pasangan: pasangan?.tgl_lhr || "-",
+    pensiun: gajiPensiun,
+    pensiun_janda: gajiPensiun,
+    // Susunan Keluarga (Pasangan + Anak)
+    nama_pasangan: nonEmptyOrDash(pasangan?.nama),
+    nama_suami_istri: nonEmptyOrDash(pasangan?.nama),
+    tmp_lhr_pasangan: nonEmptyOrDash(pasangan?.tmp_lhr),
+    tempat_lahir_pasangan: nonEmptyOrDash(pasangan?.tmp_lhr),
+    tgl_lhr_pasangan: nonEmptyOrDash(pasangan?.tgl_lhr),
+    tanggal_lahir_pasangan: nonEmptyOrDash(pasangan?.tgl_lhr),
     ttl_pasangan: pasanganTtl,
-    pekerjaan_pasangan: pasangan?.pekerjaan || "-",
+    pekerjaan_pasangan: nonEmptyOrDash(pasangan?.pekerjaan),
     penghasilan_pasangan: penghasilanPasanganText,
-    tgl_menikah: pasangan?.tgl_menikah || "-",
-    tanggal_menikah: pasangan?.tgl_menikah || "-",
-    nip_pasangan: pasangan?.nip_pasangan || "-",
-    instansi_pasangan: pasangan?.instansi_pasangan || "-",
+    tgl_menikah: nonEmptyOrDash(pasangan?.tgl_menikah),
+    tanggal_menikah: nonEmptyOrDash(pasangan?.tgl_menikah),
+    tgl_kawin: nonEmptyOrDash(pasangan?.tgl_menikah),
+    tanggal_perkawinan: nonEmptyOrDash(pasangan?.tgl_menikah),
+    tgl_perkawinan: nonEmptyOrDash(pasangan?.tgl_menikah),
+    nip_pasangan: nonEmptyOrDash(pasangan?.nip_pasangan),
+    instansi_pasangan: nonEmptyOrDash(pasangan?.instansi_pasangan),
     jumlah_anak: String(anak.length),
     anak: anakLoop,
+    daftar_anak: anakLoop,
+    ANAK: anakLoop,
+    keluarga: keluargaRows,
+    susunan_keluarga: keluargaRows,
+    daftar_keluarga: keluargaRows,
+    anggota_keluarga: keluargaRows,
+    tanggungan: keluargaRows,
+    data_keluarga: keluargaRows,
+    KELUARGA: keluargaRows,
+    SUSUNAN_KELUARGA: keluargaRows,
+    ...indexedFamilyAliases,
     ...indexedAnakAliases,
+    // Kota, Tanggal & Penandatangan (Atasan Langsung)
+    kota: kotaTtd,
     kota_ttd: kotaTtd,
+    kota_surat: kotaTtd,
+    tempat: kotaTtd,
+    tempat_ttd: kotaTtd,
+    tempat_surat: kotaTtd,
+    lokasi: kotaTtd,
     tanggal_surat: tanggalSurat,
     tgl_surat: tanggalSurat,
-    atasan_nama: String(record.atasan_nama || "-"),
-    nama_atasan: String(record.atasan_nama || "-"),
-    atasan_nip: String(record.atasan_nip || "-"),
-    nip_atasan: String(record.atasan_nip || "-"),
-    atasan_jabatan: String(record.atasan_jabatan || "Atasan Langsung"),
-    jabatan_atasan: String(record.atasan_jabatan || "Atasan Langsung"),
-    atasan_unit: String(record.atasan_unit || record.unit_es_ii || "-"),
-    unit_atasan: String(record.atasan_unit || record.unit_es_ii || "-"),
+    tanggal: tanggalSurat,
+    tanggal_ttd: tanggalSurat,
+    tgl_ttd: tanggalSurat,
+    tgl_buat: tanggalSurat,
+    tanggal_buat: tanggalSurat,
+    today: tanggalSurat,
+    pimpinan_unit_kerja: atasanJabatan,
+    jabatan_pimpinan: atasanJabatan,
+    jabatan_pimpinan_unit_kerja: atasanJabatan,
+    atasan_jabatan: atasanJabatan,
+    jabatan_atasan: atasanJabatan,
+    jabatan_atasan_langsung: atasanJabatan,
+    jabatan_pejabat: atasanJabatan,
+    nama_pimpinan: atasanNama,
+    nama_pimpinan_unit_kerja: atasanNama,
+    pimpinan_nama: atasanNama,
+    atasan_nama: atasanNama,
+    nama_atasan: atasanNama,
+    nama_atasan_langsung: atasanNama,
+    nama_pejabat: atasanNama,
+    pejabat_nama: atasanNama,
+    nip_pimpinan: atasanNip,
+    nppu_pimpinan: atasanNip,
+    nip_nppu_pimpinan: atasanNip,
+    nip_nppu_atasan: atasanNip,
+    atasan_nip: atasanNip,
+    nip_atasan: atasanNip,
+    nip_atasan_langsung: atasanNip,
+    nppu_atasan: atasanNip,
+    nip_pejabat: atasanNip,
+    atasan_unit: atasanUnit,
+    unit_atasan: atasanUnit,
+    unit_pimpinan: atasanUnit,
     ttd_pengusul: "",
     ttd_pegawai: "",
     ttd_atasan: "",
     ttd_atasan_langsung: "",
   };
+
+  // Gabungkan input custom_placeholders dari Tahap 2 (selalu otomatis "-" jika kosong)
+  const customMap = extra.custom_placeholders || {};
+  for (const [k, v] of Object.entries(customMap)) {
+    if (!k || KP4_SIGNATURE_OR_MEDIA_KEY_RE.test(k)) continue;
+    const formatted =
+      inferPlaceholderInputType(k) === "date" ? formatOptionalDateId(v) : String(v ?? "").trim();
+    const resolvedVal = nonEmptyOrDash(formatted);
+    placeholders[k] = resolvedVal;
+    placeholders[k.toLowerCase()] = resolvedVal;
+  }
+
+  // Pastikan setiap placeholder yang dipindai dari template aktif memiliki nilai (otomatis "-" jika belum terisi)
+  if (Array.isArray(opts?.templatePlaceholderKeys)) {
+    for (const key of opts.templatePlaceholderKeys) {
+      const cleanKey = String(key || "").trim();
+      if (!cleanKey || KP4_SIGNATURE_OR_MEDIA_KEY_RE.test(cleanKey)) continue;
+      const lower = cleanKey.toLowerCase();
+      const existing = placeholders[cleanKey] ?? placeholders[lower];
+      if (existing === undefined || existing === null || existing === "") {
+        placeholders[cleanKey] = "-";
+        placeholders[lower] = "-";
+      } else if (placeholders[cleanKey] === undefined) {
+        placeholders[cleanKey] = existing;
+      }
+    }
+  }
 
   return { pdfInput, placeholders, filenameBase };
 }
@@ -439,8 +1218,40 @@ function createDocxInlinePngXml(relId: string, docPrId: number, widthPx: number,
 
 /**
  * Menyatukan tag run Word/Google Docs yang terpecah di dalam {{placeholder}}
- * agar Docxtemplater dan injeksi gambar TTD selalu akurat.
+ * sambil mempertahankan properti font (<w:rFonts>, <w:sz>, <w:b/>, dll.) asli template
+ * agar Docxtemplater dan injeksi gambar TTD selalu akurat dan rapi.
  */
+function mergeRunPropertiesPreservingFont(rPr1?: string, rPr2?: string): string {
+  let base = rPr1 || "";
+  if (!base && rPr2) {
+    return rPr2;
+  }
+  if (!rPr2) return base;
+
+  // Pertahankan font & ukuran dari rPr2 jika rPr1 belum memilikinya
+  if (!base.includes("<w:rFonts")) {
+    const fontsMatch = rPr2.match(/<w:rFonts\b[^>]*\/>/);
+    if (fontsMatch) base = fontsMatch[0] + base;
+  }
+  if (!base.includes("<w:sz ")) {
+    const szMatch = rPr2.match(/<w:sz\b[^>]*\/>/);
+    if (szMatch) base += szMatch[0];
+  }
+  if (!base.includes("<w:szCs ")) {
+    const szCsMatch = rPr2.match(/<w:szCs\b[^>]*\/>/);
+    if (szCsMatch) base += szCsMatch[0];
+  }
+  if (
+    (rPr2.includes("<w:b/>") || rPr2.includes("<w:b ") || rPr2.includes("<w:bCs/>")) &&
+    !base.includes("<w:b/>") &&
+    !base.includes("<w:b ") &&
+    !base.includes("<w:bCs/>")
+  ) {
+    base = "<w:b/>" + base;
+  }
+  return base;
+}
+
 function cleanKp4WordXmlBraces(zip: PizZip): void {
   const xmlFiles = Object.keys(zip.files).filter((name) =>
     /^word\/(document|header\d*|footer\d*)\.xml$/i.test(name)
@@ -449,40 +1260,90 @@ function cleanKp4WordXmlBraces(zip: PizZip): void {
     const file = zip.file(name);
     if (!file) continue;
     const rawXml = file.asText();
-    if (!rawXml.includes("{") || !rawXml.includes("}")) continue;
+    if (!rawXml.includes("{") && !rawXml.includes("[")) continue;
 
     const cleaned = rawXml.replace(/(<w:p\b[^>]*>)([\s\S]*?)(<\/w:p>)/gi, (pMatch, pOpen, pBody, pClose) => {
-      if (!pBody.includes("{") || !pBody.includes("}")) return pMatch;
+      if (!pBody.includes("{") && !pBody.includes("[")) return pMatch;
       let body = pBody.replace(/<w:proofErr[^>]*\/>|<w:noProof[^>]*\/>|<w:lang[^>]*\/>/gi, "");
-      let prev = "";
-      let guard = 0;
-      do {
-        prev = body;
-        guard += 1;
-        body = body.replace(
-          /<w:r\b([^>]*)>(?:<w:rPr>([\s\S]*?)<\/w:rPr>)?(<w:t\b[^>]*>\{+[^{}]*?)<\/w:t>\s*<\/w:r><w:r\b[^>]*>(?:<w:rPr>([\s\S]*?)<\/w:rPr>)?\s*<w:t\b[^>]*>([^{}]*?\}+)/gi,
-          (_m: string, rAttrs: string, rPr1: string | undefined, t1: string, rPr2: string | undefined, t2: string) => {
-            let rPr = rPr1 || "";
-            if (rPr2 && (rPr2.includes("<w:b/>") || rPr2.includes("<w:b ") || rPr2.includes("<w:bCs/>"))) {
-              if (!rPr.includes("<w:b/>") && !rPr.includes("<w:b ") && !rPr.includes("<w:bCs/>")) {
-                rPr = "<w:b/>" + rPr;
-              }
+      if (body.includes("{") && body.includes("}")) {
+        let prev = "";
+        let guard = 0;
+        do {
+          prev = body;
+          guard += 1;
+          body = body.replace(
+            /<w:r\b([^>]*)>(?:<w:rPr>([\s\S]*?)<\/w:rPr>)?(<w:t\b[^>]*>\{+[^{}]*?)<\/w:t>\s*<\/w:r><w:r\b[^>]*>(?:<w:rPr>([\s\S]*?)<\/w:rPr>)?\s*<w:t\b[^>]*>([^{}]*?\}+)/gi,
+            (_m: string, rAttrs: string, rPr1: string | undefined, t1: string, rPr2: string | undefined, t2: string) => {
+              const rPr = mergeRunPropertiesPreservingFont(rPr1, rPr2);
+              const rPrStr = rPr ? `<w:rPr>${rPr}</w:rPr>` : "";
+              return `<w:r${rAttrs}>${rPrStr}${t1}${t2}`;
             }
-            const rPrStr = rPr ? `<w:rPr>${rPr}</w:rPr>` : "";
-            return `<w:r${rAttrs}>${rPrStr}${t1}${t2}`;
-          }
-        );
-      } while (body !== prev && guard < 12);
+          );
+        } while (body !== prev && guard < 12);
 
-      body = body.replace(/\{\{([^{}]+)\}\}/g, (_m: string, inner: string) => {
-        const cleanInner = inner.replace(/<[^>]+>/g, "").trim();
-        return `{{${cleanInner}}}`;
-      });
+        body = body.replace(/\{\{([^{}]+)\}\}/g, (_m: string, inner: string) => {
+          const cleanInner = inner.replace(/<[^>]+>/g, "").trim();
+          return `{{${cleanInner}}}`;
+        });
+      }
+
+      if (body.includes("[") && body.includes("]")) {
+        let prevB = "";
+        let guardB = 0;
+        do {
+          prevB = body;
+          guardB += 1;
+          body = body.replace(
+            /<w:r\b([^>]*)>(?:<w:rPr>([\s\S]*?)<\/w:rPr>)?(<w:t\b[^>]*>\[[^\[\]]*?)<\/w:t>\s*<\/w:r><w:r\b[^>]*>(?:<w:rPr>([\s\S]*?)<\/w:rPr>)?\s*<w:t\b[^>]*>([^\[\]]*?\])/gi,
+            (_m: string, rAttrs: string, rPr1: string | undefined, t1: string, rPr2: string | undefined, t2: string) => {
+              const rPr = mergeRunPropertiesPreservingFont(rPr1, rPr2);
+              const rPrStr = rPr ? `<w:rPr>${rPr}</w:rPr>` : "";
+              return `<w:r${rAttrs}>${rPrStr}${t1}${t2}`;
+            }
+          );
+        } while (body !== prevB && guardB < 10);
+      }
+
       return `${pOpen}${body}${pClose}`;
     });
 
     zip.file(name, cleaned);
   }
+}
+
+/**
+ * Mengganti placeholder kurung siku seperti [pimpinan_unit_kerja] pada dokumen DOCX
+ * secara aman sambil mempertahankan seluruh properti font (<w:rPr>) bawaan template.
+ */
+function replaceKnownBracketTagsInZip(
+  zip: PizZip,
+  placeholders: Record<string, unknown>
+): boolean {
+  let modified = false;
+  const xmlFiles = Object.keys(zip.files).filter((name) =>
+    /^word\/(document|header\d*|footer\d*)\.xml$/i.test(name)
+  );
+  for (const name of xmlFiles) {
+    const file = zip.file(name);
+    if (!file) continue;
+    const rawXml = file.asText();
+    if (!rawXml.includes("[") || !rawXml.includes("]")) continue;
+
+    const updated = rawXml.replace(/\[([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\]/g, (full, key: string) => {
+      if (KP4_SIGNATURE_OR_MEDIA_KEY_RE.test(key)) return full;
+      const val = placeholders[key] ?? placeholders[key.toLowerCase()];
+      if (typeof val === "string" || typeof val === "number") {
+        modified = true;
+        return escapeXml(nonEmptyOrDash(val));
+      }
+      return full;
+    });
+
+    if (updated !== rawXml) {
+      zip.file(name, updated);
+    }
+  }
+  return modified;
 }
 
 function injectKp4SignaturesIntoZip(
@@ -593,12 +1454,23 @@ function buildBuiltinKp4DocxBuffer(
     ["6. Status Kepegawaian", pdfInput.statusKepegawaian],
     [isPns ? "7. Pangkat / Golongan (PNS)" : "7. Pangkat / Golongan Setara (PTU)", pdfInput.pangkatGolongan],
     ["8. Jabatan", pdfInput.jabatan],
-    ["9. Unit Kerja / Instansi", `${pdfInput.unitKerja} — ${pdfInput.instansi}`],
-    ["10. Status Perkawinan", pdfInput.statusMenikah],
-    ["11. Gaji Pokok Terakhir", pdfInput.gajiPokok],
-    ["12. Penghasilan Sampingan", pdfInput.penghasilanSampingan],
-    ["13. Gaji Pensiun", pdfInput.gajiPensiun],
-    ["14. Alamat Lengkap", pdfInput.alamat],
+    ["9. Masa Kerja Golongan", pdfInput.masaKerjaGolongan || "-"],
+    ["10. Unit Kerja / Instansi", `${pdfInput.unitKerja} — ${pdfInput.instansi}`],
+    ["11. Status Perkawinan", pdfInput.statusMenikah],
+    [
+      "12. Gaji Pokok Terakhir",
+      pdfInput.tmtGajiPokok && pdfInput.tmtGajiPokok !== "-"
+        ? `${pdfInput.gajiPokok} (mulai ${pdfInput.tmtGajiPokok})`
+        : pdfInput.gajiPokok,
+    ],
+    [
+      "13. Pekerjaan / Penghasilan Sampingan",
+      pdfInput.pekerjaanSampingan && pdfInput.pekerjaanSampingan !== "-"
+        ? `${pdfInput.pekerjaanSampingan} (${pdfInput.penghasilanSampingan})`
+        : pdfInput.penghasilanSampingan,
+    ],
+    ["14. Gaji Pensiun", pdfInput.gajiPensiun],
+    ["15. Alamat Lengkap", pdfInput.alamat],
   ];
 
   const idTableRows = identityRows
@@ -764,8 +1636,9 @@ function buildBuiltinKp4DocxBuffer(
   <w:docDefaults>
     <w:rPrDefault>
       <w:rPr>
-        <w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/>
-        <w:sz w:val="20"/>
+        <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/>
+        <w:sz w:val="22"/>
+        <w:szCs w:val="22"/>
       </w:rPr>
     </w:rPrDefault>
   </w:docDefaults>
@@ -940,11 +1813,13 @@ export async function generateKp4DocxBuffer(params: {
   template?: Kp4TemplateRecord | null;
   db?: SupabaseClient | null;
   extraProfile?: Kp4EmployeeExtraProfile;
+  templatePlaceholderKeys?: string[];
 }): Promise<{ buffer: Buffer; filename: string; usedCustomTemplate: boolean }> {
   const { pdfInput, placeholders, filenameBase } = buildKp4DocumentModel(
     params.record,
     params.signatures,
-    params.extraProfile
+    params.extraProfile,
+    { templatePlaceholderKeys: params.templatePlaceholderKeys }
   );
   const filename = `${filenameBase}.docx`;
 
@@ -954,11 +1829,15 @@ export async function generateKp4DocxBuffer(params: {
       const zip = new PizZip(customBuf);
       cleanKp4WordXmlBraces(zip);
       injectKp4SignaturesIntoZip(zip, params.signatures);
+      replaceKnownBracketTagsInZip(zip, placeholders);
       const doc = new Docxtemplater(zip, {
         paragraphLoop: true,
         linebreaks: true,
         delimiters: { start: "{{", end: "}}" },
-        nullGetter: () => "",
+        nullGetter: (part: { value?: string }) => {
+          const val = String(part?.value || "");
+          return KP4_SIGNATURE_OR_MEDIA_KEY_RE.test(val) ? "" : "-";
+        },
       });
       doc.render(placeholders);
       const rendered = doc.getZip().generate({ type: "nodebuffer", compression: "DEFLATE" });
@@ -1007,10 +1886,12 @@ export async function generateAndStoreKp4Document(params: {
   gdocsUrl: string | null;
   gdocsId: string | null;
 }> {
+  const scanned = await scanKp4TemplatePlaceholders(params.db, params.template);
   const { placeholders, filenameBase } = buildKp4DocumentModel(
     params.record,
     params.signatures,
-    params.extraProfile
+    params.extraProfile,
+    { templatePlaceholderKeys: scanned.allKeys }
   );
 
   // 1. Jika template aktif berupa Google Docs (dari Menu Template), generate salinan Google Docs asli via GAS
@@ -1052,7 +1933,19 @@ export async function generateAndStoreKp4Document(params: {
       exportGoogleDocBinary(gdocsId, "pdf"),
     ]);
     if (gdocsDocx) {
-      docxBuffer = gdocsDocx;
+      // Bila template Google Docs masih menyisakan tag kurung siku seperti [pimpinan_unit_kerja],
+      // ganti secara non-destruktif sambil mempertahankan font asli template pada ekspor DOCX.
+      try {
+        const exportedZip = new PizZip(gdocsDocx);
+        cleanKp4WordXmlBraces(exportedZip);
+        if (replaceKnownBracketTagsInZip(exportedZip, placeholders)) {
+          docxBuffer = exportedZip.generate({ type: "nodebuffer", compression: "DEFLATE" });
+        } else {
+          docxBuffer = gdocsDocx;
+        }
+      } catch {
+        docxBuffer = gdocsDocx;
+      }
       usedCustomTemplate = true;
     }
     if (gdocsPdf) {
@@ -1068,6 +1961,7 @@ export async function generateAndStoreKp4Document(params: {
       template: params.template,
       db: params.db,
       extraProfile: params.extraProfile,
+      templatePlaceholderKeys: scanned.allKeys,
     });
     docxBuffer = docxResult.buffer;
     usedCustomTemplate = usedCustomTemplate || docxResult.usedCustomTemplate;
@@ -1204,10 +2098,19 @@ export function renderKp4PreviewHtml(params: {
       <tr><td>8. Jabatan</td><td>:</td><td>${escapeHtml(pdfInput.jabatan)}</td></tr>
       <tr><td>9. Unit Kerja / Instansi</td><td>:</td><td>${escapeHtml(`${pdfInput.unitKerja} — ${pdfInput.instansi}`)}</td></tr>
       <tr><td>10. Status Perkawinan</td><td>:</td><td>${escapeHtml(pdfInput.statusMenikah)}</td></tr>
-      <tr><td>11. Gaji Pokok Terakhir</td><td>:</td><td><strong>${escapeHtml(pdfInput.gajiPokok)}</strong></td></tr>
-      <tr><td>12. Penghasilan Sampingan</td><td>:</td><td>${escapeHtml(pdfInput.penghasilanSampingan)}</td></tr>
+      <tr><td>11. Gaji Pokok Terakhir</td><td>:</td><td><strong>${escapeHtml(
+        pdfInput.tmtGajiPokok && pdfInput.tmtGajiPokok !== "-"
+          ? `${pdfInput.gajiPokok} (mulai ${pdfInput.tmtGajiPokok})`
+          : pdfInput.gajiPokok
+      )}</strong></td></tr>
+      <tr><td>12. Penghasilan Sampingan</td><td>:</td><td>${escapeHtml(
+        pdfInput.pekerjaanSampingan && pdfInput.pekerjaanSampingan !== "-"
+          ? `${pdfInput.pekerjaanSampingan} (${pdfInput.penghasilanSampingan})`
+          : pdfInput.penghasilanSampingan
+      )}</td></tr>
       <tr><td>13. Gaji Pensiun</td><td>:</td><td>${escapeHtml(pdfInput.gajiPensiun)}</td></tr>
       <tr><td>14. Alamat Lengkap</td><td>:</td><td>${escapeHtml(pdfInput.alamat)}</td></tr>
+      <tr><td>15. Masa Kerja Golongan</td><td>:</td><td>${escapeHtml(pdfInput.masaKerjaGolongan || "-")}</td></tr>
     </tbody>
   </table>
   <div class="kp4-doc-section-title">Susunan Keluarga / Tanggungan (Suami / Istri dan Anak)</div>

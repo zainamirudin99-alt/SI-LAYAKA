@@ -279,6 +279,7 @@ export interface Kp4PasanganData {
   pekerjaan: string;
   penghasilan: string;
   tgl_menikah: string;
+  ditanggung?: boolean;
   nip_pasangan?: string;
   instansi_pasangan?: string;
 }
@@ -296,7 +297,12 @@ export interface Kp4ExtraFormData {
   nik?: string;
   alamat?: string;
   instansi?: string;
+  masa_kerja_tahun?: string;
+  masa_kerja_bulan?: string;
   gaji_pokok?: string;
+  tmt_gaji_pokok?: string;
+  dasar_gaji?: string;
+  pekerjaan_sampingan?: string;
   penghasilan_sampingan?: string;
   gaji_pensiun?: string;
   status_perkawinan?: string;
@@ -305,6 +311,7 @@ export interface Kp4ExtraFormData {
   catatan_perubahan?: string;
   kota_ttd?: string;
   tanggal_surat?: string;
+  custom_placeholders?: Record<string, string>;
   jalur_ttd?: "atasan_digital" | "hardfile";
   link_hardfile_ttd?: string;
   hardfile_saved_at?: string;

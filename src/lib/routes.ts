@@ -367,8 +367,8 @@ export const SILAYAKA_ROUTES: readonly SilayakaRoute[] = [
     path: "/kp4/dashboard",
     view: "kp4",
     title: "KP4",
-    subTitle: "Dashboard",
-    pageTitle: "Dashboard · KP4 — SI-LAYAKA",
+    subTitle: "Dashboard dan Pengaturan KP4",
+    pageTitle: "Dashboard dan Pengaturan KP4 · KP4 — SI-LAYAKA",
     parentPath: "/kp4",
     subType: "kp4",
     subKey: "dashboard",
@@ -502,6 +502,18 @@ export const SILAYAKA_ROUTES: readonly SilayakaRoute[] = [
     parentNavId: "navJas",
     allowedRoles: ADMIN_ROLES,
     aliases: ["/jas/download"],
+  },
+
+  // LOG Aktivitas Sistem (Super Admin Only — paling bawah di bawah JAS)
+  {
+    path: "/log",
+    view: "activity-log",
+    title: "LOG",
+    pageTitle: "LOG · Aktivitas Sistem — SI-LAYAKA",
+    subType: "none",
+    navId: "navActivityLog",
+    allowedRoles: SUPER_ADMIN_ONLY,
+    aliases: ["/logs", "/activity-log"],
   },
 ];
 

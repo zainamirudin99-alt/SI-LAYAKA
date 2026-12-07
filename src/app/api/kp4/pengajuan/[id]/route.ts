@@ -6,7 +6,7 @@ import {
   resolveUserKp4Access,
 } from "@/lib/kp4/auth";
 import type { Kp4Status } from "@/lib/kp4/constants";
-import { getKp4Supabase, logKp4StatusChange } from "@/lib/kp4/db";
+import { getKp4Supabase, logKp4Activity, logKp4StatusChange } from "@/lib/kp4/db";
 import {
   buildKp4ExtraProfile,
   generateAndStoreKp4Document,
@@ -257,5 +257,84 @@ export async function PATCH(
   } catch (err) {
     console.error("[PATCH /api/kp4/pengajuan/[id]] error:", err);
     return kp4Json({ success: false, message: "Gagal memperbarui pengajuan KP4." }, 500);
+  }
+}
+
+export async function DELETE(
+  req: NextRequest,
+  ctx: { params: Promise<{ id: string }> }
+) {
+  try {
+    const user = await getKp4AuthenticatedUser(req);
+    if (!user) return kp4Json({ success: false, message: "Sesi tidak valid." }, 401);
+
+    // Penghapusan ajuan KP4 hanya diizinkan untuk Admin dan Super Admin
+    if (!user.isAdmin) {
+      return kp4Json(
+        {
+          success: false,
+          message: "Penghapusan ajuan KP4 hanya diizinkan untuk role Admin dan Super Admin.",
+        },
+        403
+      );
+    }
+
+    const { id } = await ctx.params;
+    if (!isValidUuid(id)) {
+      return kp4Json({ success: false, message: "ID pengajuan tidak valid." }, 400);
+    }
+
+    const db = getKp4Supabase();
+    const { data: existing, error: findErr } = await db
+      .from("kp4_pengajuan")
+      .select(
+        "id, tahun, nip, nama_lengkap, unit_es_ii, status, dokumen_docx_path, dokumen_pdf_path"
+      )
+      .eq("id", id)
+      .maybeSingle();
+
+    if (findErr || !existing) {
+      return kp4Json({ success: false, message: "Pengajuan KP4 tidak ditemukan." }, 404);
+    }
+
+    // Hapus berkas biner DOCX/PDF di storage bucket kp4-dokumen secara best-effort
+    const storagePaths = [existing.dokumen_docx_path, existing.dokumen_pdf_path].filter(
+      (p): p is string => typeof p === "string" && p.trim().length > 0
+    );
+    if (storagePaths.length > 0) {
+      try {
+        await db.storage.from("kp4-dokumen").remove(storagePaths);
+      } catch (storageErr) {
+        console.warn("[DELETE /api/kp4/pengajuan/[id]] storage cleanup warning:", storageErr);
+      }
+    }
+
+    const { error: delErr } = await db.from("kp4_pengajuan").delete().eq("id", id);
+    if (delErr) throw delErr;
+
+    await logKp4Activity(db, {
+      event_type: "pengajuan_deleted",
+      actor_nip: user.nip,
+      actor_nama: user.nama || user.nip,
+      actor_role: user.roleNormalized,
+      target_id: id,
+      summary: `Menghapus ajuan KP4 ${existing.nama_lengkap} (${existing.nip}) tahun ${existing.tahun}`,
+      details: {
+        deleted_nip: existing.nip,
+        deleted_nama: existing.nama_lengkap,
+        tahun: existing.tahun,
+        unit_es_ii: existing.unit_es_ii,
+        previous_status: existing.status,
+      },
+    });
+
+    return kp4Json({
+      success: true,
+      deletedId: id,
+      message: `Ajuan KP4 atas nama ${existing.nama_lengkap} (${existing.tahun}) berhasil dihapus.`,
+    });
+  } catch (err) {
+    console.error("[DELETE /api/kp4/pengajuan/[id]] error:", err);
+    return kp4Json({ success: false, message: "Gagal menghapus ajuan KP4." }, 500);
   }
 }

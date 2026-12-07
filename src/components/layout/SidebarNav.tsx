@@ -13,6 +13,7 @@ import {
   FolderCog,
   LayoutDashboard,
   MoreHorizontal,
+  ScrollText,
   ShieldCheck,
   TrendingUp,
   UserCircle2,
@@ -544,7 +545,7 @@ export const SidebarNav = React.memo(
                   style={{ display: "none" }}
                 >
                   <span className="nav-subitem-bullet" aria-hidden="true">•</span>
-                  <span className="nav-subitem-text">Dashboard</span>
+                  <span className="nav-subitem-text">Dashboard dan Pengaturan KP4</span>
                 </a>
               </div>
             </div>
@@ -706,6 +707,21 @@ export const SidebarNav = React.memo(
               <MoreHorizontal size={17} strokeWidth={2} className="nav-svg-icon" aria-hidden="true" />
               <span>Menu Lainnya</span>
             </button>
+
+            {/* LOG — Khusus Super Admin (menu paling bawah di bawah JAS) */}
+            <a
+              href="/log"
+              className={`nav-item${activeView === "activity-log" ? " active" : ""}`}
+              data-view="activity-log"
+              data-route="/log"
+              data-title="LOG"
+              id="navActivityLog"
+              aria-current={activeNavId === "navActivityLog" ? "page" : undefined}
+              style={{ display: "none" }}
+            >
+              <ScrollText size={17} strokeWidth={2} className="nav-svg-icon" aria-hidden="true" />
+              <span>LOG</span>
+            </a>
           </nav>
 
           <div

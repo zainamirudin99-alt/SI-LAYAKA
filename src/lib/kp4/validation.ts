@@ -214,6 +214,56 @@ export function validateKp4SubmissionPayload(
   }
   const gajiPensiunFormatted = rawGajiPensiun ? formatRupiahDisplay(rawGajiPensiun) : undefined;
 
+  const rawMkgTahun = String(rawExtra.masa_kerja_tahun ?? "").trim();
+  if (rawMkgTahun && (!/^\d{1,2}$/.test(rawMkgTahun) || Number(rawMkgTahun) > 60)) {
+    return {
+      ok: false,
+      error: "Masa Kerja Golongan (Tahun) harus berupa angka 0 hingga 60.",
+    };
+  }
+  const rawMkgBulan = String(rawExtra.masa_kerja_bulan ?? "").trim();
+  if (rawMkgBulan && (!/^\d{1,2}$/.test(rawMkgBulan) || Number(rawMkgBulan) > 11)) {
+    return {
+      ok: false,
+      error: "Masa Kerja Golongan (Bulan) harus berupa angka 0 hingga 11.",
+    };
+  }
+  const tmtGajiPokok = String(rawExtra.tmt_gaji_pokok ?? "").trim().slice(0, 40) || undefined;
+  const dasarGaji = String(rawExtra.dasar_gaji ?? "").trim().slice(0, 120) || undefined;
+  const pekerjaanSampingan =
+    String(rawExtra.pekerjaan_sampingan ?? "").trim().slice(0, 140) || undefined;
+
+  const rawCustomPlaceholders =
+    rawExtra.custom_placeholders && typeof rawExtra.custom_placeholders === "object"
+      ? (rawExtra.custom_placeholders as Record<string, unknown>)
+      : null;
+  const customPlaceholders: Record<string, string> = {};
+  if (rawCustomPlaceholders) {
+    let count = 0;
+    for (const [k, v] of Object.entries(rawCustomPlaceholders)) {
+      if (count >= 40) break;
+      const cleanKey = String(k || "").trim();
+      if (!/^[a-zA-Z0-9_.-]{1,64}$/.test(cleanKey)) continue;
+      const lower = cleanKey.toLowerCase();
+      if (
+        lower.includes("ttd") ||
+        lower.includes("signature") ||
+        lower.includes("foto") ||
+        lower.includes("photo") ||
+        lower === "__proto__" ||
+        lower === "constructor" ||
+        lower === "prototype"
+      ) {
+        continue;
+      }
+      const cleanVal = String(v ?? "").trim().slice(0, 300);
+      if (cleanVal) {
+        customPlaceholders[cleanKey] = cleanVal;
+      }
+      count += 1;
+    }
+  }
+
   const rawPasangan =
     rawExtra.pasangan && typeof rawExtra.pasangan === "object"
       ? (rawExtra.pasangan as Record<string, unknown>)
@@ -228,6 +278,7 @@ export function validateKp4SubmissionPayload(
           pekerjaan: String(rawPasangan.pekerjaan || "").trim().slice(0, 100),
           penghasilan: formatOptionalMixedIncome(rawPasangan.penghasilan).slice(0, 60),
           tgl_menikah: String(rawPasangan.tgl_menikah || "").trim().slice(0, 30),
+          ditanggung: rawPasangan.ditanggung !== false,
           nip_pasangan: String(rawPasangan.nip_pasangan || "").trim().slice(0, 40),
           instansi_pasangan: String(rawPasangan.instansi_pasangan || "").trim().slice(0, 120),
         }
@@ -258,7 +309,12 @@ export function validateKp4SubmissionPayload(
     nik: nikText || undefined,
     alamat: alamatText.slice(0, 400) || undefined,
     instansi: String(rawExtra.instansi || "Universitas Diponegoro").trim().slice(0, 150),
+    masa_kerja_tahun: rawMkgTahun || undefined,
+    masa_kerja_bulan: rawMkgBulan || undefined,
     gaji_pokok: gajiPokokFormatted || undefined,
+    tmt_gaji_pokok: tmtGajiPokok,
+    dasar_gaji: dasarGaji,
+    pekerjaan_sampingan: pekerjaanSampingan,
     penghasilan_sampingan: penghasilanSampinganFormatted,
     gaji_pensiun: gajiPensiunFormatted,
     status_perkawinan: statusPerkawinanText.slice(0, 60) || undefined,
@@ -267,6 +323,9 @@ export function validateKp4SubmissionPayload(
     catatan_perubahan: String(rawExtra.catatan_perubahan || "").trim().slice(0, 500) || undefined,
     kota_ttd: String(rawExtra.kota_ttd || "Semarang").trim().slice(0, 60) || "Semarang",
     tanggal_surat: String(rawExtra.tanggal_surat || "").trim().slice(0, 40) || undefined,
+    ...(Object.keys(customPlaceholders).length > 0
+      ? { custom_placeholders: customPlaceholders }
+      : {}),
   };
 
   return {

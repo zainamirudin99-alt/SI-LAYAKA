@@ -7,6 +7,7 @@ import {
   getTemplateCategoryLabel,
 } from "@/lib/kp4/constants";
 import { getKp4Supabase, isMissingTableError } from "@/lib/kp4/db";
+import { scanKp4TemplatePlaceholders } from "@/lib/kp4/document";
 import { resolveKp4SignerFromDb } from "@/lib/kp4/signer";
 import {
   fetchActiveKp4Template,
@@ -90,6 +91,8 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    const templatePlaceholders = await scanKp4TemplatePlaceholders(db, activeTemplate);
+
     const submissions = rawSubmissions.map((row) => ({
       ...row,
       has_pengusul_signature: pengusulSignedSet.has(String(row.id)),
@@ -116,6 +119,7 @@ export async function GET(req: NextRequest) {
             source: "builtin",
           }
         : null),
+      templatePlaceholders,
       missingFields,
       signerResolution,
       submissions,

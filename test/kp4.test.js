@@ -109,7 +109,7 @@ describe("KP4 — Routing, Sidebar Placement & RBAC Access Control", () => {
     assert.deepStrictEqual(crumbs, [
       { label: "SI-LAYAKA", href: "/profil", current: false },
       { label: "KP4", href: "/kp4", current: false },
-      { label: "Dashboard", href: "/kp4/dashboard", current: true },
+      { label: "Dashboard dan Pengaturan KP4", href: "/kp4/dashboard", current: true },
     ]);
 
     assert.strictEqual(
@@ -143,6 +143,7 @@ describe("KP4 — Routing, Sidebar Placement & RBAC Access Control", () => {
     assert.match(sidebarSrc, /id="navSubKp4Buat"/);
     assert.match(sidebarSrc, /id="navSubKp4Review"/);
     assert.match(sidebarSrc, /id="navSubKp4Dashboard"/);
+    assert.match(sidebarSrc, /Dashboard dan Pengaturan KP4/);
     assert.ok(!sidebarSrc.includes("navSubKp4Pengaturan"), "Sub-menu Pengaturan Admin harus dihapus");
   });
 

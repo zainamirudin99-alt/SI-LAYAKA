@@ -34,6 +34,7 @@ import {
   parseRupiahDigits,
 } from "@/lib/kp4/currency";
 import { extractKp4CollectedDriveLinks } from "@/lib/kp4/dashboard";
+import type { ScannedKp4TemplateInfo } from "@/lib/kp4/document";
 import type { Kp4SignerResolution } from "@/lib/kp4/signer";
 import { type Kp4SignatureResult } from "./Kp4SignaturePad";
 import {
@@ -72,6 +73,7 @@ interface BootstrapResponse {
     nama: string;
     tipe: string;
   } | null;
+  templatePlaceholders?: ScannedKp4TemplateInfo | null;
   signerResolution?: Kp4SignerResolution;
   submissions?: Kp4SubmissionRow[];
 }
@@ -107,15 +109,20 @@ export function Kp4BuatWizard({
     Record<string, { checking: boolean; ok?: boolean; message?: string }>
   >({});
 
-  // Step 2 fields (only missing fields not in data_utama)
+  // Step 2 fields (placeholder template yang belum tersedia di data_utama)
   const [nik, setNik] = useState("");
   const [alamat, setAlamat] = useState("");
   const [statusPerkawinan, setStatusPerkawinan] = useState("");
+  const [masaKerjaTahun, setMasaKerjaTahun] = useState("");
+  const [masaKerjaBulan, setMasaKerjaBulan] = useState("");
   const [gajiPokok, setGajiPokok] = useState("");
+  const [tmtGajiPokok, setTmtGajiPokok] = useState("");
+  const [pekerjaanSampingan, setPekerjaanSampingan] = useState("");
   const [penghasilanSampingan, setPenghasilanSampingan] = useState("");
   const [gajiPensiun, setGajiPensiun] = useState("");
   const [kotaTtd, setKotaTtd] = useState("Semarang");
   const [catatanPerubahan, setCatatanPerubahan] = useState("");
+  const [customPlaceholders, setCustomPlaceholders] = useState<Record<string, string>>({});
   const [punyaPasangan, setPunyaPasangan] = useState(false);
   const [pasanganNama, setPasanganNama] = useState("");
   const [pasanganTmpLhr, setPasanganTmpLhr] = useState("");
@@ -123,6 +130,7 @@ export function Kp4BuatWizard({
   const [pasanganPekerjaan, setPasanganPekerjaan] = useState("");
   const [pasanganPenghasilan, setPasanganPenghasilan] = useState("");
   const [pasanganTglMenikah, setPasanganTglMenikah] = useState("");
+  const [pasanganDitanggung, setPasanganDitanggung] = useState(true);
   const [anakList, setAnakList] = useState<Kp4AnakItem[]>([]);
 
   // Step 3 & 4 state (signature + jalur hardfile / atasan)
@@ -147,6 +155,10 @@ export function Kp4BuatWizard({
     if (res.data.employee) {
       setAlamat((prev) => prev || String(res.data.employee?.alamat || ""));
       setStatusPerkawinan((prev) => prev || String(res.data.employee?.status_menikah || ""));
+      const rawTmtGol = String(res.data.employee?.tmt_gol || "").trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(rawTmtGol)) {
+        setTmtGajiPokok((prev) => prev || rawTmtGol);
+      }
     }
   }, []);
 
@@ -204,11 +216,20 @@ export function Kp4BuatWizard({
     setNik(ex.nik || "");
     setAlamat(ex.alamat || String(boot?.employee?.alamat || ""));
     setStatusPerkawinan(ex.status_perkawinan || String(boot?.employee?.status_menikah || ""));
+    setMasaKerjaTahun(ex.masa_kerja_tahun || "");
+    setMasaKerjaBulan(ex.masa_kerja_bulan || "");
     setGajiPokok(formatRupiahDisplay(ex.gaji_pokok || ""));
+    setTmtGajiPokok(ex.tmt_gaji_pokok || "");
+    setPekerjaanSampingan(ex.pekerjaan_sampingan || "");
     setPenghasilanSampingan(formatRupiahDisplay(ex.penghasilan_sampingan || ""));
     setGajiPensiun(formatRupiahDisplay(ex.gaji_pensiun || ""));
     setKotaTtd(ex.kota_ttd || "Semarang");
     setCatatanPerubahan(ex.catatan_perubahan || "");
+    setCustomPlaceholders(
+      ex.custom_placeholders && typeof ex.custom_placeholders === "object"
+        ? { ...ex.custom_placeholders }
+        : {}
+    );
     if (ex.pasangan && ex.pasangan.nama) {
       setPunyaPasangan(true);
       setPasanganNama(ex.pasangan.nama || "");
@@ -217,8 +238,10 @@ export function Kp4BuatWizard({
       setPasanganPekerjaan(ex.pasangan.pekerjaan || "");
       setPasanganPenghasilan(formatOptionalMixedIncome(ex.pasangan.penghasilan || ""));
       setPasanganTglMenikah(ex.pasangan.tgl_menikah || "");
+      setPasanganDitanggung(ex.pasangan.ditanggung !== false);
     } else {
       setPunyaPasangan(false);
+      setPasanganDitanggung(true);
     }
     setAnakList(Array.isArray(ex.anak) ? ex.anak : []);
     setSignature(null);
@@ -249,10 +272,16 @@ export function Kp4BuatWizard({
     setAktaKelahiranUrl("");
     setAktaKematianUrl("");
     setNik("");
+    setMasaKerjaTahun("");
+    setMasaKerjaBulan("");
     setGajiPokok("");
+    setTmtGajiPokok("");
+    setPekerjaanSampingan("");
     setPenghasilanSampingan("");
     setGajiPensiun("");
     setCatatanPerubahan("");
+    setCustomPlaceholders({});
+    setPasanganDitanggung(true);
     setSignature(null);
     setPengusulSigned(false);
     setHardfileUrl("");
@@ -285,11 +314,16 @@ export function Kp4BuatWizard({
       nik: nik.trim(),
       alamat: alamat.trim(),
       status_perkawinan: statusPerkawinan.trim(),
+      masa_kerja_tahun: masaKerjaTahun.trim(),
+      masa_kerja_bulan: masaKerjaBulan.trim(),
       gaji_pokok: formatRupiahDisplay(gajiPokok),
+      tmt_gaji_pokok: tmtGajiPokok.trim(),
+      pekerjaan_sampingan: pekerjaanSampingan.trim(),
       penghasilan_sampingan: formatRupiahDisplay(penghasilanSampingan),
       gaji_pensiun: formatRupiahDisplay(gajiPensiun),
       kota_ttd: kotaTtd.trim() || "Semarang",
       catatan_perubahan: catatanPerubahan.trim(),
+      custom_placeholders: customPlaceholders,
       pasangan: punyaPasangan && pasanganNama.trim()
         ? {
             nama: pasanganNama.trim(),
@@ -298,6 +332,7 @@ export function Kp4BuatWizard({
             pekerjaan: pasanganPekerjaan.trim(),
             penghasilan: formatOptionalMixedIncome(pasanganPenghasilan),
             tgl_menikah: pasanganTglMenikah.trim(),
+            ditanggung: pasanganDitanggung,
           }
         : null,
       anak: anakList.filter((a) => a.nama.trim()),
@@ -1108,10 +1143,36 @@ export function Kp4BuatWizard({
             ))}
           </div>
 
-          {/* Input Kekurangan Placeholder Saja */}
-          <h4 style={{ margin: "0 0 12px", fontSize: 14.5, fontWeight: 700 }}>
-            Data Tambahan yang Belum Tersedia di Data Utama
-          </h4>
+          {/* Input Kekurangan Placeholder Sesuai Template */}
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, margin: "0 0 12px" }}>
+            <h4 style={{ margin: 0, fontSize: 14.5, fontWeight: 700 }}>
+              Isian Placeholder Template KP4 (Kolom Kosong Otomatis &ldquo;-&rdquo;)
+            </h4>
+            {boot.templatePlaceholders && boot.templatePlaceholders.allKeys.length > 0 ? (
+              <span className="kp4-badge-opt">
+                {boot.templatePlaceholders.allKeys.length} placeholder terdeteksi pada template aktif
+              </span>
+            ) : null}
+          </div>
+
+          {boot.templatePlaceholders && boot.templatePlaceholders.bracketWarnings.length > 0 ? (
+            <div className="kp4-alert kp4-alert-warning" style={{ marginBottom: 14 }}>
+              <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: 2 }} />
+              <div style={{ fontSize: 12.5 }}>
+                <strong>Catatan Format Template Google Docs:</strong> Ditemukan penulisan kurung
+                siku{" "}
+                {boot.templatePlaceholders.bracketWarnings.map((k, idx) => (
+                  <React.Fragment key={k}>
+                    {idx > 0 ? ", " : ""}
+                    <code>{`[${k}]`}</code>
+                  </React.Fragment>
+                ))}
+                . Untuk hasil optimal di Google Docs, pastikan template menggunakan kurung kurawal
+                ganda (contoh: <code>{"{{pimpinan_unit_kerja}}"}</code>). Unduhan DOCX tetap
+                mengisi tag ini secara otomatis.
+              </div>
+            </div>
+          ) : null}
 
           <div className="kp4-form-grid">
             <div className="kp4-field">
@@ -1164,13 +1225,83 @@ export function Kp4BuatWizard({
               </select>
             </div>
 
+            <div className="kp4-field">
+              <div className="kp4-label-row">
+                <label className="kp4-label" htmlFor="kp4MkgTahun">
+                  Masa Kerja Golongan (MKG)
+                </label>
+                <span className="kp4-badge-opt">Opsional</span>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <input
+                    id="kp4MkgTahun"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={2}
+                    className="kp4-input"
+                    placeholder="0"
+                    aria-label="Masa Kerja Golongan (Tahun)"
+                    value={masaKerjaTahun}
+                    onChange={(e) => setMasaKerjaTahun(e.target.value.replace(/[^0-9]/g, "").slice(0, 2))}
+                  />
+                  <span style={{ fontSize: 12.5, color: "var(--text-muted)", whiteSpace: "nowrap" }}>
+                    tahun
+                  </span>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <input
+                    id="kp4MkgBulan"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={2}
+                    className="kp4-input"
+                    placeholder="0"
+                    aria-label="Masa Kerja Golongan (Bulan)"
+                    value={masaKerjaBulan}
+                    onChange={(e) => {
+                      const d = e.target.value.replace(/[^0-9]/g, "").slice(0, 2);
+                      if (!d || Number(d) <= 11) setMasaKerjaBulan(d);
+                    }}
+                  />
+                  <span style={{ fontSize: 12.5, color: "var(--text-muted)", whiteSpace: "nowrap" }}>
+                    bulan
+                  </span>
+                </div>
+              </div>
+              <span className="kp4-helper">
+                Mengisi placeholder <code>{"{{masa_kerja_tahun}}"}</code> &amp;{" "}
+                <code>{"{{masa_kerja_bulan}}"}</code> (kosong = <code>-</code>).
+              </span>
+            </div>
+
+            <div className="kp4-field">
+              <div className="kp4-label-row">
+                <label className="kp4-label" htmlFor="kp4Kota">
+                  Kota Penandatanganan
+                </label>
+                <span className="kp4-badge-opt">Default Semarang</span>
+              </div>
+              <input
+                id="kp4Kota"
+                type="text"
+                className="kp4-input"
+                placeholder="Semarang"
+                value={kotaTtd}
+                onChange={(e) => setKotaTtd(e.target.value)}
+              />
+              <span className="kp4-helper">
+                Mengisi <code>{"{{kota}}"}</code> / <code>{"{{kota_ttd}}"}</code> sebelum tanggal surat.
+              </span>
+            </div>
+
             <div className="kp4-field kp4-field-full">
               <div className="kp4-subpanel">
                 <div className="kp4-subpanel-title">
-                  <span>Data Penghasilan (Format Rupiah Otomatis)</span>
+                  <span>Data Gaji Pokok &amp; Penghasilan (Format Rupiah Otomatis)</span>
                   <span className="kp4-badge-req">Gaji Pokok Wajib</span>
                 </div>
-                <div className="kp4-income-grid">
+                <div className="kp4-form-grid">
                   <div className="kp4-field">
                     <div className="kp4-label-row">
                       <label className="kp4-label" htmlFor="kp4Gaji">
@@ -1197,6 +1328,47 @@ export function Kp4BuatWizard({
 
                   <div className="kp4-field">
                     <div className="kp4-label-row">
+                      <label className="kp4-label" htmlFor="kp4TmtGaji">
+                        Mulai / TMT Gaji Pokok
+                      </label>
+                      <span className="kp4-badge-opt">Opsional</span>
+                    </div>
+                    <input
+                      id="kp4TmtGaji"
+                      type="date"
+                      className="kp4-input"
+                      value={tmtGajiPokok}
+                      onChange={(e) => setTmtGajiPokok(e.target.value)}
+                    />
+                    <span className="kp4-helper">
+                      Mengisi <code>{"{{tmt_gaji}}"}</code> / <code>{"{{mulai_gaji}}"}</code> pada
+                      kolom &ldquo;dengan gaji pokok ... mulai ...&rdquo;.
+                    </span>
+                  </div>
+
+                  <div className="kp4-field">
+                    <div className="kp4-label-row">
+                      <label className="kp4-label" htmlFor="kp4PekerjaanSampingan">
+                        Bekerja Pula Sebagai (Jabatan Sampingan)
+                      </label>
+                      <span className="kp4-badge-opt">Opsional</span>
+                    </div>
+                    <input
+                      id="kp4PekerjaanSampingan"
+                      type="text"
+                      autoComplete="off"
+                      className="kp4-input"
+                      placeholder="Kosongkan jika tidak ada (otomatis '-')"
+                      value={pekerjaanSampingan}
+                      onChange={(e) => setPekerjaanSampingan(e.target.value)}
+                    />
+                    <span className="kp4-helper">
+                      Mengisi <code>{"{{pekerjaan_sampingan}}"}</code> pada poin 12.a.
+                    </span>
+                  </div>
+
+                  <div className="kp4-field">
+                    <div className="kp4-label-row">
                       <label className="kp4-label" htmlFor="kp4PenghasilanSampingan">
                         Penghasilan Sampingan
                       </label>
@@ -1208,7 +1380,7 @@ export function Kp4BuatWizard({
                       inputMode="numeric"
                       autoComplete="off"
                       className="kp4-input kp4-currency-input"
-                      placeholder="Kosongkan jika tidak ada"
+                      placeholder="Kosongkan jika tidak ada (otomatis '-')"
                       value={penghasilanSampingan}
                       onChange={(e) => setPenghasilanSampingan(formatRupiahDisplay(e.target.value))}
                     />
@@ -1221,7 +1393,7 @@ export function Kp4BuatWizard({
                   <div className="kp4-field">
                     <div className="kp4-label-row">
                       <label className="kp4-label" htmlFor="kp4GajiPensiun">
-                        Gaji Pensiun
+                        Gaji Pensiun / Pensiun Janda
                       </label>
                       <span className="kp4-badge-opt">Opsional</span>
                     </div>
@@ -1231,7 +1403,7 @@ export function Kp4BuatWizard({
                       inputMode="numeric"
                       autoComplete="off"
                       className="kp4-input kp4-currency-input"
-                      placeholder="Kosongkan jika tidak ada"
+                      placeholder="Kosongkan jika tidak ada (otomatis '-')"
                       value={gajiPensiun}
                       onChange={(e) => setGajiPensiun(formatRupiahDisplay(e.target.value))}
                     />
@@ -1244,21 +1416,55 @@ export function Kp4BuatWizard({
               </div>
             </div>
 
-            <div className="kp4-field">
-              <div className="kp4-label-row">
-                <label className="kp4-label" htmlFor="kp4Kota">
-                  Kota Penandatanganan
-                </label>
-                <span className="kp4-badge-opt">Default Semarang</span>
+            {boot.templatePlaceholders && boot.templatePlaceholders.extraInputFields.length > 0 ? (
+              <div className="kp4-field kp4-field-full">
+                <div className="kp4-subpanel">
+                  <div className="kp4-subpanel-title">
+                    <span>Kolom Tambahan Sesuai Placeholder Template Aktif</span>
+                    <span className="kp4-badge-opt">
+                      {boot.templatePlaceholders.extraInputFields.length} Kolom · Kosong = &ldquo;-&rdquo;
+                    </span>
+                  </div>
+                  <div className="kp4-form-grid">
+                    {boot.templatePlaceholders.extraInputFields.map((field) => (
+                      <div key={field.key} className="kp4-field">
+                        <div className="kp4-label-row">
+                          <label className="kp4-label" htmlFor={`kp4Extra_${field.key}`}>
+                            {field.label}
+                          </label>
+                          <span className="kp4-badge-opt">Opsional</span>
+                        </div>
+                        <input
+                          id={`kp4Extra_${field.key}`}
+                          type={field.inputType === "date" ? "date" : "text"}
+                          inputMode={field.inputType === "currency" ? "numeric" : undefined}
+                          className={`kp4-input${field.inputType === "currency" ? " kp4-currency-input" : ""}`}
+                          placeholder={
+                            field.inputType === "currency"
+                              ? "Contoh: Rp 1.000.000 (kosong = '-')"
+                              : "Kosongkan jika tidak perlu (otomatis '-')"
+                          }
+                          value={customPlaceholders[field.key] || ""}
+                          onChange={(e) => {
+                            const nextVal =
+                              field.inputType === "currency"
+                                ? formatRupiahDisplay(e.target.value)
+                                : e.target.value;
+                            setCustomPlaceholders((prev) => ({
+                              ...prev,
+                              [field.key]: nextVal,
+                            }));
+                          }}
+                        />
+                        <span className="kp4-helper">
+                          Placeholder template: <code>{`{{${field.key}}}`}</code>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
-              <input
-                id="kp4Kota"
-                type="text"
-                className="kp4-input"
-                value={kotaTtd}
-                onChange={(e) => setKotaTtd(e.target.value)}
-              />
-            </div>
+            ) : null}
 
             <div className="kp4-field kp4-field-full">
               <div className="kp4-label-row">
@@ -1356,6 +1562,16 @@ export function Kp4BuatWizard({
                           setPasanganPenghasilan(formatOptionalMixedIncome(e.target.value))
                         }
                       />
+                    </div>
+                    <div className="kp4-field kp4-field-full">
+                      <label className="kp4-check-toggle" style={{ alignSelf: "flex-start" }}>
+                        <input
+                          type="checkbox"
+                          checked={pasanganDitanggung}
+                          onChange={(e) => setPasanganDitanggung(e.target.checked)}
+                        />
+                        <span>Suami / Istri Masuk Tanggungan (Kolom Keterangan Tabel Susunan Keluarga)</span>
+                      </label>
                     </div>
                   </div>
                 </div>

@@ -15,6 +15,7 @@ import {
 } from "@/components/views/DomainViewPanels";
 import { Kp4Workspace, type Kp4SubTab } from "@/components/kp4/Kp4Workspace";
 import { Kp4MainDashboardPortal } from "@/components/kp4/Kp4MainDashboardSection";
+import { ActivityLogPanel } from "@/components/logs/ActivityLogPanel";
 import type { InitialSilayakaSession } from "@/server/auth-session";
 import { AUTH_ERROR_MESSAGES, resolveAuthErrorMessage } from "@/lib/auth-errors";
 import {
@@ -286,6 +287,41 @@ export function SiLayakaWorkspace({
   useEffect(() => {
     window.__SILAYAKA_INITIAL_SESSION__ = initialSession;
     window.__SILAYAKA_NEXTAUTH__ = createNextAuthBridge();
+    let lastTrackedPath = "";
+    let lastTrackedAt = 0;
+    const trackMenuVisit = (path: string) => {
+      if (typeof window === "undefined" || !path) return;
+      const now = Date.now();
+      if (path === lastTrackedPath && now - lastTrackedAt < 12_000) return;
+      const token =
+        window.__SILAYAKA_INITIAL_SESSION__?.token ||
+        (() => {
+          try {
+            return (
+              window.localStorage?.getItem("simpeg_token") ||
+              window.sessionStorage?.getItem("simpeg_token") ||
+              ""
+            );
+          } catch {
+            return "";
+          }
+        })();
+      if (!token && !window.__SILAYAKA_INITIAL_SESSION__?.user?.nip) return;
+      lastTrackedPath = path;
+      lastTrackedAt = now;
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      void fetch("/api/logs/track", {
+        method: "POST",
+        credentials: "same-origin",
+        headers,
+        body: JSON.stringify({ path }),
+        keepalive: true,
+      }).catch(() => {
+        // Non-blocking activity tracker
+      });
+    };
+
     window.__SILAYAKA_ROUTER__ = {
       initialRoute: initialRoute || DEFAULT_ROUTE,
       requestedPath: requestedPath || "/",
@@ -310,6 +346,7 @@ export function SiLayakaWorkspace({
             }
           }
         }
+        trackMenuVisit(target.path);
       },
     };
 
@@ -398,6 +435,9 @@ export function SiLayakaWorkspace({
                     : null
                 }
               />
+            </div>
+            <div className="view-panel" id="view-activity-log" style={{ display: "none" }}>
+              <ActivityLogPanel isActive={activeRoute.view === "activity-log"} />
             </div>
             <Kp4MainDashboardPortal isDashboardActive={activeRoute.view === "dashboard-utama"} />
           </main>

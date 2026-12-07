@@ -836,6 +836,9 @@ function navigateToSilayakaRoute_(pathname, opts) {
       else if (view === 'check-kgb') loadCheckKgbData();
       else if (view === 'peran-akun') loadPeranAkunList();
       else if (view === 'pmk') loadPmkUsulanList();
+      else if (view === 'activity-log') {
+        window.dispatchEvent(new CustomEvent('silayaka:activity-log-navigate'));
+      }
     }
   } finally {
     _silayakaRouteSyncSuspended = prevSuspend;
@@ -867,6 +870,7 @@ function terapkanBatasanPeran_() {
   const navTemplate = document.querySelector('.nav-item[data-view="template"]');
   const navPeranAkun = document.querySelector('.nav-item[data-view="peran-akun"]');
   const navLainnya = document.querySelector('.nav-item[data-view="lainnya"]');
+  const navActivityLog = document.querySelector('.nav-item[data-view="activity-log"]') || document.getElementById('navActivityLog');
 
   const navGroupKp = document.getElementById('navGroupKp');
   const navGroupPensiun = document.getElementById('navGroupPensiun');
@@ -876,7 +880,7 @@ function terapkanBatasanPeran_() {
   const navGroupJas = document.getElementById('navGroupJas');
 
   // Sembunyikan semua dulu (deny-by-default), baru tampilkan sesuai peran.
-  [navProfil, navDashboard, navJas, navKP, navKgb, navPensiun, navKontrak, navKp4, navPmk, navBuatSk, navTemplate, navPeranAkun, navLainnya, navGroupKp, navGroupPensiun, navGroupKontrak, navGroupKp4, navGroupBuatSk, navGroupJas].forEach(el => { if (el) el.style.display = 'none'; });
+  [navProfil, navDashboard, navJas, navKP, navKgb, navPensiun, navKontrak, navKp4, navPmk, navBuatSk, navTemplate, navPeranAkun, navLainnya, navActivityLog, navGroupKp, navGroupPensiun, navGroupKontrak, navGroupKp4, navGroupBuatSk, navGroupJas].forEach(el => { if (el) el.style.display = 'none'; });
 
   // Menu Profil Saya sekarang ditampilkan di urutan paling atas untuk SEMUA peran
   if (navProfil) navProfil.style.display = 'flex';
@@ -958,12 +962,22 @@ function terapkanBatasanPeran_() {
     if (role === 'super_admin' && navPeranAkun) {
       navPeranAkun.style.display = 'flex';
     }
+    if (role === 'super_admin' && navActivityLog) {
+      navActivityLog.style.display = 'flex';
+    }
   }
 
   // Guard: Jika panel view-jas terbuka namun role bukan admin/super_admin, paksa tutup
   const jasPanel = document.getElementById('view-jas');
   if (jasPanel && jasPanel.style.display !== 'none' && !['admin', 'super_admin'].includes(role)) {
     jasPanel.style.display = 'none';
+    viewAktif = 'profil-saya';
+    judulAktif = 'Profil Saya';
+  }
+  // Guard: Menu LOG hanya untuk Super Admin (Admin, User, Normal ditolak)
+  const activityLogPanel = document.getElementById('view-activity-log');
+  if (activityLogPanel && activityLogPanel.style.display !== 'none' && role !== 'super_admin') {
+    activityLogPanel.style.display = 'none';
     viewAktif = 'profil-saya';
     judulAktif = 'Profil Saya';
   }
@@ -2737,6 +2751,11 @@ function bindSidebarNav() {
         showToast('error', 'Menu JAS hanya dapat diakses oleh Admin dan Super Admin.');
         return;
       }
+      if (view === 'activity-log' && (!SESSION.user || SESSION.user.role !== 'super_admin')) {
+        toggleSidebarMenu(false);
+        showToast('error', 'Menu LOG hanya dapat diakses oleh Super Admin.');
+        return;
+      }
 
       if (isParent) {
         const group = item.closest('.nav-group');
@@ -2856,6 +2875,9 @@ function bindSidebarNav() {
         if (view === 'check-kgb') loadCheckKgbData();
         if (view === 'peran-akun') loadPeranAkunList();
         if (view === 'pmk') loadPmkUsulanList();
+        if (view === 'activity-log') {
+          window.dispatchEvent(new CustomEvent('silayaka:activity-log-navigate'));
+        }
 
         syncRouteUrlByView_(view, null);
       }

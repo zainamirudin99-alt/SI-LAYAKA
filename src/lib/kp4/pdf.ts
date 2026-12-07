@@ -17,7 +17,10 @@ export interface Kp4PdfDocumentInput {
   instansi: string;
   statusMenikah: string;
   alamat: string;
+  masaKerjaGolongan?: string;
   gajiPokok: string;
+  tmtGajiPokok?: string;
+  pekerjaanSampingan?: string;
   penghasilanSampingan: string;
   gajiPensiun: string;
   pasangan: Kp4PasanganData | null;
@@ -291,12 +294,23 @@ export function generateKp4PdfBuffer(doc: Kp4PdfDocumentInput): Buffer {
     ["6. Status Kepegawaian", doc.statusKepegawaian || "-"],
     [isPns ? "7. Pangkat / Golongan (PNS)" : "7. Pangkat / Golongan Setara (PTU)", doc.pangkatGolongan || "-"],
     ["8. Jabatan", doc.jabatan || "-"],
-    ["9. Unit Kerja / Instansi", `${doc.unitKerja || "-"} - ${doc.instansi || "Universitas Diponegoro"}`],
-    ["10. Status Perkawinan", doc.statusMenikah || "-"],
-    ["11. Gaji Pokok Terakhir", doc.gajiPokok || "-"],
-    ["12. Penghasilan Sampingan", doc.penghasilanSampingan || "-"],
-    ["13. Gaji Pensiun", doc.gajiPensiun || "-"],
-    ["14. Alamat Lengkap", doc.alamat || "-"],
+    ["9. Masa Kerja Golongan", doc.masaKerjaGolongan || "-"],
+    ["10. Unit Kerja / Instansi", `${doc.unitKerja || "-"} - ${doc.instansi || "Universitas Diponegoro"}`],
+    ["11. Status Perkawinan", doc.statusMenikah || "-"],
+    [
+      "12. Gaji Pokok Terakhir",
+      doc.tmtGajiPokok && doc.tmtGajiPokok !== "-"
+        ? `${doc.gajiPokok || "-"} (mulai ${doc.tmtGajiPokok})`
+        : doc.gajiPokok || "-",
+    ],
+    [
+      "13. Pekerjaan / Penghasilan Sampingan",
+      doc.pekerjaanSampingan && doc.pekerjaanSampingan !== "-"
+        ? `${doc.pekerjaanSampingan} (${doc.penghasilanSampingan || "-"})`
+        : doc.penghasilanSampingan || "-",
+    ],
+    ["14. Gaji Pensiun", doc.gajiPensiun || "-"],
+    ["15. Alamat Lengkap", doc.alamat || "-"],
   ];
 
   for (const [label, value] of rows) {

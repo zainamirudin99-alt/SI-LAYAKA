@@ -362,7 +362,7 @@ export function Kp4Workspace({ initialSubTab }: { initialSubTab?: Kp4SubTab | nu
 
           {access.canDashboard && visitedTabs.dashboard ? (
             <div style={{ display: activeTab === "dashboard" ? "block" : "none" }}>
-              <Kp4ErrorBoundary panelName="Dashboard KP4">
+              <Kp4ErrorBoundary panelName="Dashboard dan Pengaturan KP4">
                 <Kp4DashboardPanel
                   key={`dashboard-${access.userNip}`}
                   onAccessChanged={() =>

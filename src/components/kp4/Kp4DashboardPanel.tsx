@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  AlertTriangle,
   BarChart3,
   CheckCircle2,
   Download,
@@ -12,11 +13,14 @@ import {
   RefreshCw,
   Search,
   Shield,
+  Trash2,
+  X,
 } from "lucide-react";
 import type { Kp4RoleToggleState } from "@/lib/kp4/auth";
 import {
   extractKp4CollectedDriveLinks,
   type Kp4DashboardAnalytics,
+  type Kp4DashboardRow,
 } from "@/lib/kp4/dashboard";
 import { Kp4DonutChart, Kp4HorizontalBarChart } from "./Kp4Charts";
 import { Kp4DocumentPreviewModal } from "./Kp4DocumentPreviewModal";
@@ -51,6 +55,8 @@ export function Kp4DashboardPanel({
   const [exporting, setExporting] = useState<"xlsx" | "csv" | null>(null);
   const [previewDocId, setPreviewDocId] = useState<string | null>(null);
   const [markingId, setMarkingId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Kp4DashboardRow | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const loadDashboard = useCallback(
     async (showSpinner = false, signal?: AbortSignal) => {
@@ -141,6 +147,37 @@ export function Kp4DashboardPanel({
     kp4Notify("success", "Pengajuan KP4 berhasil ditandai Selesai.");
     void loadDashboard(false);
   };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    const target = deleteTarget;
+    setDeletingId(target.id);
+    const res = await kp4FetchJson<{ deletedId?: string }>(
+      `/api/kp4/pengajuan/${encodeURIComponent(target.id)}`,
+      { method: "DELETE" }
+    );
+    setDeletingId(null);
+    if (!res.ok) {
+      kp4Notify("error", res.data.message || "Gagal menghapus ajuan KP4.");
+      return;
+    }
+    setDeleteTarget(null);
+    kp4Notify(
+      "success",
+      res.data.message || `Ajuan KP4 ${target.nama_lengkap} berhasil dihapus.`
+    );
+    void loadDashboard(false);
+    onAccessChanged?.();
+  };
+
+  useEffect(() => {
+    if (!deleteTarget) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !deletingId) setDeleteTarget(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [deleteTarget, deletingId]);
 
   if (loading && !analytics) {
     return (
@@ -571,6 +608,20 @@ export function Kp4DashboardPanel({
                               <span>{markingId === row.id ? "..." : "Selesai"}</span>
                             </button>
                           ) : null}
+                          <button
+                            type="button"
+                            className="kp4-btn kp4-btn-sm kp4-btn-danger"
+                            disabled={deletingId === row.id}
+                            onClick={() => setDeleteTarget(row)}
+                            title={`Hapus ajuan KP4 ${row.nama_lengkap}`}
+                          >
+                            {deletingId === row.id ? (
+                              <Loader2 size={13} className="animate-spin" />
+                            ) : (
+                              <Trash2 size={13} />
+                            )}
+                            <span>Hapus Ajuan</span>
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -581,6 +632,91 @@ export function Kp4DashboardPanel({
           </table>
         </div>
       </section>
+
+      {deleteTarget ? (
+        <div
+          className="kp4-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="kp4DeleteModalTitle"
+          onClick={() => {
+            if (!deletingId) setDeleteTarget(null);
+          }}
+        >
+          <div
+            className="kp4-modal"
+            style={{ maxWidth: 480 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="kp4-modal-head">
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <AlertTriangle size={18} style={{ color: "#dc2626", flexShrink: 0 }} />
+                <strong id="kp4DeleteModalTitle" style={{ fontSize: 15 }}>
+                  Konfirmasi Hapus Ajuan KP4
+                </strong>
+              </div>
+              <button
+                type="button"
+                className="kp4-btn kp4-btn-sm"
+                disabled={Boolean(deletingId)}
+                onClick={() => setDeleteTarget(null)}
+                aria-label="Tutup dialog konfirmasi hapus"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div className="kp4-modal-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.55 }}>
+                Apakah Anda yakin ingin menghapus ajuan KP4 berikut secara permanen?
+              </p>
+              <div className="kp4-subpanel" style={{ padding: "12px 14px", gap: 4 }}>
+                <div style={{ fontWeight: 700, fontSize: 14 }}>{deleteTarget.nama_lengkap}</div>
+                <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
+                  NIP: <code>{deleteTarget.nip}</code> · Tahun {deleteTarget.tahun}
+                </div>
+                <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
+                  Unit Kerja: {deleteTarget.unit_es_ii || "-"}
+                </div>
+              </div>
+              <p style={{ margin: 0, fontSize: 12.5, color: "#dc2626" }}>
+                Seluruh berkas generate, tanda tangan, dan riwayat status pada ajuan ini akan
+                dihapus dan tidak dapat dikembalikan.
+              </p>
+            </div>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "flex-end",
+                gap: 8,
+                padding: "14px 20px",
+                borderTop: "1px solid var(--kp4-border)",
+              }}
+            >
+              <button
+                type="button"
+                className="kp4-btn kp4-btn-sm"
+                disabled={Boolean(deletingId)}
+                onClick={() => setDeleteTarget(null)}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className="kp4-btn kp4-btn-sm kp4-btn-danger"
+                disabled={Boolean(deletingId)}
+                onClick={() => void handleConfirmDelete()}
+              >
+                {deletingId ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <Trash2 size={14} />
+                )}
+                <span>{deletingId ? "Menghapus..." : "Ya, Hapus Ajuan"}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <Kp4DocumentPreviewModal pengajuanId={previewDocId} onClose={() => setPreviewDocId(null)} />
     </div>
