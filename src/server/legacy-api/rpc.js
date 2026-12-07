@@ -2869,38 +2869,534 @@ function enforceDocxFont(zip, fontName = null) {
 
 
 
+function mergeSplitBraceRunsInParagraphXml(bodyXml) {
+  const runTokenRe = /<w:r\b[^>]*>[\s\S]*?<\/w:r>/gi;
+  const runs = [];
+  let m;
+  while ((m = runTokenRe.exec(bodyXml)) !== null) {
+    runs.push({ start: m.index, end: m.index + m[0].length, raw: m[0] });
+  }
+  if (runs.length < 2) return bodyXml;
+
+  const extractRunText = (rXml) => {
+    let out = '';
+    const tRe = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>/gi;
+    let tm;
+    while ((tm = tRe.exec(rXml)) !== null) out += tm[1];
+    return out;
+  };
+  const hasNonTextContent = (rXml) =>
+    /<w:(?:drawing|pict|br|tab|cr|lastRenderedPageBreak|fldChar|instrText|object|sym)\b/i.test(rXml);
+
+  let result = '';
+  let cursor = 0;
+  let i = 0;
+  while (i < runs.length) {
+    const cur = runs[i];
+    result += bodyXml.slice(cursor, cur.start);
+    const curText = extractRunText(cur.raw);
+    const opens = (curText.match(/\{/g) || []).length;
+    const closes = (curText.match(/\}/g) || []).length;
+    const isSingleTrailingOpen = curText.endsWith('{') && opens > closes;
+    const hasUnclosed = opens > closes || isSingleTrailingOpen;
+
+    if (!hasNonTextContent(cur.raw) && hasUnclosed) {
+      let mergedEnd = cur.end;
+      let combinedText = curText;
+      const rPrMatch = cur.raw.match(/<w:rPr>([\s\S]*?)<\/w:rPr>/i);
+      let mergedRPr = rPrMatch ? rPrMatch[1] : '';
+      const curOnlyBraces = /^\{+$/.test(curText.trim());
+      let j = i + 1;
+
+      while (j < runs.length) {
+        const gap = bodyXml.slice(mergedEnd, runs[j].start);
+        if (gap.replace(/<w:(?:proofErr|bookmarkStart|bookmarkEnd)\b[^>]*\/>|\s+/gi, '') !== '') {
+          break;
+        }
+        if (hasNonTextContent(runs[j].raw)) break;
+        const nextText = extractRunText(runs[j].raw);
+        if (!nextText && !runs[j].raw.includes('<w:t')) break;
+
+        const nextRPrMatch = runs[j].raw.match(/<w:rPr>([\s\S]*?)<\/w:rPr>/i);
+        const nextRPr = nextRPrMatch ? nextRPrMatch[1] : '';
+        if ((!mergedRPr || curOnlyBraces) && nextRPr && !/^\}+$/ .test(nextText.trim())) {
+          mergedRPr = nextRPr;
+        } else if (nextRPr && (nextRPr.includes('<w:b/>') || nextRPr.includes('<w:b ') || nextRPr.includes('<w:bCs/>'))) {
+          if (!mergedRPr.includes('<w:b/>') && !mergedRPr.includes('<w:b ') && !mergedRPr.includes('<w:bCs/>')) {
+            mergedRPr = '<w:b/>' + mergedRPr;
+          }
+        }
+
+        combinedText += nextText;
+        mergedEnd = runs[j].end;
+        j++;
+
+        const oNow = (combinedText.match(/\{/g) || []).length;
+        const cNow = (combinedText.match(/\}/g) || []).length;
+        const startsDouble = combinedText.includes('{{');
+        if (oNow > 0 && oNow === cNow && (!startsDouble || cNow >= 2)) {
+          break;
+        }
+      }
+
+      if (j > i + 1) {
+        const rAttrsMatch = cur.raw.match(/^<w:r\b([^>]*)>/i);
+        const rAttrs = rAttrsMatch ? rAttrsMatch[1] : '';
+        const rPrStr = mergedRPr ? `<w:rPr>${mergedRPr}</w:rPr>` : '';
+        result += `<w:r${rAttrs}>${rPrStr}<w:t xml:space="preserve">${combinedText}</w:t></w:r>`;
+        cursor = mergedEnd;
+        i = j;
+        continue;
+      }
+    }
+
+    result += cur.raw;
+    cursor = cur.end;
+    i++;
+  }
+  result += bodyXml.slice(cursor);
+  return result;
+}
+
 function cleanWordXmlParagraphBraces(xml) {
   if (!xml) return '';
   return xml.replace(/(<w:p\b[^>]*>)([\s\S]*?)(<\/w:p>)/gi, (pMatch, pOpen, pBody, pClose) => {
     if (!pBody.includes('{') || !pBody.includes('}')) return pMatch;
 
-    // Hapus proofErr dan tag pengganggu yang sering memisahkan placeholder Word
+    // Hapus proofErr dan tag pengganggu yang sering memisahkan placeholder Word (tanpa menghapus page break/spacing)
     let cleanedBody = pBody.replace(/<w:proofErr[^>]*\/>|<w:noProof[^>]*\/>|<w:lang[^>]*\/>/gi, '');
 
-    // Bersihkan batas run tag HANYA jika memecah placeholder kurung kurawal, sambil mewariskan bold jika ada di run dalam
-    let prev;
-    do {
-      prev = cleanedBody;
-      cleanedBody = cleanedBody.replace(/<w:r\b([^>]*)>(?:<w:rPr>([\s\S]*?)<\/w:rPr>)?(<w:t\b[^>]*>\{+[^{}]*?)<\/w:t>\s*<\/w:r>(?:<w:proofErr[^>]*\/>)?<w:r\b[^>]*>(?:<w:rPr>([\s\S]*?)<\/w:rPr>)?\s*<w:t\b[^>]*>([^{}]*?\}+)/gi, (match, rAttrs, rPr1, t1, rPr2, t2) => {
-        let rPr = rPr1 || '';
-        if (rPr2 && (rPr2.includes('<w:b/>') || rPr2.includes('<w:b ') || rPr2.includes('<w:bCs/>'))) {
-          if (!rPr.includes('<w:b/>') && !rPr.includes('<w:b ') && !rPr.includes('<w:bCs/>')) {
-            rPr = '<w:b/>' + rPr;
-          }
-        }
-        const rPrStr = rPr ? `<w:rPr>${rPr}</w:rPr>` : '';
-        return `<w:r${rAttrs}>${rPrStr}${t1}${t2}`;
-      });
-    } while (cleanedBody !== prev);
+    // Gabungkan run terpecah 2+ segmen secara presisi sambil mempertahankan <w:rPr> (font, ukuran, bold)
+    cleanedBody = mergeSplitBraceRunsInParagraphXml(cleanedBody);
 
-    // Bersihkan tag XML internal di dalam kurung kurawal
-    cleanedBody = cleanedBody.replace(/\{([^{}]+)\}/g, (match, content) => {
-      const cleanContent = content.replace(/<[^>]+>/g, '').trim();
-      return `{${cleanContent}}`;
-    });
+    // Fallback pembersihan hanya bila masih tersisa tag XML di dalam placeholder kurung kurawal
+    if (/\{[^{}]*<[^>]+>[^{}]*\}/.test(cleanedBody)) {
+      cleanedBody = cleanedBody.replace(/\{([^{}]+)\}/g, (match, content) => {
+        if (!content.includes('<')) return match;
+        if (/<w:(?:drawing|pict|br|lastRenderedPageBreak|tab)\b/i.test(content)) return match;
+        const cleanContent = content.replace(/<[^>]+>/g, '').trim();
+        return `{${cleanContent}}`;
+      });
+    }
 
     return pOpen + cleanedBody + pClose;
   });
+}
+
+function extractTopLevelDocxBodyElements(bodyInnerXml) {
+  const elements = [];
+  let pos = 0;
+  const len = bodyInnerXml.length;
+
+  while (pos < len) {
+    const nextLt = bodyInnerXml.indexOf('<', pos);
+    if (nextLt === -1) {
+      if (pos < len) elements.push({ tag: '#text', raw: bodyInnerXml.slice(pos) });
+      break;
+    }
+    if (nextLt > pos) {
+      elements.push({ tag: '#text', raw: bodyInnerXml.slice(pos, nextLt) });
+    }
+    // Check self-closing or comment/PI
+    if (bodyInnerXml.startsWith('<!--', nextLt)) {
+      const endC = bodyInnerXml.indexOf('-->', nextLt + 4);
+      const endPos = endC === -1 ? len : endC + 3;
+      elements.push({ tag: '#comment', raw: bodyInnerXml.slice(nextLt, endPos) });
+      pos = endPos;
+      continue;
+    }
+    const openMatch = bodyInnerXml.slice(nextLt).match(/^<([A-Za-z0-9_:-]+)(?:\s[^>]*?)?(\/)?>/);
+    if (!openMatch) {
+      elements.push({ tag: '#text', raw: bodyInnerXml.slice(nextLt, nextLt + 1) });
+      pos = nextLt + 1;
+      continue;
+    }
+    const tagName = openMatch[1];
+    const isSelfClosing = openMatch[2] === '/';
+    if (isSelfClosing) {
+      const endPos = nextLt + openMatch[0].length;
+      elements.push({ tag: tagName, raw: bodyInnerXml.slice(nextLt, endPos) });
+      pos = endPos;
+      continue;
+    }
+
+    // Balanced scan for matching </tagName>
+    const tagRe = new RegExp(`<(\\/)?${tagName.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')}(?=[\\s/>])[^>]*?(\\/)?>`, 'g');
+    tagRe.lastIndex = nextLt;
+    let depth = 0;
+    let matchEnd = len;
+    let tm;
+    while ((tm = tagRe.exec(bodyInnerXml)) !== null) {
+      const isClose = tm[1] === '/';
+      const isSelf = tm[2] === '/';
+      if (isClose) {
+        depth--;
+      } else if (!isSelf) {
+        depth++;
+      }
+      if (depth === 0) {
+        matchEnd = tagRe.lastIndex;
+        break;
+      }
+    }
+    elements.push({ tag: tagName, raw: bodyInnerXml.slice(nextLt, matchEnd) });
+    pos = matchEnd;
+  }
+  return elements;
+}
+
+function lockContractTableLayoutXml(tblXml) {
+  let out = tblXml;
+  // Kunci lebar kolom tabel sesuai tblGrid agar nilai placeholder panjang tidak mengubah proporsi kolom
+  if (/<w:tblGrid\b/i.test(out) && !/<w:tblLayout\b/i.test(out)) {
+    if (/<w:tblPr\b[^>]*\/>/i.test(out)) {
+      out = out.replace(/<w:tblPr\b([^>]*)\/>/i, '<w:tblPr$1><w:tblLayout w:type="fixed"/></w:tblPr>');
+    } else if (/<w:tblPr\b[^>]*>[\s\S]*?<\/w:tblPr>/i.test(out)) {
+      out = out.replace(/<w:tblPr\b[^>]*>[\s\S]*?<\/w:tblPr>/i, (tblPrXml) => {
+        if (/<w:(?:tblCellMar|tblLook|tblCaption|tblDescription|tblPrChange)\b/i.test(tblPrXml)) {
+          return tblPrXml.replace(/(<w:(?:tblCellMar|tblLook|tblCaption|tblDescription|tblPrChange)\b)/i, '<w:tblLayout w:type="fixed"/>$1');
+        }
+        return tblPrXml.replace(/<\/w:tblPr>/i, '<w:tblLayout w:type="fixed"/></w:tblPr>');
+      });
+    } else {
+      out = out.replace(/(<w:tbl\b[^>]*>)/i, '$1<w:tblPr><w:tblLayout w:type="fixed"/></w:tblPr>');
+    }
+  }
+  // Cegah baris identitas / tanda tangan terbelah lintas halaman
+  const trMatches = out.match(/<w:tr\b/gi);
+  if (trMatches && trMatches.length <= 16) {
+    out = out.replace(/<w:tr\b[^>]*>[\s\S]*?<\/w:tr>/gi, (trXml) => {
+      if (/<w:cantSplit\b/i.test(trXml)) return trXml;
+      if (/<w:trPr\b[^>]*\/>/i.test(trXml)) {
+        return trXml.replace(/<w:trPr\b([^>]*)\/>/i, '<w:trPr$1><w:cantSplit/></w:trPr>');
+      }
+      if (/<w:trPr\b[^>]*>[\s\S]*?<\/w:trPr>/i.test(trXml)) {
+        return trXml.replace(/<\/w:trPr>/i, '<w:cantSplit/></w:trPr>');
+      }
+      return trXml.replace(/(<w:tr\b[^>]*>)/i, '$1<w:trPr><w:cantSplit/></w:trPr>');
+    });
+  }
+  return out;
+}
+
+function estimateParagraphWrappedLines(pXml, widthDxa) {
+  const szMatches = pXml.match(/<w:sz\s+w:val="(\d+)"/gi) || [];
+  let maxHalfPt = 22;
+  for (const sm of szMatches) {
+    const val = parseInt(sm.replace(/\D+/g, ''), 10);
+    if (Number.isFinite(val) && val >= 12 && val <= 72) maxHalfPt = Math.max(maxHalfPt, val);
+  }
+  const fontPt = maxHalfPt / 2;
+  const indLeftMatch = pXml.match(/<w:ind\b[^>]*\bw:left="(\d+)"/i);
+  const indRightMatch = pXml.match(/<w:ind\b[^>]*\bw:right="(\d+)"/i);
+  const usableWidth = Math.max(1800, widthDxa - (indLeftMatch ? parseInt(indLeftMatch[1], 10) : 0) - (indRightMatch ? parseInt(indRightMatch[1], 10) : 0));
+  const charsPerLine = Math.max(16, Math.floor(usableWidth / (fontPt * 10.8)));
+
+  let plain = '';
+  const tokenRe = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>|<w:(?:br|cr)\b[^>]*\/>/gi;
+  let tm;
+  while ((tm = tokenRe.exec(pXml)) !== null) {
+    if (tm[1] !== undefined) {
+      plain += tm[1].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
+    } else {
+      plain += '\n';
+    }
+  }
+  if (!plain.trim()) return 1;
+  return plain.split('\n').reduce((sum, seg) => sum + Math.max(1, Math.ceil(seg.length / charsPerLine)), 0);
+}
+
+function estimateBodyElementLines(el, contentWidthDxa) {
+  if (!el || !el.raw) return 0;
+  if (el.tag === 'w:p') {
+    return estimateParagraphWrappedLines(el.raw, contentWidthDxa);
+  }
+  if (el.tag === 'w:tbl') {
+    let totalLines = 0;
+    const rows = el.raw.match(/<w:tr\b[^>]*>[\s\S]*?<\/w:tr>/gi) || [];
+    for (const rowXml of rows) {
+      const cells = rowXml.match(/<w:tc\b[^>]*>[\s\S]*?<\/w:tc>/gi) || [];
+      let rowMaxLines = 1;
+      for (const cellXml of cells) {
+        const tcWMatch = cellXml.match(/<w:tcW\b[^>]*\bw:w="(\d+)"/i);
+        const cellW = tcWMatch ? Math.max(800, parseInt(tcWMatch[1], 10)) : Math.max(1200, Math.floor(contentWidthDxa / Math.max(1, cells.length)));
+        const cellPs = cellXml.match(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/gi) || [];
+        let cellLines = 0;
+        for (const cp of cellPs) cellLines += estimateParagraphWrappedLines(cp, cellW);
+        rowMaxLines = Math.max(rowMaxLines, cellLines || 1);
+      }
+      totalLines += rowMaxLines;
+    }
+    return totalLines;
+  }
+  return 0;
+}
+
+function isPureEmptySpacerParagraph(pXml) {
+  if (/<w:(?:drawing|pict|br|lastRenderedPageBreak|pageBreakBefore|sectPr|object)\b/i.test(pXml)) return false;
+  let txt = '';
+  const tRe = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>/gi;
+  let m;
+  while ((m = tRe.exec(pXml)) !== null) txt += m[1];
+  return txt.trim() === '';
+}
+
+function paragraphStartsNewPageViaRenderedBreak(pXml) {
+  if (!/<w:lastRenderedPageBreak\b/i.test(pXml)) return false;
+  const idx = pXml.search(/<w:lastRenderedPageBreak\b/i);
+  const before = pXml.slice(0, idx);
+  let visibleBefore = '';
+  const tRe = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>/gi;
+  let m;
+  while ((m = tRe.exec(before)) !== null) visibleBefore += m[1];
+  return visibleBefore.trim() === '';
+}
+
+function paragraphHasExplicitPageBreak(elXml) {
+  if (/<w:pageBreakBefore(?:\s*\/>|\s+w:val="(?:1|true|on)"\s*\/>)/i.test(elXml)) return true;
+  if (/<w:br\b[^>]*\bw:type="page"/i.test(elXml)) return true;
+  if (/<w:pPr\b[^>]*>[\s\S]*?<w:sectPr\b/i.test(elXml)) return true;
+  return false;
+}
+
+function addPageBreakBeforeToParagraph(pXml) {
+  let out = pXml.replace(/<w:lastRenderedPageBreak\s*\/>/gi, '');
+  if (/<w:pageBreakBefore\b/i.test(out)) return out;
+  if (/<w:pPr\b[^>]*\/>/i.test(out)) {
+    return out.replace(/<w:pPr\b([^>]*)\/>/i, '<w:pPr$1><w:pageBreakBefore/></w:pPr>');
+  }
+  if (/<w:pPr\b[^>]*>[\s\S]*?<\/w:pPr>/i.test(out)) {
+    return out.replace(/<w:pPr\b[^>]*>[\s\S]*?<\/w:pPr>/i, (pPrXml) => {
+      if (/<w:(?:spacing|ind|jc|outlineLvl|rPr|sectPr)\b/i.test(pPrXml)) {
+        return pPrXml.replace(/(<w:(?:spacing|ind|jc|outlineLvl|rPr|sectPr)\b)/i, '<w:pageBreakBefore/>$1');
+      }
+      return pPrXml.replace(/<\/w:pPr>/i, '<w:pageBreakBefore/></w:pPr>');
+    });
+  }
+  if (/^<w:p\b[^>]*\/>$/i.test(out.trim())) {
+    return out.replace(/\s*\/>$/, '><w:pPr><w:pageBreakBefore/></w:pPr></w:p>');
+  }
+  return out.replace(/(<w:p\b[^>]*>)/i, '$1<w:pPr><w:pageBreakBefore/></w:pPr>');
+}
+
+function shrinkEmptySpacerParagraph(pXml, targetTwips = 100) {
+  let out = pXml;
+  if (/<w:spacing\b[^>]*\/>/i.test(out)) {
+    out = out.replace(/<w:spacing\b[^>]*\/>/i, `<w:spacing w:before="0" w:after="0" w:line="${targetTwips}" w:lineRule="exact"/>`);
+  } else if (/<w:pPr\b[^>]*\/>/i.test(out)) {
+    out = out.replace(/<w:pPr\b([^>]*)\/>/i, `<w:pPr$1><w:spacing w:before="0" w:after="0" w:line="${targetTwips}" w:lineRule="exact"/></w:pPr>`);
+  } else if (/<w:pPr\b[^>]*>[\s\S]*?<\/w:pPr>/i.test(out)) {
+    out = out.replace(/<w:pPr\b[^>]*>[\s\S]*?<\/w:pPr>/i, (pPrXml) => {
+      if (/<w:(?:ind|jc|outlineLvl|rPr|sectPr)\b/i.test(pPrXml)) {
+        return pPrXml.replace(/(<w:(?:ind|jc|outlineLvl|rPr|sectPr)\b)/i, `<w:spacing w:before="0" w:after="0" w:line="${targetTwips}" w:lineRule="exact"/>$1`);
+      }
+      return pPrXml.replace(/<\/w:pPr>/i, `<w:spacing w:before="0" w:after="0" w:line="${targetTwips}" w:lineRule="exact"/></w:pPr>`);
+    });
+  } else if (/^<w:p\b[^>]*\/>$/i.test(out.trim())) {
+    out = out.replace(/\s*\/>$/, `><w:pPr><w:spacing w:before="0" w:after="0" w:line="${targetTwips}" w:lineRule="exact"/></w:pPr></w:p>`);
+  } else {
+    out = out.replace(/(<w:p\b[^>]*>)/i, `$1<w:pPr><w:spacing w:before="0" w:after="0" w:line="${targetTwips}" w:lineRule="exact"/></w:pPr>`);
+  }
+  return out;
+}
+
+/**
+ * Menjaga tata letak halaman dokumen perjanjian kontrak DOCX agar tetap sinkron dengan template
+ * (tidak naik maupun turun meski seluruh placeholder tergenerate):
+ * 1. Mengunci lebar kolom tabel (w:tblLayout="fixed") & w:cantSplit baris identitas/TTD.
+ * 2. Mengkompensasi pertumbuhan baris akibat isi placeholder panjang per halaman secara proporsional.
+ * 3. Mengunci batas awal halaman template (w:lastRenderedPageBreak di awal paragraf -> w:pageBreakBefore)
+ *    hanya ketika halaman sebelumnya terjamin muat agar tidak memunculkan halaman yatim (orphan page).
+ */
+function stabilizeContractDocxPageLayout(renderedZip, templateBuffer) {
+  if (!renderedZip || !templateBuffer) return;
+  try {
+    const PizZip = require('pizzip');
+    const origZip = (templateBuffer && templateBuffer.files) ? templateBuffer : new PizZip(templateBuffer);
+    const origDocFile = origZip.file('word/document.xml');
+    const rendDocFile = renderedZip.file('word/document.xml');
+    if (!origDocFile || !rendDocFile) return;
+
+    const origXml = origDocFile.asText();
+    const rendXml = rendDocFile.asText();
+
+    const origBodyMatch = origXml.match(/(<w:body\b[^>]*>)([\s\S]*)(<\/w:body>)/i);
+    const rendBodyMatch = rendXml.match(/(<w:body\b[^>]*>)([\s\S]*)(<\/w:body>)/i);
+    if (!origBodyMatch || !rendBodyMatch) return;
+
+    const origElements = extractTopLevelDocxBodyElements(origBodyMatch[2]);
+    const rendElements = extractTopLevelDocxBodyElements(rendBodyMatch[2]);
+
+    // Hitung lebar konten halaman dari sectPr
+    const pgSzMatch = rendBodyMatch[2].match(/<w:pgSz\b[^>]*\bw:w="(\d+)"/i);
+    const pgMarMatch = rendBodyMatch[2].match(/<w:pgMar\b[^>]*>/i);
+    const pageW = pgSzMatch ? parseInt(pgSzMatch[1], 10) : 11906;
+    const marL = pgMarMatch && pgMarMatch[0].match(/\bw:left="(\d+)"/i) ? parseInt(pgMarMatch[0].match(/\bw:left="(\d+)"/i)[1], 10) : 1440;
+    const marR = pgMarMatch && pgMarMatch[0].match(/\bw:right="(\d+)"/i) ? parseInt(pgMarMatch[0].match(/\bw:right="(\d+)"/i)[1], 10) : 1440;
+    const contentWidthDxa = Math.max(4000, pageW - marL - marR);
+
+    // 1. Kunci layout kolom tabel & anti-split pada seluruh tabel kontrak
+    for (let i = 0; i < rendElements.length; i++) {
+      if (rendElements[i].tag === 'w:tbl') {
+        rendElements[i].raw = lockContractTableLayoutXml(rendElements[i].raw);
+      }
+    }
+
+    // Filter hanya elemen struktural (w:p dan w:tbl) untuk pencocokan halaman 1-ke-1
+    const origStructural = origElements
+      .map((el, idx) => ({ el, idx }))
+      .filter(x => x.el.tag === 'w:p' || x.el.tag === 'w:tbl');
+    const rendStructural = rendElements
+      .map((el, idx) => ({ el, idx }))
+      .filter(x => x.el.tag === 'w:p' || x.el.tag === 'w:tbl');
+
+    if (origStructural.length === rendStructural.length && origStructural.length > 0) {
+      // 2. Bagi dokumen menjadi irisan halaman berdasarkan batas eksplisit & batas halaman awal paragraf template
+      const slices = [{ items: [], boundaryType: 'start', startRendIdx: rendStructural[0].idx }];
+      for (let i = 0; i < origStructural.length; i++) {
+        const oEl = origStructural[i].el;
+        const rItem = rendStructural[i];
+        const isExplicit = i > 0 && paragraphHasExplicitPageBreak(oEl.raw);
+        const isSoftStart = i > 0 && !isExplicit && oEl.tag === 'w:p' && paragraphStartsNewPageViaRenderedBreak(oEl.raw);
+
+        if (isExplicit || isSoftStart) {
+          slices.push({
+            items: [{ orig: oEl, rendIdx: rItem.idx }],
+            boundaryType: isExplicit ? 'explicit' : 'softStart',
+            startRendIdx: rItem.idx
+          });
+        } else {
+          slices[slices.length - 1].items.push({ orig: oEl, rendIdx: rItem.idx });
+        }
+      }
+
+      // 3. Evaluasi pertumbuhan baris per halaman & terapkan kompensasi vertikal aman hanya jika dibutuhkan
+      const sliceFitsSafely = slices.map(() => true);
+      for (let s = 0; s < slices.length; s++) {
+        const slice = slices[s];
+        let extraLines = 0;
+        for (const pair of slice.items) {
+          const origLines = estimateBodyElementLines(pair.orig, contentWidthDxa);
+          const rendLines = estimateBodyElementLines(rendElements[pair.rendIdx], contentWidthDxa);
+          if (rendLines > origLines) {
+            extraLines += (rendLines - origLines);
+          }
+        }
+
+        if (extraLines <= 0) {
+          sliceFitsSafely[s] = true;
+          continue;
+        }
+
+        const neededTwips = extraLines * 240;
+        let recoveredTwips = 0;
+
+        // Pass 1: Kompresi halus paragraf kosong berurutan (>= 2) di halaman yang mengalami ekspansi
+        let emptyRun = 0;
+        for (const pair of slice.items) {
+          if (recoveredTwips >= neededTwips) break;
+          const el = rendElements[pair.rendIdx];
+          if (el.tag === 'w:p' && isPureEmptySpacerParagraph(el.raw)) {
+            emptyRun++;
+            if (emptyRun >= 2) {
+              el.raw = shrinkEmptySpacerParagraph(el.raw, 90);
+              recoveredTwips += 150;
+            }
+          } else {
+            emptyRun = 0;
+          }
+        }
+
+        // Pass 2: Pengurangan w:after / w:before / w:line proporsional dengan batas baca aman (w:line >= 228)
+        if (recoveredTwips < neededTwips) {
+          for (const pair of slice.items) {
+            if (recoveredTwips >= neededTwips) break;
+            const el = rendElements[pair.rendIdx];
+            if (el.tag !== 'w:p' || isPureEmptySpacerParagraph(el.raw)) continue;
+
+            el.raw = el.raw.replace(/<w:spacing\b([^>]*?)\/>/i, (m, attrs) => {
+              let nextAttrs = attrs;
+              const afterM = nextAttrs.match(/\bw:after="(\d+)"/i);
+              if (afterM && recoveredTwips < neededTwips) {
+                const curA = parseInt(afterM[1], 10);
+                if (curA >= 40) {
+                  const cut = Math.min(Math.round(curA * 0.4), neededTwips - recoveredTwips);
+                  if (cut > 0) {
+                    nextAttrs = nextAttrs.replace(/\bw:after="\d+"/i, `w:after="${Math.max(0, curA - cut)}"`);
+                    recoveredTwips += cut;
+                  }
+                }
+              }
+              const beforeM = nextAttrs.match(/\bw:before="(\d+)"/i);
+              if (beforeM && recoveredTwips < neededTwips) {
+                const curB = parseInt(beforeM[1], 10);
+                if (curB >= 40) {
+                  const cut = Math.min(Math.round(curB * 0.35), neededTwips - recoveredTwips);
+                  if (cut > 0) {
+                    nextAttrs = nextAttrs.replace(/\bw:before="\d+"/i, `w:before="${Math.max(0, curB - cut)}"`);
+                    recoveredTwips += cut;
+                  }
+                }
+              }
+              const lineM = nextAttrs.match(/\bw:line="(\d+)"/i);
+              const ruleM = nextAttrs.match(/\bw:lineRule="([^"]+)"/i);
+              if (lineM && (!ruleM || ruleM[1] === 'auto') && recoveredTwips < neededTwips) {
+                const curL = parseInt(lineM[1], 10);
+                if (curL > 230) {
+                  const estLines = estimateParagraphWrappedLines(el.raw, contentWidthDxa);
+                  const maxPerLineCut = Math.min(Math.round(curL * 0.08), curL - 228);
+                  if (maxPerLineCut > 0) {
+                    const nextL = curL - maxPerLineCut;
+                    nextAttrs = nextAttrs.replace(/\bw:line="\d+"/i, `w:line="${nextL}"`);
+                    recoveredTwips += maxPerLineCut * Math.max(1, estLines);
+                  }
+                }
+              }
+              return `<w:spacing${nextAttrs}/>`;
+            });
+          }
+        }
+
+        // Pass 3: Kurangi padding vertikal sel tabel (<w:tblCellMar> / <w:tcMar>) di halaman yang masih butuh ruang
+        if (recoveredTwips < neededTwips) {
+          for (const pair of slice.items) {
+            if (recoveredTwips >= neededTwips) break;
+            const el = rendElements[pair.rendIdx];
+            if (el.tag !== 'w:tbl') continue;
+            el.raw = el.raw.replace(/<(w:(?:tblCellMar|tcMar))\b[^>]*>[\s\S]*?<\/\1>/gi, (marXml) => {
+              return marXml.replace(/<w:(top|bottom)\b([^>]*?)\bw:w="(\d+)"([^>]*?)\/>/gi, (m, side, pre, wVal, post) => {
+                const curW = parseInt(wVal, 10);
+                if (curW > 20 && recoveredTwips < neededTwips) {
+                  const cut = Math.min(curW - 20, 40);
+                  recoveredTwips += cut;
+                  return `<w:${side}${pre}w:w="${curW - cut}"${post}/>`;
+                }
+                return m;
+              });
+            });
+          }
+        }
+
+        sliceFitsSafely[s] = recoveredTwips >= neededTwips;
+      }
+
+      // 4. Kunci batas awal halaman berikutnya (softStart -> w:pageBreakBefore) bila halaman sebelumnya terjamin muat
+      for (let s = 1; s < slices.length; s++) {
+        if (slices[s].boundaryType === 'softStart' && sliceFitsSafely[s - 1]) {
+          const targetIdx = slices[s].startRendIdx;
+          if (rendElements[targetIdx] && rendElements[targetIdx].tag === 'w:p') {
+            rendElements[targetIdx].raw = addPageBreakBeforeToParagraph(rendElements[targetIdx].raw);
+          }
+        }
+      }
+    }
+
+    const rebuiltBody = rendElements.map(e => e.raw).join('');
+    const updatedXml = rendXml.replace(/(<w:body\b[^>]*>)([\s\S]*)(<\/w:body>)/i, `$1${rebuiltBody}$3`);
+    renderedZip.file('word/document.xml', updatedXml);
+  } catch (errLayout) {
+    console.warn('[stabilizeContractDocxPageLayout] notice:', errLayout.message || errLayout);
+  }
 }
 
 function cleanDocxTableCellLeadingEmptyParagraphs(xml) {
@@ -3501,9 +3997,10 @@ function docxRenderTemplate(templateBuffer, dataCtx, targetFont = null) {
   // 2. Sisipkan foto gambar OpenXML asli (rasio 3x4) ke dalam {{foto}} / {foto}
   injectDocxImage(zip, dataCtx);
 
-  // 3. Saring data teks (ABAIKAN SELURUH string base64 / foto dari penggantian teks biasa!)
+  // 3. Saring data teks (ABAIKAN SELURUH string base64 / foto / kunci internal _* dari penggantian teks biasa!)
   const sanitizedData = {};
   for (const [k, v] of Object.entries(dataCtx || {})) {
+    if (String(k).startsWith('_')) continue;
     const kLower = String(k).toLowerCase();
     if (kLower.includes('foto') || kLower.includes('photo') || kLower.includes('pas_foto') || kLower.includes('pasfoto') || kLower.includes('ttd') || kLower.includes('signature')) {
       sanitizedData[k] = '';
@@ -3630,11 +4127,39 @@ function docxRenderTemplate(templateBuffer, dataCtx, targetFont = null) {
       renderedZip = docSingle.getZip();
     } catch (e2) {
       console.warn('[docxRenderTemplate] Fallback to direct regex replacement:', e1.message || e1);
-      return replaceDocxPlaceholdersDirectly(templateBuffer, dataCtx, targetFont);
+      const fallbackBuf = replaceDocxPlaceholdersDirectly(templateBuffer, dataCtx, targetFont);
+      if (dataCtx && dataCtx._preservePageLayout === true) {
+        const fbZip = new PizZip(fallbackBuf);
+        stabilizeContractDocxPageLayout(fbZip, templateBuffer);
+        return fbZip.generate({ type: 'nodebuffer', compression: 'DEFLATE' });
+      }
+      return fallbackBuf;
     }
   }
 
-  return replaceDocxPlaceholdersDirectly(renderedZip || zip, dataCtx, targetFont);
+  const activeZip = renderedZip || zip;
+  const hasRemainingTags = Object.keys(activeZip.files).some(fn => {
+    if (!fn.startsWith('word/') || !fn.endsWith('.xml')) return false;
+    const f = activeZip.file(fn);
+    if (!f) return false;
+    const txt = f.asText();
+    return /\{\{[\s\S]*?\}\}|\{[A-Za-z_][A-Za-z0-9_|\s]*\}/.test(txt);
+  });
+
+  if (hasRemainingTags || (dataCtx && dataCtx._isDpcp) || targetFont) {
+    const postBuf = replaceDocxPlaceholdersDirectly(activeZip, dataCtx, targetFont);
+    if (dataCtx && dataCtx._preservePageLayout === true) {
+      const postZip = new PizZip(postBuf);
+      stabilizeContractDocxPageLayout(postZip, templateBuffer);
+      return postZip.generate({ type: 'nodebuffer', compression: 'DEFLATE' });
+    }
+    return postBuf;
+  }
+
+  if (dataCtx && dataCtx._preservePageLayout === true) {
+    stabilizeContractDocxPageLayout(activeZip, templateBuffer);
+  }
+  return activeZip.generate({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 
 
@@ -3953,9 +4478,10 @@ function replaceDocxPlaceholdersDirectly(templateBuffer, dataCtx, targetFont = n
   // 1. Sisipkan foto gambar OpenXML asli ke dalam {{foto}} TERLEBIH DAHULU sebelum text replacement
   injectDocxImage(zip, dataCtx);
 
-  // 2. Saring data teks (ABAIKAN string foto & data:image/ dari penggantian teks biasa)
+  // 2. Saring data teks (ABAIKAN string foto, data:image/, & kunci internal _* dari penggantian teks biasa)
   const sanitizedData = {};
   for (const [k, v] of Object.entries(dataCtx || {})) {
+    if (String(k).startsWith('_')) continue;
     if (v === null || v === undefined) {
       sanitizedData[k] = '';
     } else if (typeof v === 'string' && (v.startsWith('data:image/') || v.length > 500)) {
@@ -4050,8 +4576,8 @@ function replaceDocxPlaceholdersDirectly(templateBuffer, dataCtx, targetFont = n
       xml = xml.replace(regDbl, tglHariIni).replace(regSgl, tglHariIni);
     });
 
-    // Jika terdapat 'Semarang,' tetapi belum diikuti tanggal, sisipkan tanggal hari ini
-    xml = xml.replace(/(Semarang,\s*)(?:\{\{?\s*(?:tgl_buat|tanggal_buat|today|tgl_sk|tanggal_sk|tanggal)?\s*\}?\}?)?(\s*<\/w:t>)/gi, (m, prefix, suffix) => {
+    // Hanya ganti 'Semarang, {{tgl_buat}}' bila benar-benar diikuti placeholder tanggal (cegah duplikasi tanggal di alamat/kop)
+    xml = xml.replace(/(Semarang,\s*)\{\{?\s*(?:tgl_buat|tanggal_buat|today|tgl_sk|tanggal_sk|tanggal)\s*\}?\}?(\s*<\/w:t>)/gi, (m, prefix, suffix) => {
       return `${prefix}${tglHariIni}${suffix}`;
     });
 
@@ -4563,6 +5089,12 @@ function docxNormalizeSmartQuotes(str) {
 }
 
 function docxFormatTanggal(value) {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^\d{1,2}\s+(?:Januari|Februari|Maret|April|Mei|Juni|Juli|Agustus|September|Oktober|November|Desember)\s+\d{4}$/i.test(trimmed)) {
+      return trimmed;
+    }
+  }
   const d = toDate(value);
   if (!d) return (value === null || value === undefined) ? '' : String(value);
   return `${d.getDate()} ${BULAN_ID[d.getMonth()]} ${d.getFullYear()}`;
@@ -12605,7 +13137,11 @@ const methods = {
         cleanedBase.evaluasi_data = stripBase64ImageFields(cleanedBase.evaluasi_data);
       }
 
+      const valAlurDosenSaya = await getSystemSetting('ALUR_DOSEN_SEPERTI_TENDIK', 'false').catch(() => 'false');
+      const alurDosenAktifSaya = (valAlurDosenSaya === 'true' || valAlurDosenSaya === true);
       const builtUsulan = Object.assign({}, cleanedBase, {
+        alur_dosen_tendik_aktif: alurDosenAktifSaya,
+        is_alur_bertahap: isUsulanKontrakAlurBertahap(data, alurDosenAktifSaya),
         has_ttd_pegawai: hasTtdPegawai,
         tanggal_diajukan: formatTanggalIndonesia(data.tanggal_diajukan),
         semua_lampiran_disetujui: semuaApproved,
@@ -12808,15 +13344,19 @@ const methods = {
     updateCol[lampKey + '_approved'] = !!disetujui;
     const { error } = await db.from('usulan_kontrak').update(updateCol).eq('id', usulanId);
     if (error) throw error;
-    // Check if all available lamps are now approved -> update status
+    // Check if all available lamps are now approved -> update status (hanya untuk alur non-bertahap agar tidak menimpa status evaluasi/validasi atasan & admin)
     const { data: row } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
     if (row) {
-      const presentKeys = VALID_KEYS.filter(k => row[k+'_url']);
-      const allApproved = presentKeys.every(k => row[k+'_approved']);
-      if (allApproved && row.status === 'Diajukan') {
-        await db.from('usulan_kontrak').update({ status: 'Disetujui', diproses_oleh_nip: decoded.nip }).eq('id', usulanId);
-      } else if (!allApproved && (row.status === 'Disetujui' || row.status === 'Selesai')) {
-        await db.from('usulan_kontrak').update({ status: 'Diajukan' }).eq('id', usulanId);
+      const valAlurDosenAtt = await getSystemSetting('ALUR_DOSEN_SEPERTI_TENDIK', 'false').catch(() => 'false');
+      const isStagedRow = isUsulanKontrakAlurBertahap(row, valAlurDosenAtt === 'true' || valAlurDosenAtt === true);
+      if (!isStagedRow) {
+        const presentKeys = VALID_KEYS.filter(k => row[k+'_url']);
+        const allApproved = presentKeys.every(k => row[k+'_approved']);
+        if (allApproved && row.status === 'Diajukan') {
+          await db.from('usulan_kontrak').update({ status: 'Disetujui', diproses_oleh_nip: decoded.nip }).eq('id', usulanId);
+        } else if (!allApproved && (row.status === 'Disetujui' || row.status === 'Selesai')) {
+          await db.from('usulan_kontrak').update({ status: 'Diajukan' }).eq('id', usulanId);
+        }
       }
     }
     return { success: true, message: disetujui ? 'Lampiran disetujui.' : 'Persetujuan lampiran dibatalkan.' };
@@ -12936,14 +13476,53 @@ const methods = {
     const { data, error } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
     if (error) throw error;
     if (!data) return { success: false, message: 'Usulan tidak ditemukan.' };
-    const emp = await findEmployeeByNip(data.nip);
-    const ttl = (data.form_data?.tempat_tanggal_lahir || data.form_data?.ttl || (emp ? ((emp.tempat_lahir || '') + (emp.tanggal_lahir ? (', ' + formatTanggalIndonesia(emp.tanggal_lahir)) : '')) : '')) || '-';
+    const [emp, valAlurDosen] = await Promise.all([
+      findEmployeeByNip(data.nip),
+      getSystemSetting('ALUR_DOSEN_SEPERTI_TENDIK', 'false').catch(() => 'false')
+    ]);
+    const formDataObj = parseJsonObjectSafe(data.form_data);
+    const evaluasiDataObj = parseJsonObjectSafe(data.evaluasi_data);
+    const skpDataObj = parseJsonObjectSafe(data.skp_data);
+    const berkasDataObj = parseJsonObjectSafe(data.berkas_kelengkapan_data);
+    const notes = berkasDataObj.catatan || {};
+    const makeKelItem = (key, urlCol, apprCol) => {
+      const url = data[urlCol] || berkasDataObj[urlCol] || berkasDataObj[key] || '';
+      const approved = Boolean(data[apprCol]);
+      const rejectionReason = notes[key] || '';
+      let st = 'unuploaded';
+      if (approved) st = 'verified';
+      else if (rejectionReason) st = 'rejected';
+      else if (url) st = 'pending';
+      return { url, approved, status: st, rejection_reason: rejectionReason };
+    };
+    const berkasKelengkapanMap = {
+      pas_foto: makeKelItem('pas_foto', 'pas_foto_url', 'pas_foto_approved'),
+      ktp: makeKelItem('ktp', 'ktp_url', 'ktp_approved'),
+      kk: makeKelItem('kk', 'kk_url', 'kk_approved'),
+      ijazah_transkrip: makeKelItem('ijazah_transkrip', 'ijazah_transkrip_url', 'ijazah_transkrip_approved'),
+      keterangan_sehat: makeKelItem('keterangan_sehat', 'keterangan_sehat_url', 'keterangan_sehat_approved'),
+      surat_pengantar: makeKelItem('surat_pengantar', 'surat_pengantar_url', 'surat_pengantar_approved'),
+      sim_ab: makeKelItem('sim_ab', 'sim_ab_url', 'sim_ab_approved'),
+      str_aktif: makeKelItem('str_aktif', 'str_aktif_url', 'str_aktif_approved')
+    };
+    const alurDosenAktif = (valAlurDosen === 'true' || valAlurDosen === true);
+    const normalizedRow = Object.assign({}, data, {
+      form_data: formDataObj,
+      evaluasi_data: evaluasiDataObj,
+      skp_data: skpDataObj,
+      berkas_kelengkapan_data: berkasDataObj
+    });
+    const ttl = (formDataObj.tempat_tanggal_lahir || formDataObj.ttl || (emp ? ((emp.tempat_lahir || '') + (emp.tanggal_lahir ? (', ' + formatTanggalIndonesia(emp.tanggal_lahir)) : '')) : '')) || '-';
     return {
       success: true,
-      usulan: Object.assign({}, data, {
+      usulan: Object.assign({}, normalizedRow, {
         tempat_tanggal_lahir: ttl,
-        periode_kontrak: data.periode_kontrak || data.form_data?.periode_kontrak || '',
-        nomor_surat: data.nomor_surat || data.form_data?.nomor_surat || data.form_data?.nomor_perjanjian || ''
+        periode_kontrak: data.periode_kontrak || formDataObj.periode_kontrak || '',
+        nomor_surat: data.nomor_surat || formDataObj.nomor_surat || formDataObj.nomor_perjanjian || '',
+        berkas_kelengkapan: berkasKelengkapanMap,
+        alur_dosen_tendik_aktif: alurDosenAktif,
+        is_alur_bertahap: isUsulanKontrakAlurBertahap(normalizedRow, alurDosenAktif),
+        has_atasan_evaluasi_or_skp: hasUsulanAtasanEvaluasiOrSkp(normalizedRow)
       })
     };
   },
@@ -14993,7 +15572,7 @@ const methods = {
       targetStatus = 'Ditolak';
     } else if (usulan.status === 'evaluated_not_renewed' || usulan.status === 'evaluated_not_extend' || (usulan.evaluasi_skor !== undefined && usulan.evaluasi_skor !== null && Number(usulan.evaluasi_skor) < 11)) {
       return { success: false, message: 'Usulan dengan rekomendasi Tidak Diperbarui tidak dapat disetujui untuk pembaruan kontrak, kecuali Atasan Langsung mengubah penilaian menjadi Diperbarui.' };
-    } else if (['validated_by_atasan', 'evaluated_renewed', 'evaluated_extend', 'Diajukan'].includes(usulan.status) || Number(usulan.evaluasi_skor) > 10.5) {
+    } else if (['validated_by_atasan', 'evaluated_renewed', 'evaluated_extend', 'Diajukan'].includes(usulan.status) || Number(usulan.evaluasi_skor) > 10.5 || hasUsulanAtasanEvaluasiOrSkp(usulan)) {
       targetStatus = 'validated_by_admin';
     } else {
       targetStatus = 'closed_not_renewed';
@@ -15013,19 +15592,21 @@ const methods = {
     const { error: uErr } = await db.from('usulan_kontrak').update(updateFields).eq('id', usulanId);
     if (uErr) throw uErr;
 
+    const labelPegawaiVal = (usulan.layanan === 'Kontrak Dosen') ? 'Dosen' : 'Tenaga Kependidikan';
+
     // Send email notification to user if validated_by_admin
     if (targetStatus === 'validated_by_admin' && usulan.email) {
       sendEmailNotificationSafe(
         usulan.email,
         usulan.nama,
-        'Pemberitahuan Kelayakan Pembaruan Kontrak Tendik - SI-LAYAKA',
+        `Pemberitahuan Kelayakan Pembaruan Kontrak ${labelPegawaiVal} - SI-LAYAKA`,
         `Yth. Sdr/i ${usulan.nama},\n\nSelamat! Saudara dinyatakan memenuhi syarat untuk pembaruan kontrak.\nSilakan login ke aplikasi SI-LAYAKA untuk melengkapi berkas persyaratan akhir (KTP, Kartu Keluarga, Ijazah & Transkrip, Surat Keterangan Sehat, dan Surat Pengantar Unit).\n\nTerima kasih,\nBagian Kepegawaian (SI-LAYAKA)`
       ).catch(e => console.warn('[Email Notif] Notice:', e.message));
     }
 
     return {
       success: true,
-      message: `Usulan Tenaga Kependidikan berhasil divalidasi dengan status "${targetStatus}".`,
+      message: `Usulan ${labelPegawaiVal} berhasil divalidasi dengan status "${targetStatus}".`,
       status: targetStatus
     };
   },
@@ -15249,7 +15830,8 @@ const methods = {
       return { success: false, message: 'Perjanjian kerja hanya dapat digenerate setelah usulan divalidasi oleh Admin (status: validated_by_admin).' };
     }
 
-    if (usulan.layanan === 'Kontrak Tendik') {
+    const valAlurDosenMandiri = await getSystemSetting('ALUR_DOSEN_SEPERTI_TENDIK', 'false').catch(() => 'false');
+    if (isUsulanKontrakAlurBertahap(usulan, valAlurDosenMandiri === 'true' || valAlurDosenMandiri === true)) {
       const isDriver = /pengemudi|sopir|driver/i.test(usulan.form_data?.jabatan || usulan.jabatan || '');
       const isMedis = /perawat|dokter|medis|apoteker|bidan/i.test(usulan.form_data?.jabatan || usulan.jabatan || '');
       const reqChecks = [
@@ -15308,8 +15890,9 @@ const methods = {
       usulan.form_data = merged;
     }
 
-    // Validasi berkas kelengkapan untuk Kontrak Tendik
-    if (usulan.layanan === 'Kontrak Tendik') {
+    // Validasi berkas kelengkapan untuk Kontrak Tendik maupun Dosen alur bertahap
+    const valAlurDosenGen = await getSystemSetting('ALUR_DOSEN_SEPERTI_TENDIK', 'false').catch(() => 'false');
+    if (isUsulanKontrakAlurBertahap(usulan, valAlurDosenGen === 'true' || valAlurDosenGen === true)) {
       const isDriver = /pengemudi|sopir|driver/i.test(usulan.form_data?.jabatan || usulan.jabatan || '');
       const isMedis = /perawat|dokter|medis|apoteker|bidan/i.test(usulan.form_data?.jabatan || usulan.jabatan || '');
       const reqChecks = [
@@ -15500,8 +16083,9 @@ const methods = {
     if (fetchErr) throw fetchErr;
     if (!usulan) return { success: false, message: 'Usulan kontrak tidak ditemukan.' };
 
-    if (usulan.layanan !== 'Kontrak Tendik') {
-      return { success: false, message: 'Sasaran Kinerja Pegawai hanya berlaku untuk Tenaga Kependidikan.' };
+    const valAlurDosenSkp = await getSystemSetting('ALUR_DOSEN_SEPERTI_TENDIK', 'false').catch(() => 'false');
+    if (!isUsulanKontrakAlurBertahap(usulan, valAlurDosenSkp === 'true' || valAlurDosenSkp === true)) {
+      return { success: false, message: 'Sasaran Kinerja Pegawai hanya berlaku untuk Tenaga Kependidikan atau Dosen dengan alur bertahap aktif.' };
     }
 
     const payloadData = (skpFormData && Object.keys(skpFormData).length > 0) ? skpFormData : (usulan.skp_data || {});
@@ -17773,14 +18357,21 @@ function kontrakGenBesaranUpahText(pendidikan) {
   return `${rupiahFormatted},- (${docxTerbilang(nominal)} rupiah)`;
 }
 
+function sanitizeKontrakSingleLine(val) {
+  return String(val === null || val === undefined ? '' : val)
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 function buildKontrakDataContext(usulan, formData, employee) {
   const tglSekarang = formatTanggalIndonesia(new Date());
   const emp = employee || {};
   const fd = Object.assign({}, emp, formData || (usulan ? usulan.form_data : {}) || {});
   
-  let namaLengkapUtama = String(emp.nama_lengkap || '').trim();
-  let namaForm = String(fd.nama_lengkap || (usulan && usulan.nama_lengkap) || '').trim();
-  let namaDasar = String(emp.nama || fd.nama || (usulan && usulan.nama) || fd.nama_pegawai || 'PEGAWAI').trim();
+  let namaLengkapUtama = sanitizeKontrakSingleLine(emp.nama_lengkap);
+  let namaForm = sanitizeKontrakSingleLine(fd.nama_lengkap || (usulan && usulan.nama_lengkap));
+  let namaDasar = sanitizeKontrakSingleLine(emp.nama || fd.nama || (usulan && usulan.nama) || fd.nama_pegawai || 'PEGAWAI');
 
   let rawNama = namaLengkapUtama;
   if (!rawNama || (namaForm && namaForm.includes(','))) {
@@ -17790,8 +18381,8 @@ function buildKontrakDataContext(usulan, formData, employee) {
     rawNama = namaForm || namaDasar;
   }
 
-  const gDepan = String(emp.gelar_depan || emp.glr_dpn || fd.gelar_depan || fd.glr_dpn || (usulan && usulan.gelar_depan) || '').trim();
-  const gBelakang = String(emp.gelar_belakang || emp.glr_blk || fd.gelar_belakang || fd.glr_blk || (usulan && usulan.gelar_belakang) || '').trim();
+  const gDepan = sanitizeKontrakSingleLine(emp.gelar_depan || emp.glr_dpn || fd.gelar_depan || fd.glr_dpn || (usulan && usulan.gelar_depan));
+  const gBelakang = sanitizeKontrakSingleLine(emp.gelar_belakang || emp.glr_blk || fd.gelar_belakang || fd.glr_blk || (usulan && usulan.gelar_belakang));
 
   if (gDepan && !rawNama.startsWith(gDepan)) {
     rawNama = `${gDepan} ${rawNama}`;
@@ -17800,9 +18391,9 @@ function buildKontrakDataContext(usulan, formData, employee) {
     rawNama = `${rawNama}, ${gBelakang}`;
   }
 
-  const namaPegawai = rawNama;
-  const nipPegawai = String((usulan && usulan.nip) || fd.nip || emp.nip || '').trim();
-  const nikPegawai = String((formData && formData.nik) || fd.nik || emp.nik || (usulan && usulan.nik) || (usulan && usulan.form_data && usulan.form_data.nik) || '').trim();
+  const namaPegawai = sanitizeKontrakSingleLine(rawNama);
+  const nipPegawai = sanitizeKontrakSingleLine((usulan && usulan.nip) || fd.nip || emp.nip);
+  const nikPegawai = sanitizeKontrakSingleLine((formData && formData.nik) || fd.nik || emp.nik || (usulan && usulan.nik) || (usulan && usulan.form_data && usulan.form_data.nik));
 
   // Hitung TMT Kontrak, TST Kontrak, Jangka Waktu Kontrak, dan Besaran Upah di sisi server (bebas dari bug BULAN_ID di GAS)
   const tb = parseInt(fd.tmt_bulan, 10) || (typeof docxBulanKeAngka === 'function' ? docxBulanKeAngka(fd.tmt_bulan) : 0);
@@ -17812,11 +18403,11 @@ function buildKontrakDataContext(usulan, formData, employee) {
 
   const tmtKontrakVal = (tb >= 1 && tb <= 12 && tt > 0)
     ? `01 ${BULAN_ID[tb - 1]} ${tt}`
-    : String(fd.tmt_kontrak || '').trim();
+    : sanitizeKontrakSingleLine(fd.tmt_kontrak);
 
   const tstKontrakVal = (sb >= 1 && sb <= 12 && st > 0)
     ? `${String(new Date(st, sb, 0).getDate()).padStart(2, '0')} ${BULAN_ID[sb - 1]} ${st}`
-    : String(fd.tst_kontrak || '').trim();
+    : sanitizeKontrakSingleLine(fd.tst_kontrak);
 
   const selisihBulan = (tb >= 1 && tb <= 12 && tt > 0 && sb >= 1 && sb <= 12 && st > 0)
     ? Math.max(0, (st - tt) * 12 + (sb - tb) + 1)
@@ -17826,17 +18417,21 @@ function buildKontrakDataContext(usulan, formData, employee) {
     ? '1 (satu) tahun'
     : (selisihBulan > 0
         ? `${selisihBulan} (${docxTerbilang(selisihBulan)}) bulan`
-        : String(fd.jangka_waktu_kontrak || fd.jangka_waktu || '').trim());
+        : sanitizeKontrakSingleLine(fd.jangka_waktu_kontrak || fd.jangka_waktu));
 
-  const pendidikanVal = String(fd.pendidikan || emp.pendidikan || '').trim();
-  const besaranUpahVal = String(fd.besaran_upah_override || fd.besaran_upah || kontrakGenBesaranUpahText(pendidikanVal) || '').trim();
-  const tglLhrFormatted = formatTanggalIndonesia(fd.tgl_lhr || emp.tgl_lhr) || String(fd.tgl_lhr || emp.tgl_lhr || '').trim();
-  const tmpLhrVal = String(fd.tmp_lhr || fd.tempat_lahir || emp.tmp_lhr || '').trim();
-  const unitVal = String(fd.unit_es_ii || fd.unit_kerja || emp.unit_es_ii || (usulan && usulan.unit) || '').trim();
-  const nomorSuratVal = String(fd.nomor_surat_perjanjian || fd.nomor_surat || (usulan && usulan.nomor_surat) || '').trim();
-  const nomorTeleponVal = String(fd.nomor_telepon || fd.no_hp || fd.telepon || emp.nomor_telepon || '').trim();
+  const pendidikanVal = sanitizeKontrakSingleLine(fd.pendidikan || emp.pendidikan);
+  const besaranUpahVal = sanitizeKontrakSingleLine(fd.besaran_upah_override || fd.besaran_upah || kontrakGenBesaranUpahText(pendidikanVal));
+  const tglLhrFormatted = sanitizeKontrakSingleLine(formatTanggalIndonesia(fd.tgl_lhr || emp.tgl_lhr) || fd.tgl_lhr || emp.tgl_lhr);
+  const tmpLhrVal = sanitizeKontrakSingleLine(fd.tmp_lhr || fd.tempat_lahir || emp.tmp_lhr);
+  const unitVal = sanitizeKontrakSingleLine(fd.unit_es_ii || fd.unit_kerja || emp.unit_es_ii || (usulan && usulan.unit));
+  const nomorSuratVal = sanitizeKontrakSingleLine(fd.nomor_surat_perjanjian || fd.nomor_surat || (usulan && usulan.nomor_surat));
+  const nomorTeleponVal = sanitizeKontrakSingleLine(fd.nomor_telepon || fd.no_hp || fd.telepon || emp.nomor_telepon);
+  const alamatVal = sanitizeKontrakSingleLine(fd.alamat || emp.alamat);
+  const jurusanVal = sanitizeKontrakSingleLine(fd.jurusan || emp.jurusan);
+  const jabatanVal = sanitizeKontrakSingleLine(fd.jabatan || emp.jabatan);
 
   const aliases = {
+    _preservePageLayout: true,
     nip: nipPegawai,
     NIP: nipPegawai,
     nppu: nipPegawai,
@@ -17862,11 +18457,11 @@ function buildKontrakDataContext(usulan, formData, employee) {
     tgl_lhr: tglLhrFormatted,
     tanggal_lahir: tglLhrFormatted,
     pendidikan: pendidikanVal,
-    jurusan: String(fd.jurusan || emp.jurusan || '').trim(),
-    alamat: String(fd.alamat || emp.alamat || '').trim(),
+    jurusan: jurusanVal,
+    alamat: alamatVal,
     unit_es_ii: unitVal,
     unit_kerja: unitVal,
-    jabatan: String(fd.jabatan || emp.jabatan || '').trim(),
+    jabatan: jabatanVal,
     nomor_surat_perjanjian: nomorSuratVal,
     nomor_surat: nomorSuratVal,
     nomor_telepon: nomorTeleponVal,
@@ -18459,6 +19054,71 @@ function buildReadOnlyDocumentLinks(rawUrl, savedPdfUrl = '') {
   return { tipe: 'none', previewUrl: '', pdfUrl: '' };
 }
 
+function parseJsonObjectSafe(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return (parsed && typeof parsed === 'object') ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+  return {};
+}
+
+function hasUsulanAtasanEvaluasiOrSkp(usulan) {
+  if (!usulan || typeof usulan !== 'object') return false;
+  const evalData = parseJsonObjectSafe(usulan.evaluasi_data);
+  const skpData = parseJsonObjectSafe(usulan.skp_data);
+  const hasEvalScore = usulan.evaluasi_skor !== undefined && usulan.evaluasi_skor !== null && String(usulan.evaluasi_skor).trim() !== '' && Number.isFinite(Number(usulan.evaluasi_skor));
+  const hasEvalObj = Boolean(
+    evalData.total_skor ||
+    evalData.orientasi_pelayanan ||
+    evalData.divalidasi_atasan ||
+    evalData.rekomendasi
+  );
+  const hasSkp = Boolean(
+    usulan.skp_dibuat ||
+    usulan.skp_file_url ||
+    skpData.nama_lengkap ||
+    skpData.tahun_penilaian
+  );
+  return Boolean(hasEvalScore || usulan.evaluasi_doc_url || usulan.evaluasi_rekomendasi || hasEvalObj || hasSkp);
+}
+
+const STAGED_KONTRAK_STATUSES = new Set([
+  'submitted_to_atasan',
+  'under_atasan_review',
+  'koreksi_atasan',
+  'perlu_perbaikan',
+  'evaluated_renewed',
+  'evaluated_extend',
+  'validated_by_atasan',
+  'evaluated_not_renewed',
+  'evaluated_not_extend',
+  'validated_by_admin',
+  'contract_generated',
+  'closed_not_renewed',
+  'closed_not_extended'
+]);
+
+function isUsulanKontrakAlurBertahap(usulan, alurDosenTendikAktif = false) {
+  if (!usulan || typeof usulan !== 'object') return false;
+  if (usulan.layanan === 'Kontrak Tendik') return true;
+  if (usulan.layanan !== 'Kontrak Dosen') return false;
+  if (alurDosenTendikAktif === true || usulan.is_alur_bertahap === true || usulan.alur_dosen_tendik_aktif === true) {
+    return true;
+  }
+  const fd = parseJsonObjectSafe(usulan.form_data);
+  if (usulan.atasan_nip || fd.atasan_nip) return true;
+  if (hasUsulanAtasanEvaluasiOrSkp(usulan)) return true;
+  if (usulan.hasil_kerja_url || fd.hasil_kerja_url || fd.ttd_pegawai) return true;
+  if (STAGED_KONTRAK_STATUSES.has(String(usulan.status || '').trim())) return true;
+  return false;
+}
+
 function sanitizeUsulanForNormalUser(usulanObj) {
   if (!usulanObj || typeof usulanObj !== 'object') return usulanObj;
   const evalData = usulanObj.evaluasi_data && typeof usulanObj.evaluasi_data === 'object'
@@ -18660,12 +19320,18 @@ module.exports._internals = {
   deriveGdocsPdfExportUrl,
   buildReadOnlyDocumentLinks,
   sanitizeUsulanForNormalUser,
+  isUsulanKontrakAlurBertahap,
+  hasUsulanAtasanEvaluasiOrSkp,
+  buildKontrakDataContext,
   sanitizePostgrestValue,
   isSkTutamJenis,
   lookupPimpinanByUnit,
   formatPimpinanJabatan,
   resolvePimpinanForContext,
   docxRenderTemplate,
+  stabilizeContractDocxPageLayout,
+  sanitizeKontrakSingleLine,
+  cleanWordXmlParagraphBraces,
   getKontrakJenisUsulanSettings,
   isJenisUsulanKontrakDiizinkan,
   normalizeKontrakJenisUsulanKey,

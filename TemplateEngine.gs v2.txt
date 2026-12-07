@@ -258,9 +258,21 @@ function renderDocumentBody_(body, dataContext) {
   }
 
   // 2) Kumpulkan semua tabel CUKUP SEKALI, lalu isi tag di setiap sel
-  const isOpsiB = String(dataContext.sub_layanan || dataContext.sub_menu || dataContext.subLayanan || '').toLowerCase().includes('kumulatif');
+  const subRaw = String((dataContext && (dataContext.sub_layanan || dataContext.sub_menu || dataContext.subLayanan)) || '').toLowerCase();
+  const layananRaw = String((dataContext && dataContext.layanan) || '').toLowerCase();
+  const isOpsiB = subRaw.includes('kumulatif');
+  const isKontrakLayoutLocked = Boolean(
+    dataContext && (
+      dataContext._preservePageLayout === true ||
+      layananRaw.includes('kontrak') ||
+      /kontrak|perjanjian|tenaga profesional|penghargaan|calon pegawai tetap/i.test(subRaw) ||
+      dataContext.tmt_kontrak ||
+      dataContext.tst_kontrak ||
+      dataContext.jangka_waktu_kontrak
+    )
+  );
   const tables = findAllTablesRecursive_(body);
-  tables.forEach(table => renderTableCellsInPlace_(table, dataContext, isOpsiB));
+  tables.forEach(table => renderTableCellsInPlace_(table, dataContext, isOpsiB, isKontrakLayoutLocked));
 
   // 3) Sisa tag {{..}} pada PARAGRAF BIASA (luar tabel -- heading, baris tanda tangan, dst.)
   const remainingText = body.getText();
@@ -291,8 +303,12 @@ function renderDocumentBody_(body, dataContext) {
     });
   }
 
-  // 4) Rapikan paragraf kosong berlebih di luar tabel agar tanda tangan & tembusan tidak terdorong ke halaman baru
-  cleanExcessiveEmptyParagraphsInBody_(body);
+  // 4) Untuk dokumen non-kontrak (mis. KP Opsi A/B), rapikan paragraf kosong berlebih.
+  //    Untuk dokumen perjanjian kontrak, JANGAN hapus paragraf kosong atau mengubah tinggi baris tabel
+  //    agar posisi halaman tetap persis mengikuti template (tidak naik turun).
+  if (!isKontrakLayoutLocked) {
+    cleanExcessiveEmptyParagraphsInBody_(body);
+  }
 }
 
 /**
@@ -333,24 +349,28 @@ function cleanExcessiveEmptyParagraphsInBody_(body) {
 }
 
 /** Isi tag {{..}} di setiap sel sebuah tabel, sel per sel (lihat renderCellTextInPlace_). */
-function renderTableCellsInPlace_(table, dataContext, isOpsiB) {
+function renderTableCellsInPlace_(table, dataContext, isOpsiB, isKontrakLayoutLocked) {
   for (let r = 0; r < table.getNumRows(); r++) {
     const row = table.getRow(r);
+    let rowNeedsAutoFit = false;
     for (let c = 0; c < row.getNumCells(); c++) {
       const cell = row.getCell(c);
       // Sel yang berisi tabel BERSARANG dilewati di sini -- diproses sebagai tabel terpisah
       if (cellHasNestedTable_(cell)) continue;
-      renderCellTextInPlace_(cell, dataContext, isOpsiB);
+      const collapsed = renderCellTextInPlace_(cell, dataContext, isOpsiB, isKontrakLayoutLocked);
+      if (collapsed) rowNeedsAutoFit = true;
     }
-    // Set auto-fit minimum height = 0 untuk baris non-tanda tangan agar tinggi sel selalu rapat mengikuti konten,
-    // namun pertahankan tinggi baris tanda tangan jika telah diset oleh pembuat template
-    try {
-      const rowText = row.getText();
-      const isSigRow = /ttd|signature|tanda_tangan|pihak|pejabat|penilai|meterai/i.test(rowText);
-      if (!isSigRow) {
-        row.setMinimumHeight(0);
-      }
-    } catch (_) {}
+    // Pertahankan tinggi baris asli template pada dokumen kontrak & baris non-formula;
+    // hanya set minimum height = 0 bila baris memang memiliki sel rumus multi-baris yang di-collapse.
+    if (!isKontrakLayoutLocked && rowNeedsAutoFit) {
+      try {
+        const rowText = row.getText();
+        const isSigRow = /ttd|signature|tanda_tangan|pihak|pejabat|penilai|meterai/i.test(rowText);
+        if (!isSigRow) {
+          row.setMinimumHeight(0);
+        }
+      } catch (_) {}
+    }
   }
 }
 
@@ -391,7 +411,7 @@ function cellHasImage_(cell) {
  * - Sel biasa (label di satu baris, nilai di baris lain, blok tanda tangan, dsb.):
  *   tag diisi LANGSUNG DI DALAM paragraf masing-masing, menjaga integritas struktur dan gambar.
  */
-function renderCellTextInPlace_(cell, dataContext, isOpsiB) {
+function renderCellTextInPlace_(cell, dataContext, isOpsiB, isKontrakLayoutLocked) {
   const originalText = cell.getText();
   if (originalText.indexOf('{{') === -1) {
     if (isOpsiB) {
@@ -429,9 +449,9 @@ function renderCellTextInPlace_(cell, dataContext, isOpsiB) {
     }
   }
 
-  // Sel rumus multi-baris: HANYA jika sel memiliki lebih dari 1 paragraf, bukan gambar/ttd/foto/identitas/tanda tangan,
+  // Sel rumus multi-baris: HANYA jika sel memiliki lebih dari 1 paragraf, bukan dokumen kontrak, bukan gambar/ttd/foto/identitas/tanda tangan,
   // dan tag rumusnya terpecah antar-baris (hasSplitTag) atau formula perhitungan multi-baris murni
-  const isFormulaCell = !hasImage && !isSignatureOrPhotoCell && (
+  const isFormulaCell = !isKontrakLayoutLocked && !hasImage && !isSignatureOrPhotoCell && (
     hasSplitTag ||
     (/\{\{[\s\S]*?\?[\s\S]*?:[\s\S]*?\}\}/.test(originalText) && !originalText.includes('{{nama')) ||
     (/\{\{\s*(?:if|set|ak_|konversi|kumulatif|dpcp)\b/i.test(originalText) && hasSplitTag)

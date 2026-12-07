@@ -15609,9 +15609,12 @@ function handleUsulanKontrakSayaResult(res) {
     formState.style.display = 'none';
     statusState.style.display = 'block';
     const u = res.usulan;
+    if (u.alur_dosen_tendik_aktif !== undefined) {
+      window._alurDosenTendikAktif = !!u.alur_dosen_tendik_aktif;
+    }
     activeUsulanSayaId = u.id;
     window.currentUsulanSaya = u;
-    const isTendik = (u.layanan === 'Kontrak Tendik');
+    const isTendik = isUsulanKontrakAlurBertahap_(u);
     
     let statusBadge = `<span class="badge" style="background:#ff9800; color:#fff; padding:4px 10px; border-radius:6px; font-weight:600;">Diajukan</span>`;
     const st = u.status;
@@ -18959,11 +18962,55 @@ async function bukaDokumenSkp(usulanId, currentFileUrl, forceReadOnly = false) {
   }
 }
 
+function hasUsulanAtasanEvaluasiOrSkp_(u) {
+  if (!u || typeof u !== 'object') return false;
+  const ed = (u.evaluasi_data && typeof u.evaluasi_data === 'object') ? u.evaluasi_data : {};
+  const sd = (u.skp_data && typeof u.skp_data === 'object') ? u.skp_data : {};
+  const hasScore = u.evaluasi_skor !== undefined && u.evaluasi_skor !== null && String(u.evaluasi_skor).trim() !== '' && Number.isFinite(Number(u.evaluasi_skor));
+  const hasEvalObj = Boolean(ed.total_skor || ed.orientasi_pelayanan || ed.divalidasi_atasan || ed.rekomendasi);
+  const hasSkp = Boolean(u.skp_dibuat || u.skp_file_url || sd.nama_lengkap || sd.tahun_penilaian);
+  return Boolean(hasScore || u.evaluasi_doc_url || u.evaluasi_rekomendasi || hasEvalObj || hasSkp);
+}
+
+function isUsulanKontrakAlurBertahap_(u) {
+  if (!u || typeof u !== 'object') return false;
+  if (u.layanan === 'Kontrak Tendik') return true;
+  if (u.layanan !== 'Kontrak Dosen') return false;
+  if (u.is_alur_bertahap === true || u.alur_dosen_tendik_aktif === true || !!window._alurDosenTendikAktif) {
+    return true;
+  }
+  const fd = (u.form_data && typeof u.form_data === 'object') ? u.form_data : {};
+  if (u.atasan_nip || fd.atasan_nip) return true;
+  if (hasUsulanAtasanEvaluasiOrSkp_(u)) return true;
+  if (u.hasil_kerja_url || fd.hasil_kerja_url || fd.ttd_pegawai) return true;
+  const stagedStatuses = [
+    'submitted_to_atasan', 'under_atasan_review', 'koreksi_atasan', 'perlu_perbaikan',
+    'evaluated_renewed', 'evaluated_extend', 'validated_by_atasan',
+    'evaluated_not_renewed', 'evaluated_not_extend',
+    'validated_by_admin', 'contract_generated', 'closed_not_renewed', 'closed_not_extended'
+  ];
+  return stagedStatuses.includes(String(u.status || '').trim());
+}
+
 function renderKontrakReviewDetailContent_(u) {
   const el = document.getElementById('kontrakReviewDetailContent');
   if (!el || !u) return;
 
-  const isTendik = (u.layanan === 'Kontrak Tendik');
+  if (u.alur_dosen_tendik_aktif !== undefined) {
+    window._alurDosenTendikAktif = !!u.alur_dosen_tendik_aktif;
+  }
+
+  const isTendik = isUsulanKontrakAlurBertahap_(u);
+  const isDosenAlurTendik = (u.layanan === 'Kontrak Dosen' && isTendik);
+  const hasEvalOrSkp = hasUsulanAtasanEvaluasiOrSkp_(u);
+  const isEvalNotRenewed = (
+    u.status === 'evaluated_not_renewed' ||
+    u.status === 'evaluated_not_extend' ||
+    (u.evaluasi_skor !== undefined && u.evaluasi_skor !== null && String(u.evaluasi_skor).trim() !== '' && Number(u.evaluasi_skor) < 11)
+  );
+  const isAlreadyPostAdmin = ['validated_by_admin', 'Disetujui', 'contract_generated', 'Selesai', 'Ditolak', 'closed_not_renewed', 'closed_not_extended'].includes(u.status);
+  const isEvalReadyStatus = (u.status === 'evaluated_renewed' || u.status === 'validated_by_atasan' || u.status === 'evaluated_extend');
+  const canAdminValidateNow = !isAlreadyPostAdmin && !isEvalNotRenewed && (isEvalReadyStatus || (isTendik && hasEvalOrSkp));
   const fd = u.form_data || {};
   const jabVal = fd.jabatan || u.jabatan || '';
   const isDriver = String(jabVal).toLowerCase().includes('pengemudi');
@@ -19077,11 +19124,15 @@ function renderKontrakReviewDetailContent_(u) {
   const tendikEvalCardHtml = isTendik ? `
     <div style="margin-top:20px; padding:18px; background:var(--surface-alt); border:2px solid var(--primary); border-radius:10px;">
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
-        <h4 style="margin:0; color:var(--primary);">Penilaian Evaluasi Kinerja (Atasan Langsung)</h4>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h4 style="margin:0; color:var(--primary);">Penilaian Evaluasi Kinerja (Atasan Langsung)</h4>
+          ${isDosenAlurTendik ? '<span class="badge" style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; padding:3px 9px; border-radius:6px; font-size:11.5px; font-weight:700;">Alur Bertahap Dosen (Seperti Tendik)</span>' : ''}
+        </div>
         <div>
-          ${u.status === 'validated_by_atasan' || u.status === 'evaluated_renewed' ? '<span class="badge" style="background:#059669; color:#fff; padding:4px 10px; border-radius:6px; font-weight:700;">Divalidasi Atasan (Rekomendasi Diperbarui)</span>' : ''}
+          ${isEvalReadyStatus ? '<span class="badge" style="background:#059669; color:#fff; padding:4px 10px; border-radius:6px; font-weight:700;">Divalidasi Atasan (Rekomendasi Diperbarui)</span>' : ''}
+          ${(!isEvalReadyStatus && canAdminValidateNow) ? '<span class="badge" style="background:#059669; color:#fff; padding:4px 10px; border-radius:6px; font-weight:700;">Evaluasi &amp; SKP Selesai (Siap Validasi Admin)</span>' : ''}
           ${u.status === 'evaluated_not_renewed' || u.status === 'evaluated_not_extend' ? '<span class="badge" style="background:#ef4444; color:#fff; padding:4px 10px; border-radius:6px; font-weight:700;">Sudah Dinilai (Tidak Diperbarui)</span>' : ''}
-          ${u.status === 'submitted_to_atasan' || u.status === 'under_atasan_review' ? '<span class="badge" style="background:#f59e0b; color:#fff; padding:4px 10px; border-radius:6px; font-weight:700;">Menunggu Penilaian Atasan</span>' : ''}
+          ${(!hasEvalOrSkp && (u.status === 'submitted_to_atasan' || u.status === 'under_atasan_review' || u.status === 'Diajukan')) ? '<span class="badge" style="background:#f59e0b; color:#fff; padding:4px 10px; border-radius:6px; font-weight:700;">Menunggu Penilaian Atasan</span>' : ''}
           ${u.status === 'validated_by_admin' ? '<span class="badge" style="background:#10b981; color:#fff; padding:4px 10px; border-radius:6px; font-weight:700;">Tervalidasi Admin</span>' : ''}
           ${(u.kunci_evaluasi_dibuka || u.evaluasi_data?.kunci_dibuka || u.form_data?.kunci_evaluasi_dibuka || (window.UNLOCKED_EVAL_IDS && window.UNLOCKED_EVAL_IDS.has(u.id)) || (localStorage.getItem('LAYAKA_UNLOCKED_' + u.id) === 'true')) ? '<span class="badge" style="background:#2563eb; color:#fff; padding:4px 10px; border-radius:6px; font-weight:700; margin-left:6px;">🔓 Kunci Penilaian Terbuka</span>' : ''}
         </div>
@@ -19102,7 +19153,7 @@ function renderKontrakReviewDetailContent_(u) {
             Buka Dokumen Sasaran Kinerja Pegawai (SKP) ↗
           </button>` : ''}
         ${(() => {
-          const isEvalDone = ['validated_by_atasan', 'evaluated_extend', 'evaluated_renewed', 'evaluated_not_extend', 'evaluated_not_renewed', 'validated_by_admin', 'contract_generated', 'Disetujui', 'Selesai'].includes(u.status);
+          const isEvalDone = hasEvalOrSkp || ['validated_by_atasan', 'evaluated_extend', 'evaluated_renewed', 'evaluated_not_extend', 'evaluated_not_renewed', 'validated_by_admin', 'contract_generated', 'Disetujui', 'Selesai'].includes(u.status);
           const isUnlocked = !!(u.kunci_evaluasi_dibuka || u.evaluasi_data?.kunci_dibuka || u.form_data?.kunci_evaluasi_dibuka || (window.UNLOCKED_EVAL_IDS && window.UNLOCKED_EVAL_IDS.has(u.id)) || (localStorage.getItem('LAYAKA_UNLOCKED_' + u.id) === 'true'));
           if (!isEvalDone) return '';
           if (!isUnlocked) {
@@ -19129,7 +19180,7 @@ function renderKontrakReviewDetailContent_(u) {
       ` : ''}
       
       <div style="display:flex; gap:10px; flex-wrap:wrap; border-top:1px solid var(--border); padding-top:12px;">
-        ${(u.status === 'evaluated_renewed' || u.status === 'validated_by_atasan' || u.status === 'evaluated_extend') ? `
+        ${canAdminValidateNow ? `
           <button type="button" class="btn btn-primary" style="background:#10b981; border-color:#10b981; font-weight:700;" onclick="adminValidasiUsulanTendik('${u.id}', true)">
             Validasi &amp; Setujui Usulan (Beri Akses Kelengkapan Berkas)
           </button>

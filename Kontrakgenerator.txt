@@ -15,8 +15,10 @@
  * =================================================================
  */
 
-/** REVISI: output Kontrak TIDAK di-uppercase lagi (beda dari DPCP) -- cukup rapikan spasi, case asli dipertahankan. */
-function kontrakGen_bersih_(str) { return str ? String(str).trim() : ''; }
+/** REVISI: output Kontrak TIDAK di-uppercase lagi (beda dari DPCP) -- rapikan spasi dan hilangkan newline liar agar tata letak halaman tetap konsisten. */
+function kontrakGen_bersih_(str) {
+  return str ? String(str).replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim() : '';
+}
 
 /** REF placeholder {{jangka_waktu_kontrak}}: 12 bulan -> "1 (satu) tahun", selainnya -> "N (terbilang) bulan". */
 function kontrakGen_jangkaWaktuTerbilang_(bulanStr) {
@@ -89,6 +91,7 @@ function kontrakGen_besaranUpahText_(pendidikan) {
 function kontrakGen_buildContext_(formData) {
   formData = formData || {};
   return Object.assign({}, formData, {
+    _preservePageLayout: true,
     nama_lengkap: kontrakGen_bersih_(formData.nama_lengkap),
     nomor_surat_perjanjian: formData.nomor_surat_perjanjian || '', // REF: kosong bila tidak diinput
     tmp_lhr: kontrakGen_bersih_(formData.tmp_lhr),

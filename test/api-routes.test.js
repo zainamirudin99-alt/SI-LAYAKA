@@ -2486,3 +2486,189 @@ describe("Pemisahan Sistem Atasan Langsung Tendik & Dosen (Kontrak -> Usulan Kon
     assert.strictEqual(searchHit[0].nip, "196401011990031001");
   });
 });
+
+describe("Kontrak Dosen Alur Tendik (Validasi Admin) & Stabilitas Tata Letak Halaman Semua Jenis Kontrak", () => {
+  const fs = require("fs");
+  const path = require("path");
+  const PizZip = require("pizzip");
+
+  function buildSyntheticContractDocx(bodyInnerXml) {
+    const zip = new PizZip();
+    zip.file(
+      "[Content_Types].xml",
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
+    );
+    zip.file(
+      "_rels/.rels",
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'
+    );
+    zip.file(
+      "word/_rels/document.xml.rels",
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>'
+    );
+    zip.file(
+      "word/document.xml",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${bodyInnerXml}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1417"/></w:sectPr></w:body></w:document>`
+    );
+    return zip.generate({ type: "nodebuffer" });
+  }
+
+  it("isUsulanKontrakAlurBertahap & hasUsulanAtasanEvaluasiOrSkp mendeteksi Kontrak Dosen alur bertahap (termasuk saat status Diajukan dengan evaluasi/SKP)", () => {
+    const { isUsulanKontrakAlurBertahap, hasUsulanAtasanEvaluasiOrSkp } = rpcHandler._internals;
+
+    // 1. Kontrak Tendik selalu alur bertahap
+    assert.strictEqual(isUsulanKontrakAlurBertahap({ layanan: "Kontrak Tendik", status: "Diajukan" }, false), true);
+
+    // 2. Kontrak Dosen non-bertahap (toggle OFF dan tanpa jejak evaluasi/atasan) -> false
+    assert.strictEqual(
+      isUsulanKontrakAlurBertahap({ layanan: "Kontrak Dosen", status: "Diajukan", ktp_url: "https://drive.google.com/file/d/abc/view" }, false),
+      false
+    );
+
+    // 3. Kontrak Dosen dengan toggle alur bertahap ON -> true
+    assert.strictEqual(
+      isUsulanKontrakAlurBertahap({ layanan: "Kontrak Dosen", status: "Diajukan" }, true),
+      true
+    );
+
+    // 4. Kontrak Dosen (kasus Fonny Josh) sudah dinilai evaluasi & SKP oleh atasan langsung walau status 'Diajukan' dan toggle dibaca false -> tetap true
+    const fonnyRow = {
+      id: "u-fonny",
+      layanan: "Kontrak Dosen",
+      status: "Diajukan",
+      atasan_nip: "197001011995011001",
+      evaluasi_skor: 18,
+      evaluasi_rekomendasi: "Direkomendasikan Pembaruan Kontrak",
+      skp_dibuat: true,
+      skp_data: { nama_lengkap: "Fonny Josh", tahun_penilaian: "2026" },
+    };
+    assert.strictEqual(isUsulanKontrakAlurBertahap(fonnyRow, false), true);
+    assert.strictEqual(hasUsulanAtasanEvaluasiOrSkp(fonnyRow), true);
+
+    // 5. Usulan tanpa evaluasi & tanpa SKP -> hasUsulanAtasanEvaluasiOrSkp = false
+    assert.strictEqual(hasUsulanAtasanEvaluasiOrSkp({ layanan: "Kontrak Dosen", status: "submitted_to_atasan" }), false);
+  });
+
+  it("client Detail Usulan Kontrak & Status Usulan Saya merender tombol Validasi Admin untuk Kontrak Dosen alur bertahap serta RPC mendukung SKP & validasi", () => {
+    const root = path.resolve(__dirname, "..");
+    const clientSrc = fs.readFileSync(path.join(root, "public", "si-layaka-client.js"), "utf8");
+    const rpcSrc = fs.readFileSync(path.join(root, "src", "server", "legacy-api", "rpc.js"), "utf8");
+
+    assert.match(clientSrc, /function isUsulanKontrakAlurBertahap_\(u\)/);
+    assert.match(clientSrc, /const isTendik = isUsulanKontrakAlurBertahap_\(u\);/);
+    assert.match(clientSrc, /const canAdminValidateNow = !isAlreadyPostAdmin && !isEvalNotRenewed && \(isEvalReadyStatus \|\| \(isTendik && hasEvalOrSkp\)\);/);
+    assert.match(clientSrc, /Alur Bertahap Dosen \(Seperti Tendik\)/);
+    assert.match(rpcSrc, /is_alur_bertahap:\s*isUsulanKontrakAlurBertahap\(/);
+    assert.match(rpcSrc, /if \(!isUsulanKontrakAlurBertahap\(usulan,\s*valAlurDosenSkp/);
+  });
+
+  it("buildKontrakDataContext menormalkan newline liar dan menandai _preservePageLayout untuk semua jenis kontrak", () => {
+    const { buildKontrakDataContext, sanitizeKontrakSingleLine } = rpcHandler._internals;
+
+    assert.strictEqual(sanitizeKontrakSingleLine("Jl. Prof. Soedarto\r\nTembalang,\n  Semarang\t50275"), "Jl. Prof. Soedarto Tembalang, Semarang 50275");
+
+    const ctx = buildKontrakDataContext(
+      { nip: "197005120126082012", layanan: "Kontrak Dosen", sub_menu: "Kontrak Penuh Waktu", tahun: "2026" },
+      {
+        nama_lengkap: "Fonny Josh\n",
+        alamat: "Jl. Tembalang Baru No. 10\nRT 01 RW 02\r\nSemarang",
+        unit_es_ii: "Fakultas Kedokteran\nUniversitas Diponegoro",
+        tmt_bulan: "1",
+        tmt_tahun: "2026",
+        tst_bulan: "12",
+        tst_tahun: "2026",
+        pendidikan: "S3",
+      },
+      {}
+    );
+
+    assert.strictEqual(ctx._preservePageLayout, true);
+    assert.strictEqual(ctx.alamat, "Jl. Tembalang Baru No. 10 RT 01 RW 02 Semarang");
+    assert.strictEqual(ctx.unit_es_ii, "Fakultas Kedokteran Universitas Diponegoro");
+    assert.strictEqual(ctx.tmt_kontrak, "01 Januari 2026");
+    assert.strictEqual(ctx.tst_kontrak, "31 Desember 2026");
+    assert.strictEqual(ctx.jangka_waktu_kontrak, "1 (satu) tahun");
+  });
+
+  it("docxRenderTemplate menjaga letak halaman template kontrak (merge 3-run split, kunci tblLayout fixed, tidak duplikasi Semarang, kunci pageBreakBefore aman & kompensasi ekspansi)", () => {
+    const { docxRenderTemplate, buildKontrakDataContext } = rpcHandler._internals;
+
+    // Template kontrak 2 halaman: Page 1 memiliki kop "Tembalang, Semarang, 50275",
+    // tabel identitas Pihak Kedua dengan placeholder terpecah 3 run, 2 spacer kosong,
+    // dan Page 2 dimulai oleh paragraf PASAL 2 yang memiliki <w:lastRenderedPageBreak/>.
+    const templateBody = [
+      '<w:p><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr><w:r><w:t xml:space="preserve">Jl. Prof. Soedarto, Tembalang, Semarang, </w:t></w:r><w:r><w:t>50275</w:t></w:r></w:p>',
+      '<w:tbl><w:tblPr><w:tblW w:w="9000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="2800"/><w:gridCol w:w="400"/><w:gridCol w:w="5800"/></w:tblGrid>',
+      '<w:tr><w:tc><w:tcPr><w:tcW w:w="2800" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Nama</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="400" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>:</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="5800" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>{{</w:t></w:r><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>nama_lengkap</w:t></w:r><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>}}</w:t></w:r></w:p></w:tc></w:tr>',
+      '<w:tr><w:tc><w:tcPr><w:tcW w:w="2800" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Alamat</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="400" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>:</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="5800" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>{{alamat}}</w:t></w:r></w:p></w:tc></w:tr>',
+      '<w:tr><w:tc><w:tcPr><w:tcW w:w="2800" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Periode</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="400" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>:</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="5800" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>{{tmt_kontrak}} s.d. {{tst_kontrak}}</w:t></w:r></w:p></w:tc></w:tr>',
+      "</w:tbl>",
+      '<w:p><w:pPr><w:spacing w:before="120" w:after="120" w:line="276" w:lineRule="auto"/></w:pPr><w:r><w:t>PASAL 1 — Jangka waktu perjanjian adalah {{jangka_waktu_kontrak}} pada {{unit_es_ii}}.</w:t></w:r></w:p>',
+      "<w:p/>",
+      "<w:p/>",
+      '<w:p><w:pPr><w:spacing w:after="100"/></w:pPr><w:r><w:lastRenderedPageBreak/><w:t>PASAL 2 — Hak dan Kewajiban Pihak Kedua</w:t></w:r></w:p>',
+    ].join("");
+
+    const tmplBuf = buildSyntheticContractDocx(templateBody);
+
+    // Skenario A: Data realistis dengan alamat lebih panjang (+1-2 baris wrap) -> kompensasi menjaga Page 1 muat & PASAL 2 terkunci di awal Halaman 2
+    const ctxRealistic = buildKontrakDataContext(
+      { nip: "197005120126082012", layanan: "Kontrak Dosen", sub_menu: "Kontrak Penuh Waktu" },
+      {
+        nama_lengkap: "Dr. dr. Fonny Josh, Sp.B.P.R.E.",
+        alamat: "Jl. Prof. Soedarto S.H. No. 123\nKel. Tembalang, Kec. Tembalang, Kota Semarang 50275",
+        unit_es_ii: "Fakultas Kedokteran Universitas Diponegoro",
+        tmt_bulan: "1",
+        tmt_tahun: "2026",
+        tst_bulan: "12",
+        tst_tahun: "2026",
+      },
+      {}
+    );
+
+    const outBufA = docxRenderTemplate(tmplBuf, ctxRealistic);
+    const outXmlA = new PizZip(outBufA).file("word/document.xml").asText();
+
+    assert.ok(outXmlA.includes("Dr. dr. Fonny Josh, Sp.B.P.R.E."), "Placeholder 3-run harus terisi penuh");
+    assert.ok(outXmlA.includes("Jl. Prof. Soedarto S.H. No. 123 Kel. Tembalang, Kec. Tembalang, Kota Semarang 50275"), "Newline alamat harus dirapikan satu baris");
+    assert.ok(outXmlA.includes("01 Januari 2026 s.d. 31 Desember 2026"));
+    assert.ok(outXmlA.includes("Tembalang, Semarang, </w:t></w:r><w:r><w:t>50275"), "Kop 'Semarang, 50275' tidak boleh disisipi tanggal ganda");
+    assert.ok(outXmlA.includes('<w:tblLayout w:type="fixed"/>'), "Tabel kontrak harus mengunci lebar kolom");
+    assert.ok(outXmlA.includes("<w:cantSplit/>"), "Baris tabel kontrak harus memiliki cantSplit");
+    assert.ok(outXmlA.includes("<w:pageBreakBefore/>"), "Batas halaman PASAL 2 harus dikunci agar tidak naik ke halaman 1");
+    assert.ok(!outXmlA.includes("<w:p/><w:pPr>"), "Paragraf spacer self-closing harus dikonversi ke <w:p><w:pPr>...</w:pPr></w:p> valid");
+    assert.ok(!outXmlA.includes("_preservePageLayout"), "Flag internal tidak boleh bocor ke XML dokumen");
+
+    // Skenario B: Data ekstrem (+9 baris overflow tak muat dikompensasi, <=500 char agar tidak disaring filter base64) -> JANGAN suntik pageBreakBefore sintetis agar tidak ciptakan halaman yatim
+    const extremeAlamat = "Jl. Sangat Panjang Sekali ".repeat(18).trim();
+    const ctxExtreme = buildKontrakDataContext(
+      { nip: "197005120126082012", layanan: "Kontrak Tendik", sub_menu: "Tenaga Profesional" },
+      {
+        nama_lengkap: "Pegawai Uji Ekstrem",
+        alamat: extremeAlamat,
+        unit_es_ii: "Direktorat Organisasi dan Sumber Daya Manusia",
+        tmt_bulan: "1",
+        tmt_tahun: "2026",
+        tst_bulan: "12",
+        tst_tahun: "2026",
+      },
+      {}
+    );
+    const outBufB = docxRenderTemplate(tmplBuf, ctxExtreme);
+    const outXmlB = new PizZip(outBufB).file("word/document.xml").asText();
+    assert.ok(outXmlB.includes(extremeAlamat), "Alamat ekstrem harus tetap tergenerate penuh");
+    assert.ok(!outXmlB.includes("<w:pageBreakBefore/>"), "Overflow ekstrem tidak boleh diberi pageBreakBefore sintetis (cegah halaman yatim)");
+  });
+
+  it("TemplateEngine.gs v2.txt & DocumentGenerator.gs v2.txt menjaga struktur halaman template kontrak Google Docs (tidak menghapus spacer atau reset minimumHeight)", () => {
+    const root = path.resolve(__dirname, "..");
+    const teSrc = fs.readFileSync(path.join(root, "TemplateEngine.gs v2.txt"), "utf8");
+    const dgSrc = fs.readFileSync(path.join(root, "DocumentGenerator.gs v2.txt"), "utf8");
+
+    assert.match(teSrc, /const isKontrakLayoutLocked = Boolean\(/);
+    assert.match(teSrc, /if \(!isKontrakLayoutLocked\)\s*\{\s*cleanExcessiveEmptyParagraphsInBody_\(body\);/);
+    assert.match(teSrc, /if \(!isKontrakLayoutLocked && rowNeedsAutoFit\)/);
+    assert.match(dgSrc, /_preservePageLayout:\s*true/);
+    assert.match(dgSrc, /function sanitizeKontrakSingleLine_/);
+  });
+});
