@@ -456,6 +456,71 @@ body.theme-dark .kp4-badge-req {
   margin: 0;
 }
 
+.kp4-drive-helper {
+  font-size: 11.8px;
+  font-weight: 700;
+  color: var(--kp4-heading);
+  line-height: 1.45;
+  padding: 5px 10px;
+  border-left: 3px solid var(--kp4-primary);
+  border-radius: 0 7px 7px 0;
+  background: var(--kp4-primary-soft);
+  letter-spacing: 0.005em;
+}
+
+.kp4-nik-input {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  letter-spacing: 0.04em;
+  font-weight: 600;
+}
+
+.kp4-nik-helper-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.kp4-nik-counter {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  background: var(--kp4-well-bg);
+  color: var(--text-muted);
+  border: 1px solid var(--kp4-border);
+  white-space: nowrap;
+}
+
+.kp4-nik-counter.is-complete {
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+  border-color: rgba(16, 185, 129, 0.34);
+}
+
+body.theme-dark .kp4-nik-counter.is-complete {
+  color: #6ee7b7;
+}
+
+.kp4-nik-meta {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  background: var(--kp4-well-bg);
+  color: var(--kp4-heading);
+  border: 1px solid var(--kp4-border);
+  width: fit-content;
+}
+
 .kp4-verify-pill {
   display: inline-flex;
   align-items: center;

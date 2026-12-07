@@ -11,6 +11,7 @@ import {
   Eye,
   FileCheck2,
   FolderOpen,
+  Hash,
   Link2,
   Loader2,
   Plus,
@@ -95,7 +96,6 @@ export function Kp4BuatWizard({
   const [perempuanTanggung, setPerempuanTanggung] = useState<"" | "ya" | "tidak">("");
   const [linkCortexPajak, setLinkCortexPajak] = useState("");
   const [adaPerubahan, setAdaPerubahan] = useState<"" | "ya" | "tidak">("");
-  const [nikUrl, setNikUrl] = useState("");
   const [ktpUrl, setKtpUrl] = useState("");
   const [kkUrl, setKkUrl] = useState("");
   const [bukuNikahUrl, setBukuNikahUrl] = useState("");
@@ -188,7 +188,6 @@ export function Kp4BuatWizard({
     );
     setLinkCortexPajak(row.link_cortex_pajak || "");
     setAdaPerubahan(row.ada_perubahan_data ? "ya" : "tidak");
-    setNikUrl(row.dokumen_pendukung?.nik_url || "");
     setKtpUrl(row.dokumen_pendukung?.ktp_url || "");
     setKkUrl(row.dokumen_pendukung?.kk_url || "");
     setBukuNikahUrl(row.dokumen_pendukung?.buku_nikah_url || "");
@@ -226,7 +225,6 @@ export function Kp4BuatWizard({
     setPerempuanTanggung("");
     setLinkCortexPajak("");
     setAdaPerubahan("");
-    setNikUrl("");
     setKtpUrl("");
     setKkUrl("");
     setBukuNikahUrl("");
@@ -254,7 +252,6 @@ export function Kp4BuatWizard({
     link_cortex_pajak: boot?.isFemale && perempuanTanggung === "ya" ? linkCortexPajak.trim() : null,
     ada_perubahan_data: adaPerubahan === "ya",
     dokumen_pendukung: {
-      nik_url: nikUrl.trim(),
       ktp_url: ktpUrl.trim(),
       kk_url: adaPerubahan === "ya" ? kkUrl.trim() : "",
       buku_nikah_url: adaPerubahan === "ya" ? bukuNikahUrl.trim() : "",
@@ -295,7 +292,9 @@ export function Kp4BuatWizard({
     if (!adaPerubahan) {
       return "Pilih apakah terdapat perubahan data KP4 dibandingkan dokumen sebelumnya.";
     }
-    if (!nikUrl.trim()) return "Link Google Drive dokumen NIK wajib diisi.";
+    if (!/^\d{16}$/.test(nik.trim())) {
+      return "NIK wajib diisi 16 digit angka.";
+    }
     if (!ktpUrl.trim()) return "Link Google Drive dokumen KTP wajib diisi.";
     return null;
   };
@@ -304,14 +303,12 @@ export function Kp4BuatWizard({
     if (!boot?.templateCategory) {
       return "Status kepegawaian belum terklasifikasi PNS / Pegawai Tetap Undip.";
     }
+    if (!/^\d{16}$/.test(nik.trim())) {
+      return "NIK wajib diisi 16 digit angka (lengkapi pada Tahap 1 atau kolom NIK).";
+    }
     if (adaPerubahan === "ya") {
-      if (!/^\d{16}$/.test(nik.trim())) {
-        return "NIK wajib diisi 16 digit angka untuk pembuatan dokumen KP4 baru.";
-      }
       if (!alamat.trim()) return "Alamat lengkap wajib diisi.";
       if (!statusPerkawinan.trim()) return "Status perkawinan wajib diisi.";
-    } else if (nik.trim() && !/^\d{16}$/.test(nik.trim())) {
-      return "Jika diisi, NIK harus 16 digit angka.";
     }
     return null;
   };
@@ -465,7 +462,7 @@ export function Kp4BuatWizard({
             <span>Cek</span>
           </button>
         </div>
-        <p className="kp4-helper">{KP4_DRIVE_HELPER_TEXT}</p>
+        <p className="kp4-helper kp4-drive-helper">{KP4_DRIVE_HELPER_TEXT}</p>
         {chk && !chk.checking && chk.message ? (
           <div className={`kp4-verify-pill ${chk.ok ? "is-ok" : "is-warn"}`}>
             <span>{chk.ok ? "✓" : "⚠"}</span>
@@ -700,7 +697,7 @@ export function Kp4BuatWizard({
                   <div className="kp4-choice-body">
                     <span className="kp4-choice-title">Tidak Ada Perubahan</span>
                     <span className="kp4-helper">
-                      Data keluarga sama dengan KP4 sebelumnya. Cukup lampirkan link NIK dan KTP.
+                      Data keluarga sama dengan KP4 sebelumnya. Cukup isi angka NIK dan lampirkan link KTP.
                     </span>
                   </div>
                 </button>
@@ -710,19 +707,53 @@ export function Kp4BuatWizard({
             {adaPerubahan ? (
               <div className="kp4-subpanel">
                 <div className="kp4-subpanel-title">
-                  <span>Lampiran Dokumen Identitas Wajib (NIK &amp; KTP)</span>
+                  <span>Data Identitas &amp; Lampiran KTP Wajib (NIK &amp; KTP)</span>
                   <span className="kp4-badge-req">Wajib Diisi</span>
                 </div>
                 <div className="kp4-form-grid">
-                  {renderDriveField({
-                    id: "kp4NikUrl",
-                    fieldKey: "nik_url",
-                    label: "Link Google Drive Dokumen NIK",
-                    value: nikUrl,
-                    onChange: setNikUrl,
-                    required: true,
-                    tooltip: "Link file dokumen yang memuat NIK Anda di Google Drive.",
-                  })}
+                  <div className="kp4-field">
+                    <div className="kp4-label-row">
+                      <label className="kp4-label" htmlFor="kp4NikTextStep1">
+                        <span>Nomor Induk Kependudukan (NIK)</span>
+                        <span
+                          className="kp4-tooltip-btn"
+                          title="Ketik 16 digit angka NIK sesuai e-KTP (bukan link Google Drive)."
+                          aria-label="Ketik 16 digit angka NIK sesuai e-KTP (bukan link Google Drive)."
+                        >
+                          ?
+                        </span>
+                      </label>
+                      <span className="kp4-badge-req">Wajib (16 digit)</span>
+                    </div>
+                    <div className="kp4-url-input-wrap">
+                      <span className="kp4-url-icon" aria-hidden="true">
+                        <Hash size={15} />
+                      </span>
+                      <input
+                        id="kp4NikTextStep1"
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]{16}"
+                        maxLength={16}
+                        autoComplete="off"
+                        className="kp4-input kp4-nik-input"
+                        placeholder="Masukkan 16 digit angka NIK (contoh: 3374xxxxxxxxxxxx)"
+                        value={nik}
+                        onChange={(e) => setNik(e.target.value.replace(/[^0-9]/g, "").slice(0, 16))}
+                        required
+                      />
+                    </div>
+                    <div className="kp4-nik-helper-row">
+                      <span className="kp4-helper">
+                        Isikan 16 digit angka sesuai e-KTP Anda (bukan tautan Google Drive).
+                      </span>
+                      <span
+                        className={`kp4-nik-counter${nik.length === 16 ? " is-complete" : ""}`}
+                      >
+                        {nik.length}/16 digit
+                      </span>
+                    </div>
+                  </div>
 
                   {renderDriveField({
                     id: "kp4KtpUrl",
@@ -894,8 +925,8 @@ export function Kp4BuatWizard({
                 <label className="kp4-label" htmlFor="kp4NikText">
                   Nomor Induk Kependudukan (NIK)
                 </label>
-                <span className={adaPerubahan === "ya" ? "kp4-badge-req" : "kp4-badge-opt"}>
-                  {adaPerubahan === "ya" ? "Wajib (16 digit)" : "Opsional"}
+                <span className={/^\d{16}$/.test(nik) ? "kp4-badge-opt" : "kp4-badge-req"}>
+                  {/^\d{16}$/.test(nik) ? "Terisi 16 digit (Tahap 1)" : "Wajib (16 digit)"}
                 </span>
               </div>
               <input
@@ -903,11 +934,17 @@ export function Kp4BuatWizard({
                 type="text"
                 inputMode="numeric"
                 maxLength={16}
-                className="kp4-input"
+                className="kp4-input kp4-nik-input"
                 placeholder="3374xxxxxxxxxxxx"
                 value={nik}
-                onChange={(e) => setNik(e.target.value.replace(/[^0-9]/g, ""))}
+                onChange={(e) => setNik(e.target.value.replace(/[^0-9]/g, "").slice(0, 16))}
               />
+              <div className="kp4-nik-helper-row">
+                <span className="kp4-helper">Tersinkron otomatis dengan input NIK Tahap 1.</span>
+                <span className={`kp4-nik-counter${nik.length === 16 ? " is-complete" : ""}`}>
+                  {nik.length}/16 digit
+                </span>
+              </div>
             </div>
 
             <div className="kp4-field">
@@ -1432,6 +1469,9 @@ export function Kp4BuatWizard({
                             {row.ada_perubahan_data ? "Ada Perubahan" : "Tidak Ada Perubahan"}
                           </span>
                         </div>
+                        {row.data_tambahan?.nik ? (
+                          <div className="kp4-nik-meta">NIK: {row.data_tambahan.nik}</div>
+                        ) : null}
                       </td>
                       <td>
                         <div className="kp4-doc-chips">

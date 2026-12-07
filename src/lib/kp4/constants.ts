@@ -247,8 +247,8 @@ export function buildKp4FilenameBase(
 }
 
 export interface Kp4SupportingLinks {
-  nik_url: string;
   ktp_url: string;
+  nik_url?: string;
   kk_url?: string;
   buku_nikah_url?: string;
   akta_kelahiran_url?: string;

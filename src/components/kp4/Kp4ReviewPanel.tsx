@@ -430,6 +430,12 @@ export function Kp4ReviewPanel({
                   </div>
                 </div>
                 <div className="kp4-kv-box">
+                  <div className="kp4-kv-label">NIK (e-KTP)</div>
+                  <div className="kp4-kv-value" style={{ fontFamily: "var(--font-mono)" }}>
+                    {selected.data_tambahan?.nik ? String(selected.data_tambahan.nik) : "-"}
+                  </div>
+                </div>
+                <div className="kp4-kv-box">
                   <div className="kp4-kv-label">Jabatan / Pangkat</div>
                   <div className="kp4-kv-value">
                     {selected.jabatan || "-"} · {[selected.pangkat, selected.golongan].filter(Boolean).join(" / ") || "-"}
@@ -458,12 +464,12 @@ export function Kp4ReviewPanel({
                   {[
                     ["KP4 Lama", selected.link_kp4_lama],
                     ["Profil Cortex / Pajak", selected.link_cortex_pajak],
-                    ["NIK", selected.dokumen_pendukung?.nik_url],
                     ["KTP", selected.dokumen_pendukung?.ktp_url],
                     ["Kartu Keluarga", selected.dokumen_pendukung?.kk_url],
                     ["Buku Nikah", selected.dokumen_pendukung?.buku_nikah_url],
                     ["Akta Kelahiran", selected.dokumen_pendukung?.akta_kelahiran_url],
                     ["Akta Kematian", selected.dokumen_pendukung?.akta_kematian_url],
+                    ["NIK (Arsip Lama)", selected.dokumen_pendukung?.nik_url],
                   ]
                     .filter(([, url]) => Boolean(url))
                     .map(([label, url]) => (

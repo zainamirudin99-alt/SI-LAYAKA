@@ -20,6 +20,7 @@ export interface Kp4DashboardRow {
   id: string;
   tahun: number;
   nip: string;
+  nik_identitas?: string | null;
   nama_lengkap: string;
   unit_es_ii: string;
   jabatan: string;
@@ -45,8 +46,8 @@ const SUPPORTING_DOC_DEFS: ReadonlyArray<{
   shortLabel: string;
   onlyWhenChanged?: boolean;
 }> = [
-  { key: "nik_url", label: "Dokumen NIK", shortLabel: "NIK" },
   { key: "ktp_url", label: "KTP", shortLabel: "KTP" },
+  { key: "nik_url", label: "Dokumen NIK (Arsip Lama)", shortLabel: "NIK (File)" },
   { key: "kk_url", label: "Kartu Keluarga Terbaru", shortLabel: "KK", onlyWhenChanged: true },
   { key: "buku_nikah_url", label: "Buku Nikah", shortLabel: "Buku Nikah", onlyWhenChanged: true },
   { key: "akta_kelahiran_url", label: "Akta Kelahiran", shortLabel: "Akta Lahir", onlyWhenChanged: true },
@@ -408,6 +409,7 @@ export function buildKp4ExportRows(rows: Kp4DashboardRow[]): Array<Record<string
       No: idx + 1,
       Nama: sanitizeSpreadsheetCell(r.nama_lengkap),
       NIP: sanitizeSpreadsheetCell(r.nip),
+      NIK: sanitizeSpreadsheetCell(r.nik_identitas || "-"),
       "Unit Kerja": sanitizeSpreadsheetCell(r.unit_es_ii || "-"),
       Jabatan: sanitizeSpreadsheetCell(r.jabatan || "-"),
       Kategori: sanitizeSpreadsheetCell(r.kategori_template === "PNS" ? "PNS" : "Pegawai Tetap Undip"),
@@ -450,6 +452,7 @@ export function buildKp4ExcelBuffer(params: {
     "No",
     "Nama",
     "NIP",
+    "NIK",
     "Unit Kerja",
     "Jabatan",
     "Kategori",
@@ -470,6 +473,7 @@ export function buildKp4ExcelBuffer(params: {
     { wch: 5 },
     { wch: 30 },
     { wch: 24 },
+    { wch: 20 },
     { wch: 32 },
     { wch: 26 },
     { wch: 20 },
@@ -498,6 +502,7 @@ export function buildKp4CsvBuffer(params: {
     "No",
     "Nama",
     "NIP",
+    "NIK",
     "Unit Kerja",
     "Jabatan",
     "Kategori",

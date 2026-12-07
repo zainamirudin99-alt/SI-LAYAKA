@@ -510,6 +510,11 @@ export function Kp4DashboardPanel({
                           >
                             {row.ada_perubahan_data ? "Ada Perubahan" : "Tidak Ada Perubahan"}
                           </span>
+                          {row.nik_identitas ? (
+                            <span className="kp4-nik-meta" title="NIK Pengusul (16 digit)">
+                              NIK: {row.nik_identitas}
+                            </span>
+                          ) : null}
                           {collectedLinks.length > 0 ? (
                             <div className="kp4-doc-chips">
                               {collectedLinks.map((doc) => (

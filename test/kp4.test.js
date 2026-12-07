@@ -624,7 +624,6 @@ describe("KP4 — Validasi Form Gender, Perubahan Data, Google Drive & Template 
 
   it("pertanyaan khusus perempuan dikontrol ketat oleh data_utama.jns_kel", () => {
     const baseDocs = {
-      nik_url: "https://drive.google.com/file/d/1NikDocId1234567890abc/view",
       ktp_url: "https://drive.google.com/file/d/1KtpDocId1234567890abc/view",
     };
 
@@ -637,12 +636,31 @@ describe("KP4 — Validasi Form Gender, Perubahan Data, Google Drive & Template 
         link_cortex_pajak: "",
         ada_perubahan_data: false,
         dokumen_pendukung: baseDocs,
+        data_tambahan: {
+          nik: "3374010101910001",
+        },
       },
       femaleEmp
     );
     assert.strictEqual(fYesNoLink.ok, false);
 
-    // Perempuan memilih Ya dengan link Cortex valid -> DITERIMA
+    // Input NIK kosong / bukan 16 digit (meski Tidak Ada Perubahan) -> DITOLAK
+    const invalidNikSubmit = apiHelpers.validateKp4SubmissionPayload(
+      {
+        tahun: 2026,
+        link_kp4_lama: "https://drive.google.com/file/d/1Kp4Lama1234567890abc/view",
+        perempuan_tanggung_suami_ortu: false,
+        ada_perubahan_data: false,
+        dokumen_pendukung: baseDocs,
+        data_tambahan: {
+          nik: "https://drive.google.com/file/d/1NikWrongLink/view",
+        },
+      },
+      femaleEmp
+    );
+    assert.strictEqual(invalidNikSubmit.ok, false);
+
+    // Perempuan memilih Ya dengan link Cortex valid & NIK 16 digit (tanpa nik_url) -> DITERIMA
     const fYesValid = apiHelpers.validateKp4SubmissionPayload(
       {
         tahun: 2026,
@@ -651,6 +669,9 @@ describe("KP4 — Validasi Form Gender, Perubahan Data, Google Drive & Template 
         link_cortex_pajak: "https://drive.google.com/file/d/1CortexTax1234567890a/view",
         ada_perubahan_data: false,
         dokumen_pendukung: baseDocs,
+        data_tambahan: {
+          nik: "3374010101910001",
+        },
       },
       femaleEmp
     );
@@ -923,21 +944,31 @@ describe("KP4 — Dashboard Analytics, Diagram Penyelesaian Non-Tumpang Tindih &
       ada_perubahan_data: false,
       link_cortex_pajak: "https://drive.google.com/file/d/1cortex123456/view",
       dokumen_pendukung: {
-        nik_url: "https://drive.google.com/file/d/1nik123456789/view",
         ktp_url: "https://drive.google.com/file/d/1ktp123456789/view",
         kk_url: "https://drive.google.com/file/d/1kk_should_skip_when_unchanged/view",
       },
     });
     assert.deepStrictEqual(
       unchangedLinks.map((d) => d.shortLabel),
-      ["NIK", "KTP", "Cortex/Pajak"]
+      ["KTP", "Cortex/Pajak"]
+    );
+
+    const legacyUnchangedLinks = dashLib.extractKp4CollectedDriveLinks({
+      ada_perubahan_data: false,
+      dokumen_pendukung: {
+        nik_url: "https://drive.google.com/file/d/1nik123456789/view",
+        ktp_url: "https://drive.google.com/file/d/1ktp123456789/view",
+      },
+    });
+    assert.deepStrictEqual(
+      legacyUnchangedLinks.map((d) => d.shortLabel),
+      ["KTP", "NIK (File)"]
     );
 
     const changedLinks = dashLib.extractKp4CollectedDriveLinks({
       ada_perubahan_data: true,
       link_cortex_pajak: null,
       dokumen_pendukung: {
-        nik_url: "https://drive.google.com/file/d/1nik123456789/view",
         ktp_url: "https://drive.google.com/file/d/1ktp123456789/view",
         kk_url: "https://drive.google.com/file/d/1kk1234567890/view",
         buku_nikah_url: "https://drive.google.com/file/d/1nikah1234567/view",
@@ -946,7 +977,7 @@ describe("KP4 — Dashboard Analytics, Diagram Penyelesaian Non-Tumpang Tindih &
     });
     assert.deepStrictEqual(
       changedLinks.map((d) => d.shortLabel),
-      ["NIK", "KTP", "KK", "Buku Nikah", "Akta Lahir"]
+      ["KTP", "KK", "Buku Nikah", "Akta Lahir"]
     );
 
     const dashPanelSrc = fs.readFileSync(
@@ -957,10 +988,18 @@ describe("KP4 — Dashboard Analytics, Diagram Penyelesaian Non-Tumpang Tindih &
       path.resolve(__dirname, "..", "src", "components", "kp4", "Kp4BuatWizard.tsx"),
       "utf8"
     );
+    const cssSrc = fs.readFileSync(
+      path.resolve(__dirname, "..", "src", "components", "kp4", "kp4.css"),
+      "utf8"
+    );
     assert.match(dashPanelSrc, /Berkas Pengajuan \(GDrive\)/);
     assert.match(dashPanelSrc, /extractKp4CollectedDriveLinks/);
     assert.match(wizardSrc, /kp4-radio-dot/);
     assert.match(wizardSrc, /autoComplete="off"/);
+    assert.match(wizardSrc, /kp4NikTextStep1/);
+    assert.doesNotMatch(wizardSrc, /Link Google Drive Dokumen NIK/);
+    assert.match(wizardSrc, /className="kp4-helper kp4-drive-helper"/);
+    assert.match(cssSrc, /\.kp4-drive-helper\s*\{[\s\S]*font-weight:\s*700/);
   });
 });
 

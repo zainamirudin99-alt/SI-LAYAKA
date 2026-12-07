@@ -98,8 +98,10 @@ export function validateKp4SubmissionPayload(
       ? (rawBody.dokumen_pendukung as Record<string, unknown>)
       : {};
 
+  // NIK disimpan sebagai angka 16 digit pada data_tambahan.nik (tidak wajib link GDrive);
+  // jika payload lama masih mengirim nik_url opsional, tetap divalidasi opsional.
   const nikUrlCheck = validateGoogleDriveFileUrl(rawDocs.nik_url, {
-    required: !allowDraft,
+    required: false,
     fieldLabel: "Link Google Drive Dokumen NIK",
   });
   if (!nikUrlCheck.valid) {
@@ -115,8 +117,8 @@ export function validateKp4SubmissionPayload(
   }
 
   const dokumenPendukung: Kp4SupportingLinks = {
-    nik_url: nikUrlCheck.url,
     ktp_url: ktpUrlCheck.url,
+    ...(nikUrlCheck.url ? { nik_url: nikUrlCheck.url } : {}),
   };
 
   if (adaPerubahan) {
@@ -145,12 +147,12 @@ export function validateKp4SubmissionPayload(
       ? (rawBody.data_tambahan as Record<string, unknown>)
       : {};
 
-  const nikText = String(rawExtra.nik || "").trim();
-  if (adaPerubahan && !allowDraft) {
+  const nikText = String(rawExtra.nik ?? rawBody.nik ?? "").trim();
+  if (!allowDraft) {
     if (!nikText || !/^\d{16}$/.test(nikText)) {
       return {
         ok: false,
-        error: "NIK wajib diisi berupa 16 digit angka saat membuat dokumen KP4 baru.",
+        error: "Nomor Induk Kependudukan (NIK) wajib diisi berupa 16 digit angka sesuai KTP/KK.",
       };
     }
   } else if (nikText && !/^\d{16}$/.test(nikText)) {
