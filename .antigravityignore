@@ -1,0 +1,25 @@
+# Antigravity IDE / Agent Indexing & Search Exclusions (SI-LAYAKA)
+# Preserves src/, public/, supabase/, docs/, templates/, test/, scripts/, .agents/
+
+# Dependencies, build artifacts & VCS objects
+node_modules/
+.next/
+.git/objects/
+.vercel/
+dist/
+build/
+out/
+coverage/
+.turbo/
+
+# Logs, profiling dumps, lockfiles & incremental compiler caches
+*.log
+*.cpuprofile
+*.tsbuildinfo
+tsconfig.tsbuildinfo
+package-lock.json
+
+# Static mockups, duplicate asset backups & obsolete scratch files
+Gambar/
+stitch_si_layaka_mecha_design_system/
+scratch/

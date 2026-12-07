@@ -1,3 +1,61 @@
 {
-  "css.customData": [".vscode/css_custom_data.json"]
+  "css.customData": [".vscode/css_custom_data.json"],
+  "files.watcherExclude": {
+    "**/.git/objects/**": true,
+    "**/.git/subtree-cache/**": true,
+    "**/node_modules/**": true,
+    "**/.next/**": true,
+    "**/.vercel/**": true,
+    "**/dist/**": true,
+    "**/build/**": true,
+    "**/out/**": true,
+    "**/coverage/**": true,
+    "**/.turbo/**": true,
+    "**/Gambar/**": true,
+    "**/stitch_si_layaka_mecha_design_system/**": true,
+    "**/scratch/**": true,
+    "**/*.tsbuildinfo": true
+  },
+  "search.exclude": {
+    "**/node_modules": true,
+    "**/.next": true,
+    "**/.git": true,
+    "**/.vercel": true,
+    "**/dist": true,
+    "**/build": true,
+    "**/out": true,
+    "**/coverage": true,
+    "**/.turbo": true,
+    "**/Gambar": true,
+    "**/stitch_si_layaka_mecha_design_system": true,
+    "**/scratch": true,
+    "**/package-lock.json": true,
+    "**/*.tsbuildinfo": true,
+    "**/*.log": true,
+    "**/*.cpuprofile": true
+  },
+  "search.useIgnoreFiles": true,
+  "search.followSymlinks": false,
+  "editor.largeFileOptimizations": true,
+  "files.maxMemoryForLargeFilesMB": 1024,
+  "typescript.tsserver.maxTsServerMemory": 2048,
+  "typescript.tsserver.watchOptions": {
+    "watchFile": "useFsEvents",
+    "watchDirectory": "useFsEvents",
+    "fallbackPolling": "dynamicPriority",
+    "synchronousWatchDirectory": false,
+    "excludeDirectories": [
+      "**/node_modules",
+      "**/.next",
+      "**/.vercel",
+      "**/.turbo",
+      "**/Gambar",
+      "**/stitch_si_layaka_mecha_design_system",
+      "**/scratch"
+    ]
+  },
+  "git.countBadge": "tracked",
+  "git.openRepositoryInParentFolders": "never",
+  "extensions.ignoreRecommendations": true
 }
+
