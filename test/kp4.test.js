@@ -1107,6 +1107,45 @@ describe("KP4 — Dokumen DOCX, PDF, Tanda Tangan PNG, Anti-XSS Preview & Nama F
     assert.match(wizardSrc, /kp4GajiPensiun/);
     assert.match(wizardSrc, /handleGenerateDocument/);
   });
+
+  it("integrasi template Google Docs yang diunggah di Menu Template memakai GAS generateDocument, iframe preview, dan ekspor PDF/DOCX asli", () => {
+    assert.strictEqual(
+      docLib.extractCleanGoogleFileId("https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUv/edit"),
+      "1AbCdEfGhIjKlMnOpQrStUv"
+    );
+    assert.strictEqual(
+      docLib.extractCleanGoogleFileId("1AbCdEfGhIjKlMnOpQrStUv"),
+      "1AbCdEfGhIjKlMnOpQrStUv"
+    );
+    assert.strictEqual(docLib.extractCleanGoogleFileId("short"), null);
+
+    const docLibSrc = fs.readFileSync(
+      path.resolve(__dirname, "..", "src", "lib", "kp4", "document.ts"),
+      "utf8"
+    );
+    const docRouteSrc = fs.readFileSync(
+      path.resolve(__dirname, "..", "src", "app", "api", "kp4", "pengajuan", "[id]", "document", "route.ts"),
+      "utf8"
+    );
+    const pengajuanRouteSrc = fs.readFileSync(
+      path.resolve(__dirname, "..", "src", "app", "api", "kp4", "pengajuan", "route.ts"),
+      "utf8"
+    );
+    const previewModalSrc = fs.readFileSync(
+      path.resolve(__dirname, "..", "src", "components", "kp4", "Kp4DocumentPreviewModal.tsx"),
+      "utf8"
+    );
+
+    assert.match(docLibSrc, /method:\s*"generateDocument"/);
+    assert.doesNotMatch(docLibSrc, /generateKontrakFromUsulan/);
+    assert.match(docLibSrc, /exportGoogleDocBinary/);
+    assert.match(pengajuanRouteSrc, /dokumen_gdocs_id/);
+    assert.match(docRouteSrc, /gdocsPreviewUrl/);
+    assert.match(docRouteSrc, /exportGoogleDocBinary\(activeGdocsId,\s*"pdf"\)/);
+    assert.match(docRouteSrc, /exportGoogleDocBinary\(activeGdocsId,\s*"docx"\)/);
+    assert.match(previewModalSrc, /kp4-doc-iframe/);
+    assert.match(previewModalSrc, /gdocsPreviewUrl/);
+  });
 });
 
 describe("KP4 — Dashboard Analytics, Diagram Penyelesaian Non-Tumpang Tindih & Ekspor Excel/CSV", () => {

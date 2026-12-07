@@ -213,6 +213,8 @@ export async function POST(req: NextRequest) {
         signatures: { pengusulDataUrl: null, atasanDataUrl: null },
         template: activeTemplate,
         extraProfile: buildKp4ExtraProfile(employee),
+        createGdocsCopy: true,
+        actor: { nip: user.nip, nama: namaLengkap },
       });
       const genAt = new Date().toISOString();
       const { data: syncedRow } = await db
@@ -220,6 +222,8 @@ export async function POST(req: NextRequest) {
         .update({
           dokumen_docx_path: gen.docxPath,
           dokumen_pdf_path: gen.pdfPath,
+          dokumen_gdocs_url: gen.gdocsUrl,
+          dokumen_gdocs_id: gen.gdocsId,
           dokumen_sha256: gen.sha256,
           dokumen_generated_at: genAt,
           updated_at: genAt,

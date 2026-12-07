@@ -780,6 +780,58 @@ function buildBuiltinKp4DocxBuffer(
   return zip.generate({ type: "nodebuffer", compression: "DEFLATE" });
 }
 
+const BROWSER_USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+
+export function extractCleanGoogleFileId(raw: string | null | undefined): string | null {
+  const s = String(raw || "").trim();
+  if (!s) return null;
+  const idMatch =
+    s.match(/\/d\/([a-zA-Z0-9_-]{15,})/) || s.match(/[?&]id=([a-zA-Z0-9_-]{15,})/);
+  const candidate = idMatch?.[1] || s;
+  return /^[a-zA-Z0-9_-]{15,}$/.test(candidate) ? candidate : null;
+}
+
+/**
+ * Mengekspor dokumen Google Docs yang sudah digenerate menjadi biner PDF atau DOCX asli
+ * agar tampilan unduhan 100% identik dengan template Google Docs yang diunggah admin.
+ */
+export async function exportGoogleDocBinary(
+  rawFileId: string | null | undefined,
+  format: "pdf" | "docx"
+): Promise<Buffer | null> {
+  const cleanId = extractCleanGoogleFileId(rawFileId);
+  if (!cleanId) return null;
+
+  const url = `https://docs.google.com/document/d/${encodeURIComponent(cleanId)}/export?format=${format}`;
+  const ctrl = new AbortController();
+  const timeout = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    const res = await fetch(url, {
+      redirect: "follow",
+      signal: ctrl.signal,
+      headers: { "User-Agent": BROWSER_USER_AGENT },
+    });
+    clearTimeout(timeout);
+    if (!res.ok) return null;
+
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (format === "pdf") {
+      if (buf.length > 500 && buf.subarray(0, 5).toString("ascii") === "%PDF-") {
+        return buf;
+      }
+      return null;
+    }
+    if (buf.length > 500 && buf[0] === 0x50 && buf[1] === 0x4b) {
+      return buf;
+    }
+    return null;
+  } catch {
+    clearTimeout(timeout);
+    return null;
+  }
+}
+
 async function fetchCustomTemplateBuffer(
   db: SupabaseClient | null,
   template: Kp4TemplateRecord | null | undefined
@@ -850,26 +902,31 @@ async function fetchCustomTemplateBuffer(
   }
 
   if (template.tipe === "gdocs" && template.file_id) {
-    let cleanId = template.file_id.trim();
-    const idMatch =
-      cleanId.match(/\/d\/([a-zA-Z0-9_-]{15,})/) || cleanId.match(/[?&]id=([a-zA-Z0-9_-]{15,})/);
-    if (idMatch?.[1]) cleanId = idMatch[1];
-
-    if (/^[a-zA-Z0-9_-]{15,}$/.test(cleanId)) {
-      const url = `https://docs.google.com/document/d/${encodeURIComponent(cleanId)}/export?format=docx`;
-      const ctrl = new AbortController();
-      const timeout = setTimeout(() => ctrl.abort(), 8000);
-      try {
-        const res = await fetch(url, { redirect: "follow", signal: ctrl.signal });
-        clearTimeout(timeout);
-        if (res.ok) {
-          const buf = Buffer.from(await res.arrayBuffer());
-          if (buf.length > 500 && buf[0] === 0x50 && buf[1] === 0x4b) {
-            return buf;
+    const cleanId = extractCleanGoogleFileId(template.file_id);
+    if (cleanId) {
+      const exportUrls = [
+        `https://docs.google.com/document/d/${encodeURIComponent(cleanId)}/export?format=docx`,
+        `https://drive.google.com/uc?export=download&id=${encodeURIComponent(cleanId)}`,
+      ];
+      for (const url of exportUrls) {
+        const ctrl = new AbortController();
+        const timeout = setTimeout(() => ctrl.abort(), 10000);
+        try {
+          const res = await fetch(url, {
+            redirect: "follow",
+            signal: ctrl.signal,
+            headers: { "User-Agent": BROWSER_USER_AGENT },
+          });
+          clearTimeout(timeout);
+          if (res.ok) {
+            const buf = Buffer.from(await res.arrayBuffer());
+            if (buf.length > 500 && buf[0] === 0x50 && buf[1] === 0x4b) {
+              return buf;
+            }
           }
+        } catch {
+          clearTimeout(timeout);
         }
-      } catch {
-        clearTimeout(timeout);
       }
     }
   }
@@ -955,36 +1012,89 @@ export async function generateAndStoreKp4Document(params: {
     params.signatures,
     params.extraProfile
   );
-  const [docxResult, pdfResult] = await Promise.all([
-    generateKp4DocxBuffer({
+
+  // 1. Jika template aktif berupa Google Docs (dari Menu Template), generate salinan Google Docs asli via GAS
+  //    lalu ekspor PDF & DOCX langsung dari Google Docs hasil generate agar layout 100% sesuai template.
+  let gdocsUrl: string | null = null;
+  let gdocsId: string | null = null;
+  const shouldUseGdocs =
+    params.template?.tipe === "gdocs" &&
+    Boolean(params.template.file_id) &&
+    params.createGdocsCopy !== false;
+
+  if (shouldUseGdocs) {
+    const gdocsRes = await tryCreateGoogleDocsCopy({
+      template: params.template,
+      placeholders: {
+        ...placeholders,
+        ttd_pengusul: params.signatures.pengusulDataUrl || "",
+        ttd_pegawai: params.signatures.pengusulDataUrl || "",
+        ttd_atasan: params.signatures.atasanDataUrl || "",
+        ttd_atasan_langsung: params.signatures.atasanDataUrl || "",
+      },
+      filenameBase,
+      actor: params.actor || {
+        nip: params.record.nip,
+        nama: params.record.nama_lengkap,
+      },
+    });
+    gdocsUrl = gdocsRes.gdocsUrl;
+    gdocsId = gdocsRes.gdocsId;
+  }
+
+  let docxBuffer: Buffer | null = null;
+  let pdfBuffer: Buffer | null = null;
+  let usedCustomTemplate = false;
+
+  if (gdocsId) {
+    const [gdocsDocx, gdocsPdf] = await Promise.all([
+      exportGoogleDocBinary(gdocsId, "docx"),
+      exportGoogleDocBinary(gdocsId, "pdf"),
+    ]);
+    if (gdocsDocx) {
+      docxBuffer = gdocsDocx;
+      usedCustomTemplate = true;
+    }
+    if (gdocsPdf) {
+      pdfBuffer = gdocsPdf;
+      usedCustomTemplate = true;
+    }
+  }
+
+  if (!docxBuffer) {
+    const docxResult = await generateKp4DocxBuffer({
       record: params.record,
       signatures: params.signatures,
       template: params.template,
       db: params.db,
       extraProfile: params.extraProfile,
-    }),
-    Promise.resolve(
-      generateKp4PdfDocument({
-        record: params.record,
-        signatures: params.signatures,
-        extraProfile: params.extraProfile,
-      })
-    ),
-  ]);
+    });
+    docxBuffer = docxResult.buffer;
+    usedCustomTemplate = usedCustomTemplate || docxResult.usedCustomTemplate;
+  }
 
-  const sha256 = computeDocumentHash(docxResult.buffer);
-  const docxStoragePath = `pengajuan/${params.record.tahun}/${params.record.nip}/${params.record.id}/${docxResult.filename}`;
-  const pdfStoragePath = `pengajuan/${params.record.tahun}/${params.record.nip}/${params.record.id}/${pdfResult.filename}`;
+  if (!pdfBuffer) {
+    const pdfResult = generateKp4PdfDocument({
+      record: params.record,
+      signatures: params.signatures,
+      extraProfile: params.extraProfile,
+    });
+    pdfBuffer = pdfResult.buffer;
+  }
+
+  const sha256 = computeDocumentHash(docxBuffer);
+  const docxStoragePath = `pengajuan/${params.record.tahun}/${params.record.nip}/${params.record.id}/${filenameBase}.docx`;
+  const pdfStoragePath = `pengajuan/${params.record.tahun}/${params.record.nip}/${params.record.id}/${filenameBase}.pdf`;
 
   let docxPath: string | null = null;
   let pdfPath: string | null = null;
   try {
     const [upDocx, upPdf] = await Promise.all([
-      params.db.storage.from("kp4-dokumen").upload(docxStoragePath, docxResult.buffer, {
+      params.db.storage.from("kp4-dokumen").upload(docxStoragePath, docxBuffer, {
         contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         upsert: true,
       }),
-      params.db.storage.from("kp4-dokumen").upload(pdfStoragePath, pdfResult.buffer, {
+      params.db.storage.from("kp4-dokumen").upload(pdfStoragePath, pdfBuffer, {
         contentType: "application/pdf",
         upsert: true,
       }),
@@ -995,29 +1105,12 @@ export async function generateAndStoreKp4Document(params: {
     console.warn("[kp4/document] storage upload warning:", storageErr);
   }
 
-  let gdocsUrl: string | null = null;
-  let gdocsId: string | null = null;
-  if (params.createGdocsCopy && params.actor) {
-    const gdocsRes = await tryCreateGoogleDocsCopy({
-      template: params.template,
-      placeholders: {
-        ...placeholders,
-        ttd_pengusul: params.signatures.pengusulDataUrl || "",
-        ttd_atasan: params.signatures.atasanDataUrl || "",
-      },
-      filenameBase,
-      actor: params.actor,
-    });
-    gdocsUrl = gdocsRes.gdocsUrl;
-    gdocsId = gdocsRes.gdocsId;
-  }
-
   return {
     docxPath,
     pdfPath,
     sha256,
     filenameBase,
-    usedCustomTemplate: docxResult.usedCustomTemplate,
+    usedCustomTemplate,
     gdocsUrl,
     gdocsId,
   };
@@ -1168,64 +1261,124 @@ function signaturesSafe(url: string | null | undefined): string {
 }
 
 /**
- * Opsional: integrasi GAS bridge untuk menghasilkan salinan Google Docs
- * bila GOOGLE_SCRIPT_URL dan template gdocs file_id telah dikonfigurasi.
+ * Integrasi GAS bridge (`generateDocument`) untuk menghasilkan salinan Google Docs asli
+ * dari template yang diunggah admin di Menu Template SI-LAYAKA (layanan KP4: PNS / PTU),
+ * lengkap dengan penggantian seluruh placeholder dan penyematan gambar tanda tangan PNG.
  */
 export async function tryCreateGoogleDocsCopy(params: {
   template: Kp4TemplateRecord | null | undefined;
   placeholders: Record<string, unknown>;
   filenameBase: string;
   actor: { nip: string; nama: string };
-}): Promise<{ gdocsUrl: string | null; gdocsId: string | null }> {
+}): Promise<{ gdocsUrl: string | null; gdocsId: string | null; previewUrl: string | null }> {
   const gasUrl = process.env.GOOGLE_SCRIPT_URL;
-  if (!gasUrl || !params.template || params.template.tipe !== "gdocs" || !params.template.file_id) {
-    return { gdocsUrl: null, gdocsId: null };
+  const cleanTemplateId = extractCleanGoogleFileId(params.template?.file_id);
+  if (!gasUrl || !params.template || params.template.tipe !== "gdocs" || !cleanTemplateId) {
+    return { gdocsUrl: null, gdocsId: null, previewUrl: null };
   }
 
   const ctrl = new AbortController();
-  const timeout = setTimeout(() => ctrl.abort(), 15000);
+  const timeout = setTimeout(() => ctrl.abort(), 28000);
   try {
     const shortId = crypto.randomUUID();
+    const empNama = String(params.placeholders.nama_lengkap || params.actor.nama || "pegawai").trim();
+    const empNip = String(params.placeholders.nip || params.actor.nip || "").trim();
+    const subLayanan =
+      params.template.kategori === "PNS" ? "PNS" : "Pegawai Tetap Undip Non ASN";
+
+    const dataCtx: Record<string, unknown> = {
+      ...params.placeholders,
+      fileName: params.filenameBase,
+    };
+
+    const employeeObj: Record<string, unknown> = {
+      ...dataCtx,
+      nama_lengkap: empNama,
+      nama: empNama,
+      nip: empNip,
+    };
+
     const res = await fetch(gasUrl, {
       method: "POST",
+      redirect: "follow",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        method: "generateKontrakFromUsulan",
+        method: "generateDocument",
         params: [
           shortId,
-          params.template.file_id,
           {
-            ...params.placeholders,
+            templateFileId: cleanTemplateId,
+            entries: [
+              {
+                targetNip: empNip,
+                employee: employeeObj,
+                formData: dataCtx,
+                dataCtx,
+              },
+            ],
+            formData: dataCtx,
+            dataCtx,
+            targetNip: empNip,
+            employee: employeeObj,
+            layanan: "KP4",
+            subLayanan,
+            tipeTemplate: "gdocs",
+            outputType: "gdocs",
             fileName: params.filenameBase,
           },
         ],
         remoteSession: {
           id: shortId,
-          data: { nip: params.actor.nip, nama: params.actor.nama, role: "admin" },
+          data: {
+            nip: params.actor.nip || empNip || "admin",
+            nama_lengkap: params.actor.nama || empNama || "Admin",
+            nama: params.actor.nama || empNama || "Admin",
+            role: "admin",
+          },
         },
       }),
       signal: ctrl.signal,
     });
     clearTimeout(timeout);
-    if (!res.ok) return { gdocsUrl: null, gdocsId: null };
-    const json = (await res.json()) as {
+    if (!res.ok) {
+      console.warn(`[kp4/document] GAS generateDocument HTTP ${res.status}`);
+      return { gdocsUrl: null, gdocsId: null, previewUrl: null };
+    }
+    const rawText = await res.text();
+    let json: {
       success?: boolean;
+      message?: string;
       fileId?: string;
       docFileId?: string;
       viewUrl?: string;
       docViewUrl?: string;
+      docUrl?: string;
       gdocsUrl?: string;
     };
-    if (!json?.success) return { gdocsUrl: null, gdocsId: null };
-    const fileId = json.docFileId || json.fileId || null;
+    try {
+      json = JSON.parse(rawText);
+    } catch {
+      console.warn("[kp4/document] GAS generateDocument returned non-JSON response");
+      return { gdocsUrl: null, gdocsId: null, previewUrl: null };
+    }
+    if (!json?.success) {
+      console.warn("[kp4/document] GAS generateDocument failed:", json?.message || "unknown error");
+      return { gdocsUrl: null, gdocsId: null, previewUrl: null };
+    }
+    const fileId =
+      extractCleanGoogleFileId(json.docFileId || json.fileId || json.gdocsUrl || json.viewUrl) ||
+      null;
     const gdocsUrl =
       json.gdocsUrl ||
+      json.docUrl ||
       json.docViewUrl ||
       json.viewUrl ||
       (fileId ? `https://docs.google.com/document/d/${fileId}/edit` : null);
-    return { gdocsUrl, gdocsId: fileId };
-  } catch {
+    const previewUrl = fileId ? `https://docs.google.com/document/d/${fileId}/preview` : null;
+    return { gdocsUrl, gdocsId: fileId, previewUrl };
+  } catch (err) {
     clearTimeout(timeout);
-    return { gdocsUrl: null, gdocsId: null };
+    console.warn("[kp4/document] GAS generateDocument error:", err instanceof Error ? err.message : err);
+    return { gdocsUrl: null, gdocsId: null, previewUrl: null };
   }
 }

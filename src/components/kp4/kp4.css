@@ -775,6 +775,56 @@ body.theme-dark .kp4-progress-node.is-done {
   line-height: 1.3;
 }
 
+/* ---------- Template Native Iframe Preview Modal ---------- */
+.kp4-modal-card-wide {
+  max-width: 1020px;
+}
+
+.kp4-preview-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--kp4-well-bg);
+  border: 1px solid var(--kp4-border);
+  gap: 2px;
+}
+
+.kp4-preview-switch-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 11px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.kp4-preview-switch-btn.is-active {
+  background: var(--kp4-primary);
+  color: var(--kp4-primary-fg);
+}
+
+.kp4-doc-iframe-wrap {
+  width: 100%;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--kp4-border-strong);
+  background: #ffffff;
+  box-shadow: var(--kp4-shadow-sm);
+}
+
+.kp4-doc-iframe {
+  display: block;
+  width: 100%;
+  height: 70vh;
+  min-height: 520px;
+  border: 0;
+  background: #ffffff;
+}
+
 .kp4-verify-pill {
   display: inline-flex;
   align-items: center;

@@ -364,13 +364,31 @@ export async function POST(
       atasan_unit: signerRes.signer?.unit_kerja || existing.atasan_unit,
     };
 
-    const generated = await generateAndStoreKp4Document({
-      db,
-      record: docRecord,
-      signatures: { pengusulDataUrl: activePengusulDataUrl, atasanDataUrl: null },
-      template,
-      extraProfile,
-    });
+    const needsRegenerate =
+      action !== "submit_atasan" ||
+      Boolean(typeof rawSigInput === "string" && rawSigInput.trim()) ||
+      !existing.dokumen_sha256 ||
+      (template?.tipe === "gdocs" && !existing.dokumen_gdocs_id);
+
+    const generated = needsRegenerate
+      ? await generateAndStoreKp4Document({
+          db,
+          record: docRecord,
+          signatures: { pengusulDataUrl: activePengusulDataUrl, atasanDataUrl: null },
+          template,
+          extraProfile,
+          createGdocsCopy: true,
+          actor: { nip: user.nip, nama: existing.nama_lengkap || user.nama || user.nip },
+        })
+      : {
+          docxPath: existing.dokumen_docx_path || null,
+          pdfPath: existing.dokumen_pdf_path || null,
+          sha256: existing.dokumen_sha256 || "",
+          filenameBase: existing.dokumen_filename_base || "",
+          usedCustomTemplate: Boolean(existing.dokumen_gdocs_id),
+          gdocsUrl: existing.dokumen_gdocs_url || null,
+          gdocsId: existing.dokumen_gdocs_id || null,
+        };
 
     // =========================================================================
     // TAHAP TTD PENGUSUL SAJA (simpan TTD & regenerate dokumen, belum diteruskan)
@@ -388,6 +406,8 @@ export async function POST(
           status: "menunggu_ttd_pengusul",
           dokumen_docx_path: generated.docxPath,
           dokumen_pdf_path: generated.pdfPath,
+          dokumen_gdocs_url: generated.gdocsUrl || existing.dokumen_gdocs_url || null,
+          dokumen_gdocs_id: generated.gdocsId || existing.dokumen_gdocs_id || null,
           dokumen_sha256: generated.sha256,
           dokumen_generated_at: nowIso,
           updated_at: nowIso,
@@ -457,6 +477,8 @@ export async function POST(
         submitted_at: nowIso,
         dokumen_docx_path: generated.docxPath,
         dokumen_pdf_path: generated.pdfPath,
+        dokumen_gdocs_url: generated.gdocsUrl || existing.dokumen_gdocs_url || null,
+        dokumen_gdocs_id: generated.gdocsId || existing.dokumen_gdocs_id || null,
         dokumen_sha256: generated.sha256,
         dokumen_generated_at: nowIso,
         updated_at: nowIso,

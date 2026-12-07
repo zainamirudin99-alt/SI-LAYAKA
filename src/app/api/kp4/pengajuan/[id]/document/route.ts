@@ -4,6 +4,9 @@ import { KP4_FINAL_DOC_STATUSES, isKp4Status } from "@/lib/kp4/constants";
 import { getKp4Supabase, logKp4Activity } from "@/lib/kp4/db";
 import {
   buildKp4ExtraProfile,
+  exportGoogleDocBinary,
+  extractCleanGoogleFileId,
+  generateAndStoreKp4Document,
   generateKp4DocxBuffer,
   generateKp4PdfDocument,
   renderKp4PreviewHtml,
@@ -59,14 +62,25 @@ export async function GET(
       );
     }
 
-    const [sigsRes, employee] = await Promise.all([
+    const [sigsRes, employee, activeMenuTemplate] = await Promise.all([
       db
         .from("kp4_signatures")
         .select("signer_role, signature_data_url, signed_at, signature_hash")
         .eq("pengajuan_id", id)
         .eq("is_active", true),
       fetchEmployeeFromDataUtama(db, record.nip),
+      fetchActiveKp4Template(db, record.kategori_template),
     ]);
+
+    let template: Kp4TemplateRecord | null = activeMenuTemplate;
+    if (!template && record.template_id) {
+      const { data: tRow } = await db
+        .from("kp4_templates")
+        .select("id, kategori, nama, tipe, file_id, storage_path")
+        .eq("id", record.template_id)
+        .maybeSingle();
+      template = (tRow as Kp4TemplateRecord | null) || null;
+    }
 
     const sigs = sigsRes.data || [];
     const pengusulSig = sigs.find((s) => s.signer_role === "pengusul");
@@ -78,7 +92,6 @@ export async function GET(
     };
 
     const extraProfile = buildKp4ExtraProfile(employee);
-
     const docRecord = record as Kp4PengajuanDocRecord;
     const isFinal = isKp4Status(record.status) && KP4_FINAL_DOC_STATUSES.has(record.status);
     const hardfileSignedUrl =
@@ -86,6 +99,56 @@ export async function GET(
       record.data_tambahan?.link_hardfile_ttd ||
       null;
     const jalurTtd = record.data_tambahan?.jalur_ttd || null;
+    const filenameBase = record.dokumen_filename_base || `KP4-${record.nip}-${record.tahun}`;
+
+    // Jika template aktif adalah Google Docs (Menu Template) namun record lama belum memiliki salinan GDocs,
+    // generate on-demand via GAS dan simpan agar Preview, PDF, DOCX, dan GDocs memakai template asli.
+    let activeGdocsId = extractCleanGoogleFileId(
+      record.dokumen_gdocs_id || record.dokumen_gdocs_url
+    );
+    let activeGdocsUrl: string | null =
+      record.dokumen_gdocs_url ||
+      (activeGdocsId ? `https://docs.google.com/document/d/${activeGdocsId}/edit` : null);
+    let activeDocxPath: string | null = record.dokumen_docx_path || null;
+    let activePdfPath: string | null = record.dokumen_pdf_path || null;
+    let activeSha256: string | null = record.dokumen_sha256 || null;
+
+    if (template?.tipe === "gdocs" && template.file_id && !activeGdocsId) {
+      const synced = await generateAndStoreKp4Document({
+        db,
+        record: docRecord,
+        signatures,
+        template,
+        extraProfile,
+        createGdocsCopy: true,
+        actor: { nip: user.nip, nama: user.nama || record.nama_lengkap || user.nip },
+      });
+      if (synced.gdocsId) {
+        activeGdocsId = synced.gdocsId;
+        activeGdocsUrl =
+          synced.gdocsUrl || `https://docs.google.com/document/d/${synced.gdocsId}/edit`;
+        activeDocxPath = synced.docxPath || activeDocxPath;
+        activePdfPath = synced.pdfPath || activePdfPath;
+        activeSha256 = synced.sha256 || activeSha256;
+
+        const nowIso = new Date().toISOString();
+        await db
+          .from("kp4_pengajuan")
+          .update({
+            dokumen_gdocs_id: activeGdocsId,
+            dokumen_gdocs_url: activeGdocsUrl,
+            dokumen_docx_path: activeDocxPath,
+            dokumen_pdf_path: activePdfPath,
+            dokumen_sha256: activeSha256,
+            dokumen_generated_at: nowIso,
+          })
+          .eq("id", id);
+      }
+    }
+
+    const gdocsPreviewUrl = activeGdocsId
+      ? `https://docs.google.com/document/d/${encodeURIComponent(activeGdocsId)}/preview`
+      : null;
 
     if (format === "preview") {
       const html = renderKp4PreviewHtml({
@@ -93,6 +156,23 @@ export async function GET(
         signatures,
         extraProfile,
       });
+
+      let officePreviewUrl: string | null = null;
+      if (!gdocsPreviewUrl && template?.tipe === "docx" && activeDocxPath) {
+        const { data: signed } = await db.storage
+          .from("kp4-dokumen")
+          .createSignedUrl(activeDocxPath, 600);
+        if (signed?.signedUrl) {
+          officePreviewUrl = `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(signed.signedUrl)}`;
+        }
+      }
+
+      const previewMode: "gdocs_iframe" | "office_iframe" | "html" = gdocsPreviewUrl
+        ? "gdocs_iframe"
+        : officePreviewUrl
+          ? "office_iframe"
+          : "html";
+
       return kp4Json({
         success: true,
         html,
@@ -106,31 +186,37 @@ export async function GET(
           hardfileSignedUrl,
           generatedAt: record.dokumen_generated_at || record.updated_at || null,
           filenameBase: record.dokumen_filename_base,
-          docxFilename: `${record.dokumen_filename_base || `KP4-${record.nip}-${record.tahun}`}.docx`,
-          pdfFilename: `${record.dokumen_filename_base || `KP4-${record.nip}-${record.tahun}`}.pdf`,
-          gdocsUrl: record.dokumen_gdocs_url || null,
-          sha256: record.dokumen_sha256 || null,
-          templateNama: record.template_nama || null,
+          docxFilename: `${filenameBase}.docx`,
+          pdfFilename: `${filenameBase}.pdf`,
+          gdocsUrl: activeGdocsUrl,
+          gdocsPreviewUrl,
+          officePreviewUrl,
+          previewMode,
+          usedCustomTemplate: Boolean(
+            gdocsPreviewUrl || officePreviewUrl || (template?.tipe === "docx" && activeDocxPath)
+          ),
+          templateTipe: template?.tipe || record.template_tipe || "builtin",
+          sha256: activeSha256,
+          templateNama: template?.nama || record.template_nama || null,
           kategoriTemplate: record.kategori_template,
         },
       });
     }
 
     if (format === "gdocs") {
-      if (record.dokumen_gdocs_url) {
+      if (activeGdocsUrl) {
         return kp4Json({
           success: true,
           mode: "direct_gdocs",
-          url: record.dokumen_gdocs_url,
-          message: "Membuka salinan dokumen pada Google Docs.",
+          url: activeGdocsUrl,
+          message: "Membuka dokumen hasil generate dari template Google Docs Anda.",
         });
       }
 
-      // Jika Google Docs belum dibuat via GAS, buat signed URL sementara (5 menit) untuk Google Docs Viewer
-      if (record.dokumen_docx_path) {
+      if (activeDocxPath) {
         const { data: signed } = await db.storage
           .from("kp4-dokumen")
-          .createSignedUrl(record.dokumen_docx_path, 300);
+          .createSignedUrl(activeDocxPath, 300);
         if (signed?.signedUrl) {
           const viewerUrl = `https://docs.google.com/gview?url=${encodeURIComponent(signed.signedUrl)}&embedded=false`;
           return kp4Json({
@@ -148,16 +234,47 @@ export async function GET(
         mode: "upload_hint",
         url: "https://docs.google.com/document/create",
         message:
-          "Template Google Docs otomatis belum terhubung ke GAS Bridge. Unduh berkas DOCX lalu unggah ke Google Docs, atau konfigurasi template Google Docs di Pengaturan Admin.",
+          "Salinan Google Docs belum terbentuk. Pastikan GOOGLE_SCRIPT_URL aktif dan akses template Google Docs terbuka untuk akun GAS, atau unduh DOCX terlebih dahulu.",
       });
     }
 
     if (format === "pdf") {
-      const pdfDoc = generateKp4PdfDocument({
-        record: docRecord,
-        signatures,
-        extraProfile,
-      });
+      // Prioritas 1: Ekspor PDF langsung dari Google Docs hasil generate (100% sesuai template yang diunggah)
+      let pdfBuffer: Buffer | null = null;
+      let pdfSource = "builtin";
+      if (activeGdocsId) {
+        pdfBuffer = await exportGoogleDocBinary(activeGdocsId, "pdf");
+        if (pdfBuffer) pdfSource = "gdocs_template";
+      }
+
+      // Prioritas 2: Gunakan PDF hasil generate template yang tersimpan di bucket private
+      if (!pdfBuffer && activePdfPath && template?.tipe === "gdocs") {
+        try {
+          const { data: storedPdf, error: dlErr } = await db.storage
+            .from("kp4-dokumen")
+            .download(activePdfPath);
+          if (!dlErr && storedPdf) {
+            const buf = Buffer.from(await storedPdf.arrayBuffer());
+            if (buf.length > 500 && buf.subarray(0, 5).toString("ascii") === "%PDF-") {
+              pdfBuffer = buf;
+              pdfSource = "stored_template_pdf";
+            }
+          }
+        } catch {
+          // Fall through to builtin PDF fallback
+        }
+      }
+
+      // Prioritas 3 (Fallback): Generator PDF bawaan
+      const pdfFilename = `${filenameBase}.pdf`;
+      if (!pdfBuffer) {
+        const fallbackPdf = generateKp4PdfDocument({
+          record: docRecord,
+          signatures,
+          extraProfile,
+        });
+        pdfBuffer = fallbackPdf.buffer;
+      }
 
       await logKp4Activity(db, {
         event_type: "document_downloaded",
@@ -165,12 +282,12 @@ export async function GET(
         actor_nama: user.nama || user.nip,
         actor_role: user.roleNormalized,
         target_id: id,
-        summary: `Unduh PDF ${pdfDoc.filename}`,
-        details: { format: "pdf", status: record.status },
+        summary: `Unduh PDF ${pdfFilename}`,
+        details: { format: "pdf", source: pdfSource, status: record.status },
       });
 
-      const safePdfName = pdfDoc.filename.replace(/["\r\n\\]/g, "");
-      return new NextResponse(new Uint8Array(pdfDoc.buffer), {
+      const safePdfName = pdfFilename.replace(/["\r\n\\]/g, "");
+      return new NextResponse(new Uint8Array(pdfBuffer), {
         status: 200,
         headers: {
           ...KP4_NO_STORE_HEADERS,
@@ -181,27 +298,29 @@ export async function GET(
       });
     }
 
-    // format === "docx" — prioritaskan template aktif dari Menu Template (layanan KP4)
-    let template: Kp4TemplateRecord | null = await fetchActiveKp4Template(
-      db,
-      record.kategori_template
-    );
-    if (!template && record.template_id) {
-      const { data: tRow } = await db
-        .from("kp4_templates")
-        .select("id, kategori, nama, tipe, file_id, storage_path")
-        .eq("id", record.template_id)
-        .maybeSingle();
-      template = (tRow as Kp4TemplateRecord | null) || null;
+    // format === "docx"
+    // Prioritas 1: Ekspor DOCX langsung dari Google Docs hasil generate (100% sesuai template yang diunggah)
+    let docxBuffer: Buffer | null = null;
+    let docxSource = "builtin";
+    const docxFilename = `${filenameBase}.docx`;
+
+    if (activeGdocsId) {
+      docxBuffer = await exportGoogleDocBinary(activeGdocsId, "docx");
+      if (docxBuffer) docxSource = "gdocs_template";
     }
 
-    const docxDoc = await generateKp4DocxBuffer({
-      record: docRecord,
-      signatures,
-      template,
-      db,
-      extraProfile,
-    });
+    // Prioritas 2: Render template DOCX / public GDocs export via Docxtemplater, lalu fallback built-in
+    if (!docxBuffer) {
+      const docxDoc = await generateKp4DocxBuffer({
+        record: docRecord,
+        signatures,
+        template,
+        db,
+        extraProfile,
+      });
+      docxBuffer = docxDoc.buffer;
+      docxSource = docxDoc.usedCustomTemplate ? "docx_template" : "builtin";
+    }
 
     await logKp4Activity(db, {
       event_type: "document_downloaded",
@@ -209,12 +328,12 @@ export async function GET(
       actor_nama: user.nama || user.nip,
       actor_role: user.roleNormalized,
       target_id: id,
-      summary: `Unduh DOCX ${docxDoc.filename}`,
-      details: { format: "docx", status: record.status },
+      summary: `Unduh DOCX ${docxFilename}`,
+      details: { format: "docx", source: docxSource, status: record.status },
     });
 
-    const safeDocxName = docxDoc.filename.replace(/["\r\n\\]/g, "");
-    return new NextResponse(new Uint8Array(docxDoc.buffer), {
+    const safeDocxName = docxFilename.replace(/["\r\n\\]/g, "");
+    return new NextResponse(new Uint8Array(docxBuffer), {
       status: 200,
       headers: {
         ...KP4_NO_STORE_HEADERS,
