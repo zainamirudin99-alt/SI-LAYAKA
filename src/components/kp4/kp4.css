@@ -1738,3 +1738,24 @@ body.theme-dark .kp4-change-pill.is-changed {
     grid-template-columns: 1fr;
   }
 }
+
+@container workspace-main (max-width: 920px) {
+  .kp4-stepper {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .kp4-charts-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@container workspace-main (max-width: 620px) {
+  .kp4-form-grid,
+  .kp4-choice-row,
+  .kp4-stepper,
+  .kp4-doc-signatures {
+    grid-template-columns: 1fr;
+  }
+  .kp4-card {
+    padding: 16px;
+  }
+}

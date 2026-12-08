@@ -18,10 +18,12 @@
   flex-direction: column;
   gap: 18px;
   width: 100%;
-  max-width: 1380px;
+  max-width: 100%;
   margin: 0 auto;
   padding-bottom: 36px;
   color: var(--text);
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 body.theme-dark .slog-root {
@@ -431,6 +433,8 @@ body.theme-dark .slog-alert-danger {
   border: 1px solid var(--slog-border);
   box-shadow: var(--slog-shadow);
   align-self: flex-start;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .slog-subnav-btn {
@@ -664,12 +668,35 @@ body.theme-dark .slog-btn-danger {
 
 .slog-modal-card {
   width: 100%;
-  max-width: 470px;
+  max-width: min(94vw, 470px);
+  max-height: min(92dvh, 92vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--slog-card-bg);
   border: 1px solid var(--slog-border-strong);
   border-radius: 16px;
-  padding: 22px 24px;
+  padding: clamp(16px, 2.4vw, 22px) clamp(16px, 2.6vw, 24px);
   box-shadow: 0 24px 50px rgba(15, 23, 42, 0.35);
+  box-sizing: border-box;
+}
+
+@media (max-width: 640px) {
+  .slog-card {
+    padding: 16px;
+  }
+
+  .slog-pwd-filters > .slog-select,
+  .slog-pwd-filters > .slog-btn {
+    flex: 1 1 150px;
+  }
+
+  .slog-export-bar {
+    width: 100%;
+  }
+
+  .slog-export-bar .slog-btn {
+    flex: 1 1 130px;
+  }
 }
 
 .slog-modal-title {

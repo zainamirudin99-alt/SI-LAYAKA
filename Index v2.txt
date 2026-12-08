@@ -588,7 +588,7 @@
             </div>
 
             <!-- 2 Pie Charts Grid: Jenis Pegawai & Status Kepegawaian -->
-            <div class="dash-pie-grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(360px, 1fr)); gap:20px; margin-bottom:24px;">
+            <div class="dash-pie-grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap:20px; margin-bottom:24px;">
               <!-- Pie Chart 1: Komposisi Jenis Pegawai -->
               <div class="dash-chart-card" style="margin-bottom:0; display:flex; flex-direction:column;">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">

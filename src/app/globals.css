@@ -123,35 +123,105 @@ html:has(body.theme-dark),
 @import "../styles/silayaka-legacy.css";
 
 /* =========================================================================
-   MODERN NEXT.JS SHELL ENHANCEMENTS (responsive-design + dialog + Lucide)
+   MODERN NEXT.JS SHELL ENHANCEMENTS (responsive-design + zoom-safe + Lucide)
    ========================================================================= */
+html {
+  overflow-x: clip;
+  text-size-adjust: 100%;
+  -webkit-text-size-adjust: 100%;
+}
+
 html,
 body,
 #loginScreen {
   min-height: 100dvh;
 }
 
+body {
+  overflow-x: clip;
+  max-width: 100%;
+}
+
+#appShell,
+.app-layout {
+  width: 100%;
+  max-width: 100%;
+  min-height: 100dvh;
+}
+
 .main-content {
   container-type: inline-size;
   container-name: workspace-main;
+  padding: clamp(14px, 1.8vw, 26px) clamp(12px, 2.2vw, 32px) clamp(28px, 3vw, 48px);
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+/* Zoom-Out & Ultra-Wide Aesthetic Balance: jaga lebar konten tetap rapi & terpusat saat zoom-out 50%-80% / layar lebar */
+.main-content > .topbar,
+.main-content .view-panel,
+.main-content #kp4MainDashboardSection {
+  width: 100%;
+  max-width: 1520px;
+  margin-inline: auto;
+  box-sizing: border-box;
 }
 
 .info-hero-title {
-  font-size: clamp(1.6rem, 1.2rem + 1.4vw, 2.35rem);
+  font-size: clamp(1.5rem, 1.15rem + 1.35vw, 2.25rem);
 }
 
-/* Uniform SVG alignment & semantic link/button reset inside React SidebarNav */
+/* Uniform SVG alignment & 3-Zone Flex Scrollable Sidebar Tree (Anti-Overlap Footer pada segala level zoom) */
 .sidebar-nav-tree {
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;
+  flex: 1 1 0%;
   min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 12px 12px 16px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+}
+
+.sidebar-nav-tree::-webkit-scrollbar {
+  width: 5px;
+}
+
+.sidebar-nav-tree::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar-nav-tree::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.32);
+  border-radius: 999px;
+}
+
+.sidebar-nav-tree::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.52);
+}
+
+body.theme-dark .sidebar-nav-tree {
+  scrollbar-color: rgba(0, 240, 255, 0.28) transparent;
+}
+
+body.theme-dark .sidebar-nav-tree::-webkit-scrollbar-thumb {
+  background: rgba(0, 240, 255, 0.26);
+}
+
+.sidebar .nav-group {
+  flex-shrink: 0;
 }
 
 .sidebar a.nav-item,
 .sidebar a.nav-subitem {
   text-decoration: none;
   box-sizing: border-box;
+  flex-shrink: 0;
 }
 
 .sidebar button.nav-item {
@@ -161,12 +231,18 @@ body,
   font-family: inherit;
   text-align: left;
   box-sizing: border-box;
+  flex-shrink: 0;
 }
 
 .sidebar .nav-item {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-height: 42px;
+}
+
+.sidebar .nav-subitem {
+  min-height: 36px;
 }
 
 .sidebar .nav-item:focus-visible,
@@ -276,19 +352,46 @@ body,
 }
 
 .sidebar-framework-footer {
-  margin-top: auto;
-  padding: 12px 14px 4px;
-  border-top: 1px solid rgba(148, 163, 184, 0.16);
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  margin-top: 0;
+  position: relative;
+  z-index: 2;
+  background: var(--sidebar-bg, #0f172a);
+  padding: 12px 16px max(12px, env(safe-area-inset-bottom));
+  border-top: 1px solid rgba(148, 163, 184, 0.2);
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
   font-family: var(--font-jetbrains-mono), monospace;
   font-size: 11px;
-  letter-spacing: 0.04em;
-  color: rgba(203, 213, 225, 0.72);
+  line-height: 1.35;
+  letter-spacing: 0.03em;
+  color: rgba(203, 213, 225, 0.8);
+}
+
+body.theme-dark .sidebar-framework-footer {
+  background: linear-gradient(180deg, rgba(6, 9, 17, 0.96), #060911);
+  border-top-color: rgba(0, 240, 255, 0.18);
+  color: rgba(203, 213, 225, 0.85);
+}
+
+.sidebar-close-btn {
+  flex-shrink: 0;
+}
+
+.sidebar-framework-footer > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sidebar-fw-dot {
+  flex-shrink: 0;
   width: 7px;
   height: 7px;
   border-radius: 999px;
@@ -945,16 +1048,231 @@ button[data-loading="true"] {
   cursor: wait !important;
 }
 
+/* =========================================================================
+   FLUID ZOOM-IN / ZOOM-OUT & MOBILE-DESKTOP RESPONSIVE POLISH
+   Berlaku konsisten pada 50%-250% browser zoom, mobile, tablet, & ultra-wide
+   ========================================================================= */
+.topbar {
+  gap: clamp(10px, 1.4vw, 18px);
+  margin-bottom: clamp(16px, 2vw, 24px);
+}
+
+.topbar > div:first-child {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.topbar > div:first-child > div {
+  min-width: 0;
+}
+
+.topbar h2 {
+  font-size: clamp(1.05rem, 0.92rem + 0.6vw, 1.35rem);
+  line-height: 1.25;
+  overflow-wrap: break-word;
+}
+
+.topbar-actions {
+  gap: clamp(6px, 1vw, 12px);
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.topbar-controls-group,
+.topbar-user-profile {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.topbar-user-chip {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.user-meta-info {
+  min-width: 0;
+  max-width: clamp(120px, 18vw, 230px);
+}
+
+/* Anti-overflow pada seluruh kartu, grafik, form, dan tabel saat zoom-in tinggi */
+.card,
+.kp-panel,
+.dash-chart-card,
+.dash-kpi-card,
+.um-dashboard-card,
+.view-panel {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.card canvas,
+.dash-chart-card canvas,
+.um-chart-container canvas {
+  max-width: 100% !important;
+}
+
+.table-wrapper,
+.slog-table-wrap,
+.dash-kontrak-table-wrap,
+.kp4-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+
+/* Modal tetap muat dan dapat digulir bersih pada zoom 150%-200% & layar pendek */
+.guide-modal-overlay {
+  padding: clamp(10px, 2vw, 20px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.guide-modal-card {
+  width: min(94vw, 960px);
+  max-height: min(92dvh, 92vh);
+}
+
+.guide-modal-card.pwd-modal-card {
+  width: min(94vw, 540px);
+  max-height: min(92dvh, 92vh);
+}
+
+.guide-modal-header {
+  flex-shrink: 0;
+}
+
+.guide-modal-card > form,
+.guide-modal-card > .pwd-notice-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+}
+
+/* Login Screen Zoom & Viewport Adaptations */
+.login-center-body {
+  padding: clamp(16px, 3vw, 32px) clamp(12px, 2.5vw, 24px) clamp(24px, 4vw, 48px);
+  box-sizing: border-box;
+}
+
+.login-hero-container {
+  gap: clamp(20px, 3.8vw, 52px);
+  max-width: min(1140px, 100%);
+}
+
+.login-card {
+  max-width: min(440px, 100%);
+  padding: clamp(22px, 3vw, 36px) clamp(18px, 3vw, 32px);
+}
+
+/* Container Queries — menyesuaikan otomatis ketika zoom-in atau pane menyempit */
+@container workspace-main (max-width: 960px) {
+  .topbar-profile-divider {
+    display: none;
+  }
+
+  .dash-kontrak-detail-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .dash-pie-grid {
+    grid-template-columns: 1fr !important;
+  }
+}
+
+@container workspace-main (max-width: 640px) {
+  .topbar {
+    align-items: flex-start;
+  }
+
+  .topbar-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .topbar-theme-btn .theme-btn-label,
+  .topbar-guide-btn .guide-btn-label {
+    font-size: 12px;
+  }
+
+  .user-meta-info {
+    max-width: 150px;
+  }
+
+  .card,
+  .dash-chart-card,
+  .dash-kpi-card {
+    padding: 16px;
+  }
+
+  .pwd-notice-actions {
+    flex-wrap: wrap;
+  }
+
+  .pwd-notice-actions .btn {
+    flex: 1 1 140px;
+    justify-content: center;
+  }
+}
+
+@container workspace-main (max-width: 440px) {
+  .topbar-guide-btn .guide-btn-label {
+    display: none;
+  }
+
+  .topbar-user-profile {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .topbar-user-chip {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .user-meta-info {
+    max-width: 100%;
+  }
+}
+
+/* Touch & Mobile Viewport Refinements (<= 768px) */
+@media (max-width: 768px) {
+  .sidebar-toggle-btn,
+  .topbar-theme-btn,
+  .topbar-guide-btn,
+  .topbar-logout-btn {
+    min-height: 40px;
+  }
+
+  /* Cegah iOS Safari auto-zoom saat fokus input form */
+  input[type="text"],
+  input[type="password"],
+  input[type="email"],
+  input[type="search"],
+  input[type="number"],
+  input[type="url"],
+  input[type="date"],
+  select,
+  textarea {
+    font-size: max(16px, 1rem);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
 
+  .sidebar,
+  .sidebar-backdrop,
   .sidebar .nav-chevron,
+  .guide-modal-overlay,
+  .guide-modal-card,
   .ro-doc-btn-pdf,
   .sl-top-progress,
   .sl-top-progress-bar,
   .sl-btn-primary,
   .sl-btn-secondary,
   .sl-retry-btn {
-    transition: none;
+    transition: none !important;
   }
 
   .sl-top-progress.is-active .sl-top-progress-bar,

@@ -861,24 +861,27 @@
   #appShell { display: none; min-height: 100vh; }
   .app-layout { display: flex; min-height: 100vh; }
 
-  /* Sidebar Drawer Custom Styling (Off-Canvas for Desktop & Mobile) */
+  /* Sidebar Drawer Custom Styling (Off-Canvas for Desktop & Mobile — 3-Zone Flex Anti-Overlap) */
   .sidebar {
-    width: 260px;
-    max-width: 85vw;
+    width: clamp(252px, 19vw, 286px);
+    max-width: min(86vw, 310px);
     position: fixed;
     top: 0;
-    left: -290px;
+    left: -340px;
     height: 100vh;
+    height: 100dvh;
+    max-height: 100dvh;
     z-index: 9999;
     background: var(--sidebar-bg);
     border-right: 1px solid var(--border);
     display: flex;
     flex-direction: column;
     color: var(--sidebar-text);
-    padding: 22px 14px;
+    padding: 0;
     box-shadow: 4px 0 25px rgba(0, 0, 0, 0.45);
     transition: left 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-    overflow-y: auto;
+    overflow: hidden;
+    overscroll-behavior: contain;
     box-sizing: border-box;
   }
 
@@ -891,10 +894,10 @@
   .sidebar-backdrop {
     display: none;
     position: fixed;
-    top: 0;
-    left: 0;
-    width: 100vw;
+    inset: 0;
+    width: 100%;
     height: 100vh;
+    height: 100dvh;
     background: rgba(15, 23, 42, 0.55);
     backdrop-filter: blur(3px);
     -webkit-backdrop-filter: blur(3px);
@@ -959,7 +962,10 @@
   }
 
   .sidebar-brand {
-    display: flex; align-items: center; gap: 10px; margin-bottom: 26px; padding: 0 6px 16px 6px;
+    flex: 0 0 auto;
+    flex-shrink: 0;
+    display: flex; align-items: center; gap: 10px; margin-bottom: 0;
+    padding: max(18px, env(safe-area-inset-top)) 16px 15px 16px;
     border-bottom: 1px solid rgba(255,255,255,0.1);
   }
   .sidebar-brand-logo {
@@ -1440,28 +1446,29 @@
 
   .modal-overlay {
     position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 900;
-    display: none; align-items: center; justify-content: center; padding: 24px;
+    display: none; align-items: center; justify-content: center; padding: clamp(10px, 2vw, 24px);
+    overflow-y: auto; overscroll-behavior: contain;
   }
   .modal-box {
-    background: var(--surface); border-radius: var(--radius-md); width: 100%; max-width: 860px;
-    max-height: 88vh; display: flex; flex-direction: column; box-shadow: var(--shadow);
+    background: var(--surface); border-radius: var(--radius-md); width: 100%; max-width: min(94vw, 860px);
+    max-height: min(92dvh, 88vh); display: flex; flex-direction: column; box-shadow: var(--shadow);
     border: 1px solid var(--border); overflow: hidden;
   }
   .modal-header {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 14px 18px; border-bottom: 1px solid var(--border);
+    padding: 14px 18px; border-bottom: 1px solid var(--border); flex-shrink: 0;
   }
-  .modal-body { flex: 1; overflow: auto; padding: 0; }
-  .modal-body iframe { width: 100%; height: 70vh; border: none; }
+  .modal-body { flex: 1; min-height: 0; overflow: auto; padding: 0; }
+  .modal-body iframe { width: 100%; height: min(70dvh, 70vh); border: none; }
 
   .toast-container {
-    position: fixed; bottom: 20px; right: 20px; z-index: 1000;
-    display: flex; flex-direction: column; gap: 10px;
+    position: fixed; bottom: clamp(12px, 2vw, 20px); right: clamp(12px, 2vw, 20px); z-index: 1000;
+    display: flex; flex-direction: column; gap: 10px; max-width: calc(100vw - 24px);
   }
   .toast {
     background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--primary);
     box-shadow: var(--shadow); border-radius: var(--radius-sm); padding: 12px 16px; font-size: 13.5px;
-    min-width: 240px; animation: toastIn 0.25s ease;
+    min-width: min(240px, 100%); max-width: 100%; box-sizing: border-box; animation: toastIn 0.25s ease;
   }
   .toast.error { border-left-color: var(--danger); }
   .toast.success { border-left-color: var(--success); }
@@ -1842,12 +1849,15 @@
 
     /* Sidebar Drawer Transformation */
     .sidebar {
-      width: 100% !important;
-      max-width: 280px !important;
+      width: min(86vw, 296px) !important;
+      max-width: 296px !important;
       position: fixed !important;
       top: 0 !important;
       left: -100% !important;
       height: 100vh !important;
+      height: 100dvh !important;
+      max-height: 100dvh !important;
+      overflow: hidden !important;
       z-index: 9999 !important;
       transition: left 0.3s cubic-bezier(0.4, 0, 0.2, 1) !important;
       box-shadow: 4px 0 25px rgba(0, 0, 0, 0.5) !important;
@@ -1892,8 +1902,8 @@
       -webkit-overflow-scrolling: touch !important;
       max-width: 100% !important;
     }
-    table {
-      min-width: 580px !important;
+    table:not(.dash-kontrak-matrix-table) {
+      min-width: 540px !important;
     }
 
     /* Tabs Bar Touch Scroll */
@@ -3362,8 +3372,8 @@
 
   .dash-kpi-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 18px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+    gap: clamp(12px, 1.4vw, 18px);
     margin-bottom: 24px;
   }
 
@@ -6652,9 +6662,13 @@
   /* Dashboard Komposisi Pegawai Kontrak 2 Dimensi */
   .dash-kontrak-detail-grid {
     display: grid;
-    grid-template-columns: minmax(280px, 1.05fr) minmax(320px, 1.25fr);
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.25fr);
     gap: 18px;
-    align-items: center;
+    align-items: stretch;
+  }
+  .dash-kontrak-chart-box,
+  .dash-kontrak-table-box {
+    min-width: 0;
   }
   @media (max-width: 980px) {
     .dash-kontrak-detail-grid {
