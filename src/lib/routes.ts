@@ -1,5 +1,5 @@
 export type SilayakaRole = "normal" | "user" | "admin" | "super_admin";
-export type RouteSubType = "none" | "kp" | "pensiun" | "kontrak" | "kp4" | "buatsk" | "jas";
+export type RouteSubType = "none" | "kp" | "pensiun" | "kontrak" | "kp4" | "buatsk" | "jas" | "log";
 
 export interface SilayakaRoute {
   path: string;
@@ -504,16 +504,46 @@ export const SILAYAKA_ROUTES: readonly SilayakaRoute[] = [
     aliases: ["/jas/download"],
   },
 
-  // LOG Aktivitas Sistem (Super Admin Only — paling bawah di bawah JAS)
+  // LOG Aktivitas Sistem & Monitoring Password (Super Admin Only — paling bawah di bawah JAS)
   {
     path: "/log",
     view: "activity-log",
     title: "LOG",
+    subTitle: "Aktivitas Sistem",
     pageTitle: "LOG · Aktivitas Sistem — SI-LAYAKA",
-    subType: "none",
+    subType: "log",
+    subKey: "aktivitas",
     navId: "navActivityLog",
+    parentNavId: "navActivityLog",
     allowedRoles: SUPER_ADMIN_ONLY,
     aliases: ["/logs", "/activity-log"],
+  },
+  {
+    path: "/log/aktivitas",
+    view: "activity-log",
+    title: "LOG",
+    subTitle: "Aktivitas Sistem",
+    pageTitle: "Aktivitas Sistem · LOG — SI-LAYAKA",
+    parentPath: "/log",
+    subType: "log",
+    subKey: "aktivitas",
+    navId: "navSubLogAktivitas",
+    parentNavId: "navActivityLog",
+    allowedRoles: SUPER_ADMIN_ONLY,
+  },
+  {
+    path: "/log/password",
+    view: "activity-log",
+    title: "LOG",
+    subTitle: "Password",
+    pageTitle: "Password · LOG — SI-LAYAKA",
+    parentPath: "/log",
+    subType: "log",
+    subKey: "password",
+    navId: "navSubLogPassword",
+    parentNavId: "navActivityLog",
+    allowedRoles: SUPER_ADMIN_ONLY,
+    aliases: ["/logs/password"],
   },
 ];
 

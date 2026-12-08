@@ -708,20 +708,52 @@ export const SidebarNav = React.memo(
               <span>Menu Lainnya</span>
             </button>
 
-            {/* LOG — Khusus Super Admin (menu paling bawah di bawah JAS) */}
-            <a
-              href="/log"
-              className={`nav-item${activeView === "activity-log" ? " active" : ""}`}
-              data-view="activity-log"
-              data-route="/log"
-              data-title="LOG"
-              id="navActivityLog"
-              aria-current={activeNavId === "navActivityLog" ? "page" : undefined}
-              style={{ display: "none" }}
-            >
-              <ScrollText size={17} strokeWidth={2} className="nav-svg-icon" aria-hidden="true" />
-              <span>LOG</span>
-            </a>
+            {/* LOG — Khusus Super Admin (menu paling bawah di bawah JAS, dengan submenu Aktivitas & Password) */}
+            <div className="nav-group" id="navGroupLog" style={{ display: "none" }}>
+              <button
+                type="button"
+                className={`nav-item nav-parent${activeView === "activity-log" ? " active expanded" : ""}`}
+                data-view="activity-log"
+                data-route="/log"
+                data-title="LOG"
+                id="navActivityLog"
+                aria-expanded={activeView === "activity-log"}
+                aria-controls="navSubmenuLog"
+                style={{ display: "none" }}
+              >
+                <span className="nav-parent-label">
+                  <ScrollText size={17} strokeWidth={2} className="nav-svg-icon" aria-hidden="true" />
+                  <span>LOG</span>
+                </span>
+                <ChevronDown size={15} strokeWidth={2.2} className="nav-chevron" aria-hidden="true" />
+              </button>
+              <div className="nav-submenu" id="navSubmenuLog" style={{ display: "none" }}>
+                <a
+                  href="/log/aktivitas"
+                  className={`nav-subitem${activeNavId === "navSubLogAktivitas" || activeNavId === "navActivityLog" ? " active" : ""}`}
+                  data-parent-view="activity-log"
+                  data-route="/log/aktivitas"
+                  data-log-tab="aktivitas"
+                  id="navSubLogAktivitas"
+                  aria-current={activeNavId === "navSubLogAktivitas" ? "page" : undefined}
+                >
+                  <span className="nav-subitem-bullet" aria-hidden="true">•</span>
+                  <span className="nav-subitem-text">Aktivitas Sistem</span>
+                </a>
+                <a
+                  href="/log/password"
+                  className={`nav-subitem${activeNavId === "navSubLogPassword" ? " active" : ""}`}
+                  data-parent-view="activity-log"
+                  data-route="/log/password"
+                  data-log-tab="password"
+                  id="navSubLogPassword"
+                  aria-current={activeNavId === "navSubLogPassword" ? "page" : undefined}
+                >
+                  <span className="nav-subitem-bullet" aria-hidden="true">•</span>
+                  <span className="nav-subitem-text">Password</span>
+                </a>
+              </div>
+            </div>
           </nav>
 
           <div

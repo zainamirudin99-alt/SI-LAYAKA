@@ -27,10 +27,52 @@
             <div id="kontrakKelolaAksesState" style="display:none;">
               <button type="button" class="ce-dashboard-back" id="kontrakBackFromAksesBtn">&larr; Kembali</button>
               <div class="helper-text" style="margin-bottom:14px;">
-                Izinkan/cabut akses "Perpanjangan Mandiri" untuk SELURUH pegawai dalam satu kategori status kepegawaian sekaligus
-                (bukan satu per satu) — begitu diizinkan, semua pegawai berkategori itu langsung bisa membuat kontrak perpanjangan sendiri.
+                Izinkan/cabut akses "Perpanjangan Mandiri" untuk seluruh pegawai dalam kategori status kepegawaian (termasuk pengaturan khusus <strong>Tenaga Kontrak Penghargaan</strong> untuk <strong>Dosen</strong> dan <strong>Tenaga Kependidikan</strong>), atau atur pengecualian individual berdasarkan nama pegawai di bawah.
               </div>
               <div id="kontrakAksesKategoriList" class="ce-dashboard-list"></div>
+
+              <!-- SEKSI KHUSUS: AKSES MANDIRI BERDASARKAN NAMA PEGAWAI (INDIVIDUAL ACCESS OVERRIDE) -->
+              <div id="kontrakAksesIndividualSection" class="kontrak-override-section">
+                <div class="kontrak-override-header">
+                  <div>
+                    <div class="kontrak-override-title-row">
+                      <span>👤 Akses Mandiri Berdasarkan Nama Pegawai (Pengecualian Individual)</span>
+                      <span id="badgeKontrakOverrideCount" class="kontrak-akses-status-pill" data-state="partial">0 Pengecualian</span>
+                    </div>
+                    <div class="helper-text" style="margin-top:4px; max-width:720px;">
+                      Pengecualian individual memiliki <strong>prioritas lebih tinggi</strong> daripada akses kategori. Pencabutan atau pemberian akses individual hanya berlaku pada pegawai terpilih tanpa memengaruhi pegawai lain dalam kategori yang sama.
+                    </div>
+                  </div>
+                </div>
+
+                <div class="kontrak-override-search-bar">
+                  <label for="kontrakAksesPegawaiSearch" class="sr-only">Cari nama atau NIP/NPPU/NUPK pegawai</label>
+                  <input
+                    type="search"
+                    id="kontrakAksesPegawaiSearch"
+                    class="field-input kontrak-override-search-input"
+                    placeholder="Cari nama pegawai atau NIP/NPPU/NUPK (minimal 2 karakter)..."
+                    autocomplete="off"
+                  />
+                  <button type="button" id="btnRefreshKontrakOverride" class="btn btn-outline" onclick="loadKontrakAksesIndividualOverrides_()" style="white-space:nowrap;">
+                    Segarkan Daftar
+                  </button>
+                </div>
+
+                <div id="kontrakAksesSearchHasil" class="kontrak-override-search-results" style="display:none;" aria-live="polite"></div>
+
+                <div class="kontrak-override-active-wrap">
+                  <div class="kontrak-override-active-head">
+                    <span class="kontrak-override-subhead">Daftar Pengecualian Individual Aktif</span>
+                    <div class="kontrak-override-filter-group" role="group" aria-label="Filter jenis pengecualian individual">
+                      <button type="button" class="kontrak-override-filter-btn active" data-override-filter="all" onclick="setKontrakOverrideFilter_('all')">Semua</button>
+                      <button type="button" class="kontrak-override-filter-btn" data-override-filter="revoke" onclick="setKontrakOverrideFilter_('revoke')">Dicabut Individual</button>
+                      <button type="button" class="kontrak-override-filter-btn" data-override-filter="grant" onclick="setKontrakOverrideFilter_('grant')">Diberikan Individual</button>
+                    </div>
+                  </div>
+                  <div id="kontrakAksesOverrideList" class="kontrak-override-list"></div>
+                </div>
+              </div>
 
               <!-- SEKSI KHUSUS: PENGATURAN ALUR PENGUSULAN DOSEN (SEPERTI TENDIK) -->
               <div style="margin-top:24px; padding-top:18px; border-top:1.5px dashed var(--border, #e2e8f0);">

@@ -410,6 +410,20 @@ export const TRACKED_RPC_METHODS: Readonly<Record<string, TrackedRpcDescriptor>>
     resourceType: "Usulan Kontrak",
     summary: "Menghapus data usulan Pembaruan Kontrak",
   },
+  aturAksesKontrakKategori: {
+    actionType: "update",
+    menuKey: "kontrak",
+    menuLabel: "Kontrak · Kelola Akses Mandiri",
+    resourceType: "Akses Kategori Kontrak",
+    summary: "Mengubah pengaturan akses mandiri kategori kontrak",
+  },
+  aturAksesKontrakIndividual: {
+    actionType: "update",
+    menuKey: "kontrak",
+    menuLabel: "Kontrak · Kelola Akses Mandiri",
+    resourceType: "Pengecualian Akses Individual Kontrak",
+    summary: "Mengatur pengecualian akses mandiri kontrak per individu",
+  },
   ajukanUsulanPmk: {
     actionType: "create",
     menuKey: "pmk",

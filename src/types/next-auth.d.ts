@@ -9,6 +9,8 @@ export interface SilayakaSessionUser {
   role: string;
   sub_role: string | null;
   foto_url: string | null;
+  must_change_password?: boolean;
+  password_changed_at?: string | null;
 }
 
 declare module "next-auth" {

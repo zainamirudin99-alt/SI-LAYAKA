@@ -437,7 +437,14 @@ export function SiLayakaWorkspace({
               />
             </div>
             <div className="view-panel" id="view-activity-log" style={{ display: "none" }}>
-              <ActivityLogPanel isActive={activeRoute.view === "activity-log"} />
+              <ActivityLogPanel
+                isActive={activeRoute.view === "activity-log"}
+                initialSubTab={
+                  initialRoute?.view === "activity-log"
+                    ? ((initialRoute.subKey as "aktivitas" | "password" | undefined) ?? "aktivitas")
+                    : "aktivitas"
+                }
+              />
             </div>
             <Kp4MainDashboardPortal isDashboardActive={activeRoute.view === "dashboard-utama"} />
           </main>

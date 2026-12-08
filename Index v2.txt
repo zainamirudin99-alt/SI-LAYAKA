@@ -632,6 +632,53 @@
                 <div id="dashLegendStatusKep" style="margin-top:14px; padding-top:12px; border-top:1px dashed var(--border); display:flex; flex-wrap:wrap; gap:8px; justify-content:center;"></div>
               </div>
             </div>
+
+            <!-- Rincian Komposisi Status Kepegawaian Khusus Pegawai Kontrak (2 Dimensi: Jenis Pegawai x Jenis Kontrak) -->
+            <div class="dash-chart-card dash-kontrak-detail-card" id="dashKontrakCompositionCard" style="margin-top:20px;">
+              <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
+                <div>
+                  <h3 style="font-size:15px; font-weight:800; color:var(--text); margin:0; display:flex; align-items:center; gap:8px;">
+                    <span>📊</span>
+                    <span>Komposisi Status Kepegawaian Khusus Pegawai Kontrak</span>
+                  </h3>
+                  <div style="font-size:12px; color:var(--text-muted); margin-top:3px;">
+                    Distribusi dinamis dari database berdasarkan <strong>Jenis Pegawai</strong> (Dosen &amp; Tendik) dan <strong>Jenis Kontrak</strong> (Penuh Waktu, Paruh Waktu, Tenaga Profesional, Kontrak Penghargaan)
+                  </div>
+                </div>
+                <span id="dashTotalKontrakDetailBadge" class="cdli-badge" style="background:rgba(139, 92, 246, 0.14); color:#7c3aed; font-size:11.5px; font-weight:700;">- Pegawai Kontrak</span>
+              </div>
+
+              <div class="dash-kontrak-detail-grid">
+                <div class="dash-kontrak-chart-box">
+                  <div style="position:relative; width:100%; height:260px;">
+                    <canvas id="dashboardUtamaKontrakBarChart" aria-label="Diagram Batang Distribusi Pegawai Kontrak Dosen vs Tendik" role="img"></canvas>
+                  </div>
+                </div>
+
+                <div class="dash-kontrak-table-box">
+                  <div class="dash-kontrak-table-wrap">
+                    <table class="dash-kontrak-matrix-table" aria-label="Matriks Distribusi Pegawai Kontrak">
+                      <thead>
+                        <tr>
+                          <th scope="col">Jenis Pegawai</th>
+                          <th scope="col" class="num-col">Penuh Waktu</th>
+                          <th scope="col" class="num-col">Paruh Waktu</th>
+                          <th scope="col" class="num-col">Tenaga Profesional</th>
+                          <th scope="col" class="num-col">Kontrak Penghargaan</th>
+                          <th scope="col" class="num-col">Total</th>
+                        </tr>
+                      </thead>
+                      <tbody id="dashKontrakMatrixTableBody">
+                        <tr>
+                          <td colspan="6" style="text-align:center; color:var(--text-muted); padding:16px;">Memuat data komposisi pegawai kontrak...</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <div id="dashKontrakUnclassifiedNote" class="dash-kontrak-footnote" style="display:none;"></div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -2821,10 +2868,52 @@
             <div id="kontrakKelolaAksesState" style="display:none;">
               <button type="button" class="ce-dashboard-back" id="kontrakBackFromAksesBtn">&larr; Kembali</button>
               <div class="helper-text" style="margin-bottom:14px;">
-                Izinkan/cabut akses "Perpanjangan Mandiri" untuk SELURUH pegawai dalam satu kategori status kepegawaian sekaligus
-                (bukan satu per satu) — begitu diizinkan, semua pegawai berkategori itu langsung bisa membuat kontrak perpanjangan sendiri.
+                Izinkan/cabut akses "Perpanjangan Mandiri" untuk seluruh pegawai dalam kategori status kepegawaian (termasuk pengaturan khusus <strong>Tenaga Kontrak Penghargaan</strong> untuk <strong>Dosen</strong> dan <strong>Tenaga Kependidikan</strong>), atau atur pengecualian individual berdasarkan nama pegawai di bawah.
               </div>
               <div id="kontrakAksesKategoriList" class="ce-dashboard-list"></div>
+
+              <!-- SEKSI KHUSUS: AKSES MANDIRI BERDASARKAN NAMA PEGAWAI (INDIVIDUAL ACCESS OVERRIDE) -->
+              <div id="kontrakAksesIndividualSection" class="kontrak-override-section">
+                <div class="kontrak-override-header">
+                  <div>
+                    <div class="kontrak-override-title-row">
+                      <span>👤 Akses Mandiri Berdasarkan Nama Pegawai (Pengecualian Individual)</span>
+                      <span id="badgeKontrakOverrideCount" class="kontrak-akses-status-pill" data-state="partial">0 Pengecualian</span>
+                    </div>
+                    <div class="helper-text" style="margin-top:4px; max-width:720px;">
+                      Pengecualian individual memiliki <strong>prioritas lebih tinggi</strong> daripada akses kategori. Pencabutan atau pemberian akses individual hanya berlaku pada pegawai terpilih tanpa memengaruhi pegawai lain dalam kategori yang sama.
+                    </div>
+                  </div>
+                </div>
+
+                <div class="kontrak-override-search-bar">
+                  <label for="kontrakAksesPegawaiSearch" class="sr-only">Cari nama atau NIP/NPPU/NUPK pegawai</label>
+                  <input
+                    type="search"
+                    id="kontrakAksesPegawaiSearch"
+                    class="field-input kontrak-override-search-input"
+                    placeholder="Cari nama pegawai atau NIP/NPPU/NUPK (minimal 2 karakter)..."
+                    autocomplete="off"
+                  />
+                  <button type="button" id="btnRefreshKontrakOverride" class="btn btn-outline" onclick="loadKontrakAksesIndividualOverrides_()" style="white-space:nowrap;">
+                    Segarkan Daftar
+                  </button>
+                </div>
+
+                <div id="kontrakAksesSearchHasil" class="kontrak-override-search-results" style="display:none;" aria-live="polite"></div>
+
+                <div class="kontrak-override-active-wrap">
+                  <div class="kontrak-override-active-head">
+                    <span class="kontrak-override-subhead">Daftar Pengecualian Individual Aktif</span>
+                    <div class="kontrak-override-filter-group" role="group" aria-label="Filter jenis pengecualian individual">
+                      <button type="button" class="kontrak-override-filter-btn active" data-override-filter="all" onclick="setKontrakOverrideFilter_('all')">Semua</button>
+                      <button type="button" class="kontrak-override-filter-btn" data-override-filter="revoke" onclick="setKontrakOverrideFilter_('revoke')">Dicabut Individual</button>
+                      <button type="button" class="kontrak-override-filter-btn" data-override-filter="grant" onclick="setKontrakOverrideFilter_('grant')">Diberikan Individual</button>
+                    </div>
+                  </div>
+                  <div id="kontrakAksesOverrideList" class="kontrak-override-list"></div>
+                </div>
+              </div>
 
               <!-- SEKSI KHUSUS: PENGATURAN ALUR PENGUSULAN DOSEN (SEPERTI TENDIK) -->
               <div style="margin-top:24px; padding-top:18px; border-top:1.5px dashed var(--border, #e2e8f0);">
@@ -5068,6 +5157,46 @@
           <button type="submit" id="btnSimpanPasswordProfil" class="btn btn-primary">Simpan Password</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- 2B. Modal Notifikasi Wajib Mengganti Password Default -->
+  <div id="modalWajibGantiPassword" class="guide-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modalWajibGantiPwdTitle" aria-describedby="modalWajibGantiPwdDesc" style="display:none;" onclick="if(event.target===this)tutupModalWajibGantiPassword()">
+    <div class="guide-modal-card pwd-modal-card pwd-notice-modal-card" style="max-width:540px;">
+      <div class="guide-modal-header pwd-notice-header">
+        <div class="pwd-modal-title-wrap">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+          <h3 id="modalWajibGantiPwdTitle" class="guide-header-title">Keamanan Akun - Silakan Ganti Password</h3>
+        </div>
+        <button type="button" class="guide-close-btn" onclick="tutupModalWajibGantiPassword()" title="Tutup sementara (Esc)" aria-label="Tutup notifikasi ganti password">&times;</button>
+      </div>
+      <div class="pwd-notice-body">
+        <div id="modalWajibGantiPwdDesc" class="pwd-notice-alert">
+          Anda masih menggunakan <strong>password default</strong>. Untuk menjaga keamanan akun dan melindungi data pribadi Anda, silakan segera mengganti password.
+        </div>
+
+        <div class="pwd-notice-steps-box">
+          <div class="pwd-notice-steps-title">Cara mengganti password:</div>
+          <ol class="pwd-notice-steps-list">
+            <li>Buka menu profil atau pengaturan akun.</li>
+            <li>Pilih menu <strong>Ganti Password</strong>.</li>
+            <li>Masukkan password lama.</li>
+            <li>Masukkan password baru.</li>
+            <li>Konfirmasi password baru.</li>
+            <li>Klik <strong>Simpan</strong>.</li>
+            <li>Pastikan sistem menampilkan notifikasi bahwa password berhasil diperbarui.</li>
+          </ol>
+        </div>
+
+        <p class="pwd-notice-footnote">
+          Menekan tombol <strong>Tutup</strong> hanya menyembunyikan notifikasi sementara. Pengingat ini akan tetap muncul pada login berikutnya hingga Anda mengganti password.
+        </p>
+
+        <div class="pwd-notice-actions">
+          <button type="button" id="btnTutupWajibGantiPwd" class="btn btn-secondary" onclick="tutupModalWajibGantiPassword()">Tutup</button>
+          <button type="button" id="btnLanjutGantiPassword" class="btn btn-primary" onclick="lanjutKeGantiPasswordDariNotifikasi()">Ganti Password</button>
+        </div>
+      </div>
     </div>
   </div>
 

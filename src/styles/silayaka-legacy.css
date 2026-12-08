@@ -6341,6 +6341,400 @@
     color: #86efac;
   }
 
+  /* Modal Notifikasi Wajib Mengganti Password Default */
+  .pwd-notice-modal-card {
+    border: 1px solid rgba(217, 119, 6, 0.35);
+    overflow: hidden;
+  }
+  body.theme-dark .pwd-notice-modal-card {
+    border-color: rgba(251, 191, 36, 0.35);
+  }
+  .pwd-notice-header {
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.14), rgba(37, 99, 235, 0.08));
+    border-bottom: 1px solid var(--border);
+  }
+  .pwd-notice-header .pwd-modal-title-wrap svg {
+    color: #b45309;
+    flex-shrink: 0;
+  }
+  body.theme-dark .pwd-notice-header .pwd-modal-title-wrap svg {
+    color: #fbbf24;
+  }
+  .pwd-notice-body {
+    padding: 20px 24px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .pwd-notice-alert {
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: rgba(245, 158, 11, 0.1);
+    border: 1px solid rgba(217, 119, 6, 0.32);
+    color: #78350f;
+    font-size: 13.5px;
+    line-height: 1.55;
+  }
+  body.theme-dark .pwd-notice-alert {
+    background: rgba(245, 158, 11, 0.14);
+    border-color: rgba(251, 191, 36, 0.35);
+    color: #fde68a;
+  }
+  .pwd-notice-steps-box {
+    padding: 13px 16px;
+    border-radius: 10px;
+    background: var(--surface-alt, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+  }
+  .pwd-notice-steps-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+    margin-bottom: 8px;
+  }
+  .pwd-notice-steps-list {
+    margin: 0;
+    padding-left: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text);
+  }
+  .pwd-notice-footnote {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--text-muted);
+  }
+  .pwd-notice-actions {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 10px;
+    margin-top: 4px;
+  }
+  .pwd-notice-actions .btn {
+    min-height: 40px;
+    padding: 8px 18px;
+    font-weight: 600;
+  }
+
+  /* Kelola Akses Mandiri Kontrak: Scope Tenaga Kontrak Penghargaan & Individual Override */
+  .kontrak-scoped-kat-card {
+    flex-direction: column;
+    align-items: stretch !important;
+    gap: 10px;
+    padding: 14px 16px !important;
+  }
+  .kontrak-scoped-kat-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .kontrak-scoped-kat-sub {
+    font-size: 12px;
+    color: var(--text-muted, #64748b);
+    margin-top: 2px;
+  }
+  .kontrak-scoped-switches {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 10px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--border, #e2e8f0);
+  }
+  .kontrak-scoped-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--surface-alt, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+  }
+  body.theme-dark .kontrak-scoped-item {
+    background: rgba(15, 23, 42, 0.55);
+    border-color: rgba(148, 163, 184, 0.22);
+  }
+  .kontrak-scoped-item-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .kontrak-override-section {
+    margin-top: 24px;
+    padding-top: 18px;
+    border-top: 1.5px dashed var(--border, #e2e8f0);
+  }
+  .kontrak-override-title-row {
+    font-weight: 700;
+    font-size: 15px;
+    color: var(--text, #0f172a);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .kontrak-override-search-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    margin-top: 12px;
+  }
+  .kontrak-override-search-input {
+    flex: 1 1 280px;
+    min-width: 220px;
+  }
+  .kontrak-override-search-results {
+    margin-top: 10px;
+    border: 1px solid var(--border, #cbd5e1);
+    border-radius: 12px;
+    background: var(--surface, #ffffff);
+    overflow: hidden;
+  }
+  body.theme-dark .kontrak-override-search-results {
+    background: rgba(15, 23, 42, 0.85);
+    border-color: rgba(148, 163, 184, 0.25);
+  }
+  .kontrak-override-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border, #e2e8f0);
+  }
+  .kontrak-override-row:last-child {
+    border-bottom: none;
+  }
+  .kontrak-override-emp-main {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 220px;
+    flex: 1 1 280px;
+  }
+  .kontrak-override-emp-name {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .kontrak-override-emp-meta {
+    font-size: 12px;
+    color: var(--text-muted);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .kontrak-override-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 4px;
+  }
+  .kontrak-override-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .kontrak-override-pill.pill-grant {
+    background: rgba(16, 185, 129, 0.14);
+    color: #047857;
+  }
+  body.theme-dark .kontrak-override-pill.pill-grant {
+    color: #34d399;
+  }
+  .kontrak-override-pill.pill-revoke {
+    background: rgba(220, 38, 38, 0.14);
+    color: #b91c1c;
+  }
+  body.theme-dark .kontrak-override-pill.pill-revoke {
+    color: #f87171;
+  }
+  .kontrak-override-pill.pill-cat-on {
+    background: rgba(37, 99, 235, 0.12);
+    color: #1d4ed8;
+  }
+  body.theme-dark .kontrak-override-pill.pill-cat-on {
+    color: #93c5fd;
+  }
+  .kontrak-override-pill.pill-cat-off {
+    background: rgba(100, 116, 139, 0.14);
+    color: #475569;
+  }
+  body.theme-dark .kontrak-override-pill.pill-cat-off {
+    color: #cbd5e1;
+  }
+  .kontrak-override-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .kontrak-override-actions .btn {
+    font-size: 12px;
+    padding: 6px 11px;
+    min-height: 34px;
+  }
+  .kontrak-override-active-wrap {
+    margin-top: 16px;
+  }
+  .kontrak-override-active-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .kontrak-override-subhead {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .kontrak-override-filter-group {
+    display: inline-flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .kontrak-override-filter-btn {
+    padding: 5px 11px;
+    border-radius: 999px;
+    border: 1px solid var(--border, #cbd5e1);
+    background: var(--surface, #ffffff);
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  body.theme-dark .kontrak-override-filter-btn {
+    background: rgba(15, 23, 42, 0.7);
+    border-color: rgba(148, 163, 184, 0.25);
+  }
+  .kontrak-override-filter-btn.active {
+    background: rgba(37, 99, 235, 0.12);
+    border-color: #2563eb;
+    color: #1d4ed8;
+  }
+  body.theme-dark .kontrak-override-filter-btn.active {
+    background: rgba(0, 240, 255, 0.14);
+    border-color: #00f0ff;
+    color: #00f0ff;
+  }
+  .kontrak-override-list {
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 12px;
+    background: var(--surface, #ffffff);
+    overflow: hidden;
+  }
+  body.theme-dark .kontrak-override-list {
+    background: rgba(15, 23, 42, 0.65);
+    border-color: rgba(148, 163, 184, 0.22);
+  }
+  .kontrak-override-empty {
+    padding: 18px 16px;
+    text-align: center;
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+
+  /* Dashboard Komposisi Pegawai Kontrak 2 Dimensi */
+  .dash-kontrak-detail-grid {
+    display: grid;
+    grid-template-columns: minmax(280px, 1.05fr) minmax(320px, 1.25fr);
+    gap: 18px;
+    align-items: center;
+  }
+  @media (max-width: 980px) {
+    .dash-kontrak-detail-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  .dash-kontrak-chart-box {
+    background: var(--surface-alt, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 12px;
+    padding: 14px;
+  }
+  body.theme-dark .dash-kontrak-chart-box {
+    background: rgba(15, 23, 42, 0.55);
+    border-color: rgba(148, 163, 184, 0.2);
+  }
+  .dash-kontrak-table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 12px;
+    background: var(--surface, #ffffff);
+  }
+  body.theme-dark .dash-kontrak-table-wrap {
+    background: rgba(15, 23, 42, 0.65);
+    border-color: rgba(148, 163, 184, 0.2);
+  }
+  .dash-kontrak-matrix-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+  .dash-kontrak-matrix-table th,
+  .dash-kontrak-matrix-table td {
+    padding: 11px 12px;
+    border-bottom: 1px solid var(--border, #e2e8f0);
+    text-align: left;
+    color: var(--text);
+  }
+  .dash-kontrak-matrix-table thead th {
+    background: var(--surface-alt, #f8fafc);
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+  body.theme-dark .dash-kontrak-matrix-table thead th {
+    background: rgba(30, 41, 59, 0.85);
+  }
+  .dash-kontrak-matrix-table th.num-col,
+  .dash-kontrak-matrix-table td.num-col {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .dash-kontrak-matrix-table tbody tr:last-child td {
+    border-bottom: none;
+  }
+  .dash-kontrak-matrix-table tbody tr.dash-kontrak-total-row td {
+    background: rgba(37, 99, 235, 0.06);
+    font-weight: 800;
+    border-top: 1.5px solid var(--border, #cbd5e1);
+  }
+  body.theme-dark .dash-kontrak-matrix-table tbody tr.dash-kontrak-total-row td {
+    background: rgba(59, 130, 246, 0.14);
+  }
+  .dash-kontrak-jp-dot {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    margin-right: 7px;
+  }
+  .dash-kontrak-footnote {
+    margin-top: 8px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    line-height: 1.45;
+  }
+
   @media (forced-colors: active) {
     .atasan-ubah-toggle-wrap:has(input:checked),
     .atasan-mode-badge,

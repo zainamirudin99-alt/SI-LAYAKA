@@ -258,7 +258,8 @@ export function LoginScreen({ logosHtml, initialAuthenticated = false }: LoginSc
                   </div>
                   <p id="loginPasswordNote" className="login-password-note">
                     Untuk PTU NON ASN, password login tidak perlu menginputkan{" "}
-                    <code>&apos;H.7.&apos;</code>.
+                    <code>&apos;H.7.&apos;</code> (berlaku untuk Pegawai Tetap Undip NON ASN &amp;
+                    Calon Pegawai Tetap Undip NON ASN).
                   </p>
                   <div id="loginPasswordDefaultInfo" className="info-banner" style={{ marginTop: 8 }}>
                     <Info
@@ -310,7 +311,7 @@ export function LoginScreen({ logosHtml, initialAuthenticated = false }: LoginSc
                     type="button"
                     onClick={() =>
                       window.alert(
-                        "Password default sistem Anda adalah 8 digit angka pertama dari NIP/NPPU/NUPK Anda (untuk PTU NON ASN, tidak perlu menginputkan 'H.7.'). Jika lupa, silakan hubungi Administrator DOSDM."
+                        "Password default sistem Anda adalah 8 digit angka pertama dari NIP/NPPU/NUPK Anda (untuk Pegawai Tetap Undip NON ASN dan Calon Pegawai Tetap Undip NON ASN, tanpa menyertakan awalan 'H.7.'). Jika lupa, silakan hubungi Administrator DOSDM."
                       )
                     }
                     style={{

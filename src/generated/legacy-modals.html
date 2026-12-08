@@ -884,6 +884,46 @@
     </div>
   </div>
 
+  <!-- 2B. Modal Notifikasi Wajib Mengganti Password Default -->
+  <div id="modalWajibGantiPassword" class="guide-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modalWajibGantiPwdTitle" aria-describedby="modalWajibGantiPwdDesc" style="display:none;" onclick="if(event.target===this)tutupModalWajibGantiPassword()">
+    <div class="guide-modal-card pwd-modal-card pwd-notice-modal-card" style="max-width:540px;">
+      <div class="guide-modal-header pwd-notice-header">
+        <div class="pwd-modal-title-wrap">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+          <h3 id="modalWajibGantiPwdTitle" class="guide-header-title">Keamanan Akun - Silakan Ganti Password</h3>
+        </div>
+        <button type="button" class="guide-close-btn" onclick="tutupModalWajibGantiPassword()" title="Tutup sementara (Esc)" aria-label="Tutup notifikasi ganti password">&times;</button>
+      </div>
+      <div class="pwd-notice-body">
+        <div id="modalWajibGantiPwdDesc" class="pwd-notice-alert">
+          Anda masih menggunakan <strong>password default</strong>. Untuk menjaga keamanan akun dan melindungi data pribadi Anda, silakan segera mengganti password.
+        </div>
+
+        <div class="pwd-notice-steps-box">
+          <div class="pwd-notice-steps-title">Cara mengganti password:</div>
+          <ol class="pwd-notice-steps-list">
+            <li>Buka menu profil atau pengaturan akun.</li>
+            <li>Pilih menu <strong>Ganti Password</strong>.</li>
+            <li>Masukkan password lama.</li>
+            <li>Masukkan password baru.</li>
+            <li>Konfirmasi password baru.</li>
+            <li>Klik <strong>Simpan</strong>.</li>
+            <li>Pastikan sistem menampilkan notifikasi bahwa password berhasil diperbarui.</li>
+          </ol>
+        </div>
+
+        <p class="pwd-notice-footnote">
+          Menekan tombol <strong>Tutup</strong> hanya menyembunyikan notifikasi sementara. Pengingat ini akan tetap muncul pada login berikutnya hingga Anda mengganti password.
+        </p>
+
+        <div class="pwd-notice-actions">
+          <button type="button" id="btnTutupWajibGantiPwd" class="btn btn-secondary" onclick="tutupModalWajibGantiPassword()">Tutup</button>
+          <button type="button" id="btnLanjutGantiPassword" class="btn btn-primary" onclick="lanjutKeGantiPasswordDariNotifikasi()">Ganti Password</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 3. Modal Ajukan Perubahan Data Profil (Wajib Validasi Admin) -->
   <div id="modalAjukanPerubahanData" class="guide-modal-overlay" style="display:none;" onclick="if(event.target===this)tutupModalAjukanPerubahanData()">
     <div class="guide-modal-card" style="max-width:680px; max-height:90vh; overflow-y:auto;">

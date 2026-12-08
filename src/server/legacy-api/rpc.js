@@ -166,8 +166,455 @@ async function parseGasResponse(response, contextName = 'GAS') {
   }
 }
 
-// Global in-memory cache for akses_kontrak_mandiri
+// Global in-memory cache for akses_kontrak_mandiri & individual overrides
 const MEMORY_AKSES_KONTRAK_MANDIRI = {};
+const MEMORY_AKSES_KONTRAK_OVERRIDE = {};
+const KONTRAK_PENGHARGAAN_KEY = 'Tenaga Kontrak Penghargaan';
+const KONTRAK_PENGHARGAAN_DOSEN_KEY = 'Tenaga Kontrak Penghargaan::Dosen';
+const KONTRAK_PENGHARGAAN_TENDIK_KEY = 'Tenaga Kontrak Penghargaan::Tendik';
+const KONTRAK_OVERRIDE_FALLBACK_SETTING_KEY = 'KONTRAK_AKSES_INDIVIDUAL_OVERRIDES';
+
+function classifyEmployeeJenisPegawai(emp) {
+  const rawJp = String((emp && (emp.jenis_peg || emp.jenis_pegawai)) || '').trim();
+  const rawJpLower = rawJp.toLowerCase();
+
+  // PENTING: 'kependidikan' mengandung substring 'pendidik', sehingga tendik/kependidikan wajib dicek dulu!
+  if (rawJpLower.includes('tendik') || rawJpLower.includes('kependidikan') || rawJpLower === '02') {
+    return 'Tendik';
+  }
+  if (
+    rawJpLower.includes('dosen') ||
+    rawJpLower === '01' ||
+    /(^|\s)tenaga\s+pendidik($|\s)/i.test(rawJpLower) ||
+    /pendidik(?!an)/i.test(rawJpLower)
+  ) {
+    return 'Dosen';
+  }
+
+  const jab = String((emp && emp.jabatan) || '').trim();
+  const jabLower = jab.toLowerCase();
+  if (
+    /guru\s+besar|profesor/i.test(jabLower) ||
+    /lektor/i.test(jabLower) ||
+    /asisten\s+ahli/i.test(jabLower) ||
+    /\bdosen\b/i.test(jabLower) ||
+    (CONFIG.JABATAN_FUNGSIONAL_LIST && CONFIG.JABATAN_FUNGSIONAL_LIST.some(jf => jf.toLowerCase() === jabLower))
+  ) {
+    return 'Dosen';
+  }
+  if (CONFIG.TENDIK_JABATAN_FUNGSIONAL_LIST && CONFIG.TENDIK_JABATAN_FUNGSIONAL_LIST.some(tj => tj.toLowerCase() === jabLower)) {
+    return 'Tendik';
+  }
+
+  const cleanNip = String((emp && emp.nip) || '').replace(/[^0-9]/g, '');
+  if (cleanNip.length >= 10) {
+    const kode = cleanNip.slice(8, 10);
+    if (kode === '01') return 'Dosen';
+    if (kode === '02') return 'Tendik';
+  }
+  return 'Tendik';
+}
+
+function resolveEmployeeKontrakCategory(emp, statusOverride = '') {
+  const statusKep = String(statusOverride || (emp && emp.status_kepegawaian) || '').trim();
+  const jenisPeg = String((emp && (emp.jenis_peg || emp.jenis_pegawai)) || '').trim();
+  const isTetapOrPns = /pns|cpns|pppk|pegawai\s+(?:tetap\s+)?undip\s+non[\s-]?asn|calon\s+pegawai\s+(?:tetap\s+)?undip\s+non[\s-]?asn/i.test(statusKep);
+  if (isTetapOrPns) return null;
+
+  const combinedLower = `${statusKep} ${jenisPeg}`.toLowerCase();
+  const statusLower = statusKep.toLowerCase();
+  const eligibleList = CONFIG.KONTRAK_JENIS_PEG_ELIGIBLE || [
+    'Tenaga Profesional', 'Kontrak Penuh Waktu', 'Kontrak Paruh Waktu', 'Tenaga Kontrak Penghargaan'
+  ];
+
+  // Prioritas deteksi spesifik agar tidak tertukar
+  if (statusLower.includes('penghargaan') || combinedLower.includes('kontrak penghargaan')) {
+    return 'Tenaga Kontrak Penghargaan';
+  }
+  if (statusLower.includes('profesional')) {
+    return 'Tenaga Profesional';
+  }
+  if (statusLower.includes('paruh waktu') || statusLower.includes('paruh')) {
+    return 'Kontrak Paruh Waktu';
+  }
+  if (statusLower.includes('penuh waktu') || statusLower.includes('penuh')) {
+    return 'Kontrak Penuh Waktu';
+  }
+
+  const matched = eligibleList.find(k =>
+    k.toLowerCase() === statusLower ||
+    k.toLowerCase() === jenisPeg.toLowerCase() ||
+    (statusLower && statusLower.includes(k.toLowerCase())) ||
+    (jenisPeg && jenisPeg.toLowerCase().includes(k.toLowerCase()))
+  );
+  if (matched) return matched;
+
+  if (!statusKep && !jenisPeg) {
+    return 'Tenaga Profesional';
+  }
+  if (/(kontrak|profesional|tkk|mitra)/i.test(combinedLower)) {
+    return 'Tenaga Profesional';
+  }
+  return null;
+}
+
+function evaluateCategoryAccessForEmployee(kategori, jenisPegawai, categoryMap) {
+  const kat = String(kategori || '').trim();
+  if (!kat) return false;
+  const map = categoryMap || {};
+  if (kat === KONTRAK_PENGHARGAAN_KEY) {
+    const scopeKey = jenisPegawai === 'Dosen' ? KONTRAK_PENGHARGAAN_DOSEN_KEY : KONTRAK_PENGHARGAAN_TENDIK_KEY;
+    if (typeof map[scopeKey] === 'boolean') return map[scopeKey];
+    return Boolean(map[KONTRAK_PENGHARGAAN_KEY]);
+  }
+  return Boolean(map[kat]);
+}
+
+function evaluateKontrakMandiriAccess({ kategori, jenisPegawai, categoryMap, individualOverride }) {
+  const normOverride = individualOverride === 'grant' || individualOverride === 'revoke' ? individualOverride : null;
+  const categoryAllowed = evaluateCategoryAccessForEmployee(kategori, jenisPegawai, categoryMap);
+  const hasKategori = Boolean(kategori);
+
+  if (normOverride === 'revoke') {
+    return {
+      eligible: hasKategori,
+      categoryAllowed,
+      individualOverride: 'revoke',
+      effectiveAllowed: false,
+      accessSource: 'individual_revoked'
+    };
+  }
+  if (normOverride === 'grant') {
+    return {
+      eligible: true,
+      categoryAllowed,
+      individualOverride: 'grant',
+      effectiveAllowed: true,
+      accessSource: 'individual_granted'
+    };
+  }
+  return {
+    eligible: hasKategori,
+    categoryAllowed,
+    individualOverride: null,
+    effectiveAllowed: categoryAllowed,
+    accessSource: categoryAllowed ? 'category' : 'none'
+  };
+}
+
+async function loadKontrakCategoryAccessMap(dbInstance) {
+  const cached = getCachedRef('akses_kategori:all');
+  if (cached && typeof cached === 'object') return { ...cached };
+  const db = dbInstance || getDb();
+  const peta = {};
+  try {
+    const { data: rows, error } = await db
+      .from('akses_kontrak_mandiri')
+      .select('kategori,diizinkan')
+      .order('tanggal_diubah', { ascending: false });
+    if (!error && Array.isArray(rows)) {
+      rows.forEach(r => {
+        if (r && r.kategori && !(r.kategori in peta) && typeof r.diizinkan === 'boolean') {
+          peta[r.kategori] = r.diizinkan;
+        }
+      });
+    }
+  } catch (e) {
+    console.warn('[rpc] loadKontrakCategoryAccessMap db warning:', e.message);
+  }
+  for (const [k, v] of Object.entries(MEMORY_AKSES_KONTRAK_MANDIRI)) {
+    if (!(k in peta) && typeof v === 'boolean') peta[k] = v;
+  }
+  setCachedRef('akses_kategori:all', peta, 60 * 1000);
+  return { ...peta };
+}
+
+async function loadAllKontrakIndividualOverrides(dbInstance) {
+  const cached = getCachedRef('akses_override:all');
+  if (cached && typeof cached === 'object') return { ...cached };
+  const db = dbInstance || getDb();
+  const overrides = {};
+  let loadedFromDedicatedTable = false;
+
+  try {
+    const { data: rows, error } = await db
+      .from('akses_kontrak_mandiri_override')
+      .select('nip,nama,unit_es_ii,jenis_peg,status_kepegawaian,override_mode,alasan,diubah_oleh,tanggal_diubah')
+      .order('tanggal_diubah', { ascending: false });
+    if (!error && Array.isArray(rows)) {
+      loadedFromDedicatedTable = true;
+      rows.forEach(r => {
+        const clean = String(r?.nip || '').trim();
+        if (clean && (r.override_mode === 'grant' || r.override_mode === 'revoke')) {
+          overrides[clean] = {
+            nip: clean,
+            nama: String(r.nama || '').trim(),
+            unit_es_ii: String(r.unit_es_ii || '').trim(),
+            jenis_peg: String(r.jenis_peg || '').trim(),
+            status_kepegawaian: String(r.status_kepegawaian || '').trim(),
+            override_mode: r.override_mode,
+            alasan: String(r.alasan || '').trim(),
+            diubah_oleh: String(r.diubah_oleh || '').trim(),
+            tanggal_diubah: r.tanggal_diubah || null
+          };
+        }
+      });
+    }
+  } catch (_) {
+    // Fallback ke system_settings bila tabel akses_kontrak_mandiri_override belum dimigrasi
+  }
+
+  if (!loadedFromDedicatedTable) {
+    try {
+      const { data: row } = await db
+        .from('system_settings')
+        .select('value')
+        .eq('key', KONTRAK_OVERRIDE_FALLBACK_SETTING_KEY)
+        .maybeSingle();
+      if (row && row.value) {
+        const parsed = parseJsonObjectSafe(row.value);
+        for (const [k, v] of Object.entries(parsed)) {
+          if (v && (v.override_mode === 'grant' || v.override_mode === 'revoke')) {
+            overrides[String(k).trim()] = v;
+          }
+        }
+      }
+    } catch (_) {}
+    for (const [k, v] of Object.entries(MEMORY_AKSES_KONTRAK_OVERRIDE)) {
+      if (v && (v.override_mode === 'grant' || v.override_mode === 'revoke')) {
+        overrides[k] = v;
+      }
+    }
+  }
+
+  setCachedRef('akses_override:all', overrides, 60 * 1000);
+  return { ...overrides };
+}
+
+function findOverrideEntryInMap(overridesMap, nip) {
+  if (!overridesMap || !nip) return null;
+  const variants = buildNipLookupVariants(nip);
+  for (const v of variants) {
+    if (overridesMap[v]) return overridesMap[v];
+  }
+  const cleanTarget = cleanNipKey(nip);
+  if (cleanTarget) {
+    for (const [k, entry] of Object.entries(overridesMap)) {
+      if (cleanNipKey(k) === cleanTarget) return entry;
+    }
+  }
+  return null;
+}
+
+async function resolveKontrakMandiriAccessForEmployee(dbInstance, emp, statusOverride = '') {
+  const db = dbInstance || getDb();
+  const [categoryMap, overridesMap] = await Promise.all([
+    loadKontrakCategoryAccessMap(db),
+    loadAllKontrakIndividualOverrides(db)
+  ]);
+  const jenisPegawai = classifyEmployeeJenisPegawai(emp);
+  const kategori = resolveEmployeeKontrakCategory(emp, statusOverride);
+  const overrideEntry = findOverrideEntryInMap(overridesMap, emp && emp.nip);
+  const evalRes = evaluateKontrakMandiriAccess({
+    kategori,
+    jenisPegawai,
+    categoryMap,
+    individualOverride: overrideEntry ? overrideEntry.override_mode : null
+  });
+  return {
+    ...evalRes,
+    kategori: kategori || (evalRes.individualOverride === 'grant' ? 'Akses Individual' : null),
+    jenisPegawai,
+    overrideEntry
+  };
+}
+
+async function persistKontrakCategorySettingRow(db, kat, isAllowed, actorNip) {
+  const nowIso = new Date().toISOString();
+  const { data: existing } = await db.from('akses_kontrak_mandiri').select('kategori').eq('kategori', kat).maybeSingle();
+  if (existing) {
+    const { error } = await db.from('akses_kontrak_mandiri').update({
+      diizinkan: isAllowed,
+      diubah_oleh: actorNip,
+      tanggal_diubah: nowIso
+    }).eq('kategori', kat);
+    if (error) console.warn('[rpc] aturAksesKontrakKategori update warning:', error.message);
+  } else {
+    const { error } = await db.from('akses_kontrak_mandiri').insert({
+      kategori: kat,
+      diizinkan: isAllowed,
+      diubah_oleh: actorNip,
+      tanggal_diubah: nowIso
+    });
+    if (error) console.warn('[rpc] aturAksesKontrakKategori insert warning:', error.message);
+  }
+}
+
+const DASHBOARD_KONTRAK_CATEGORIES = [
+  'Kontrak Penuh Waktu',
+  'Kontrak Paruh Waktu',
+  'Tenaga Profesional',
+  'Tenaga Kontrak Penghargaan'
+];
+
+function classifyKontrakSubtypeFromText(rawText) {
+  const s = String(rawText || '').trim().toLowerCase();
+  if (!s) return null;
+  if (s.includes('penghargaan')) return 'Tenaga Kontrak Penghargaan';
+  if (s.includes('profesional')) return 'Tenaga Profesional';
+  if (/paruh\s*waktu|\bparuh\b/i.test(s)) return 'Kontrak Paruh Waktu';
+  if (/penuh\s*waktu|\bpenuh\b/i.test(s)) return 'Kontrak Penuh Waktu';
+  return null;
+}
+
+function computeDashboardStatusAndKontrakStats(emps, latestUsulanSubMenuMap = {}) {
+  const jenisPegCounts = { Dosen: 0, Tendik: 0 };
+  const statusKepCountsAll = {};
+  const statusKepCountsDosen = {};
+  const statusKepCountsTendik = {};
+
+  const createEmptyKontrakRow = () => ({
+    'Kontrak Penuh Waktu': 0,
+    'Kontrak Paruh Waktu': 0,
+    'Tenaga Profesional': 0,
+    'Tenaga Kontrak Penghargaan': 0,
+    total: 0
+  });
+
+  const kontrakMatrix = {
+    Dosen: createEmptyKontrakRow(),
+    Tendik: createEmptyKontrakRow()
+  };
+  const totalsByKontrak = {
+    'Kontrak Penuh Waktu': 0,
+    'Kontrak Paruh Waktu': 0,
+    'Tenaga Profesional': 0,
+    'Tenaga Kontrak Penghargaan': 0
+  };
+  const unclassifiedByJenis = { Dosen: 0, Tendik: 0 };
+  let kontrakTotal = 0;
+
+  const seenNips = new Set();
+  const uniqueEmployees = [];
+
+  (emps || []).forEach(emp => {
+    if (!emp) return;
+    const normNip = cleanNipKey(emp.nip || '');
+    if (normNip) {
+      if (seenNips.has(normNip)) return; // Cegah penghitungan ganda bila ada duplikasi baris NIP
+      seenNips.add(normNip);
+    }
+    uniqueEmployees.push(emp);
+
+    const jp = classifyEmployeeJenisPegawai(emp);
+    jenisPegCounts[jp] = (jenisPegCounts[jp] || 0) + 1;
+
+    let sk = String(emp.status_kepegawaian || '').trim();
+    if (!sk) {
+      sk = 'Lainnya';
+    } else {
+      const skUpper = sk.toUpperCase();
+      if (skUpper === 'PNS' || (skUpper.includes('PNS') && !skUpper.includes('NON') && !skUpper.includes('TETAP'))) {
+        sk = 'PNS';
+      } else if (skUpper.includes('PPPK')) {
+        sk = 'PPPK';
+      } else if (skUpper.includes('NON ASN') || skUpper.includes('NON-ASN') || skUpper.includes('NON-PNS') || skUpper.includes('TETAP NON') || skUpper.includes('PEGAWAI UNDIP NON ASN')) {
+        sk = 'Pegawai Undip Non ASN';
+      } else if (skUpper.includes('KONTRAK') || skUpper.includes('PROFESIONAL') || skUpper.includes('KDRP') || skUpper.includes('PENGHARGAAN')) {
+        const subType =
+          classifyKontrakSubtypeFromText(emp.status_kepegawaian) ||
+          classifyKontrakSubtypeFromText(normNip ? latestUsulanSubMenuMap[normNip] : '') ||
+          null;
+        if (subType) {
+          sk = subType;
+          kontrakMatrix[jp][subType] += 1;
+          kontrakMatrix[jp].total += 1;
+          totalsByKontrak[subType] += 1;
+          kontrakTotal += 1;
+        } else {
+          sk = 'Kontrak (Lainnya)';
+          unclassifiedByJenis[jp] += 1;
+        }
+      } else if (skUpper.includes('CPNS')) {
+        sk = 'CPNS';
+      } else if (skUpper.includes('MITRA')) {
+        sk = 'Pegawai Mitra';
+      }
+    }
+
+    statusKepCountsAll[sk] = (statusKepCountsAll[sk] || 0) + 1;
+    if (jp === 'Dosen') {
+      statusKepCountsDosen[sk] = (statusKepCountsDosen[sk] || 0) + 1;
+    } else {
+      statusKepCountsTendik[sk] = (statusKepCountsTendik[sk] || 0) + 1;
+    }
+  });
+
+  const totalAll = Object.values(statusKepCountsAll).reduce((a, b) => a + b, 0);
+  const totalDosen = Object.values(statusKepCountsDosen).reduce((a, b) => a + b, 0);
+  const totalTendik = Object.values(statusKepCountsTendik).reduce((a, b) => a + b, 0);
+  const unclassifiedTotal = unclassifiedByJenis.Dosen + unclassifiedByJenis.Tendik;
+
+  return {
+    uniqueEmployees,
+    jenisPegStats: {
+      total: Object.values(jenisPegCounts).reduce((a, b) => a + b, 0),
+      breakdown: jenisPegCounts
+    },
+    statusKepStats: {
+      total: totalAll,
+      breakdown: statusKepCountsAll,
+      all: {
+        total: totalAll,
+        breakdown: statusKepCountsAll
+      },
+      dosen: {
+        total: totalDosen,
+        breakdown: statusKepCountsDosen
+      },
+      tendik: {
+        total: totalTendik,
+        breakdown: statusKepCountsTendik
+      },
+      kontrakDetail: {
+        categories: DASHBOARD_KONTRAK_CATEGORIES,
+        total: kontrakTotal,
+        unclassifiedTotal,
+        unclassifiedByJenis,
+        matrix: kontrakMatrix,
+        totalsByKontrak
+      }
+    }
+  };
+}
+
+async function assertKontrakMandiriSelfServiceAllowed(dbInstance, decoded, targetNip) {
+  const role = String((decoded && decoded.role) || 'normal').trim().toLowerCase();
+  // Admin, Super Admin, dan Operator Unit ('user') tetap berjalan mengikuti alur eksisting
+  if (['admin', 'super_admin', 'user'].includes(role)) {
+    return { allowed: true };
+  }
+  const cleanCaller = cleanNipKey(decoded && decoded.nip);
+  const cleanTarget = cleanNipKey(targetNip || (decoded && decoded.nip));
+  if (cleanTarget && cleanCaller && cleanTarget !== cleanCaller) {
+    return {
+      allowed: false,
+      message: 'Akses ditolak. Anda hanya dapat mengajukan usulan kontrak mandiri untuk akun Anda sendiri.'
+    };
+  }
+  const db = dbInstance || getDb();
+  const emp = await findEmployeeByNip(decoded.nip);
+  const access = await resolveKontrakMandiriAccessForEmployee(db, emp || { nip: decoded.nip, status_kepegawaian: decoded.status_kepegawaian });
+  if (!access.effectiveAllowed) {
+    return {
+      allowed: false,
+      message: access.individualOverride === 'revoke'
+        ? 'Akses ditolak. Akses mandiri kontrak untuk akun Anda sedang dicabut secara individual oleh Admin.'
+        : 'Akses ditolak. Kategori atau jenis pegawai Anda saat ini tidak memiliki izin akses mandiri kontrak.'
+    };
+  }
+  return { allowed: true, access };
+}
 
 // Global in-memory cache for user avatar foto_url
 const MEMORY_AVATAR_CACHE = {};
@@ -1843,23 +2290,45 @@ function validateAtasanChangeBeforeSubmit(changeReq, opts = {}) {
 // dalam bentuk hash scrypt ber-salt (fallback baca legacy `user_roles.custom_password`).
 // ----------------------------------------------------------------
 const USER_PASSWORD_SETTING_PREFIX = 'USER_PASSWORD_HASH:';
+const USER_PASSWORD_RESET_PREFIX = 'USER_PASSWORD_RESET_META:';
 
 function makeUserPasswordSettingKey(nip) {
   return `${USER_PASSWORD_SETTING_PREFIX}${String(nip || '').trim()}`;
 }
 
-function buildPasswordLookupKeys(nip) {
+function makeUserPasswordResetKey(nip) {
+  return `${USER_PASSWORD_RESET_PREFIX}${String(nip || '').trim()}`;
+}
+
+function buildNipLookupVariants(nip) {
   const clean = String(nip || '').trim();
   if (!clean) return [];
-  const keys = [makeUserPasswordSettingKey(clean)];
-  const prefix = 'H.7.';
-  if (clean.startsWith(prefix)) {
-    const stripped = clean.substring(prefix.length).trim();
-    if (stripped) keys.push(makeUserPasswordSettingKey(stripped));
+  const variants = [clean];
+  const prefixRe = /^H\s*\.\s*7\s*\.\s*/i;
+  if (prefixRe.test(clean)) {
+    const stripped = clean.replace(prefixRe, '').trim();
+    if (stripped) {
+      variants.push(stripped);
+      variants.push(`H.7.${stripped}`);
+    }
   } else {
-    keys.push(makeUserPasswordSettingKey(`${prefix}${clean}`));
+    variants.push(`H.7.${clean}`);
   }
-  return Array.from(new Set(keys));
+  return Array.from(new Set(variants));
+}
+
+function buildPasswordLookupKeys(nip) {
+  return buildNipLookupVariants(nip).map(v => makeUserPasswordSettingKey(v));
+}
+
+function buildPasswordResetLookupKeys(nip) {
+  return buildNipLookupVariants(nip).map(v => makeUserPasswordResetKey(v));
+}
+
+function clearUserPasswordCache(nip) {
+  for (const k of [...buildPasswordLookupKeys(nip), ...buildPasswordResetLookupKeys(nip)]) {
+    delete MEMORY_SYSTEM_SETTINGS[k];
+  }
 }
 
 function hashPasswordSecret(plainPassword) {
@@ -1901,42 +2370,113 @@ function verifyPasswordSecret(inputPassword, storedSecret) {
   return inputStr === secretStr;
 }
 
-function extractPasswordSecretFromSettingValue(rawVal) {
-  if (!rawVal) return null;
+function extractPasswordMetaFromSettingValue(rawVal, fallbackTimestamp = null) {
+  if (!rawVal) return { secret: null, mustChangePassword: null, passwordChangedAt: null, updatedBy: null };
   if (typeof rawVal === 'object') {
-    return String(rawVal.hash || rawVal.password_hash || '').trim() || null;
+    const secret = String(rawVal.hash || rawVal.password_hash || '').trim() || null;
+    const changedAt = rawVal.password_changed_at || rawVal.updated_at || fallbackTimestamp || null;
+    const mustChange = typeof rawVal.must_change_password === 'boolean' ? rawVal.must_change_password : (secret ? false : true);
+    return { secret, mustChangePassword: mustChange, passwordChangedAt: changedAt, updatedBy: rawVal.updated_by || null };
   }
   const s = String(rawVal).trim();
-  if (!s) return null;
+  if (!s) return { secret: null, mustChangePassword: null, passwordChangedAt: null, updatedBy: null };
   if (s.startsWith('{')) {
     try {
       const parsed = JSON.parse(s);
-      return String(parsed?.hash || parsed?.password_hash || '').trim() || null;
+      const secret = String(parsed?.hash || parsed?.password_hash || '').trim() || null;
+      const changedAt = parsed?.password_changed_at || parsed?.updated_at || fallbackTimestamp || null;
+      const mustChange = typeof parsed?.must_change_password === 'boolean' ? parsed.must_change_password : (secret ? false : true);
+      return { secret, mustChangePassword: mustChange, passwordChangedAt: changedAt, updatedBy: parsed?.updated_by || null };
     } catch (_) {
-      return null;
+      return { secret: null, mustChangePassword: null, passwordChangedAt: null, updatedBy: null };
     }
   }
-  return s;
+  return { secret: s, mustChangePassword: false, passwordChangedAt: fallbackTimestamp || null, updatedBy: null };
+}
+
+function extractPasswordSecretFromSettingValue(rawVal) {
+  return extractPasswordMetaFromSettingValue(rawVal).secret;
 }
 
 async function getStoredUserPassword(dbInstance, nip, urRow = null) {
+  const nipVariants = buildNipLookupVariants(nip);
   const keys = buildPasswordLookupKeys(nip);
-  if (keys.length === 0) return { hasCustomPassword: false, secret: null, source: null };
+  if (keys.length === 0) {
+    return {
+      hasCustomPassword: false,
+      secret: null,
+      mustChangePassword: true,
+      passwordChangedAt: null,
+      resetAt: null,
+      resetBy: null,
+      source: null
+    };
+  }
 
+  const db = dbInstance || getDb();
+
+  // 1. Cek tabel dedicated `user_password_status` terlebih dahulu (jika migrasi sudah dijalankan)
   try {
-    const db = dbInstance || getDb();
+    const { data: statusRows, error: statusErr } = await db
+      .from('user_password_status')
+      .select('nip, password_hash, must_change_password, password_changed_at, reset_at, reset_by, updated_at')
+      .in('nip', nipVariants);
+    if (!statusErr && Array.isArray(statusRows) && statusRows.length > 0) {
+      for (const variant of nipVariants) {
+        const hit = statusRows.find(r => r && String(r.nip || '').trim() === variant);
+        if (!hit) continue;
+        const hashStr = hit.password_hash ? String(hit.password_hash).trim() : '';
+        if (hashStr && hit.must_change_password === false) {
+          return {
+            hasCustomPassword: true,
+            secret: hashStr,
+            mustChangePassword: false,
+            passwordChangedAt: hit.password_changed_at || hit.updated_at || null,
+            resetAt: hit.reset_at || null,
+            resetBy: hit.reset_by || null,
+            source: 'user_password_status'
+          };
+        }
+        // Jika secara eksplisit direset ke default (password_hash kosong & must_change_password=true)
+        if (!hashStr && hit.must_change_password === true) {
+          return {
+            hasCustomPassword: false,
+            secret: null,
+            mustChangePassword: true,
+            passwordChangedAt: null,
+            resetAt: hit.reset_at || null,
+            resetBy: hit.reset_by || null,
+            source: 'user_password_status'
+          };
+        }
+      }
+    }
+  } catch (_) {
+    // Non-fatal: fallback ke system_settings apabila tabel user_password_status belum dimigrasi
+  }
+
+  // 2. Cek tabel `system_settings` (penyimpanan kompatibel penuh di semua environment)
+  try {
     const { data: rows, error } = await db
       .from('system_settings')
-      .select('key, value')
+      .select('key, value, tanggal_diubah')
       .in('key', keys);
     if (!error && Array.isArray(rows) && rows.length > 0) {
       for (const k of keys) {
         const hit = rows.find(r => r && r.key === k && r.value);
         if (hit) {
-          const secret = extractPasswordSecretFromSettingValue(hit.value);
-          if (secret) {
+          const meta = extractPasswordMetaFromSettingValue(hit.value, hit.tanggal_diubah || null);
+          if (meta.secret) {
             MEMORY_SYSTEM_SETTINGS[k] = hit.value;
-            return { hasCustomPassword: true, secret, source: 'system_settings' };
+            return {
+              hasCustomPassword: true,
+              secret: meta.secret,
+              mustChangePassword: meta.mustChangePassword === true,
+              passwordChangedAt: meta.passwordChangedAt || null,
+              resetAt: null,
+              resetBy: null,
+              source: 'system_settings'
+            };
           }
         }
       }
@@ -1947,18 +2487,44 @@ async function getStoredUserPassword(dbInstance, nip, urRow = null) {
   } catch (e) {
     console.warn('[password] system_settings lookup exception:', e?.message || e);
     for (const k of keys) {
-      const secret = extractPasswordSecretFromSettingValue(MEMORY_SYSTEM_SETTINGS[k]);
-      if (secret) return { hasCustomPassword: true, secret, source: 'memory_fallback' };
+      const meta = extractPasswordMetaFromSettingValue(MEMORY_SYSTEM_SETTINGS[k]);
+      if (meta.secret) {
+        return {
+          hasCustomPassword: true,
+          secret: meta.secret,
+          mustChangePassword: meta.mustChangePassword === true,
+          passwordChangedAt: meta.passwordChangedAt || null,
+          resetAt: null,
+          resetBy: null,
+          source: 'memory_fallback'
+        };
+      }
     }
   }
 
-  // Fallback kompatibilitas mundur jika kolom custom_password pernah ada di user_roles
+  // 3. Fallback kompatibilitas mundur jika kolom custom_password pernah ada di user_roles
   const fromUr = urRow && urRow.custom_password ? String(urRow.custom_password).trim() : '';
   if (fromUr) {
-    return { hasCustomPassword: true, secret: fromUr, source: 'user_roles' };
+    return {
+      hasCustomPassword: true,
+      secret: fromUr,
+      mustChangePassword: false,
+      passwordChangedAt: urRow.tanggal_diubah || null,
+      resetAt: null,
+      resetBy: null,
+      source: 'user_roles'
+    };
   }
 
-  return { hasCustomPassword: false, secret: null, source: null };
+  return {
+    hasCustomPassword: false,
+    secret: null,
+    mustChangePassword: true,
+    passwordChangedAt: null,
+    resetAt: null,
+    resetBy: null,
+    source: null
+  };
 }
 
 async function saveUserPasswordHash(dbInstance, nip, newPlainPass, actorNip = '') {
@@ -1971,10 +2537,17 @@ async function saveUserPasswordHash(dbInstance, nip, newPlainPass, actorNip = ''
   const nowIso = new Date().toISOString();
   const actor = String(actorNip || cleanNip).trim();
   const key = makeUserPasswordSettingKey(cleanNip);
-  const serialized = JSON.stringify({ hash: hashed, updated_at: nowIso, updated_by: actor });
+  const serialized = JSON.stringify({
+    hash: hashed,
+    must_change_password: false,
+    password_changed_at: nowIso,
+    updated_at: nowIso,
+    updated_by: actor
+  });
 
   const db = dbInstance || getDb();
   let persisted = false;
+  let storageUsed = 'system_settings';
   let lastErrMsg = '';
 
   // 1. Simpan utama ke tabel `system_settings` (tersedia di semua environment Supabase)
@@ -2017,7 +2590,29 @@ async function saveUserPasswordHash(dbInstance, nip, newPlainPass, actorNip = ''
     lastErrMsg = e?.message || String(e);
   }
 
-  // 2. Sinkronisasi best-effort ke kolom opsional `user_roles.custom_password` jika ada
+  // 2. Sinkronisasi ke tabel `user_password_status` (metadata must_change_password & password_changed_at)
+  try {
+    const { error: statusErr } = await db
+      .from('user_password_status')
+      .upsert({
+        nip: cleanNip,
+        password_hash: hashed,
+        must_change_password: false,
+        password_changed_at: nowIso,
+        password_changed_by: actor,
+        reset_at: null,
+        reset_by: null,
+        updated_at: nowIso
+      }, { onConflict: 'nip' });
+    if (!statusErr && !persisted) {
+      persisted = true;
+      storageUsed = 'user_password_status';
+    }
+  } catch (_) {
+    // Non-fatal bila tabel user_password_status belum dimigrasi
+  }
+
+  // 3. Sinkronisasi best-effort ke kolom opsional `user_roles.custom_password` jika ada
   // Menggunakan UPDATE (bukan upsert) agar tidak menimpa kolom role / gagal pada akun normal.
   try {
     const { error: urErr } = await db
@@ -2026,6 +2621,7 @@ async function saveUserPasswordHash(dbInstance, nip, newPlainPass, actorNip = ''
       .eq('nip', cleanNip);
     if (!urErr && !persisted) {
       persisted = true;
+      storageUsed = 'user_roles';
     }
   } catch (_) {
     // Abaikan jika kolom opsional custom_password belum ada di tabel user_roles
@@ -2039,8 +2635,114 @@ async function saveUserPasswordHash(dbInstance, nip, newPlainPass, actorNip = ''
     };
   }
 
+  // Bersihkan metadata reset lama di system_settings jika ada
+  try {
+    const resetKeys = buildPasswordResetLookupKeys(cleanNip);
+    if (resetKeys.length > 0) {
+      await db.from('system_settings').delete().in('key', resetKeys);
+      resetKeys.forEach(rk => { delete MEMORY_SYSTEM_SETTINGS[rk]; });
+    }
+  } catch (_) {}
+
   MEMORY_SYSTEM_SETTINGS[key] = serialized;
-  return { ok: true, hash: hashed, storage: 'system_settings' };
+  return {
+    ok: true,
+    hash: hashed,
+    must_change_password: false,
+    password_changed_at: nowIso,
+    storage: storageUsed
+  };
+}
+
+async function resetUserPasswordToDefault(dbInstance, targetNip, actorNip = '') {
+  const cleanNip = String(targetNip || '').trim();
+  const actor = String(actorNip || '').trim();
+  if (!cleanNip) return { ok: false, message: 'NIP target tidak valid.' };
+
+  const db = dbInstance || getDb();
+  const nowIso = new Date().toISOString();
+  const hashKeys = buildPasswordLookupKeys(cleanNip);
+  const resetKey = makeUserPasswordResetKey(cleanNip);
+  const nipVariants = buildNipLookupVariants(cleanNip);
+  let persisted = false;
+  let lastErrMsg = '';
+
+  // 1. Hapus hash custom di `system_settings`
+  try {
+    const { error: delErr } = await db
+      .from('system_settings')
+      .delete()
+      .in('key', hashKeys);
+    if (!delErr) persisted = true;
+    else lastErrMsg = delErr.message || String(delErr);
+  } catch (e) {
+    lastErrMsg = e?.message || String(e);
+  }
+
+  // 2. Simpan metadata reset aman di `user_password_status` (tanpa plaintext)
+  try {
+    const { error: upsErr } = await db
+      .from('user_password_status')
+      .upsert({
+        nip: cleanNip,
+        password_hash: null,
+        must_change_password: true,
+        password_changed_at: null,
+        password_changed_by: null,
+        reset_at: nowIso,
+        reset_by: actor || null,
+        updated_at: nowIso
+      }, { onConflict: 'nip' });
+    if (!upsErr) persisted = true;
+    // Hapus varian NIP lain di user_password_status jika ada agar tidak konflik
+    const otherVariants = nipVariants.filter(v => v !== cleanNip);
+    if (otherVariants.length > 0) {
+      await db.from('user_password_status').delete().in('nip', otherVariants);
+    }
+  } catch (_) {
+    // Fallback metadata reset ke system_settings jika tabel user_password_status belum dimigrasi
+    try {
+      const resetMeta = JSON.stringify({
+        must_change_password: true,
+        reset_at: nowIso,
+        reset_by: actor || null
+      });
+      const { error: metaErr } = await db
+        .from('system_settings')
+        .upsert({
+          key: resetKey,
+          value: resetMeta,
+          diubah_oleh: actor || cleanNip,
+          tanggal_diubah: nowIso
+        }, { onConflict: 'key' });
+      if (!metaErr) persisted = true;
+    } catch (_) {}
+  }
+
+  // 3. Bersihkan kolom legacy `user_roles.custom_password` jika ada
+  try {
+    await db
+      .from('user_roles')
+      .update({ custom_password: null, tanggal_diubah: nowIso })
+      .in('nip', nipVariants);
+  } catch (_) {}
+
+  clearUserPasswordCache(cleanNip);
+
+  if (!persisted) {
+    return {
+      ok: false,
+      message: 'Gagal mereset password di database. ' + (lastErrMsg ? `(${lastErrMsg})` : '')
+    };
+  }
+
+  return {
+    ok: true,
+    nip: cleanNip,
+    must_change_password: true,
+    reset_at: nowIso,
+    reset_by: actor || null
+  };
 }
 
 // ----------------------------------------------------------------
@@ -2156,18 +2858,38 @@ function diffDays(a, b) {
 // ================================================================
 // AUTH HELPERS
 // ================================================================
+function isStatusPtuNonAsnPrefixExempt(statusKepegawaian) {
+  const s = String(statusKepegawaian || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!s) return false;
+  if (s === String(CONFIG.STATUS_NON_ASN_LABEL || '').trim().toLowerCase()) return true;
+  if (/^(?:calon\s+)?pegawai(?:\s+tetap)?\s+undip\s+non[\s-]?asn$/i.test(s)) return true;
+  if (s.includes('pegawai tetap undip non') || s.includes('calon pegawai tetap undip non') || s.includes('pegawai undip non asn') || s.includes('calon pegawai undip non asn')) {
+    return true;
+  }
+  return false;
+}
+
+function stripIgnoredNipPrefixForDefaultPassword(nip, statusKepegawaian) {
+  let n = String(nip || '').trim();
+  if (!n) return '';
+  if (isStatusPtuNonAsnPrefixExempt(statusKepegawaian)) {
+    const prefixRe = /^H\s*\.\s*7\s*\.\s*/i;
+    if (prefixRe.test(n)) {
+      n = n.replace(prefixRe, '');
+    } else if (n.toUpperCase().startsWith(CONFIG.NIP_IGNORED_PREFIX.toUpperCase())) {
+      n = n.substring(CONFIG.NIP_IGNORED_PREFIX.length);
+    }
+  }
+  return n.trim();
+}
+
 function extractPassword(nip, statusKepegawaian) {
-  let n = String(nip||'').trim();
-  const isNonAsn = String(statusKepegawaian||'').trim()===CONFIG.STATUS_NON_ASN_LABEL;
-  if (isNonAsn && n.startsWith(CONFIG.NIP_IGNORED_PREFIX)) n=n.substring(CONFIG.NIP_IGNORED_PREFIX.length);
-  return n.replace(/\D/g,'').substring(0,CONFIG.PASSWORD_DIGIT_LENGTH);
+  const stripped = stripIgnoredNipPrefixForDefaultPassword(nip, statusKepegawaian);
+  return stripped.replace(/\D/g, '').substring(0, CONFIG.PASSWORD_DIGIT_LENGTH);
 }
 
 function normalizeNipForMatch(nip, statusKepegawaian) {
-  let n = String(nip||'').trim();
-  const isNonAsn = String(statusKepegawaian||'').trim()===CONFIG.STATUS_NON_ASN_LABEL;
-  if (isNonAsn && n.startsWith(CONFIG.NIP_IGNORED_PREFIX)) n=n.substring(CONFIG.NIP_IGNORED_PREFIX.length);
-  return n.trim();
+  return stripIgnoredNipPrefixForDefaultPassword(nip, statusKepegawaian);
 }
 
 function signToken(employee, role, sub_role) {
@@ -5793,10 +6515,12 @@ const methods = {
             success: false,
             message: storedPwd.hasCustomPassword
               ? 'Password salah.'
-              : `Password salah. Gunakan ${CONFIG.PASSWORD_DIGIT_LENGTH} digit pertama dari NIP/NPPU/NUPK (PTU NON ASN tanpa 'H.7.').`
+              : `Password salah. Gunakan ${CONFIG.PASSWORD_DIGIT_LENGTH} digit pertama dari NIP/NPPU/NUPK (PTU / Calon PTU NON ASN tanpa 'H.7.').`
           };
         }
 
+        const mustChangePassword = !storedPwd.hasCustomPassword || storedPwd.mustChangePassword === true;
+        const passwordChangedAt = storedPwd.hasCustomPassword ? (storedPwd.passwordChangedAt || null) : null;
         const token = signToken(emp, role, sub_role);
         return {
           success: true,
@@ -5810,7 +6534,9 @@ const methods = {
             unitEsIi: emp.unit_es_ii || '',
             role,
             sub_role,
-            foto_url: fotoUrl
+            foto_url: fotoUrl,
+            must_change_password: mustChangePassword,
+            password_changed_at: passwordChangedAt
           }
         };
       }
@@ -6696,7 +7422,7 @@ const methods = {
     const role='normal';
     const token=signToken(emp,role,null);
     const pw=extractPassword(emp.nip,emp.status_kepegawaian);
-    return {success:true,message:`Registrasi berhasil. Password Anda: ${pw} (${CONFIG.PASSWORD_DIGIT_LENGTH} digit pertama NIP).`,token,user:{nip:emp.nip,nama:emp.nama_lengkap||emp.nama,jabatan:'',status_kepegawaian:'',unitEsIi:emp.unit_es_ii||unitTrim,role}};
+    return {success:true,message:`Registrasi berhasil. Password Anda: ${pw} (${CONFIG.PASSWORD_DIGIT_LENGTH} digit pertama NIP).`,token,user:{nip:emp.nip,nama:emp.nama_lengkap||emp.nama,jabatan:'',status_kepegawaian:'',unitEsIi:emp.unit_es_ii||unitTrim,role,must_change_password:true,password_changed_at:null}};
   },
 
   async logout(args) {
@@ -6712,13 +7438,22 @@ const methods = {
       const { role, sub_role } = await getUserRole(decoded.nip);
       const callerUnit = await getCallerUnit(decoded, db);
       let fotoUrl = MEMORY_AVATAR_CACHE[decoded.nip] || null;
-      if (!fotoUrl) {
-        try {
-          const { data: ur } = await db.from('user_roles').select('foto_url').eq('nip', decoded.nip).maybeSingle();
-          if (ur && ur.foto_url) fotoUrl = ur.foto_url;
-        } catch (_) {}
-      }
-      return {valid:true,user:{nip:decoded.nip,nama:decoded.nama,jabatan:decoded.jabatan||'',status_kepegawaian:decoded.status_kepegawaian||'',unitEsIi:callerUnit||'',role,sub_role,foto_url:fotoUrl}};
+      let urRow = null;
+      try {
+        const { data: ur } = await db.from('user_roles').select('*').eq('nip', decoded.nip).maybeSingle();
+        if (ur) {
+          urRow = ur;
+          if (!fotoUrl && ur.foto_url) fotoUrl = ur.foto_url;
+        }
+      } catch (_) {}
+      let mustChangePassword = false;
+      let passwordChangedAt = null;
+      try {
+        const storedPwd = await getStoredUserPassword(db, decoded.nip, urRow);
+        mustChangePassword = !storedPwd.hasCustomPassword || storedPwd.mustChangePassword === true;
+        passwordChangedAt = storedPwd.hasCustomPassword ? (storedPwd.passwordChangedAt || null) : null;
+      } catch (_) {}
+      return {valid:true,user:{nip:decoded.nip,nama:decoded.nama,jabatan:decoded.jabatan||'',status_kepegawaian:decoded.status_kepegawaian||'',unitEsIi:callerUnit||'',role,sub_role,foto_url:fotoUrl,must_change_password:mustChangePassword,password_changed_at:passwordChangedAt}};
     } catch(e) { return {valid:false,message:e.message}; }
   },
 
@@ -6876,8 +7611,12 @@ const methods = {
     try {
       const storedPwd = await getStoredUserPassword(db, data.nip || decoded.nip, urRow);
       profil.has_custom_password = Boolean(storedPwd.hasCustomPassword);
+      profil.must_change_password = !storedPwd.hasCustomPassword || storedPwd.mustChangePassword === true;
+      profil.password_changed_at = storedPwd.hasCustomPassword ? (storedPwd.passwordChangedAt || null) : null;
     } catch (_) {
       profil.has_custom_password = false;
+      profil.must_change_password = true;
+      profil.password_changed_at = null;
     }
 
     if (!profil.foto_url) {
@@ -6984,7 +7723,7 @@ const methods = {
         success: false,
         message: storedPwd.hasCustomPassword
           ? 'Password saat ini yang Anda masukkan tidak sesuai.'
-          : `Password saat ini tidak sesuai. Jika belum pernah diubah, gunakan ${CONFIG.PASSWORD_DIGIT_LENGTH} digit pertama dari NIP.`
+          : `Password saat ini tidak sesuai. Jika belum pernah diubah, gunakan ${CONFIG.PASSWORD_DIGIT_LENGTH} digit pertama dari NIP/NPPU/NUPK (PTU / Calon PTU NON ASN tanpa 'H.7.').`
       };
     }
 
@@ -6996,6 +7735,8 @@ const methods = {
     return {
       success: true,
       has_custom_password: true,
+      must_change_password: false,
+      password_changed_at: saveRes.password_changed_at || new Date().toISOString(),
       message: 'Password berhasil diperbarui. Password baru langsung aktif untuk login berikutnya.'
     };
   },
@@ -8703,49 +9444,32 @@ const methods = {
 
     const statusKep = String((emp && emp.status_kepegawaian) || '').trim();
     const jenisPeg = String((emp && emp.jenis_peg) || '').trim();
-    const eligibleList = CONFIG.KONTRAK_JENIS_PEG_ELIGIBLE || [
-      'Tenaga Profesional','Kontrak Penuh Waktu','Kontrak Paruh Waktu','Tenaga Kontrak Penghargaan'
-    ];
+    const access = await resolveKontrakMandiriAccessForEmployee(db, emp || { nip: decoded.nip, status_kepegawaian: decoded.status_kepegawaian });
 
-    let kategoriCocok = eligibleList.find(j => 
-      j.toLowerCase() === statusKep.toLowerCase() || 
-      j.toLowerCase() === jenisPeg.toLowerCase() ||
-      (statusKep && (statusKep.toLowerCase().includes(j.toLowerCase()) || j.toLowerCase().includes(statusKep.toLowerCase()))) ||
-      (jenisPeg && (jenisPeg.toLowerCase().includes(j.toLowerCase()) || j.toLowerCase().includes(jenisPeg.toLowerCase())))
-    );
-
-    if (!kategoriCocok) {
-      if (!statusKep && !jenisPeg) {
-        // User baru terdaftar atau belum terisi status/jenis peg di data utama
-        kategoriCocok = 'Tenaga Profesional';
-      } else if (/non[\s-]?asn|kontrak|profesional|pegawai|tenaga/i.test(statusKep + ' ' + jenisPeg)) {
-        kategoriCocok = 'Tenaga Profesional';
-      }
+    if (!access.eligible) {
+      return {
+        success: true,
+        eligible: false,
+        diizinkan: false,
+        jenisPeg: statusKep || jenisPeg,
+        jenisPegawai: access.jenisPegawai,
+        categoryAllowed: access.categoryAllowed,
+        individualOverride: access.individualOverride,
+        accessSource: access.accessSource
+      };
     }
 
-    if (!kategoriCocok) {
-      return { success: true, eligible: false, diizinkan: false, jenisPeg: statusKep || jenisPeg };
-    }
-
-    let diizinkan = false;
-    try {
-      const { data: rows } = await db.from('akses_kontrak_mandiri')
-        .select('diizinkan')
-        .eq('kategori', kategoriCocok)
-        .order('tanggal_diubah', { ascending: false })
-        .limit(1);
-
-      if (rows && rows.length > 0 && typeof rows[0].diizinkan === 'boolean') {
-        diizinkan = rows[0].diizinkan;
-      } else if (MEMORY_AKSES_KONTRAK_MANDIRI[kategoriCocok] !== undefined) {
-        diizinkan = MEMORY_AKSES_KONTRAK_MANDIRI[kategoriCocok];
-      }
-    } catch (e) {
-      console.warn('[rpc] getStatusAksesKontrakSaya db warning:', e.message);
-      diizinkan = !!MEMORY_AKSES_KONTRAK_MANDIRI[kategoriCocok];
-    }
-
-    return { success: true, eligible: true, diizinkan, kategori: kategoriCocok, jenisPeg: statusKep || jenisPeg };
+    return {
+      success: true,
+      eligible: true,
+      diizinkan: access.effectiveAllowed,
+      kategori: access.kategori,
+      jenisPeg: statusKep || jenisPeg,
+      jenisPegawai: access.jenisPegawai,
+      categoryAllowed: access.categoryAllowed,
+      individualOverride: access.individualOverride,
+      accessSource: access.accessSource
+    };
   },
 
   async getSemuaStatusAksesKontrakKategori(args) {
@@ -8755,51 +9479,302 @@ const methods = {
     const eligibleList = CONFIG.KONTRAK_JENIS_PEG_ELIGIBLE || [
       'Tenaga Profesional','Kontrak Penuh Waktu','Kontrak Paruh Waktu','Tenaga Kontrak Penghargaan'
     ];
-    const peta = { ...MEMORY_AKSES_KONTRAK_MANDIRI };
-    try {
-      const { data: rows } = await db.from('akses_kontrak_mandiri').select('kategori,diizinkan').order('tanggal_diubah', { ascending: false });
-      (rows || []).forEach(r => { if (!(r.kategori in peta)) peta[r.kategori] = r.diizinkan; });
-    } catch (e) {
-      console.warn('[rpc] getSemuaStatusAksesKontrakKategori db warning:', e.message);
-    }
-    const daftar = eligibleList.map(k => ({ kategori: k, diizinkan: !!peta[k] }));
-    return { success: true, daftar };
+    const peta = await loadKontrakCategoryAccessMap(db);
+    const penghargaanDosen = evaluateCategoryAccessForEmployee(KONTRAK_PENGHARGAAN_KEY, 'Dosen', peta);
+    const penghargaanTendik = evaluateCategoryAccessForEmployee(KONTRAK_PENGHARGAAN_KEY, 'Tendik', peta);
+
+    const daftar = eligibleList.map(k => {
+      if (k === KONTRAK_PENGHARGAAN_KEY) {
+        return {
+          kategori: k,
+          diizinkan: penghargaanDosen || penghargaanTendik,
+          hasScopes: true,
+          scopes: {
+            dosen: penghargaanDosen,
+            tendik: penghargaanTendik
+          }
+        };
+      }
+      return { kategori: k, diizinkan: !!peta[k] };
+    });
+
+    return {
+      success: true,
+      daftar,
+      penghargaanScopes: {
+        dosen: penghargaanDosen,
+        tendik: penghargaanTendik
+      }
+    };
   },
 
   async aturAksesKontrakKategori(args) {
-    const [token, kategori, diizinkan] = extractArgs(args);
+    const [token, kategori, diizinkan, scopeJenisPeg] = extractArgs(args);
     requireRole(token, ['admin','super_admin']);
     const decoded = verifyToken(token);
     const db = getDb();
     const kat = String(kategori||'').trim();
     const isAllowed = !!diizinkan;
+    const rawScope = String(scopeJenisPeg || '').trim().toLowerCase();
+    const normalizedScope = rawScope === 'dosen' ? 'Dosen' : (rawScope === 'tendik' || rawScope.includes('kependidikan') ? 'Tendik' : '');
+
+    if (kat === KONTRAK_PENGHARGAAN_KEY && normalizedScope) {
+      const currentMap = await loadKontrakCategoryAccessMap(db);
+      const curDosen = evaluateCategoryAccessForEmployee(KONTRAK_PENGHARGAAN_KEY, 'Dosen', currentMap);
+      const curTendik = evaluateCategoryAccessForEmployee(KONTRAK_PENGHARGAAN_KEY, 'Tendik', currentMap);
+      const nextDosen = normalizedScope === 'Dosen' ? isAllowed : curDosen;
+      const nextTendik = normalizedScope === 'Tendik' ? isAllowed : curTendik;
+      const anyAllowed = nextDosen || nextTendik;
+
+      MEMORY_AKSES_KONTRAK_MANDIRI[KONTRAK_PENGHARGAAN_DOSEN_KEY] = nextDosen;
+      MEMORY_AKSES_KONTRAK_MANDIRI[KONTRAK_PENGHARGAAN_TENDIK_KEY] = nextTendik;
+      MEMORY_AKSES_KONTRAK_MANDIRI[kat] = anyAllowed;
+      invalidateCachedRef('akses_kategori:');
+
+      try {
+        await Promise.all([
+          persistKontrakCategorySettingRow(db, KONTRAK_PENGHARGAAN_DOSEN_KEY, nextDosen, decoded.nip),
+          persistKontrakCategorySettingRow(db, KONTRAK_PENGHARGAAN_TENDIK_KEY, nextTendik, decoded.nip),
+          persistKontrakCategorySettingRow(db, kat, anyAllowed, decoded.nip)
+        ]);
+      } catch (e) {
+        console.warn('[rpc] aturAksesKontrakKategori scope db notice:', e.message);
+      }
+
+      const scopeLabel = normalizedScope === 'Dosen' ? 'Dosen' : 'Tenaga Kependidikan (Tendik)';
+      return {
+        success: true,
+        scopes: { dosen: nextDosen, tendik: nextTendik },
+        message: `Akses mandiri "${kat} — ${scopeLabel}" berhasil ${isAllowed ? 'diberikan' : 'dicabut'}.`
+      };
+    }
 
     MEMORY_AKSES_KONTRAK_MANDIRI[kat] = isAllowed;
     invalidateCachedRef('akses_kategori:');
 
+    if (kat === KONTRAK_PENGHARGAAN_KEY) {
+      MEMORY_AKSES_KONTRAK_MANDIRI[KONTRAK_PENGHARGAAN_DOSEN_KEY] = isAllowed;
+      MEMORY_AKSES_KONTRAK_MANDIRI[KONTRAK_PENGHARGAAN_TENDIK_KEY] = isAllowed;
+    }
+
     try {
-      const { data: existing } = await db.from('akses_kontrak_mandiri').select('kategori').eq('kategori', kat).maybeSingle();
-      if (existing) {
-        const { error } = await db.from('akses_kontrak_mandiri').update({
-          diizinkan: isAllowed,
-          diubah_oleh: decoded.nip,
-          tanggal_diubah: new Date().toISOString()
-        }).eq('kategori', kat);
-        if (error) console.warn('[rpc] aturAksesKontrakKategori update warning:', error.message);
-      } else {
-        const { error } = await db.from('akses_kontrak_mandiri').insert({
-          kategori: kat,
-          diizinkan: isAllowed,
-          diubah_oleh: decoded.nip,
-          tanggal_diubah: new Date().toISOString()
-        });
-        if (error) console.warn('[rpc] aturAksesKontrakKategori insert warning:', error.message);
+      await persistKontrakCategorySettingRow(db, kat, isAllowed, decoded.nip);
+      if (kat === KONTRAK_PENGHARGAAN_KEY) {
+        await Promise.all([
+          persistKontrakCategorySettingRow(db, KONTRAK_PENGHARGAAN_DOSEN_KEY, isAllowed, decoded.nip),
+          persistKontrakCategorySettingRow(db, KONTRAK_PENGHARGAAN_TENDIK_KEY, isAllowed, decoded.nip)
+        ]);
       }
     } catch (e) {
       console.warn('[rpc] aturAksesKontrakKategori db notice:', e.message);
     }
 
     return { success: true, message: `Akses mandiri untuk "${kat}" berhasil ${isAllowed ? 'diberikan' : 'dicabut'}.` };
+  },
+
+  async getDaftarOverrideAksesKontrak(args) {
+    const [token] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+    const [categoryMap, overridesMap] = await Promise.all([
+      loadKontrakCategoryAccessMap(db),
+      loadAllKontrakIndividualOverrides(db)
+    ]);
+
+    const list = Object.values(overridesMap).map(entry => {
+      const jenisPegawai = classifyEmployeeJenisPegawai(entry);
+      const kategori = resolveEmployeeKontrakCategory(entry);
+      const evalRes = evaluateKontrakMandiriAccess({
+        kategori,
+        jenisPegawai,
+        categoryMap,
+        individualOverride: entry.override_mode
+      });
+      return {
+        nip: entry.nip,
+        nama: entry.nama || entry.nip,
+        unit_es_ii: entry.unit_es_ii || '-',
+        jenis_peg: entry.jenis_peg || jenisPegawai,
+        jenis_pegawai: jenisPegawai,
+        status_kepegawaian: entry.status_kepegawaian || '-',
+        kategori: kategori || '-',
+        override_mode: entry.override_mode,
+        alasan: entry.alasan || '',
+        diubah_oleh: entry.diubah_oleh || '',
+        tanggal_diubah: entry.tanggal_diubah || null,
+        category_allowed: evalRes.categoryAllowed,
+        effective_allowed: evalRes.effectiveAllowed,
+        access_source: evalRes.accessSource
+      };
+    });
+
+    list.sort((a, b) => {
+      const ta = a.tanggal_diubah ? new Date(a.tanggal_diubah).getTime() : 0;
+      const tb = b.tanggal_diubah ? new Date(b.tanggal_diubah).getTime() : 0;
+      return tb - ta;
+    });
+
+    return { success: true, daftar: list };
+  },
+
+  async cariPegawaiAksesKontrak(args) {
+    const [token, query] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const rawQ = String(query || '').trim();
+    if (rawQ.length < 2) {
+      return { success: true, hasil: [] };
+    }
+    const db = getDb();
+    const [categoryMap, overridesMap] = await Promise.all([
+      loadKontrakCategoryAccessMap(db),
+      loadAllKontrakIndividualOverrides(db)
+    ]);
+
+    const safeQ = sanitizePostgrestValue(rawQ);
+    let qBuilder = db
+      .from('data_utama')
+      .select('nip,nama_lengkap,nama,unit_es_ii,jenis_peg,status_kepegawaian,jabatan');
+    const words = safeQ.split(/\s+/).filter(Boolean);
+    if (words.length > 1) {
+      words.forEach(w => {
+        qBuilder = qBuilder.or(`nama_lengkap.ilike.%${w}%,nama.ilike.%${w}%,nip.ilike.%${w}%`);
+      });
+    } else {
+      qBuilder = qBuilder.or(`nama_lengkap.ilike.%${safeQ}%,nama.ilike.%${safeQ}%,nip.ilike.%${safeQ}%`);
+    }
+    const { data: emps, error } = await qBuilder.limit(20);
+    if (error) throw error;
+
+    const hasil = (emps || []).map(emp => {
+      const jenisPegawai = classifyEmployeeJenisPegawai(emp);
+      const kategori = resolveEmployeeKontrakCategory(emp);
+      const overrideEntry = findOverrideEntryInMap(overridesMap, emp.nip);
+      const evalRes = evaluateKontrakMandiriAccess({
+        kategori,
+        jenisPegawai,
+        categoryMap,
+        individualOverride: overrideEntry ? overrideEntry.override_mode : null
+      });
+      return {
+        nip: emp.nip,
+        nama: emp.nama_lengkap || emp.nama || emp.nip,
+        unit_es_ii: emp.unit_es_ii || '-',
+        jenis_peg: emp.jenis_peg || jenisPegawai,
+        jenis_pegawai: jenisPegawai,
+        status_kepegawaian: emp.status_kepegawaian || '-',
+        kategori: kategori || '-',
+        category_allowed: evalRes.categoryAllowed,
+        individual_override: evalRes.individualOverride,
+        effective_allowed: evalRes.effectiveAllowed,
+        access_source: evalRes.accessSource,
+        alasan: overrideEntry ? (overrideEntry.alasan || '') : ''
+      };
+    });
+
+    return { success: true, hasil };
+  },
+
+  async aturAksesKontrakIndividual(args) {
+    const [token, nipTarget, modeArg, alasanArg] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+
+    const rawNip = String(nipTarget || '').trim();
+    if (!rawNip) {
+      return { success: false, message: 'NIP/NPPU/NUPK pegawai wajib diisi.' };
+    }
+    const mode = String(modeArg || '').trim().toLowerCase();
+    if (!['grant', 'revoke', 'inherit', 'reset'].includes(mode)) {
+      return { success: false, message: 'Mode pengecualian tidak valid (gunakan grant, revoke, atau inherit).' };
+    }
+
+    const emp = await findEmployeeByNip(rawNip);
+    const canonicalNip = String((emp && emp.nip) || rawNip).trim();
+    const namaPegawai = String((emp && (emp.nama_lengkap || emp.nama)) || canonicalNip).trim();
+    const alasan = String(alasanArg || '').trim().slice(0, 240);
+    const nowIso = new Date().toISOString();
+    const nipVariants = buildNipLookupVariants(canonicalNip);
+
+    const isReset = mode === 'inherit' || mode === 'reset';
+
+    // 1. Persisten ke tabel dedicated `akses_kontrak_mandiri_override`
+    let savedToDedicatedTable = false;
+    try {
+      if (isReset) {
+        const { error: delErr } = await db
+          .from('akses_kontrak_mandiri_override')
+          .delete()
+          .in('nip', nipVariants);
+        if (!delErr) savedToDedicatedTable = true;
+      } else {
+        const record = {
+          nip: canonicalNip,
+          nama: namaPegawai,
+          unit_es_ii: String((emp && emp.unit_es_ii) || '').trim(),
+          jenis_peg: String((emp && emp.jenis_peg) || classifyEmployeeJenisPegawai(emp || {})).trim(),
+          status_kepegawaian: String((emp && emp.status_kepegawaian) || '').trim(),
+          override_mode: mode,
+          alasan,
+          diubah_oleh: decoded.nip,
+          tanggal_diubah: nowIso
+        };
+        const { error: upsErr } = await db
+          .from('akses_kontrak_mandiri_override')
+          .upsert(record, { onConflict: 'nip' });
+        if (!upsErr) {
+          savedToDedicatedTable = true;
+          const otherVariants = nipVariants.filter(v => v !== canonicalNip);
+          if (otherVariants.length > 0) {
+            await db.from('akses_kontrak_mandiri_override').delete().in('nip', otherVariants);
+          }
+        }
+      }
+    } catch (_) {
+      // Fallback ke system_settings bila tabel akses_kontrak_mandiri_override belum dimigrasi
+    }
+
+    // 2. Fallback sinkronisasi ke system_settings jika tabel dedicated belum tersedia
+    if (!savedToDedicatedTable) {
+      const currentAll = await loadAllKontrakIndividualOverrides(db);
+      for (const v of nipVariants) {
+        delete currentAll[v];
+        delete MEMORY_AKSES_KONTRAK_OVERRIDE[v];
+      }
+      if (!isReset) {
+        const entry = {
+          nip: canonicalNip,
+          nama: namaPegawai,
+          unit_es_ii: String((emp && emp.unit_es_ii) || '').trim(),
+          jenis_peg: String((emp && emp.jenis_peg) || classifyEmployeeJenisPegawai(emp || {})).trim(),
+          status_kepegawaian: String((emp && emp.status_kepegawaian) || '').trim(),
+          override_mode: mode,
+          alasan,
+          diubah_oleh: decoded.nip,
+          tanggal_diubah: nowIso
+        };
+        currentAll[canonicalNip] = entry;
+        MEMORY_AKSES_KONTRAK_OVERRIDE[canonicalNip] = entry;
+      }
+      await setSystemSetting(KONTRAK_OVERRIDE_FALLBACK_SETTING_KEY, JSON.stringify(currentAll), decoded.nip);
+    } else {
+      for (const v of nipVariants) delete MEMORY_AKSES_KONTRAK_OVERRIDE[v];
+    }
+
+    invalidateCachedRef('akses_override:');
+
+    const msg = isReset
+      ? `Pengecualian individual untuk "${namaPegawai}" dihapus (kembali mengikuti akses kategori).`
+      : mode === 'grant'
+        ? `Akses mandiri individual berhasil DIBERIKAN kepada "${namaPegawai}".`
+        : `Akses mandiri individual untuk "${namaPegawai}" berhasil DICABUT.`;
+
+    return {
+      success: true,
+      nip: canonicalNip,
+      nama: namaPegawai,
+      override_mode: isReset ? null : mode,
+      message: msg
+    };
   },
 
   async getAlurPengusulanDosen(args) {
@@ -9633,95 +10608,31 @@ const methods = {
         pageE++;
       }
 
+      // Ambil referensi sub_menu kontrak terbaru per NIP (deduplikasi 1 entri per NIP)
+      // hanya sebagai fallback bila status_kepegawaian di data_utama masih bertuliskan generik "Kontrak"
+      const latestUsulanSubMenuMap = {};
+      try {
+        let qKontrakRef = db.from('usulan_kontrak')
+          .select('nip,sub_menu,created_at,tanggal_diajukan')
+          .order('created_at', { ascending: false });
+        if (callerUnit) {
+          qKontrakRef = qKontrakRef.eq('unit', callerUnit);
+        }
+        const { data: kontrakRows } = await qKontrakRef.limit(5000);
+        (kontrakRows || []).forEach(r => {
+          const nk = cleanNipKey(r && r.nip);
+          if (!nk || latestUsulanSubMenuMap[nk]) return;
+          const sub = classifyKontrakSubtypeFromText(r && r.sub_menu);
+          if (sub) latestUsulanSubMenuMap[nk] = sub;
+        });
+      } catch (_) {}
+
       const now = new Date();
-      const jenisPegCounts = { 'Dosen': 0, 'Tendik': 0 };
-      const statusKepCountsAll = {};
-      const statusKepCountsDosen = {};
-      const statusKepCountsTendik = {};
+      const computed = computeDashboardStatusAndKontrakStats(emps, latestUsulanSubMenuMap);
+      jenisPegStats = computed.jenisPegStats;
+      statusKepStats = computed.statusKepStats;
 
-      emps.forEach(emp => {
-        // Komposisi Jenis Pegawai: Dosen vs Tendik
-        let jp = '';
-        const rawJp = String(emp.jenis_peg || emp.jenis_pegawai || '').trim();
-        const rawJpLower = rawJp.toLowerCase();
-
-        // 1. Cek string jenis_peg / jenis_pegawai
-        // PENTING: kata 'kependidikan' mengandung substring 'pendidik',
-        // sehingga tendik / kependidikan WAJIB dicek lebih dulu sebelum pendidik / dosen!
-        if (rawJpLower.includes('tendik') || rawJpLower.includes('kependidikan') || rawJpLower === '02') {
-          jp = 'Tendik';
-        } else if (
-          rawJpLower.includes('dosen') ||
-          rawJpLower === '01' ||
-          /(^|\s)tenaga\s+pendidik($|\s)/i.test(rawJpLower) ||
-          /pendidik(?!an)/i.test(rawJpLower)
-        ) {
-          jp = 'Dosen';
-        }
-
-        // 2. Jika jenis_peg belum jelas / kosong, periksa jabatan
-        if (!jp) {
-          const jab = String(emp.jabatan || '').trim();
-          const jabLower = jab.toLowerCase();
-          if (
-            /guru\s+besar|profesor/i.test(jabLower) ||
-            /lektor/i.test(jabLower) ||
-            /asisten\s+ahli/i.test(jabLower) ||
-            /\bdosen\b/i.test(jabLower) ||
-            (CONFIG.JABATAN_FUNGSIONAL_LIST && CONFIG.JABATAN_FUNGSIONAL_LIST.some(jf => jf.toLowerCase() === jabLower))
-          ) {
-            jp = 'Dosen';
-          } else if (
-            CONFIG.TENDIK_JABATAN_FUNGSIONAL_LIST && CONFIG.TENDIK_JABATAN_FUNGSIONAL_LIST.some(tj => tj.toLowerCase() === jabLower)
-          ) {
-            jp = 'Tendik';
-          }
-        }
-
-        // 3. Jika masih belum teridentifikasi, cek pola NIP Undip Non ASN jika berlaku (posisi ke 9-10: 01=Dosen, 02=Tendik)
-        if (!jp) {
-          const cleanNip = String(emp.nip || '').replace(/[^0-9]/g, '');
-          if (cleanNip.length >= 10) {
-            const kode = cleanNip.slice(8, 10);
-            if (kode === '01') jp = 'Dosen';
-            else if (kode === '02') jp = 'Tendik';
-          }
-        }
-
-        // 4. Fallback default
-        if (!jp) {
-          jp = 'Tendik';
-        }
-
-        jenisPegCounts[jp] = (jenisPegCounts[jp] || 0) + 1;
-
-        // Komposisi Status Kepegawaian
-        let sk = String(emp.status_kepegawaian || '').trim();
-        if (!sk) {
-          sk = 'Lainnya';
-        } else {
-          const skUpper = sk.toUpperCase();
-          if (skUpper === 'PNS' || (skUpper.includes('PNS') && !skUpper.includes('NON') && !skUpper.includes('TETAP'))) {
-            sk = 'PNS';
-          } else if (skUpper.includes('PPPK')) {
-            sk = 'PPPK';
-          } else if (skUpper.includes('NON ASN') || skUpper.includes('NON-ASN') || skUpper.includes('NON-PNS') || skUpper.includes('TETAP NON') || skUpper.includes('PEGAWAI UNDIP NON ASN')) {
-            sk = 'Pegawai Undip Non ASN';
-          } else if (skUpper.includes('KONTRAK') || skUpper.includes('PROFESIONAL') || skUpper.includes('KDRP') || skUpper.includes('PENGHARGAAN')) {
-            sk = 'Kontrak';
-          } else if (skUpper.includes('CPNS')) {
-            sk = 'CPNS';
-          } else if (skUpper.includes('MITRA')) {
-            sk = 'Pegawai Mitra';
-          }
-        }
-        statusKepCountsAll[sk] = (statusKepCountsAll[sk] || 0) + 1;
-        if (jp === 'Dosen') {
-          statusKepCountsDosen[sk] = (statusKepCountsDosen[sk] || 0) + 1;
-        } else {
-          statusKepCountsTendik[sk] = (statusKepCountsTendik[sk] || 0) + 1;
-        }
-
+      computed.uniqueEmployees.forEach(emp => {
         // Pensiun Horizon Calculation: 1 th (365 hr), 2 th (730 hr), 3 th (1095 hr), 4 th (1460 hr), 5 th (1826 hr)
         if (emp.tmt_pensiun_bup) {
           const sisaHari = diffDays(now, emp.tmt_pensiun_bup);
@@ -9764,31 +10675,6 @@ const methods = {
           }
         }
       });
-
-      jenisPegStats = {
-        total: Object.values(jenisPegCounts).reduce((a, b) => a + b, 0),
-        breakdown: jenisPegCounts
-      };
-      const totalAll = Object.values(statusKepCountsAll).reduce((a, b) => a + b, 0);
-      const totalDosen = Object.values(statusKepCountsDosen).reduce((a, b) => a + b, 0);
-      const totalTendik = Object.values(statusKepCountsTendik).reduce((a, b) => a + b, 0);
-
-      statusKepStats = {
-        total: totalAll,
-        breakdown: statusKepCountsAll,
-        all: {
-          total: totalAll,
-          breakdown: statusKepCountsAll
-        },
-        dosen: {
-          total: totalDosen,
-          breakdown: statusKepCountsDosen
-        },
-        tendik: {
-          total: totalTendik,
-          breakdown: statusKepCountsTendik
-        }
-      };
 
     } catch (empErr) {
       console.warn('[getDashboardUtamaStats] data_utama notice:', empErr.message);
@@ -12838,6 +13724,12 @@ const methods = {
     if (!email) return { success: false, message: 'Email wajib diisi.' };
     if (!tahun && !payload?.tahun_evaluasi) return { success: false, message: 'Tahun evaluasi / kontrak wajib diisi.' };
 
+    // Validasi server-side hak akses mandiri kontrak (kategori + pengecualian individual)
+    const aksesCheck = await assertKontrakMandiriSelfServiceAllowed(db, decoded, nip);
+    if (!aksesCheck.allowed) {
+      return { success: false, message: aksesCheck.message };
+    }
+
     // Validasi server-side terhadap pengaturan Kelola Akses Mandiri (Pembaruan Kontrak / Usulan Baru)
     const jenisUsulanCfg = await getKontrakJenisUsulanSettings(db);
     const jenisCheck = isJenisUsulanKontrakDiizinkan(jenis_usulan, jenisUsulanCfg);
@@ -13705,7 +14597,9 @@ const methods = {
       atasanCountRes,
       atasanAssignRes,
       valAlurDosen,
-      jenisUsulanCfg
+      jenisUsulanCfg,
+      categoryMap,
+      overridesMap
     ] = await Promise.all([
       getUserRole(cleanNip),
       findEmployeeByNip(cleanNip),
@@ -13720,68 +14614,30 @@ const methods = {
         ? hasValidAtasanAssignment(db, cleanNip).catch(() => ({ isAssigned: false }))
         : Promise.resolve({ isAssigned: false }),
       getSystemSetting('ALUR_DOSEN_SEPERTI_TENDIK', 'false').catch(() => 'false'),
-      getKontrakJenisUsulanSettings(db).catch(() => ({ pembaruan_aktif: true, usulan_baru_aktif: true }))
+      getKontrakJenisUsulanSettings(db).catch(() => ({ pembaruan_aktif: true, usulan_baru_aktif: true })),
+      loadKontrakCategoryAccessMap(db).catch(() => ({})),
+      loadAllKontrakIndividualOverrides(db).catch(() => ({}))
     ]);
 
     const { role, status_kepegawaian } = roleRes || {};
     const statusKep = status_kepegawaian || emp?.status_kepegawaian || '';
-    const jenisPeg = emp?.jenis_peg || '';
-
-    const eligibleList = CONFIG.KONTRAK_JENIS_PEG_ELIGIBLE || ['Tenaga Profesional', 'Kontrak Penuh Waktu', 'Kontrak Paruh Waktu', 'Tenaga Kontrak Penghargaan'];
-    const isTetapOrPns = /pns|cpns|pppk|pegawai (tetap|undip non asn)|calon pegawai undip non asn/i.test(statusKep);
-    let kategoriCocok = null;
-    let isKontrak = false;
-
-    if (!isTetapOrPns) {
-      kategoriCocok = eligibleList.find(k => 
-        k.toLowerCase() === statusKep.toLowerCase() || 
-        k.toLowerCase() === jenisPeg.toLowerCase() ||
-        statusKep.toLowerCase().includes(k.toLowerCase()) ||
-        jenisPeg.toLowerCase().includes(k.toLowerCase())
-      );
-
-      if (!kategoriCocok) {
-        if (!statusKep && !jenisPeg) {
-          kategoriCocok = 'Tenaga Profesional';
-        } else if (/(kontrak|profesional|tkk|mitra)/i.test(statusKep + ' ' + jenisPeg)) {
-          kategoriCocok = 'Tenaga Profesional';
-        }
-      }
-      if (kategoriCocok) {
-        isKontrak = true;
-      }
-    }
-
-    const isEligibleKontrak = !!kategoriCocok;
-
-    let diizinkan = false;
-    if (kategoriCocok) {
-      const cacheKategoriKey = `akses_kategori:${kategoriCocok}`;
-      const cachedDiizinkan = getCachedRef(cacheKategoriKey);
-      if (cachedDiizinkan !== null) {
-        diizinkan = cachedDiizinkan;
-      } else {
-        try {
-          const { data: rows } = await db.from('akses_kontrak_mandiri')
-            .select('diizinkan')
-            .eq('kategori', kategoriCocok)
-            .order('tanggal_diubah', { ascending: false })
-            .limit(1);
-
-          if (rows && rows.length > 0 && typeof rows[0].diizinkan === 'boolean') {
-            diizinkan = rows[0].diizinkan;
-          } else if (MEMORY_AKSES_KONTRAK_MANDIRI[kategoriCocok] !== undefined) {
-            diizinkan = MEMORY_AKSES_KONTRAK_MANDIRI[kategoriCocok];
-          }
-        } catch (e) {
-          diizinkan = !!MEMORY_AKSES_KONTRAK_MANDIRI[kategoriCocok];
-        }
-        setCachedRef(cacheKategoriKey, diizinkan, 60 * 1000);
-      }
-    }
-
-    const isDosen = /dosen/i.test(jenisPeg) || /dosen/i.test(statusKep);
+    const empWithStatus = emp ? { ...emp, status_kepegawaian: statusKep } : { nip: cleanNip, status_kepegawaian: statusKep };
+    const jenisPegawai = classifyEmployeeJenisPegawai(empWithStatus);
+    const isDosen = jenisPegawai === 'Dosen';
     const isTendik = !isDosen;
+
+    const kategoriCocok = resolveEmployeeKontrakCategory(empWithStatus, statusKep);
+    const overrideEntry = findOverrideEntryInMap(overridesMap, empWithStatus.nip);
+    const accessEval = evaluateKontrakMandiriAccess({
+      kategori: kategoriCocok,
+      jenisPegawai,
+      categoryMap,
+      individualOverride: overrideEntry ? overrideEntry.override_mode : null
+    });
+
+    const isEligibleKontrak = accessEval.eligible;
+    const isKontrak = Boolean(kategoriCocok || accessEval.individualOverride === 'grant');
+    const diizinkan = accessEval.effectiveAllowed;
 
     const countUsulanAtasan = (!atasanCountRes?.error && typeof atasanCountRes?.count === 'number')
       ? atasanCountRes.count
@@ -13802,7 +14658,10 @@ const methods = {
       isEligibleKontrak,
       isKontrak,
       diizinkan,
-      kategori: kategoriCocok,
+      categoryAllowed: accessEval.categoryAllowed,
+      individualOverride: accessEval.individualOverride,
+      accessSource: accessEval.accessSource,
+      kategori: kategoriCocok || (accessEval.individualOverride === 'grant' ? 'Akses Individual' : null),
       isAtasanLangsung,
       countUsulanAtasan,
       isAdmin,
@@ -13857,6 +14716,12 @@ const methods = {
     const isDosen = /dosen/i.test(payload?.layanan) || /dosen/i.test(payload?.form_data?.jenis_pegawai);
     const targetLayanan = isDosen ? 'Kontrak Dosen' : 'Kontrak Tendik';
     const labelPegawai = isDosen ? 'Dosen' : 'Tenaga Kependidikan';
+
+    // Validasi server-side hak akses mandiri kontrak (kategori + pengecualian individual)
+    const aksesCheck = await assertKontrakMandiriSelfServiceAllowed(db, decoded, targetNip);
+    if (!aksesCheck.allowed) {
+      return { success: false, message: aksesCheck.message };
+    }
 
     // Validasi server-side terhadap pengaturan Kelola Akses Mandiri (Pembaruan Kontrak / Usulan Baru)
     const jenisUsulanCfg = await getKontrakJenisUsulanSettings(db);
@@ -15620,6 +16485,12 @@ const methods = {
     if (fErr) throw fErr;
     if (!usulan) return { success: false, message: 'Usulan tidak ditemukan.' };
 
+    // Validasi server-side hak akses mandiri kontrak (kategori + pengecualian individual)
+    const aksesCheck = await assertKontrakMandiriSelfServiceAllowed(db, decoded, usulan.nip);
+    if (!aksesCheck.allowed) {
+      return { success: false, message: aksesCheck.message };
+    }
+
     if (usulan.nip !== decoded.nip && !['admin', 'super_admin'].includes(decoded.role)) {
       return { success: false, message: 'Anda tidak berwenang mengunggah berkas untuk usulan ini.' };
     }
@@ -15821,6 +16692,12 @@ const methods = {
     const { data: usulan, error: fErr } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
     if (fErr) throw fErr;
     if (!usulan) return { success: false, message: 'Usulan tidak ditemukan.' };
+
+    // Validasi server-side hak akses mandiri kontrak (kategori + pengecualian individual)
+    const aksesCheck = await assertKontrakMandiriSelfServiceAllowed(db, decoded, usulan.nip);
+    if (!aksesCheck.allowed) {
+      return { success: false, message: aksesCheck.message };
+    }
 
     if (usulan.status === 'evaluated_not_renewed' || usulan.status === 'evaluated_not_extend' || (usulan.evaluasi_skor !== undefined && usulan.evaluasi_skor !== null && Number(usulan.evaluasi_skor) < 11)) {
       return { success: false, message: 'Dokumen Perjanjian Kerja tidak dapat dibuat karena hasil evaluasi kinerja adalah Tidak Diperbarui.' };
@@ -19360,11 +20237,28 @@ module.exports._internals = {
   findAtasanMasterProfileByNip,
   isMissingRelationError,
   clearAtasanSplitCaches,
+  isStatusPtuNonAsnPrefixExempt,
+  extractPassword,
+  normalizeNipForMatch,
+  classifyEmployeeJenisPegawai,
+  resolveEmployeeKontrakCategory,
+  evaluateCategoryAccessForEmployee,
+  evaluateKontrakMandiriAccess,
+  assertKontrakMandiriSelfServiceAllowed,
+  classifyKontrakSubtypeFromText,
+  computeDashboardStatusAndKontrakStats,
+  DASHBOARD_KONTRAK_CATEGORIES,
+  KONTRAK_PENGHARGAAN_KEY,
+  KONTRAK_PENGHARGAAN_DOSEN_KEY,
+  KONTRAK_PENGHARGAAN_TENDIK_KEY,
   makeUserPasswordSettingKey,
+  makeUserPasswordResetKey,
+  clearUserPasswordCache,
   hashPasswordSecret,
   verifyPasswordSecret,
   getStoredUserPassword,
   saveUserPasswordHash,
+  resetUserPasswordToDefault,
   gantiPasswordProfil: (token, oldPass, newPass) => methods.gantiPasswordProfil([token, oldPass, newPass]),
   signToken,
   verifyToken,

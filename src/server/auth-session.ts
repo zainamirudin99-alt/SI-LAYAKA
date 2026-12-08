@@ -44,6 +44,8 @@ export async function getServerSilayakaSession(): Promise<InitialSilayakaSession
       role: session.user.role || "normal",
       sub_role: session.user.sub_role ?? null,
       foto_url: session.user.foto_url ?? null,
+      must_change_password: session.user.must_change_password,
+      password_changed_at: session.user.password_changed_at ?? null,
     };
 
     try {
@@ -76,6 +78,14 @@ export async function getServerSilayakaSession(): Promise<InitialSilayakaSession
           role: String(check.user.role || freshUser.role),
           sub_role: check.user.sub_role ?? freshUser.sub_role,
           foto_url: check.user.foto_url ?? freshUser.foto_url,
+          must_change_password:
+            typeof check.user.must_change_password === "boolean"
+              ? check.user.must_change_password
+              : freshUser.must_change_password,
+          password_changed_at:
+            check.user.password_changed_at !== undefined
+              ? check.user.password_changed_at
+              : freshUser.password_changed_at,
         };
         // Keep rpcToken role claim synced if Superadmin updated role in Supabase
         if (freshUser.role !== session.user.role || freshUser.sub_role !== session.user.sub_role) {

@@ -9,6 +9,7 @@ import {
   ExternalLink,
   FileSpreadsheet,
   FileText,
+  KeyRound,
   Loader2,
   RefreshCw,
   RotateCcw,
@@ -24,12 +25,23 @@ import {
   type ActivityLogQueryResult,
 } from "@/lib/logs/activity-log";
 import { downloadKp4BinaryFile, kp4FetchJson, kp4Notify } from "@/components/kp4/kp4-client";
+import { PasswordMonitorPanel } from "@/components/logs/PasswordMonitorPanel";
 import "./activity-log.css";
 
 type ExportFormat = "xlsx" | "spreadsheet" | "docx" | "gdocs";
+export type LogSubTab = "aktivitas" | "password";
 
-export function ActivityLogPanel({ isActive }: { isActive: boolean }) {
+export function ActivityLogPanel({
+  isActive,
+  initialSubTab = "aktivitas",
+}: {
+  isActive: boolean;
+  initialSubTab?: LogSubTab | null;
+}) {
   const [hasNavigated, setHasNavigated] = useState(false);
+  const [activeSubTab, setActiveSubTab] = useState<LogSubTab>(
+    initialSubTab === "password" ? "password" : "aktivitas"
+  );
   const [loading, setLoading] = useState(false);
   const [forbidden, setForbidden] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -101,7 +113,7 @@ export function ActivityLogPanel({ isActive }: { isActive: boolean }) {
   );
 
   useEffect(() => {
-    if (!shouldRender) return;
+    if (!shouldRender || activeSubTab !== "aktivitas") return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       void loadLogs(controller.signal);
@@ -110,16 +122,37 @@ export function ActivityLogPanel({ isActive }: { isActive: boolean }) {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [shouldRender, loadLogs]);
+  }, [shouldRender, activeSubTab, loadLogs]);
 
   useEffect(() => {
-    const onNav = () => {
+    const onNav = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ subKey?: string | null }>).detail;
+      const nextTab: LogSubTab = detail?.subKey === "password" ? "password" : "aktivitas";
       setHasNavigated(true);
-      void loadLogs();
+      setActiveSubTab(nextTab);
+      if (nextTab === "aktivitas") {
+        void loadLogs();
+      }
     };
     window.addEventListener("silayaka:activity-log-navigate", onNav);
     return () => window.removeEventListener("silayaka:activity-log-navigate", onNav);
   }, [loadLogs]);
+
+  const switchLogSubTab = (tab: LogSubTab) => {
+    setActiveSubTab(tab);
+    setHasNavigated(true);
+    if (typeof document !== "undefined") {
+      const subAkt = document.getElementById("navSubLogAktivitas");
+      const subPwd = document.getElementById("navSubLogPassword");
+      if (subAkt) subAkt.classList.toggle("active", tab === "aktivitas");
+      if (subPwd) subPwd.classList.toggle("active", tab === "password");
+    }
+    const router = typeof window !== "undefined" ? window.__SILAYAKA_ROUTER__ : undefined;
+    if (router && typeof router.resolveByView === "function" && typeof router.syncUrl === "function") {
+      const targetRoute = router.resolveByView("activity-log", tab);
+      router.syncUrl(targetRoute);
+    }
+  };
 
   const handleResetFilters = () => {
     setQ("");
@@ -238,7 +271,33 @@ export function ActivityLogPanel({ isActive }: { isActive: boolean }) {
 
   return (
     <div className="slog-root">
-      {data?.migrationPending ? (
+      {/* Sub-Navigasi Menu LOG (Khusus Super Admin) */}
+      <nav className="slog-subnav" aria-label="Submenu LOG Super Admin">
+        <button
+          type="button"
+          className={`slog-subnav-btn${activeSubTab === "aktivitas" ? " active" : ""}`}
+          aria-current={activeSubTab === "aktivitas" ? "page" : undefined}
+          onClick={() => switchLogSubTab("aktivitas")}
+        >
+          <ScrollText size={15} aria-hidden="true" />
+          <span>Aktivitas Sistem</span>
+        </button>
+        <button
+          type="button"
+          className={`slog-subnav-btn${activeSubTab === "password" ? " active" : ""}`}
+          aria-current={activeSubTab === "password" ? "page" : undefined}
+          onClick={() => switchLogSubTab("password")}
+        >
+          <KeyRound size={15} aria-hidden="true" />
+          <span>Password</span>
+        </button>
+      </nav>
+
+      {activeSubTab === "password" ? (
+        <PasswordMonitorPanel isActive={shouldRender && activeSubTab === "password"} />
+      ) : (
+        <>
+          {data?.migrationPending ? (
         <div className="slog-alert slog-alert-warn">
           <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
           <div>
@@ -597,6 +656,8 @@ export function ActivityLogPanel({ isActive }: { isActive: boolean }) {
           </div>
         </div>
       </section>
+        </>
+      )}
     </div>
   );
 }

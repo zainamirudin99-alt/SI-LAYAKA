@@ -165,5 +165,52 @@
                 <div id="dashLegendStatusKep" style="margin-top:14px; padding-top:12px; border-top:1px dashed var(--border); display:flex; flex-wrap:wrap; gap:8px; justify-content:center;"></div>
               </div>
             </div>
+
+            <!-- Rincian Komposisi Status Kepegawaian Khusus Pegawai Kontrak (2 Dimensi: Jenis Pegawai x Jenis Kontrak) -->
+            <div class="dash-chart-card dash-kontrak-detail-card" id="dashKontrakCompositionCard" style="margin-top:20px;">
+              <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
+                <div>
+                  <h3 style="font-size:15px; font-weight:800; color:var(--text); margin:0; display:flex; align-items:center; gap:8px;">
+                    <span>📊</span>
+                    <span>Komposisi Status Kepegawaian Khusus Pegawai Kontrak</span>
+                  </h3>
+                  <div style="font-size:12px; color:var(--text-muted); margin-top:3px;">
+                    Distribusi dinamis dari database berdasarkan <strong>Jenis Pegawai</strong> (Dosen &amp; Tendik) dan <strong>Jenis Kontrak</strong> (Penuh Waktu, Paruh Waktu, Tenaga Profesional, Kontrak Penghargaan)
+                  </div>
+                </div>
+                <span id="dashTotalKontrakDetailBadge" class="cdli-badge" style="background:rgba(139, 92, 246, 0.14); color:#7c3aed; font-size:11.5px; font-weight:700;">- Pegawai Kontrak</span>
+              </div>
+
+              <div class="dash-kontrak-detail-grid">
+                <div class="dash-kontrak-chart-box">
+                  <div style="position:relative; width:100%; height:260px;">
+                    <canvas id="dashboardUtamaKontrakBarChart" aria-label="Diagram Batang Distribusi Pegawai Kontrak Dosen vs Tendik" role="img"></canvas>
+                  </div>
+                </div>
+
+                <div class="dash-kontrak-table-box">
+                  <div class="dash-kontrak-table-wrap">
+                    <table class="dash-kontrak-matrix-table" aria-label="Matriks Distribusi Pegawai Kontrak">
+                      <thead>
+                        <tr>
+                          <th scope="col">Jenis Pegawai</th>
+                          <th scope="col" class="num-col">Penuh Waktu</th>
+                          <th scope="col" class="num-col">Paruh Waktu</th>
+                          <th scope="col" class="num-col">Tenaga Profesional</th>
+                          <th scope="col" class="num-col">Kontrak Penghargaan</th>
+                          <th scope="col" class="num-col">Total</th>
+                        </tr>
+                      </thead>
+                      <tbody id="dashKontrakMatrixTableBody">
+                        <tr>
+                          <td colspan="6" style="text-align:center; color:var(--text-muted); padding:16px;">Memuat data komposisi pegawai kontrak...</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <div id="dashKontrakUnclassifiedNote" class="dash-kontrak-footnote" style="display:none;"></div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>

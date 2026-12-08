@@ -534,6 +534,8 @@ function hydrateSessionAvatar_(user) {
   }
 }
 
+let _pwdNoticeDismissedForNip = null;
+
 function applyAuthenticatedSession_(token, user) {
   if (!token || !user || !user.nip) return false;
   SESSION.token = token;
@@ -542,12 +544,19 @@ function applyAuthenticatedSession_(token, user) {
   // Mirror in sessionStorage only as non-authoritative legacy fallback for GAS mode
   try { sessionStorage.setItem('sikp_token', token); } catch (e) {}
   showApp();
+  maybeShowDefaultPasswordNotice_(SESSION.user);
   return true;
 }
 
 function resetLocalAuthState_() {
   try { sessionStorage.removeItem('sikp_token'); } catch (e) {}
   window.__SILAYAKA_INITIAL_SESSION__ = null;
+  _pwdNoticeDismissedForNip = null;
+  const pwdNoticeEl = document.getElementById('modalWajibGantiPassword');
+  if (pwdNoticeEl) {
+    pwdNoticeEl.classList.remove('active');
+    pwdNoticeEl.style.display = 'none';
+  }
   SESSION = { token: null, user: null };
   currentSelectedTmt = '';
   promosiDashboardData = null;
@@ -968,6 +977,9 @@ function navigateToSilayakaRoute_(pathname, opts) {
         initJasView();
         const targetTab = route.subKey || (targetSub && targetSub.getAttribute('data-jas-tab')) || 'rename';
         switchJasTab(targetTab);
+      } else if (view === 'activity-log') {
+        const logTab = route.subKey || (targetSub && targetSub.getAttribute('data-log-tab')) || 'aktivitas';
+        window.dispatchEvent(new CustomEvent('silayaka:activity-log-navigate', { detail: { subKey: logTab } }));
       }
     } else {
       if (view === 'profil-saya') loadProfilSaya();
@@ -977,7 +989,8 @@ function navigateToSilayakaRoute_(pathname, opts) {
       else if (view === 'peran-akun') loadPeranAkunList();
       else if (view === 'pmk') loadPmkUsulanList();
       else if (view === 'activity-log') {
-        window.dispatchEvent(new CustomEvent('silayaka:activity-log-navigate'));
+        const logTab = route.subKey || 'aktivitas';
+        window.dispatchEvent(new CustomEvent('silayaka:activity-log-navigate', { detail: { subKey: logTab } }));
       }
     }
   } finally {
@@ -1018,9 +1031,10 @@ function terapkanBatasanPeran_() {
   const navGroupKp4 = document.getElementById('navGroupKp4');
   const navGroupBuatSk = document.getElementById('navGroupBuatSk');
   const navGroupJas = document.getElementById('navGroupJas');
+  const navGroupLog = document.getElementById('navGroupLog');
 
   // Sembunyikan semua dulu (deny-by-default), baru tampilkan sesuai peran.
-  [navProfil, navDashboard, navJas, navKP, navKgb, navPensiun, navKontrak, navKp4, navPmk, navBuatSk, navTemplate, navPeranAkun, navLainnya, navActivityLog, navGroupKp, navGroupPensiun, navGroupKontrak, navGroupKp4, navGroupBuatSk, navGroupJas].forEach(el => { if (el) el.style.display = 'none'; });
+  [navProfil, navDashboard, navJas, navKP, navKgb, navPensiun, navKontrak, navKp4, navPmk, navBuatSk, navTemplate, navPeranAkun, navLainnya, navActivityLog, navGroupKp, navGroupPensiun, navGroupKontrak, navGroupKp4, navGroupBuatSk, navGroupJas, navGroupLog].forEach(el => { if (el) el.style.display = 'none'; });
 
   // Menu Profil Saya sekarang ditampilkan di urutan paling atas untuk SEMUA peran
   if (navProfil) navProfil.style.display = 'flex';
@@ -1104,6 +1118,7 @@ function terapkanBatasanPeran_() {
     }
     if (role === 'super_admin' && navActivityLog) {
       navActivityLog.style.display = 'flex';
+      if (navGroupLog) navGroupLog.style.display = 'block';
     }
   }
 
@@ -1401,6 +1416,11 @@ function loadProfilSaya() {
       return;
     }
     currentLoadedProfil = res.profil || {};
+    if (SESSION && SESSION.user && typeof currentLoadedProfil.must_change_password === 'boolean') {
+      SESSION.user.must_change_password = currentLoadedProfil.must_change_password;
+      SESSION.user.password_changed_at = currentLoadedProfil.password_changed_at || null;
+      maybeShowDefaultPasswordNotice_(SESSION.user);
+    }
     renderProfilSayaView(currentLoadedProfil);
     const nip = (currentLoadedProfil.nip || (SESSION.user && SESSION.user.nip) || '').trim();
     let photoToUse = currentLoadedProfil.foto_url || (SESSION.user && SESSION.user.foto_url) || (nip ? localStorage.getItem('layaka_avatar_' + nip) : null);
@@ -1774,6 +1794,67 @@ function updateProfilPasswordChecklist_() {
   setProfilPasswordModalError_('');
 }
 
+function _handleWajibGantiPwdEscKey(ev) {
+  if (ev.key === 'Escape') {
+    const modal = document.getElementById('modalWajibGantiPassword');
+    if (modal && modal.style.display !== 'none') {
+      tutupModalWajibGantiPassword();
+    }
+  }
+}
+
+function maybeShowDefaultPasswordNotice_(user) {
+  if (!user || !user.nip) return;
+  if (user.must_change_password !== true) {
+    const modal = document.getElementById('modalWajibGantiPassword');
+    if (modal && modal.style.display !== 'none') {
+      modal.classList.remove('active');
+      modal.style.display = 'none';
+      document.removeEventListener('keydown', _handleWajibGantiPwdEscKey);
+    }
+    return;
+  }
+  if (_pwdNoticeDismissedForNip === user.nip) return;
+  const pwdChangeModal = document.getElementById('modalGantiPasswordProfil');
+  if (pwdChangeModal && pwdChangeModal.style.display !== 'none') return;
+  bukaModalWajibGantiPassword_();
+}
+
+function bukaModalWajibGantiPassword_() {
+  const modal = document.getElementById('modalWajibGantiPassword');
+  if (!modal) return;
+  modal.classList.add('active');
+  modal.style.display = 'flex';
+  document.addEventListener('keydown', _handleWajibGantiPwdEscKey);
+  setTimeout(() => document.getElementById('btnLanjutGantiPassword')?.focus(), 50);
+}
+
+function tutupModalWajibGantiPassword() {
+  const modal = document.getElementById('modalWajibGantiPassword');
+  if (modal) {
+    modal.classList.remove('active');
+    modal.style.display = 'none';
+  }
+  document.removeEventListener('keydown', _handleWajibGantiPwdEscKey);
+  // Hanya menyembunyikan sementara di memori sesi saat ini — TIDAK menandai password sudah diganti
+  if (SESSION && SESSION.user && SESSION.user.nip) {
+    _pwdNoticeDismissedForNip = SESSION.user.nip;
+  }
+}
+
+function lanjutKeGantiPasswordDariNotifikasi() {
+  const modal = document.getElementById('modalWajibGantiPassword');
+  if (modal) {
+    modal.classList.remove('active');
+    modal.style.display = 'none';
+  }
+  document.removeEventListener('keydown', _handleWajibGantiPwdEscKey);
+  // Arahkan langsung ke komponen Ganti Password yang sudah tersedia (tanpa membuat alur baru)
+  if (typeof bukaModalGantiPassword === 'function') {
+    bukaModalGantiPassword();
+  }
+}
+
 function _handleProfilPwdEscKey(ev) {
   if (ev.key === 'Escape') {
     const modal = document.getElementById('modalGantiPasswordProfil');
@@ -1803,7 +1884,7 @@ function bukaModalGantiPassword() {
     const hasCustom = Boolean(currentLoadedProfil && currentLoadedProfil.has_custom_password);
     banner.textContent = hasCustom
       ? 'Akun Anda menggunakan password kustom. Masukkan password saat ini lalu simpan password baru.'
-      : 'Jika belum pernah mengubah password, masukkan password bawaan (8 digit angka pertama NIP/NPPU/NUPK Anda; PTU NON ASN tanpa \'H.7.\').';
+      : 'Jika belum pernah mengubah password, masukkan password bawaan (8 digit angka pertama NIP/NPPU/NUPK Anda; Pegawai Tetap Undip NON ASN & Calon Pegawai Tetap Undip NON ASN tanpa \'H.7.\').';
   }
   setProfilPasswordModalError_('');
   updateProfilPasswordChecklist_();
@@ -1879,7 +1960,24 @@ async function simpanPasswordBaruProfil(e) {
       showToast('error', errMsg);
       return;
     }
-    if (currentLoadedProfil) currentLoadedProfil.has_custom_password = true;
+    if (currentLoadedProfil) {
+      currentLoadedProfil.has_custom_password = true;
+      currentLoadedProfil.must_change_password = false;
+      currentLoadedProfil.password_changed_at = res.password_changed_at || new Date().toISOString();
+    }
+    if (SESSION && SESSION.user) {
+      SESSION.user.must_change_password = false;
+      SESSION.user.password_changed_at = res.password_changed_at || new Date().toISOString();
+    }
+    if (window.__SILAYAKA_INITIAL_SESSION__ && window.__SILAYAKA_INITIAL_SESSION__.user) {
+      window.__SILAYAKA_INITIAL_SESSION__.user.must_change_password = false;
+      window.__SILAYAKA_INITIAL_SESSION__.user.password_changed_at = res.password_changed_at || new Date().toISOString();
+    }
+    const noticeModal = document.getElementById('modalWajibGantiPassword');
+    if (noticeModal) {
+      noticeModal.classList.remove('active');
+      noticeModal.style.display = 'none';
+    }
     showToast('success', res.message || 'Password berhasil diperbarui.');
     tutupModalGantiPassword();
   };
@@ -2961,6 +3059,10 @@ function bindSidebarNav() {
                 const action = targetSub.getAttribute('data-jas-tab');
                 resolvedSubKey = action;
                 if (action) switchJasTab(action);
+              } else if (view === 'activity-log') {
+                const logTab = targetSub.getAttribute('data-log-tab') || 'aktivitas';
+                resolvedSubKey = logTab;
+                window.dispatchEvent(new CustomEvent('silayaka:activity-log-navigate', { detail: { subKey: logTab } }));
               }
             }
           }
@@ -2988,6 +3090,11 @@ function bindSidebarNav() {
           resolvedSubKey = (activeKp4Sub && activeKp4Sub.getAttribute('data-kp4-tab')) || resolvedSubKey;
         }
         if (view === 'buat-sk' && isCurrentlyExpanded) onEnterBuatSkView();
+        if (view === 'activity-log' && isCurrentlyExpanded) {
+          const activeLogSub = document.querySelector('#navSubmenuLog .nav-subitem.active');
+          resolvedSubKey = (activeLogSub && activeLogSub.getAttribute('data-log-tab')) || resolvedSubKey || 'aktivitas';
+          window.dispatchEvent(new CustomEvent('silayaka:activity-log-navigate', { detail: { subKey: resolvedSubKey } }));
+        }
 
         syncRouteUrlByView_(view, resolvedSubKey);
       } else {
@@ -3097,6 +3204,14 @@ function bindSidebarNav() {
         initJasView();
         switchJasTab(tab);
         syncRouteUrlByView_('jas', tab);
+      } else if (subitem.hasAttribute('data-log-tab')) {
+        if (!SESSION.user || SESSION.user.role !== 'super_admin') {
+          showToast('error', 'Menu LOG hanya dapat diakses oleh Super Admin.');
+          return;
+        }
+        const logTab = subitem.getAttribute('data-log-tab') || 'aktivitas';
+        syncRouteUrlByView_('activity-log', logTab);
+        window.dispatchEvent(new CustomEvent('silayaka:activity-log-navigate', { detail: { subKey: logTab } }));
       }
     });
   });
@@ -10926,59 +11041,299 @@ function bindKontrakForm() {
     .getKontrakFormOptions();
 }
 
-/** REF: panel "Kelola Akses Mandiri per Kategori" -- daftar 5 kategori eligible, masing-masing dengan toggle ON/OFF. */
+/** REF: panel "Kelola Akses Mandiri per Kategori" -- kategori eligible (termasuk Tenaga Kontrak Penghargaan untuk Dosen & Tendik) + pengecualian individual per nama pegawai. */
+let _kontrakOverrideListCache = [];
+let _kontrakOverrideFilter = 'all';
+let _kontrakAksesSearchTimer = null;
+
+function formatKontrakPenghargaanBadge_(scopes) {
+  const d = !!(scopes && scopes.dosen);
+  const t = !!(scopes && scopes.tendik);
+  if (d && t) return { text: 'Aktif (Dosen & Tendik)', state: 'all' };
+  if (d) return { text: 'Aktif (Khusus Dosen)', state: 'partial' };
+  if (t) return { text: 'Aktif (Khusus Tendik)', state: 'partial' };
+  return { text: 'Tidak Diizinkan', state: 'none' };
+}
+
 function loadKontrakAksesKategoriList() {
   const el = document.getElementById('kontrakAksesKategoriList');
   el.innerHTML = '<div class="ce-dashboard-card cdc-empty">Memuat...</div>';
   google.script.run
     .withSuccessHandler(res => {
       if (!res.success) { showToast('error', res.message); return; }
-      el.innerHTML = res.daftar.map(item => `
-        <div class="ce-dashboard-list-item" style="cursor:default;">
-          <div class="cdli-name">${escapeHtml(item.kategori)}</div>
-          <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
-            <input type="checkbox" data-kategori="${escapeHtml(item.kategori)}" ${item.diizinkan ? 'checked' : ''} style="width:auto;" />
-            <span style="font-weight:500; color:${item.diizinkan ? '#4caf50' : '#888'};">${item.diizinkan ? 'Diberikan Izin' : 'Tidak Diizinkan'}</span>
-          </label>
-        </div>
-      `).join('');
+      el.innerHTML = res.daftar.map(item => {
+        if (item.hasScopes && item.scopes) {
+          const badge = formatKontrakPenghargaanBadge_(item.scopes);
+          return `
+            <div class="ce-dashboard-list-item kontrak-scoped-kat-card" style="cursor:default;">
+              <div class="kontrak-scoped-kat-head">
+                <div>
+                  <div class="cdli-name" style="font-weight:700;">${escapeHtml(item.kategori)}</div>
+                  <div class="kontrak-scoped-kat-sub">Atur akses mandiri kategori Tenaga Kontrak Penghargaan secara terpisah untuk Dosen dan Tenaga Kependidikan (Tendik).</div>
+                </div>
+                <span class="kontrak-akses-status-pill" data-state="${badge.state}">${badge.text}</span>
+              </div>
+              <div class="kontrak-scoped-switches">
+                <div class="kontrak-scoped-item">
+                  <span class="kontrak-scoped-item-label">Dosen</span>
+                  <label style="display:flex; align-items:center; gap:8px; cursor:pointer; min-height:36px;">
+                    <input type="checkbox" data-kategori="${escapeHtml(item.kategori)}" data-scope="Dosen" ${item.scopes.dosen ? 'checked' : ''} style="width:auto;" />
+                    <span style="font-weight:600; font-size:12.5px; color:${item.scopes.dosen ? '#16a34a' : '#888'};">${item.scopes.dosen ? 'Diberikan Izin' : 'Tidak Diizinkan'}</span>
+                  </label>
+                </div>
+                <div class="kontrak-scoped-item">
+                  <span class="kontrak-scoped-item-label">Tenaga Kependidikan (Tendik)</span>
+                  <label style="display:flex; align-items:center; gap:8px; cursor:pointer; min-height:36px;">
+                    <input type="checkbox" data-kategori="${escapeHtml(item.kategori)}" data-scope="Tendik" ${item.scopes.tendik ? 'checked' : ''} style="width:auto;" />
+                    <span style="font-weight:600; font-size:12.5px; color:${item.scopes.tendik ? '#16a34a' : '#888'};">${item.scopes.tendik ? 'Diberikan Izin' : 'Tidak Diizinkan'}</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+        return `
+          <div class="ce-dashboard-list-item" style="cursor:default;">
+            <div class="cdli-name">${escapeHtml(item.kategori)}</div>
+            <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+              <input type="checkbox" data-kategori="${escapeHtml(item.kategori)}" ${item.diizinkan ? 'checked' : ''} style="width:auto;" />
+              <span style="font-weight:500; color:${item.diizinkan ? '#4caf50' : '#888'};">${item.diizinkan ? 'Diberikan Izin' : 'Tidak Diizinkan'}</span>
+            </label>
+          </div>
+        `;
+      }).join('');
 
       el.querySelectorAll('input[type="checkbox"]').forEach(cb => {
         cb.addEventListener('change', () => {
           const kategori = cb.getAttribute('data-kategori');
+          const scope = cb.getAttribute('data-scope') || '';
           const span = cb.nextElementSibling;
           const nowChecked = cb.checked;
-          // Immediately update label to reflect new state
           span.textContent = nowChecked ? 'Diberikan Izin' : 'Tidak Diizinkan';
-          span.style.color = nowChecked ? '#4caf50' : '#888';
-          google.script.run
-            .withSuccessHandler(res => {
-              if (res.success) { invalidateKontrakMenuAksesCache_(); showToast('success', res.message); loadKontrakAksesKategoriList(); }
-              else {
-                cb.checked = !nowChecked;
-                span.textContent = !nowChecked ? 'Diberikan Izin' : 'Tidak Diizinkan';
-                span.style.color = !nowChecked ? '#4caf50' : '#888';
-                showToast('error', res.message);
+          span.style.color = nowChecked ? '#16a34a' : '#888';
+
+          const onSuccess = res => {
+            if (res && res.success) {
+              invalidateKontrakMenuAksesCache_();
+              showToast('success', res.message);
+              loadKontrakAksesKategoriList();
+              const searchEl = document.getElementById('kontrakAksesPegawaiSearch');
+              if (searchEl && searchEl.value.trim().length >= 2) {
+                runKontrakAksesPegawaiSearch_(searchEl.value.trim());
               }
-            })
-            .withFailureHandler(err => {
+            } else {
               cb.checked = !nowChecked;
               span.textContent = !nowChecked ? 'Diberikan Izin' : 'Tidak Diizinkan';
-              span.style.color = !nowChecked ? '#4caf50' : '#888';
-              showToast('error', 'Gagal mengubah akses: ' + (err.message || err));
-            })
-            .aturAksesKontrakKategori(SESSION.token, kategori, nowChecked);
+              span.style.color = !nowChecked ? '#16a34a' : '#888';
+              showToast('error', (res && res.message) || 'Gagal mengubah akses.');
+            }
+          };
+          const onFail = err => {
+            cb.checked = !nowChecked;
+            span.textContent = !nowChecked ? 'Diberikan Izin' : 'Tidak Diizinkan';
+            span.style.color = !nowChecked ? '#16a34a' : '#888';
+            showToast('error', 'Gagal mengubah akses: ' + (err.message || err));
+          };
+
+          if (typeof rpc === 'function') {
+            rpc('aturAksesKontrakKategori', scope ? [SESSION.token, kategori, nowChecked, scope] : [SESSION.token, kategori, nowChecked])
+              .then(onSuccess)
+              .catch(onFail);
+          } else {
+            google.script.run
+              .withSuccessHandler(onSuccess)
+              .withFailureHandler(onFail)
+              .aturAksesKontrakKategori(SESSION.token, kategori, nowChecked, scope);
+          }
         });
       });
     })
     .withFailureHandler(err => showToast('error', 'Gagal memuat daftar kategori: ' + (err.message || err)))
     .getSemuaStatusAksesKontrakKategori(SESSION.token);
 
+  // Muat pengecualian akses mandiri individual per nama pegawai
+  bindKontrakAksesPegawaiSearch_();
+  loadKontrakAksesIndividualOverrides_();
+
   // Muat status toggle Alur Pengusulan Dosen seperti Tendik
   loadStatusAlurDosenTendik_();
 
   // Muat status toggle Pilihan Jenis Usulan Kontrak (Pembaruan Kontrak & Usulan Baru)
   loadPengaturanJenisUsulanKontrak_();
+}
+
+function bindKontrakAksesPegawaiSearch_() {
+  const input = document.getElementById('kontrakAksesPegawaiSearch');
+  if (!input || input._hasOverrideSearchListener) return;
+  input._hasOverrideSearchListener = true;
+  input.addEventListener('input', () => {
+    const q = input.value.trim();
+    if (_kontrakAksesSearchTimer) clearTimeout(_kontrakAksesSearchTimer);
+    const box = document.getElementById('kontrakAksesSearchHasil');
+    if (q.length < 2) {
+      if (box) {
+        box.style.display = 'none';
+        box.innerHTML = '';
+      }
+      return;
+    }
+    _kontrakAksesSearchTimer = setTimeout(() => {
+      runKontrakAksesPegawaiSearch_(q);
+    }, 260);
+  });
+}
+
+async function runKontrakAksesPegawaiSearch_(query) {
+  const box = document.getElementById('kontrakAksesSearchHasil');
+  if (!box) return;
+  box.style.display = 'block';
+  box.innerHTML = '<div class="kontrak-override-empty">Mencari pegawai...</div>';
+  try {
+    const res = await rpc('cariPegawaiAksesKontrak', [SESSION.token, query]);
+    if (!res || !res.success) {
+      box.innerHTML = `<div class="kontrak-override-empty">${escapeHtml((res && res.message) || 'Gagal mencari pegawai.')}</div>`;
+      return;
+    }
+    const hasil = res.hasil || [];
+    if (hasil.length === 0) {
+      box.innerHTML = '<div class="kontrak-override-empty">Tidak ditemukan pegawai yang cocok dengan kata kunci tersebut.</div>';
+      return;
+    }
+    box.innerHTML = hasil.map(emp => renderKontrakOverrideRowHtml_(emp, true)).join('');
+  } catch (err) {
+    box.innerHTML = `<div class="kontrak-override-empty">Gagal mencari pegawai: ${escapeHtml(err.message || err)}</div>`;
+  }
+}
+
+function renderKontrakOverrideRowHtml_(emp, isSearchItem) {
+  const nipEsc = escapeHtml(emp.nip || '');
+  const namaEsc = escapeHtml(emp.nama || emp.nip || '-');
+  const unitEsc = escapeHtml(emp.unit_es_ii || '-');
+  const jenisEsc = escapeHtml(emp.jenis_pegawai || emp.jenis_peg || '-');
+  const statEsc = escapeHtml(emp.status_kepegawaian || '-');
+  const overrideMode = emp.override_mode || emp.individual_override || null;
+
+  const catPill = emp.category_allowed
+    ? '<span class="kontrak-override-pill pill-cat-on">Kategori: Aktif</span>'
+    : '<span class="kontrak-override-pill pill-cat-off">Kategori: Nonaktif</span>';
+
+  let effPill = '';
+  if (overrideMode === 'revoke') {
+    effPill = '<span class="kontrak-override-pill pill-revoke">Dicabut Individual (Tidak Memiliki Akses)</span>';
+  } else if (overrideMode === 'grant') {
+    effPill = '<span class="kontrak-override-pill pill-grant">Diberikan Individual (Memiliki Akses)</span>';
+  } else if (emp.effective_allowed) {
+    effPill = '<span class="kontrak-override-pill pill-grant">Memiliki Akses (dari Kategori)</span>';
+  } else {
+    effPill = '<span class="kontrak-override-pill pill-cat-off">Tidak Memiliki Akses</span>';
+  }
+
+  const encodedNip = encodeURIComponent(emp.nip || '');
+  const encodedNama = encodeURIComponent(emp.nama || emp.nip || '');
+  const btnGrant = overrideMode !== 'grant'
+    ? `<button type="button" class="btn btn-primary" onclick="setKontrakAksesIndividualOverride_(decodeURIComponent('${encodedNip}'), decodeURIComponent('${encodedNama}'), 'grant')">Berikan Akses</button>`
+    : '';
+  const btnRevoke = overrideMode !== 'revoke'
+    ? `<button type="button" class="btn btn-outline" style="border-color:rgba(220,38,38,0.45); color:#dc2626;" onclick="setKontrakAksesIndividualOverride_(decodeURIComponent('${encodedNip}'), decodeURIComponent('${encodedNama}'), 'revoke')">Cabut Akses</button>`
+    : '';
+  const btnReset = overrideMode
+    ? `<button type="button" class="btn btn-secondary" onclick="setKontrakAksesIndividualOverride_(decodeURIComponent('${encodedNip}'), decodeURIComponent('${encodedNama}'), 'inherit')">Ikut Kategori</button>`
+    : '';
+
+  const alasanNote = emp.alasan
+    ? `<div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">Catatan: ${escapeHtml(emp.alasan)}</div>`
+    : '';
+
+  return `
+    <div class="kontrak-override-row" data-override-nip="${nipEsc}">
+      <div class="kontrak-override-emp-main">
+        <div class="kontrak-override-emp-name">${namaEsc}</div>
+        <div class="kontrak-override-emp-meta">
+          <span><code>${nipEsc}</code></span>
+          <span>•</span>
+          <span>${unitEsc}</span>
+          <span>•</span>
+          <span>${jenisEsc}</span>
+          <span>•</span>
+          <span>${statEsc}</span>
+        </div>
+        <div class="kontrak-override-badges">
+          ${catPill}
+          ${effPill}
+        </div>
+        ${alasanNote}
+      </div>
+      <div class="kontrak-override-actions">
+        ${btnGrant}
+        ${btnRevoke}
+        ${btnReset}
+      </div>
+    </div>
+  `;
+}
+
+async function loadKontrakAksesIndividualOverrides_() {
+  const listEl = document.getElementById('kontrakAksesOverrideList');
+  const badgeEl = document.getElementById('badgeKontrakOverrideCount');
+  if (!listEl) return;
+  listEl.innerHTML = '<div class="kontrak-override-empty">Memuat daftar pengecualian individual...</div>';
+  try {
+    const res = await rpc('getDaftarOverrideAksesKontrak', [SESSION.token]);
+    if (!res || !res.success) {
+      listEl.innerHTML = `<div class="kontrak-override-empty">${escapeHtml((res && res.message) || 'Gagal memuat daftar pengecualian.')}</div>`;
+      return;
+    }
+    _kontrakOverrideListCache = Array.isArray(res.daftar) ? res.daftar : [];
+    if (badgeEl) {
+      badgeEl.textContent = `${_kontrakOverrideListCache.length} Pengecualian`;
+      badgeEl.dataset.state = _kontrakOverrideListCache.length > 0 ? 'partial' : 'none';
+    }
+    renderKontrakAksesOverrideList_();
+  } catch (err) {
+    listEl.innerHTML = `<div class="kontrak-override-empty">Gagal memuat pengecualian: ${escapeHtml(err.message || err)}</div>`;
+  }
+}
+
+function setKontrakOverrideFilter_(filterKey) {
+  _kontrakOverrideFilter = filterKey || 'all';
+  document.querySelectorAll('.kontrak-override-filter-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-override-filter') === _kontrakOverrideFilter);
+  });
+  renderKontrakAksesOverrideList_();
+}
+
+function renderKontrakAksesOverrideList_() {
+  const listEl = document.getElementById('kontrakAksesOverrideList');
+  if (!listEl) return;
+  const filtered = _kontrakOverrideListCache.filter(item => {
+    if (_kontrakOverrideFilter === 'revoke') return item.override_mode === 'revoke';
+    if (_kontrakOverrideFilter === 'grant') return item.override_mode === 'grant';
+    return true;
+  });
+  if (filtered.length === 0) {
+    listEl.innerHTML = '<div class="kontrak-override-empty">Belum ada pengecualian akses individual untuk filter ini. Gunakan kolom pencarian di atas untuk mencari nama pegawai.</div>';
+    return;
+  }
+  listEl.innerHTML = filtered.map(item => renderKontrakOverrideRowHtml_(item, false)).join('');
+}
+
+async function setKontrakAksesIndividualOverride_(nip, nama, mode) {
+  try {
+    const res = await rpc('aturAksesKontrakIndividual', [SESSION.token, nip, mode, '']);
+    if (!res || !res.success) {
+      showToast('error', (res && res.message) || 'Gagal memperbarui pengecualian akses individual.');
+      return;
+    }
+    invalidateKontrakMenuAksesCache_();
+    showToast('success', res.message || `Akses individual untuk ${nama} berhasil diperbarui.`);
+    await loadKontrakAksesIndividualOverrides_();
+    const searchEl = document.getElementById('kontrakAksesPegawaiSearch');
+    if (searchEl && searchEl.value.trim().length >= 2) {
+      await runKontrakAksesPegawaiSearch_(searchEl.value.trim());
+    }
+  } catch (err) {
+    showToast('error', 'Gagal memperbarui pengecualian akses: ' + (err.message || err));
+  }
 }
 
 function updateJenisUsulanAdminBadge_(pembaruanAktif, baruAktif) {
@@ -13474,6 +13829,7 @@ async function initKontrakViewForUser(requestedAction = null, options = {}) {
       const isAtasan = !!resAkses.isAtasanLangsung;
       const countAtasan = resAkses.countUsulanAtasan || 0;
       const isKontrak = !!resAkses.isKontrak;
+      const canUseMandiri = Boolean(resAkses.eligible && resAkses.diizinkan);
 
       if (btnAtasan) {
         if (isAtasan || isAdmin) {
@@ -13495,17 +13851,18 @@ async function initKontrakViewForUser(requestedAction = null, options = {}) {
 
       if (isAdmin) {
         // JIKA ADMIN / SUPERADMIN:
-        // Jika status kepegawaian admin itu sendiri adalah KONTRAK (isKontrak === true),
+        // Jika status kepegawaian admin itu sendiri adalah KONTRAK (isKontrak === true) dan tidak dicabut individual,
         // maka tab "Usulan Kontrak Saya" TETAP DITAMPILKAN agar admin bisa mengusulkan kontrak mandiri!
+        const adminCanSelfService = isKontrak && resAkses.individualOverride !== 'revoke';
         if (btnUserStatus) {
-          if (isKontrak) {
+          if (adminCanSelfService) {
             btnUserStatus.style.display = 'inline-block';
             btnUserStatus.textContent = 'Usulan Kontrak Saya';
           } else {
             btnUserStatus.style.display = 'none';
           }
         }
-        if (!preloadOnly && loadedAction === 'user-status' && !isKontrak) {
+        if (!preloadOnly && loadedAction === 'user-status' && !adminCanSelfService) {
           activateSectionSync('buat');
           loadedAction = 'buat';
         }
@@ -13520,9 +13877,8 @@ async function initKontrakViewForUser(requestedAction = null, options = {}) {
           loadedAction = 'user-status';
           loadUsulanKontrakSaya();
         }
-      } else if (isAtasan && !isKontrak) {
-        // ATASAN LANGSUNG BUKAN KONTRAK (Tetap / PNS):
-        // Usulan Kontrak Baru / Pembaruan untuk diri sendiri SEHARUSNYA TIDAK ADA
+      } else if (isAtasan && !canUseMandiri) {
+        // ATASAN LANGSUNG tanpa izin pengajuan kontrak mandiri (PNS/Tetap atau akses dicabut):
         if (btnUserStatus) btnUserStatus.style.display = 'none';
         if (userPropSec) userPropSec.style.display = 'none';
         if (!preloadOnly) {
@@ -13533,8 +13889,8 @@ async function initKontrakViewForUser(requestedAction = null, options = {}) {
             loadKontrakAtasanReviewList();
           }
         }
-      } else if (isKontrak) {
-        // Pegawai kontrak murni
+      } else if (canUseMandiri) {
+        // Pegawai dengan akses mandiri kontrak aktif (dari kategori atau pengecualian individual grant)
         if (btnUserStatus) {
           btnUserStatus.style.display = 'inline-block';
           btnUserStatus.textContent = 'Usulan Kontrak Saya';
@@ -13545,7 +13901,7 @@ async function initKontrakViewForUser(requestedAction = null, options = {}) {
           loadUsulanKontrakSaya();
         }
       } else {
-        // Bukan admin, bukan operator, bukan atasan, dan bukan pegawai kontrak
+        // Tidak memiliki akses mandiri kontrak (kategori nonaktif atau dicabut secara individual)
         if (btnUserStatus) btnUserStatus.style.display = 'none';
         if (userPropSec) userPropSec.style.display = 'none';
       }
@@ -27087,12 +27443,16 @@ function onDashboardStatusKepFilterChange(val) {
   _dashboardUtamaStatusKepFilter = val || 'all';
   if (_dashboardUtamaDataCache) {
     renderStatusKepPieChart(_dashboardUtamaDataCache, _dashboardUtamaStatusKepFilter);
+    renderKontrakCompositionSection(_dashboardUtamaDataCache, _dashboardUtamaStatusKepFilter);
   }
 }
+
+let _dashboardUtamaKontrakBarChartInstance = null;
 
 function renderDashboardUtamaPieCharts(data) {
   renderJenisPegPieChart(data);
   renderStatusKepPieChart(data, _dashboardUtamaStatusKepFilter);
+  renderKontrakCompositionSection(data, _dashboardUtamaStatusKepFilter);
 }
 
 function renderJenisPegPieChart(data) {
@@ -27243,6 +27603,11 @@ function renderStatusKepPieChart(data, filterKey) {
     'PPPK': { bg: 'rgba(16, 185, 129, 0.85)', border: '#047857' },
     'Pegawai Undip Non ASN': { bg: 'rgba(245, 158, 11, 0.85)', border: '#b45309' },
     'Tetap Non-PNS': { bg: 'rgba(245, 158, 11, 0.85)', border: '#b45309' },
+    'Kontrak Penuh Waktu': { bg: 'rgba(124, 58, 237, 0.85)', border: '#6d28d9' },
+    'Kontrak Paruh Waktu': { bg: 'rgba(168, 85, 247, 0.85)', border: '#7e22ce' },
+    'Tenaga Profesional': { bg: 'rgba(6, 182, 212, 0.85)', border: '#0e7490' },
+    'Tenaga Kontrak Penghargaan': { bg: 'rgba(244, 63, 94, 0.85)', border: '#be123c' },
+    'Kontrak (Lainnya)': { bg: 'rgba(139, 92, 246, 0.72)', border: '#5b21b6' },
     'Kontrak': { bg: 'rgba(139, 92, 246, 0.85)', border: '#6d28d9' },
     'Pegawai Mitra': { bg: 'rgba(236, 72, 153, 0.85)', border: '#be185d' },
     'Lainnya': { bg: 'rgba(100, 116, 139, 0.85)', border: '#475569' }
@@ -27314,6 +27679,180 @@ function renderStatusKepPieChart(data, filterKey) {
               const pct = total > 0 ? ((val / total) * 100).toFixed(1) : 0;
               return ` ${label}: ${val.toLocaleString('id-ID')} pegawai (${pct}%)`;
             }
+          }
+        }
+      }
+    }
+  });
+}
+
+function renderKontrakCompositionSection(data, filterKey) {
+  const canvas = document.getElementById('dashboardUtamaKontrakBarChart');
+  const tbody = document.getElementById('dashKontrakMatrixTableBody');
+  const badge = document.getElementById('dashTotalKontrakDetailBadge');
+  const noteEl = document.getElementById('dashKontrakUnclassifiedNote');
+  if (!canvas && !tbody) return;
+
+  const currentFilter = filterKey || _dashboardUtamaStatusKepFilter || 'all';
+  const statsContainer = (data && data.statusKepStats) || {};
+  const kd = statsContainer.kontrakDetail || {};
+  const categories = Array.isArray(kd.categories) && kd.categories.length
+    ? kd.categories
+    : ['Kontrak Penuh Waktu', 'Kontrak Paruh Waktu', 'Tenaga Profesional', 'Tenaga Kontrak Penghargaan'];
+
+  const dosenRow = (kd.matrix && kd.matrix.Dosen) || {};
+  const tendikRow = (kd.matrix && kd.matrix.Tendik) || {};
+  const dosenVals = categories.map(c => Number(dosenRow[c] || 0));
+  const tendikVals = categories.map(c => Number(tendikRow[c] || 0));
+  const dosenTotal = dosenVals.reduce((a, b) => a + b, 0);
+  const tendikTotal = tendikVals.reduce((a, b) => a + b, 0);
+  const colTotals = categories.map((_, idx) => dosenVals[idx] + tendikVals[idx]);
+  const grandTotal = dosenTotal + tendikTotal;
+
+  if (badge) {
+    const shownTotal = currentFilter === 'dosen' ? dosenTotal : (currentFilter === 'tendik' ? tendikTotal : grandTotal);
+    badge.textContent = `${shownTotal.toLocaleString('id-ID')} Pegawai Kontrak`;
+  }
+
+  if (tbody) {
+    const rowsHtml = [];
+    if (currentFilter === 'all' || currentFilter === 'dosen') {
+      rowsHtml.push(`
+        <tr>
+          <td><span class="dash-kontrak-jp-dot" style="background:#2563eb;"></span><strong>Dosen</strong></td>
+          <td class="num-col">${dosenVals[0].toLocaleString('id-ID')}</td>
+          <td class="num-col">${dosenVals[1].toLocaleString('id-ID')}</td>
+          <td class="num-col">${dosenVals[2].toLocaleString('id-ID')}</td>
+          <td class="num-col">${dosenVals[3].toLocaleString('id-ID')}</td>
+          <td class="num-col"><strong>${dosenTotal.toLocaleString('id-ID')}</strong></td>
+        </tr>
+      `);
+    }
+    if (currentFilter === 'all' || currentFilter === 'tendik') {
+      rowsHtml.push(`
+        <tr>
+          <td><span class="dash-kontrak-jp-dot" style="background:#10b981;"></span><strong>Tendik</strong></td>
+          <td class="num-col">${tendikVals[0].toLocaleString('id-ID')}</td>
+          <td class="num-col">${tendikVals[1].toLocaleString('id-ID')}</td>
+          <td class="num-col">${tendikVals[2].toLocaleString('id-ID')}</td>
+          <td class="num-col">${tendikVals[3].toLocaleString('id-ID')}</td>
+          <td class="num-col"><strong>${tendikTotal.toLocaleString('id-ID')}</strong></td>
+        </tr>
+      `);
+    }
+    if (currentFilter === 'all') {
+      rowsHtml.push(`
+        <tr class="dash-kontrak-total-row">
+          <td>Total Pegawai Kontrak</td>
+          <td class="num-col">${colTotals[0].toLocaleString('id-ID')}</td>
+          <td class="num-col">${colTotals[1].toLocaleString('id-ID')}</td>
+          <td class="num-col">${colTotals[2].toLocaleString('id-ID')}</td>
+          <td class="num-col">${colTotals[3].toLocaleString('id-ID')}</td>
+          <td class="num-col">${grandTotal.toLocaleString('id-ID')}</td>
+        </tr>
+      `);
+    }
+    tbody.innerHTML = rowsHtml.join('');
+  }
+
+  if (noteEl) {
+    const unclassTotal = Number(kd.unclassifiedTotal || 0);
+    if (unclassTotal > 0) {
+      noteEl.style.display = 'block';
+      noteEl.textContent = `Catatan: Terdapat ${unclassTotal.toLocaleString('id-ID')} data pegawai kontrak dengan label generik ("Kontrak") tanpa rincian sub-jenis di data utama maupun riwayat usulan.`;
+    } else {
+      noteEl.style.display = 'none';
+      noteEl.textContent = '';
+    }
+  }
+
+  if (!canvas || typeof Chart === 'undefined') return;
+  if (_dashboardUtamaKontrakBarChartInstance) {
+    _dashboardUtamaKontrakBarChartInstance.destroy();
+    _dashboardUtamaKontrakBarChartInstance = null;
+  }
+
+  const isDark = document.body.classList.contains('theme-dark');
+  const shortLabels = ['Penuh Waktu', 'Paruh Waktu', 'Tenaga Profesional', 'Kontrak Penghargaan'];
+  const datasets = [];
+  if (currentFilter === 'all' || currentFilter === 'dosen') {
+    datasets.push({
+      label: 'Dosen',
+      data: dosenVals,
+      backgroundColor: 'rgba(37, 99, 235, 0.84)',
+      borderColor: '#1d4ed8',
+      borderWidth: 1.5,
+      borderRadius: 6,
+      maxBarThickness: 36
+    });
+  }
+  if (currentFilter === 'all' || currentFilter === 'tendik') {
+    datasets.push({
+      label: 'Tenaga Kependidikan (Tendik)',
+      data: tendikVals,
+      backgroundColor: 'rgba(16, 185, 129, 0.84)',
+      borderColor: '#059669',
+      borderWidth: 1.5,
+      borderRadius: 6,
+      maxBarThickness: 36
+    });
+  }
+
+  const gridColor = isDark ? 'rgba(148, 163, 184, 0.14)' : 'rgba(148, 163, 184, 0.22)';
+  const tickColor = isDark ? '#cbd5e1' : '#475569';
+
+  _dashboardUtamaKontrakBarChartInstance = new Chart(canvas.getContext('2d'), {
+    type: 'bar',
+    data: {
+      labels: shortLabels,
+      datasets
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: {
+          position: 'top',
+          labels: {
+            color: tickColor,
+            usePointStyle: true,
+            padding: 14,
+            font: { size: 11.5, weight: '600' }
+          }
+        },
+        tooltip: {
+          backgroundColor: isDark ? 'rgba(15, 23, 42, 0.95)' : 'rgba(255, 255, 255, 0.96)',
+          titleColor: isDark ? '#ffffff' : '#0f172a',
+          bodyColor: isDark ? '#cbd5e1' : '#334155',
+          borderColor: isDark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(0, 0, 0, 0.1)',
+          borderWidth: 1,
+          padding: 10,
+          cornerRadius: 8,
+          callbacks: {
+            title: function(items) {
+              const idx = items && items[0] ? items[0].dataIndex : 0;
+              return categories[idx] || '';
+            },
+            label: function(context) {
+              const val = Number(context.raw || 0);
+              const pct = grandTotal > 0 ? ((val / grandTotal) * 100).toFixed(1) : '0.0';
+              return ` ${context.dataset.label}: ${val.toLocaleString('id-ID')} pegawai (${pct}%)`;
+            }
+          }
+        }
+      },
+      scales: {
+        x: {
+          grid: { display: false },
+          ticks: { color: tickColor, font: { size: 11, weight: '600' } }
+        },
+        y: {
+          beginAtZero: true,
+          grid: { color: gridColor },
+          ticks: {
+            color: tickColor,
+            precision: 0,
+            font: { size: 11 }
           }
         }
       }
@@ -28428,6 +28967,12 @@ window.loadDashboardUtamaData = loadDashboardUtamaData;
 window.renderDashboardUtamaStats = renderDashboardUtamaStats;
 window.renderDashboardUtamaBarChart = renderDashboardUtamaBarChart;
 window.renderDashboardUtamaPieCharts = renderDashboardUtamaPieCharts;
+window.renderKontrakCompositionSection = renderKontrakCompositionSection;
+window.tutupModalWajibGantiPassword = tutupModalWajibGantiPassword;
+window.lanjutKeGantiPasswordDariNotifikasi = lanjutKeGantiPasswordDariNotifikasi;
+window.loadKontrakAksesIndividualOverrides_ = loadKontrakAksesIndividualOverrides_;
+window.setKontrakOverrideFilter_ = setKontrakOverrideFilter_;
+window.setKontrakAksesIndividualOverride_ = setKontrakAksesIndividualOverride_;
 window.renderJenisPegPieChart = renderJenisPegPieChart;
 window.renderStatusKepPieChart = renderStatusKepPieChart;
 window.onDashboardStatusKepFilterChange = onDashboardStatusKepFilterChange;

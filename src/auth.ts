@@ -53,6 +53,9 @@ function normalizeUser(raw: Partial<SilayakaSessionUser> | undefined): SilayakaS
     role: String(raw?.role || "normal"),
     sub_role: raw?.sub_role ?? null,
     foto_url: raw?.foto_url ?? null,
+    must_change_password:
+      typeof raw?.must_change_password === "boolean" ? raw.must_change_password : undefined,
+    password_changed_at: raw?.password_changed_at ?? null,
   };
 }
 
@@ -156,6 +159,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         token.role = u.role;
         token.sub_role = u.sub_role;
         token.foto_url = u.foto_url;
+        token.must_change_password = u.must_change_password;
+        token.password_changed_at = u.password_changed_at ?? null;
         token.rpcToken = u.rpcToken;
         token.rememberMe = rememberMe;
         token.absExp = nowSec + (rememberMe ? REMEMBER_ME_TTL_SEC : DEFAULT_SESSION_TTL_SEC);
@@ -219,6 +224,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         role: String(token.role || "normal"),
         sub_role: (token.sub_role as string | null) ?? null,
         foto_url: (token.foto_url as string | null) ?? null,
+        must_change_password:
+          typeof token.must_change_password === "boolean"
+            ? token.must_change_password
+            : undefined,
+        password_changed_at: (token.password_changed_at as string | null) ?? null,
       };
       session.rpcToken = String(token.rpcToken || "");
       session.rememberMe = Boolean(token.rememberMe);
