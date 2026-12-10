@@ -2585,7 +2585,7 @@ describe("Kontrak Dosen Alur Tendik (Validasi Admin) & Stabilitas Tata Letak Hal
     assert.strictEqual(ctx._preservePageLayout, true);
     assert.strictEqual(ctx.alamat, "Jl. Tembalang Baru No. 10 RT 01 RW 02 Semarang");
     assert.strictEqual(ctx.unit_es_ii, "Fakultas Kedokteran Universitas Diponegoro");
-    assert.strictEqual(ctx.tmt_kontrak, "01 Januari 2026");
+    assert.strictEqual(ctx.tmt_kontrak, "02 Januari 2026");
     assert.strictEqual(ctx.tst_kontrak, "31 Desember 2026");
     assert.strictEqual(ctx.jangka_waktu_kontrak, "1 (satu) tahun");
   });
@@ -2631,7 +2631,7 @@ describe("Kontrak Dosen Alur Tendik (Validasi Admin) & Stabilitas Tata Letak Hal
 
     assert.ok(outXmlA.includes("Dr. dr. Fonny Josh, Sp.B.P.R.E."), "Placeholder 3-run harus terisi penuh");
     assert.ok(outXmlA.includes("Jl. Prof. Soedarto S.H. No. 123 Kel. Tembalang, Kec. Tembalang, Kota Semarang 50275"), "Newline alamat harus dirapikan satu baris");
-    assert.ok(outXmlA.includes("01 Januari 2026 s.d. 31 Desember 2026"));
+    assert.ok(outXmlA.includes("02 Januari 2026 s.d. 31 Desember 2026"));
     assert.ok(outXmlA.includes("Tembalang, Semarang, </w:t></w:r><w:r><w:t>50275"), "Kop 'Semarang, 50275' tidak boleh disisipi tanggal ganda");
     assert.ok(outXmlA.includes('<w:tblLayout w:type="fixed"/>'), "Tabel kontrak harus mengunci lebar kolom");
     assert.ok(outXmlA.includes("<w:cantSplit/>"), "Baris tabel kontrak harus memiliki cantSplit");

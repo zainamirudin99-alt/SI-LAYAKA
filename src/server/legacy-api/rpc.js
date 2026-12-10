@@ -9,13 +9,14 @@
  * ================================================================
  */
 
-let createClient, jwt, crypto, PizZip, Docxtemplater, jasCore;
+let createClient, jwt, crypto, PizZip, Docxtemplater, jasCore, kontrakEmail;
 try { ({ createClient } = require('@supabase/supabase-js')); } catch(e) { console.error('[rpc] Failed to load @supabase/supabase-js:', e.message); createClient = null; }
 try { jwt = require('jsonwebtoken'); } catch(e) { console.error('[rpc] Failed to load jsonwebtoken:', e.message); jwt = null; }
 try { crypto = require('crypto'); } catch(e) { console.error('[rpc] Failed to load crypto:', e.message); crypto = null; }
 try { PizZip = require('pizzip'); } catch(e) { console.error('[rpc] Failed to load pizzip:', e.message); PizZip = null; }
 try { Docxtemplater = require('docxtemplater'); } catch(e) { console.error('[rpc] Failed to load docxtemplater:', e.message); Docxtemplater = null; }
 try { jasCore = require('./jas-core'); } catch(e) { console.warn('[rpc] Failed to load jas-core:', e.message); jasCore = null; }
+try { kontrakEmail = require('./kontrak-email'); } catch(e) { console.warn('[rpc] Failed to load kontrak-email:', e.message); kontrakEmail = null; }
 
 function uuidv4() {
   if (crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
@@ -106,8 +107,31 @@ function isGdriveFolderUrl(url) {
   return s.includes('/drive/folders/') || (s.includes('/drive/u/') && s.includes('/folders/')) || s.includes('/folders/');
 }
 
-async function sendEmailNotificationSafe(toEmail, recipientName, subject, body) {
+async function sendEmailNotificationSafe(toEmail, recipientName, subject, body, htmlBody = '') {
   if (!toEmail || !String(toEmail).includes('@')) return;
+  const resendKey = String(process.env.RESEND_API_KEY || '').trim();
+  if (resendKey) {
+    try {
+      const fromAddr = String(process.env.EMAIL_FROM || 'SI-LAYAKA UNDIP <onboarding@resend.dev>').trim();
+      const resp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          from: fromAddr,
+          to: [String(toEmail).trim()],
+          subject,
+          text: body,
+          ...(htmlBody ? { html: htmlBody } : {})
+        })
+      });
+      if (resp && resp.ok) return;
+    } catch (err) {
+      console.warn('[sendEmailNotificationSafe] Resend error:', err.message);
+    }
+  }
   const gasUrl = process.env.GOOGLE_SCRIPT_URL;
   if (!gasUrl) return;
   try {
@@ -117,13 +141,116 @@ async function sendEmailNotificationSafe(toEmail, recipientName, subject, body) 
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         method: 'sendEmailNotification',
-        params: [toEmail, recipientName, subject, body],
+        params: htmlBody ? [toEmail, recipientName, subject, body, htmlBody] : [toEmail, recipientName, subject, body],
         remoteSession: { id: shortId, data: { email: toEmail, nama: recipientName, role: 'admin' } }
       })
     });
   } catch (err) {
     console.warn('[sendEmailNotificationSafe] Error:', err.message);
   }
+}
+
+async function sendUsulanKontrakEmailSafe(usulan, eventType, extraPayload = {}) {
+  if (!kontrakEmail || !usulan) return { sent: false, skipped: true, reason: 'unavailable' };
+  const toEmail = kontrakEmail.resolveKontrakApplicantEmail(usulan);
+  if (!toEmail) return { sent: false, skipped: true, reason: 'no_email' };
+  const fd = parseJsonObjectSafe(usulan.form_data);
+  const periodeStr = usulan.periode_kontrak || fd.periode_kontrak || '';
+  const payload = Object.assign({
+    usulanId: usulan.id || '',
+    nama: usulan.nama || fd.nama_lengkap || '',
+    nip: usulan.nip || fd.nip || '',
+    unit: usulan.unit || fd.unit_es_ii || '',
+    layanan: usulan.layanan || '',
+    sub_menu: usulan.sub_menu || '',
+    tahun: usulan.tahun || fd.tahun || fd.tahun_evaluasi || '',
+    periode_kontrak: periodeStr
+  }, extraPayload || {});
+  const idempotencyKey = `${eventType}:${usulan.id || toEmail}:${extraPayload.docKey || ''}:${extraPayload.catatan || ''}`;
+  return kontrakEmail.sendKontrakNotificationEmail({
+    toEmail,
+    recipientName: payload.nama,
+    eventType,
+    payload,
+    idempotencyKey
+  });
+}
+
+function getFirstWeekdayStartDayOfMonth(bulan, tahun) {
+  const m = parseInt(bulan, 10);
+  const y = parseInt(tahun, 10);
+  if (!Number.isInteger(m) || m < 1 || m > 12 || !Number.isInteger(y) || y < 1900 || y > 2200) {
+    return 1;
+  }
+  // 1 Januari selalu libur Tahun Baru -> mulai cek hari kerja (Senin-Jumat) dari tanggal 2 Januari
+  let day = (m === 1) ? 2 : 1;
+  const maxDay = new Date(y, m, 0).getDate();
+  while (day <= maxDay) {
+    const dow = new Date(y, m - 1, day).getDay(); // 0=Minggu, 6=Sabtu
+    if (dow !== 0 && dow !== 6) return day;
+    day += 1;
+  }
+  return 1;
+}
+
+function formatTmtKontrakIndonesia(bulan, tahun, opts = {}) {
+  const m = parseInt(bulan, 10);
+  const y = parseInt(tahun, 10);
+  if (!Number.isInteger(m) || m < 1 || m > 12 || !Number.isInteger(y) || y <= 0) return '';
+  const startDay = getFirstWeekdayStartDayOfMonth(m, y);
+  const dayStr = opts && opts.padDay ? String(startDay).padStart(2, '0') : String(startDay);
+  return `${dayStr} ${BULAN_ID[m - 1]} ${y}`;
+}
+
+function formatTstKontrakIndonesia(bulan, tahun, opts = {}) {
+  const m = parseInt(bulan, 10);
+  const y = parseInt(tahun, 10);
+  if (!Number.isInteger(m) || m < 1 || m > 12 || !Number.isInteger(y) || y <= 0) return '';
+  const lastDay = new Date(y, m, 0).getDate();
+  const dayStr = opts && opts.padDay ? String(lastDay).padStart(2, '0') : String(lastDay);
+  return `${dayStr} ${BULAN_ID[m - 1]} ${y}`;
+}
+
+function formatPeriodeKontrakRange(tmtBulan, tmtTahun, tstBulan, tstTahun, opts = {}) {
+  const tmtStr = formatTmtKontrakIndonesia(tmtBulan, tmtTahun, opts);
+  const tstStr = formatTstKontrakIndonesia(tstBulan, tstTahun, opts);
+  if (!tmtStr || !tstStr) return '';
+  return `${tmtStr} s.d ${tstStr}`;
+}
+
+function hasAllRequiredFinalBerkasApproved(usulan) {
+  if (!usulan) return false;
+  const fd = parseJsonObjectSafe(usulan.form_data);
+  const jab = String(fd.jabatan || usulan.jabatan || '');
+  const isDriver = /pengemudi|sopir|driver/i.test(jab);
+  const isMedis = /perawat|dokter|medis|apoteker|bidan/i.test(jab);
+  const checks = [
+    usulan.pas_foto_approved,
+    usulan.ktp_approved,
+    usulan.kk_approved,
+    usulan.ijazah_transkrip_approved,
+    usulan.keterangan_sehat_approved,
+    usulan.surat_pengantar_approved
+  ];
+  if (isDriver) checks.push(usulan.sim_ab_approved);
+  if (isMedis) checks.push(usulan.str_aktif_approved);
+  return checks.every(Boolean);
+}
+
+function getRejectedInitialAttachments(usulan) {
+  if (!usulan) return [];
+  const bData = parseJsonObjectSafe(usulan.berkas_kelengkapan_data);
+  const initNotes = (bData.lampiran_awal_catatan && typeof bData.lampiran_awal_catatan === 'object')
+    ? bData.lampiran_awal_catatan
+    : {};
+  const rejected = [];
+  for (const [key, reason] of Object.entries(initNotes)) {
+    const cleanReason = String(reason || '').trim();
+    if (cleanReason && !usulan[key + '_approved']) {
+      rejected.push({ key, reason: cleanReason });
+    }
+  }
+  return rejected;
 }
 
 async function parseGasResponse(response, contextName = 'GAS') {
@@ -14223,8 +14350,9 @@ const methods = {
       const semuaYangAda = LAMP_KEYS.filter(k => getLampiranUrl(data, k));
       const semuaApproved = semuaYangAda.every(k => data[k+'_approved']);
       // Bangun objek berkas_kelengkapan dari kolom data dan berkas_kelengkapan_data
-      const bData = data.berkas_kelengkapan_data || {};
-      const notes = bData.catatan || {};
+      const bData = parseJsonObjectSafe(data.berkas_kelengkapan_data);
+      const notes = (bData.catatan && typeof bData.catatan === 'object') ? bData.catatan : {};
+      const lampAwalNotes = (bData.lampiran_awal_catatan && typeof bData.lampiran_awal_catatan === 'object') ? bData.lampiran_awal_catatan : {};
       const makeItem = (key, urlCol, apprCol) => {
         const url = data[urlCol] || bData[urlCol] || bData[key] || '';
         const approved = Boolean(data[apprCol]);
@@ -14291,11 +14419,23 @@ const methods = {
         email: emailEmp,
         form_data: formDataEnriched,
         berkas_kelengkapan: berkasKelengkapanMap,
-        lampiran: LAMP_KEYS.map(k => ({
-          key: k,
-          url: getLampiranUrl(data, k),
-          approved: !!data[k+'_approved']
-        })).filter(l => l.url)
+        lampiran_awal_catatan: lampAwalNotes,
+        lampiran: LAMP_KEYS.map(k => {
+          const url = getLampiranUrl(data, k);
+          const approved = !!data[k + '_approved'];
+          const rejectionReason = String(lampAwalNotes[k] || '').trim();
+          let status = 'unuploaded';
+          if (approved) status = 'verified';
+          else if (rejectionReason) status = 'rejected';
+          else if (url) status = 'pending';
+          return {
+            key: k,
+            url,
+            approved,
+            status,
+            rejection_reason: rejectionReason
+          };
+        }).filter(l => l.url)
       });
 
       const callerRole = String(decoded?.role || 'normal').toLowerCase();
@@ -14561,17 +14701,37 @@ const methods = {
   },
 
   async approveUsulanKontrakAttachment(args) {
-    const [token, usulanId, lampKey, disetujui] = extractArgs(args);
+    const [token, usulanId, lampKey, disetujui, catatanRaw] = extractArgs(args);
     const decoded = requireRole(token, ['admin','super_admin']);
     const VALID_KEYS = ['ktp','kk','pas_foto','ijazah_transkrip','surat_pengantar','surat_lamaran','sim_ab','str_aktif','keterangan_sehat','hasil_kerja'];
     if (!VALID_KEYS.includes(lampKey)) return { success: false, message: 'Kunci lampiran tidak valid.' };
     const db = getDb();
-    const updateCol = {};
-    updateCol[lampKey + '_approved'] = !!disetujui;
+
+    const { data: beforeRow, error: fetchErr } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
+    if (fetchErr) throw fetchErr;
+    if (!beforeRow) return { success: false, message: 'Usulan tidak ditemukan.' };
+
+    const isApprove = Boolean(disetujui);
+    const cleanNote = isApprove ? '' : String(catatanRaw || '').trim();
+    const currentBData = parseJsonObjectSafe(beforeRow.berkas_kelengkapan_data);
+    const prevInitNotes = (currentBData.lampiran_awal_catatan && typeof currentBData.lampiran_awal_catatan === 'object')
+      ? Object.assign({}, currentBData.lampiran_awal_catatan)
+      : {};
+    prevInitNotes[lampKey] = isApprove ? '' : (cleanNote || 'Berkas lampiran awal tidak sesuai / kurang jelas. Mohon unggah ulang.');
+
+    const updateCol = {
+      [lampKey + '_approved']: isApprove,
+      berkas_kelengkapan_data: Object.assign({}, currentBData, {
+        lampiran_awal_catatan: prevInitNotes,
+        updated_at: new Date().toISOString()
+      })
+    };
     const { error } = await db.from('usulan_kontrak').update(updateCol).eq('id', usulanId);
     if (error) throw error;
+
     // Check if all available lamps are now approved -> update status (hanya untuk alur non-bertahap agar tidak menimpa status evaluasi/validasi atasan & admin)
     const { data: row } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
+    let becameReadyToGenerate = false;
     if (row) {
       const valAlurDosenAtt = await getSystemSetting('ALUR_DOSEN_SEPERTI_TENDIK', 'false').catch(() => 'false');
       const isStagedRow = isUsulanKontrakAlurBertahap(row, valAlurDosenAtt === 'true' || valAlurDosenAtt === true);
@@ -14580,12 +14740,85 @@ const methods = {
         const allApproved = presentKeys.every(k => row[k+'_approved']);
         if (allApproved && row.status === 'Diajukan') {
           await db.from('usulan_kontrak').update({ status: 'Disetujui', diproses_oleh_nip: decoded.nip }).eq('id', usulanId);
+          becameReadyToGenerate = true;
         } else if (!allApproved && (row.status === 'Disetujui' || row.status === 'Selesai')) {
           await db.from('usulan_kontrak').update({ status: 'Diajukan' }).eq('id', usulanId);
         }
+      } else if (isApprove && row.status === 'validated_by_admin') {
+        const hadRejectedBefore = getRejectedInitialAttachments(beforeRow).length > 0;
+        const stillRejected = getRejectedInitialAttachments(row).length > 0;
+        if (hadRejectedBefore && !stillRejected && hasAllRequiredFinalBerkasApproved(row)) {
+          becameReadyToGenerate = true;
+        }
+      }
+
+      if (!isApprove) {
+        sendUsulanKontrakEmailSafe(row, 'file_rejected', {
+          isLampiranAwal: true,
+          docKey: lampKey,
+          catatan: prevInitNotes[lampKey]
+        }).catch(e => console.warn('[Email Lampiran Awal Rejected] Notice:', e.message));
+      } else if (becameReadyToGenerate) {
+        sendUsulanKontrakEmailSafe(row, 'ready_to_generate').catch(e => console.warn('[Email Siap Generate] Notice:', e.message));
       }
     }
-    return { success: true, message: disetujui ? 'Lampiran disetujui.' : 'Persetujuan lampiran dibatalkan.' };
+    return {
+      success: true,
+      message: isApprove
+        ? 'Lampiran awal disetujui.'
+        : 'Lampiran awal ditolak. Notifikasi unggah ulang telah dikirim ke pengusul.'
+    };
+  },
+
+  async reuploadLampiranAwalKontrak(args) {
+    const [token, usulanId, lampKey, newUrlRaw] = extractArgs(args);
+    const decoded = verifyToken(token);
+    const VALID_KEYS = ['ktp','kk','pas_foto','ijazah_transkrip','surat_pengantar','surat_lamaran','sim_ab','str_aktif','keterangan_sehat','hasil_kerja'];
+    if (!usulanId) return { success: false, message: 'ID usulan wajib diisi.' };
+    if (!VALID_KEYS.includes(lampKey)) return { success: false, message: 'Kunci lampiran tidak valid.' };
+
+    const cleanUrl = String(newUrlRaw || '').trim();
+    if (!cleanUrl) return { success: false, message: 'Tautan file Google Drive wajib diisi.' };
+    if (isGdriveFolderUrl(cleanUrl)) {
+      return { success: false, message: 'Tautan berkas harus langsung menuju ke FILE Google Drive, bukan tautan FOLDER.' };
+    }
+
+    const db = getDb();
+    const { data: usulan, error: fErr } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
+    if (fErr) throw fErr;
+    if (!usulan) return { success: false, message: 'Usulan tidak ditemukan.' };
+
+    const aksesCheck = await assertKontrakMandiriSelfServiceAllowed(db, decoded, usulan.nip);
+    if (!aksesCheck.allowed) {
+      return { success: false, message: aksesCheck.message };
+    }
+
+    if (String(usulan.nip || '').trim() !== String(decoded.nip || '').trim() && !['admin', 'super_admin'].includes(decoded.role)) {
+      return { success: false, message: 'Anda tidak berwenang memperbarui lampiran untuk usulan ini.' };
+    }
+
+    const currentBData = parseJsonObjectSafe(usulan.berkas_kelengkapan_data);
+    const prevInitNotes = (currentBData.lampiran_awal_catatan && typeof currentBData.lampiran_awal_catatan === 'object')
+      ? Object.assign({}, currentBData.lampiran_awal_catatan)
+      : {};
+    prevInitNotes[lampKey] = '';
+
+    const updateFields = {
+      [lampKey + '_url']: cleanUrl,
+      [lampKey + '_approved']: false,
+      berkas_kelengkapan_data: Object.assign({}, currentBData, {
+        lampiran_awal_catatan: prevInitNotes,
+        lampiran_awal_reuploaded_at: new Date().toISOString()
+      })
+    };
+
+    const { error: uErr } = await db.from('usulan_kontrak').update(updateFields).eq('id', usulanId);
+    if (uErr) throw uErr;
+
+    return {
+      success: true,
+      message: 'Lampiran awal berhasil diunggah ulang dan menunggu verifikasi ulang Admin.'
+    };
   },
 
   async approveAllUsulanKontrakAttachments(args) {
@@ -14593,23 +14826,56 @@ const methods = {
     const decoded = requireRole(token, ['admin','super_admin']);
     if (!usulanId) return { success: false, message: 'ID usulan wajib diisi.' };
     const db = getDb();
-    const updateObj = {
-      status: 'Disetujui',
-      diproses_oleh_nip: decoded.nip,
-      ktp_approved: true,
-      kk_approved: true,
-      pas_foto_approved: true,
-      ijazah_transkrip_approved: true,
-      surat_pengantar_approved: true,
-      surat_lamaran_approved: true,
-      sim_ab_approved: true,
-      str_aktif_approved: true,
-      keterangan_sehat_approved: true,
-      hasil_kerja_approved: true
-    };
+    const { data: existingRow } = await db.from('usulan_kontrak').select('*').eq('id', usulanId).maybeSingle();
+    const valAlurDosenAll = await getSystemSetting('ALUR_DOSEN_SEPERTI_TENDIK', 'false').catch(() => 'false');
+    const isStagedRow = existingRow ? isUsulanKontrakAlurBertahap(existingRow, valAlurDosenAll === 'true' || valAlurDosenAll === true) : false;
+    const currentBData = parseJsonObjectSafe(existingRow && existingRow.berkas_kelengkapan_data);
+    const cleanedBData = Object.assign({}, currentBData, {
+      lampiran_awal_catatan: {},
+      updated_at: new Date().toISOString()
+    });
+
+    const updateObj = isStagedRow
+      ? {
+          diproses_oleh_nip: decoded.nip,
+          surat_lamaran_approved: true,
+          hasil_kerja_approved: true,
+          berkas_kelengkapan_data: cleanedBData
+        }
+      : {
+          status: 'Disetujui',
+          diproses_oleh_nip: decoded.nip,
+          ktp_approved: true,
+          kk_approved: true,
+          pas_foto_approved: true,
+          ijazah_transkrip_approved: true,
+          surat_pengantar_approved: true,
+          surat_lamaran_approved: true,
+          sim_ab_approved: true,
+          str_aktif_approved: true,
+          keterangan_sehat_approved: true,
+          hasil_kerja_approved: true,
+          berkas_kelengkapan_data: cleanedBData
+        };
+
     const { error } = await db.from('usulan_kontrak').update(updateObj).eq('id', usulanId);
     if (error) throw error;
-    return { success: true, message: 'Semua lampiran dan usulan berhasil disetujui.' };
+
+    if (existingRow) {
+      const mergedRow = Object.assign({}, existingRow, updateObj);
+      if (!isStagedRow && existingRow.status !== 'Disetujui' && existingRow.status !== 'Selesai') {
+        sendUsulanKontrakEmailSafe(mergedRow, 'ready_to_generate').catch(e => console.warn('[Email Siap Generate] Notice:', e.message));
+      } else if (isStagedRow && existingRow.status === 'validated_by_admin' && getRejectedInitialAttachments(existingRow).length > 0 && hasAllRequiredFinalBerkasApproved(mergedRow)) {
+        sendUsulanKontrakEmailSafe(mergedRow, 'ready_to_generate').catch(e => console.warn('[Email Siap Generate] Notice:', e.message));
+      }
+    }
+
+    return {
+      success: true,
+      message: isStagedRow
+        ? 'Semua lampiran awal berhasil disetujui.'
+        : 'Semua lampiran dan usulan berhasil disetujui.'
+    };
   },
 
   async rejectUsulanKontrak(args) {
@@ -14683,6 +14949,7 @@ const methods = {
     }).eq('id', usulanId);
 
     if (updateErr) throw updateErr;
+    sendUsulanKontrakEmailSafe(usulan, 'koreksi_atasan', { catatan }).catch(e => console.warn('[Email Koreksi] Notice:', e.message));
     return { success: true, message: 'Usulan berhasil dikembalikan ke pegawai untuk dikoreksi.' };
   },
 
@@ -14710,7 +14977,8 @@ const methods = {
     const evaluasiDataObj = parseJsonObjectSafe(data.evaluasi_data);
     const skpDataObj = parseJsonObjectSafe(data.skp_data);
     const berkasDataObj = parseJsonObjectSafe(data.berkas_kelengkapan_data);
-    const notes = berkasDataObj.catatan || {};
+    const notes = (berkasDataObj.catatan && typeof berkasDataObj.catatan === 'object') ? berkasDataObj.catatan : {};
+    const lampAwalNotes = (berkasDataObj.lampiran_awal_catatan && typeof berkasDataObj.lampiran_awal_catatan === 'object') ? berkasDataObj.lampiran_awal_catatan : {};
     const makeKelItem = (key, urlCol, apprCol) => {
       const url = data[urlCol] || berkasDataObj[urlCol] || berkasDataObj[key] || '';
       const approved = Boolean(data[apprCol]);
@@ -14746,6 +15014,7 @@ const methods = {
         periode_kontrak: data.periode_kontrak || formDataObj.periode_kontrak || '',
         nomor_surat: data.nomor_surat || formDataObj.nomor_surat || formDataObj.nomor_perjanjian || '',
         berkas_kelengkapan: berkasKelengkapanMap,
+        lampiran_awal_catatan: lampAwalNotes,
         alur_dosen_tendik_aktif: alurDosenAktif,
         is_alur_bertahap: isUsulanKontrakAlurBertahap(normalizedRow, alurDosenAktif),
         has_atasan_evaluasi_or_skp: hasUsulanAtasanEvaluasiOrSkp(normalizedRow)
@@ -14758,7 +15027,6 @@ const methods = {
     requireRole(token, ['admin','super_admin']);
     if (!usulanId) return { success: false, message: 'ID usulan wajib diisi.' };
     const db = getDb();
-    const val = String(periodeKontrak || '').trim();
     
     let tmtBulan = '', tmtTahun = '', tstBulan = '', tstTahun = '';
     if (typeof arg3 === 'object' && arg3 !== null) {
@@ -14772,6 +15040,11 @@ const methods = {
       tstBulan = arg5 || '';
       tstTahun = arg6 || '';
     }
+
+    const computedPeriode = (tmtBulan && tmtTahun && tstBulan && tstTahun)
+      ? formatPeriodeKontrakRange(tmtBulan, tmtTahun, tstBulan, tstTahun)
+      : '';
+    const val = computedPeriode || String(periodeKontrak || '').trim();
 
     const { data: row } = await db.from('usulan_kontrak').select('form_data').eq('id', usulanId).maybeSingle();
     const updatedFormData = Object.assign({}, (row && row.form_data) || {}, {
@@ -14793,7 +15066,7 @@ const methods = {
     } catch (e) {
       await db.from('usulan_kontrak').update({ form_data: updatedFormData }).eq('id', usulanId);
     }
-    return { success: true, message: 'Periode kontrak berhasil disimpan.' };
+    return { success: true, message: 'Periode kontrak berhasil disimpan.', periode_kontrak: val };
   },
 
   async searchAtasanLangsung(args) {
@@ -15217,6 +15490,7 @@ const methods = {
       atasan_nama: atasanNama,
       status: 'submitted_to_atasan',
       form_data: Object.assign({}, form_data || {}, {
+        email: String(email || form_data?.email || emp?.email || '').trim(),
         tahun: targetTahun,
         tahun_evaluasi: targetTahun,
         atasan_nip: atasanNip,
@@ -16793,14 +17067,9 @@ const methods = {
 
     const labelPegawaiVal = (usulan.layanan === 'Kontrak Dosen') ? 'Dosen' : 'Tenaga Kependidikan';
 
-    // Send email notification to user if validated_by_admin
-    if (targetStatus === 'validated_by_admin' && usulan.email) {
-      sendEmailNotificationSafe(
-        usulan.email,
-        usulan.nama,
-        `Pemberitahuan Kelayakan Pembaruan Kontrak ${labelPegawaiVal} - SI-LAYAKA`,
-        `Yth. Sdr/i ${usulan.nama},\n\nSelamat! Saudara dinyatakan memenuhi syarat untuk pembaruan kontrak.\nSilakan login ke aplikasi SI-LAYAKA untuk melengkapi berkas persyaratan akhir (KTP, Kartu Keluarga, Ijazah & Transkrip, Surat Keterangan Sehat, dan Surat Pengantar Unit).\n\nTerima kasih,\nBagian Kepegawaian (SI-LAYAKA)`
-      ).catch(e => console.warn('[Email Notif] Notice:', e.message));
+    // Send styled HTML email notification to user if validated_by_admin (tampilan selaras notifikasi aplikasi)
+    if (targetStatus === 'validated_by_admin') {
+      sendUsulanKontrakEmailSafe(usulan, 'validated_by_admin').catch(e => console.warn('[Email Notif] Notice:', e.message));
     }
 
     return {
@@ -16862,7 +17131,18 @@ const methods = {
       if (!pengantarUrl) return { success: false, message: 'Link Google Drive Surat Pengantar Pimpinan Unit wajib diisi.' };
     }
 
-    const currentData = usulan.berkas_kelengkapan_data || {};
+    const currentData = parseJsonObjectSafe(usulan.berkas_kelengkapan_data);
+    const cleanedCatatan = (currentData.catatan && typeof currentData.catatan === 'object')
+      ? Object.assign({}, currentData.catatan)
+      : {};
+    const finalKeys = ['pas_foto', 'ktp', 'kk', 'ijazah_transkrip', 'keterangan_sehat', 'surat_pengantar', 'str_aktif', 'sim_ab'];
+    for (const k of finalKeys) {
+      const incoming = bp[k + '_url'] || bp[k];
+      if (incoming) {
+        cleanedCatatan[k] = '';
+      }
+    }
+
     const updateFields = {
       pas_foto_url: pasFotoUrl,
       ktp_url: ktpUrl,
@@ -16875,6 +17155,7 @@ const methods = {
       berkas_kelengkapan_submitted: true,
       berkas_kelengkapan_status: 'submitted',
       berkas_kelengkapan_data: Object.assign({}, currentData, bp, {
+        catatan: cleanedCatatan,
         submitted_at: new Date().toISOString()
       })
     };
@@ -16919,9 +17200,13 @@ const methods = {
 
     const fieldApproved = `${berkasKey}_approved`;
     const isApproved = Boolean(approved);
-    const currentData = usulan.berkas_kelengkapan_data || {};
-    const itemNotes = currentData.catatan || {};
-    if (catatan !== undefined) {
+    const currentData = parseJsonObjectSafe(usulan.berkas_kelengkapan_data);
+    const itemNotes = (currentData.catatan && typeof currentData.catatan === 'object')
+      ? Object.assign({}, currentData.catatan)
+      : {};
+    if (isApproved) {
+      itemNotes[berkasKey] = '';
+    } else if (catatan !== undefined) {
       itemNotes[berkasKey] = String(catatan || '').trim();
     }
 
@@ -16933,22 +17218,9 @@ const methods = {
       })
     };
 
-    const isDriver = /pengemudi|sopir|driver/i.test(usulan.form_data?.jabatan || usulan.jabatan || '');
-    const isMedis = /perawat|dokter|medis|apoteker|bidan/i.test(usulan.form_data?.jabatan || usulan.jabatan || '');
-
+    const wasAllApprovedBefore = hasAllRequiredFinalBerkasApproved(usulan);
     const state = Object.assign({}, usulan, updateFields);
-    const reqChecks = [
-      state.pas_foto_approved,
-      state.ktp_approved,
-      state.kk_approved,
-      state.ijazah_transkrip_approved,
-      state.keterangan_sehat_approved,
-      state.surat_pengantar_approved
-    ];
-    if (isDriver) reqChecks.push(state.sim_ab_approved);
-    if (isMedis) reqChecks.push(state.str_aktif_approved);
-
-    const allApproved = reqChecks.every(Boolean);
+    const allApproved = hasAllRequiredFinalBerkasApproved(state);
     if (allApproved) {
       updateFields.berkas_kelengkapan_status = 'all_approved';
     } else if (!isApproved) {
@@ -16959,6 +17231,17 @@ const methods = {
 
     const { error: updErr } = await db.from('usulan_kontrak').update(updateFields).eq('id', usulanId);
     if (updErr) throw updErr;
+
+    // Kirim notifikasi email ke pengusul: (1) jika berkas ditolak/tidak cocok, atau (2) jika seluruh berkas baru saja lengkap & siap generate perjanjian kerja
+    if (!isApproved) {
+      sendUsulanKontrakEmailSafe(state, 'file_rejected', {
+        isLampiranAwal: false,
+        docKey: berkasKey,
+        catatan: itemNotes[berkasKey] || ''
+      }).catch(e => console.warn('[Email Berkas Final Rejected] Notice:', e.message));
+    } else if (allApproved && !wasAllApprovedBefore && getRejectedInitialAttachments(state).length === 0) {
+      sendUsulanKontrakEmailSafe(state, 'ready_to_generate').catch(e => console.warn('[Email Siap Generate] Notice:', e.message));
+    }
 
     return {
       success: true,
@@ -17059,6 +17342,11 @@ const methods = {
       if (!reqChecks.every(Boolean)) {
         return { success: false, message: 'Dokumen Perjanjian Kerja belum dapat dibuat. Seluruh berkas kelengkapan (Pas Foto, KTP, KK, Ijazah, Surat Sehat, Surat Pengantar) wajib disetujui terlebih dahulu oleh Admin.' };
       }
+      const rejectedInit = getRejectedInitialAttachments(usulan);
+      if (rejectedInit.length > 0) {
+        const labels = rejectedInit.map(r => (kontrakEmail ? kontrakEmail.getKontrakDocLabel(r.key) : r.key)).join(', ');
+        return { success: false, message: `Dokumen Perjanjian Kerja belum dapat dibuat. Mohon unggah ulang lampiran awal yang ditolak oleh Admin (${labels}) dan tunggu persetujuan ulang.` };
+      }
     }
 
     // Call existing generateKontrakFromUsulanVercel
@@ -17119,6 +17407,11 @@ const methods = {
 
       if (!reqChecks.every(Boolean)) {
         return { success: false, message: 'Dokumen Perjanjian Kerja belum dapat dibuat. Seluruh berkas kelengkapan (Pas Foto, KTP, KK, Ijazah, Surat Sehat, Surat Pengantar) wajib disetujui terlebih dahulu oleh Admin.' };
+      }
+      const rejectedInit = getRejectedInitialAttachments(usulan);
+      if (rejectedInit.length > 0) {
+        const labels = rejectedInit.map(r => (kontrakEmail ? kontrakEmail.getKontrakDocLabel(r.key) : r.key)).join(', ');
+        return { success: false, message: `Dokumen Perjanjian Kerja belum dapat dibuat. Mohon unggah ulang lampiran awal yang ditolak oleh Admin (${labels}) dan tunggu persetujuan ulang.` };
       }
     }
 
@@ -19613,12 +19906,16 @@ function buildKontrakDataContext(usulan, formData, employee) {
   const st = parseInt(fd.tst_tahun, 10) || 0;
 
   const tmtKontrakVal = (tb >= 1 && tb <= 12 && tt > 0)
-    ? `01 ${BULAN_ID[tb - 1]} ${tt}`
+    ? formatTmtKontrakIndonesia(tb, tt, { padDay: true })
     : sanitizeKontrakSingleLine(fd.tmt_kontrak);
 
   const tstKontrakVal = (sb >= 1 && sb <= 12 && st > 0)
-    ? `${String(new Date(st, sb, 0).getDate()).padStart(2, '0')} ${BULAN_ID[sb - 1]} ${st}`
+    ? formatTstKontrakIndonesia(sb, st, { padDay: true })
     : sanitizeKontrakSingleLine(fd.tst_kontrak);
+
+  const periodeKontrakVal = (tb >= 1 && tb <= 12 && tt > 0 && sb >= 1 && sb <= 12 && st > 0)
+    ? formatPeriodeKontrakRange(tb, tt, sb, st)
+    : sanitizeKontrakSingleLine((usulan && usulan.periode_kontrak) || fd.periode_kontrak);
 
   const selisihBulan = (tb >= 1 && tb <= 12 && tt > 0 && sb >= 1 && sb <= 12 && st > 0)
     ? Math.max(0, (st - tt) * 12 + (sb - tb) + 1)
@@ -19680,6 +19977,8 @@ function buildKontrakDataContext(usulan, formData, employee) {
     TMT_KONTRAK: tmtKontrakVal,
     tst_kontrak: tstKontrakVal,
     TST_KONTRAK: tstKontrakVal,
+    periode_kontrak: periodeKontrakVal,
+    PERIODE_KONTRAK: periodeKontrakVal,
     jangka_waktu_kontrak: jangkaWaktuVal,
     JANGKA_WAKTU_KONTRAK: jangkaWaktuVal,
     jangka_waktu: jangkaWaktuVal,
@@ -20590,6 +20889,13 @@ module.exports._internals = {
   resolveEmployeeReviewMetaFromMap,
   fetchTanggalLahirMapByNips,
   resolveTanggalLahirFromMap,
+  getFirstWeekdayStartDayOfMonth,
+  formatTmtKontrakIndonesia,
+  formatTstKontrakIndonesia,
+  formatPeriodeKontrakRange,
+  getRejectedInitialAttachments,
+  hasAllRequiredFinalBerkasApproved,
+  sendUsulanKontrakEmailSafe,
   DASHBOARD_KONTRAK_CATEGORIES,
   KONTRAK_PENGHARGAAN_KEY,
   KONTRAK_PENGHARGAAN_DOSEN_KEY,

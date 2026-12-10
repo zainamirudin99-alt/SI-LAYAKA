@@ -13054,24 +13054,48 @@ function parsePeriodeKontrakString(str) {
   return { tmtBulan, tmtTahun, tstBulan, tstTahun };
 }
 
+function getKontrakFirstWeekdayStartDay_(bulan, tahun) {
+  const m = parseInt(bulan, 10);
+  const y = parseInt(tahun, 10);
+  if (!m || m < 1 || m > 12 || !y || y < 1900 || y > 2200) return 1;
+  // Tanggal 1 Januari selalu libur Tahun Baru -> mulai cari hari kerja pertama (Senin-Jumat) dari 2 Januari
+  let day = (m === 1) ? 2 : 1;
+  const maxDay = new Date(y, m, 0).getDate();
+  while (day <= maxDay) {
+    const dow = new Date(y, m - 1, day).getDay(); // 0=Minggu, 6=Sabtu
+    if (dow !== 0 && dow !== 6) return day;
+    day += 1;
+  }
+  return 1;
+}
+
+function formatKontrakPeriodeRange_(tmtB, tmtY, tstB, tstY) {
+  const tb = parseInt(tmtB, 10);
+  const ty = parseInt(tmtY, 10);
+  const sb = parseInt(tstB, 10);
+  const sy = parseInt(tstY, 10);
+  if (!tb || tb < 1 || tb > 12 || !ty || !sb || sb < 1 || sb > 12 || !sy) return '';
+  const BULAN_NAMES = [
+    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+  ];
+  const startDay = getKontrakFirstWeekdayStartDay_(tb, ty);
+  const endDay = new Date(sy, sb, 0).getDate();
+  return `${startDay} ${BULAN_NAMES[tb - 1]} ${ty} s.d ${endDay} ${BULAN_NAMES[sb - 1]} ${sy}`;
+}
+
 function updatePeriodePreviewAdmin(usulanId) {
   const tmtB = document.getElementById(`kontrakReview_tmtBulan_${usulanId}`)?.value;
   const tmtY = document.getElementById(`kontrakReview_tmtTahun_${usulanId}`)?.value;
   const tstB = document.getElementById(`kontrakReview_tstBulan_${usulanId}`)?.value;
   const tstY = document.getElementById(`kontrakReview_tstTahun_${usulanId}`)?.value;
 
-  const BULAN_NAMES = [
-    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
-  ];
-
   const prevEl = document.getElementById(`kontrakReview_periodePreview_${usulanId}`);
   if (!prevEl) return;
 
   if (tmtB && tmtY && tstB && tstY) {
-    const tmtBName = BULAN_NAMES[parseInt(tmtB, 10) - 1];
-    const tstBName = BULAN_NAMES[parseInt(tstB, 10) - 1];
-    prevEl.textContent = `Preview Terformat: 1 ${tmtBName} ${tmtY} s.d 31 ${tstBName} ${tstY}`;
+    const formattedRange = formatKontrakPeriodeRange_(tmtB, tmtY, tstB, tstY);
+    prevEl.textContent = `Preview Terformat: ${formattedRange}`;
     prevEl.style.color = '#0284c7';
   } else {
     prevEl.textContent = 'Pilih bulan & tahun TMT Mulai serta TST Selesai untuk melihat preview.';
@@ -13090,13 +13114,7 @@ async function saveKontrakPeriodeAdmin(usulanId) {
     return;
   }
 
-  const BULAN_NAMES = [
-    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
-  ];
-  const tmtBName = BULAN_NAMES[parseInt(tmtB, 10) - 1];
-  const tstBName = BULAN_NAMES[parseInt(tstB, 10) - 1];
-  const periodeStr = `1 ${tmtBName} ${tmtY} s.d 31 ${tstBName} ${tstY}`;
+  const periodeStr = formatKontrakPeriodeRange_(tmtB, tmtY, tstB, tstY);
 
   const payload = {
     tmt_bulan: tmtB,
@@ -13110,9 +13128,10 @@ async function saveKontrakPeriodeAdmin(usulanId) {
   try {
     const res = await rpc('updateUsulanKontrakPeriode', [SESSION.token, usulanId, periodeStr, payload]);
     if (res && res.success) {
+      const savedPeriode = res.periode_kontrak || periodeStr;
       showToast('success', res.message || 'Periode kontrak berhasil disimpan.');
       if (typeof CURRENT_KONTRAK_REVIEW_USULAN !== 'undefined' && CURRENT_KONTRAK_REVIEW_USULAN) {
-        CURRENT_KONTRAK_REVIEW_USULAN.periode_kontrak = periodeStr;
+        CURRENT_KONTRAK_REVIEW_USULAN.periode_kontrak = savedPeriode;
         CURRENT_KONTRAK_REVIEW_USULAN.tmt_bulan = tmtB;
         CURRENT_KONTRAK_REVIEW_USULAN.tmt_tahun = tmtY;
         CURRENT_KONTRAK_REVIEW_USULAN.tst_bulan = tstB;
@@ -15839,17 +15858,57 @@ async function submitSingleBerkasKelengkapan(usulanId, docKey, inputId) {
   }
 
   const cleanUrl = validateAndCleanGdriveFileUrl(rawUrl, docKey, true);
+  if (!cleanUrl) return;
   showToast('info', 'Mengunggah dan memperbarui berkas...');
 
   try {
     const res = await rpc('submitBerkasKelengkapanTendik', [SESSION.token, usulanId, { [docKey]: cleanUrl }]);
     if (res && res.success) {
       showToast('success', res.message || 'Berkas berhasil disimpan dan dikirim untuk verifikasi Admin.');
-      loadUsulanKontrakSaya();
+      loadUsulanKontrakSaya({ force: true });
     } else {
       showToast('error', res?.message || 'Gagal menyimpan berkas.');
     }
   } catch (err) {
+    showToast('error', err.message || err);
+  }
+}
+
+async function submitReuploadLampiranAwal(usulanId, lampKey, inputId, btnEl) {
+  const inputEl = document.getElementById(inputId);
+  const rawUrl = inputEl ? inputEl.value.trim() : '';
+  if (!rawUrl) {
+    showToast('error', 'Silakan masukkan tautan file Google Drive yang baru.');
+    if (inputEl) inputEl.focus();
+    return;
+  }
+
+  let cleanUrl = '';
+  try {
+    cleanUrl = validateAndCleanGdriveFileUrl(rawUrl, lampKey, true);
+  } catch (e) {
+    showToast('error', e.message || 'Format tautan Google Drive tidak valid.');
+    if (inputEl) inputEl.focus();
+    return;
+  }
+  if (!cleanUrl) {
+    if (inputEl) inputEl.focus();
+    return;
+  }
+
+  if (btnEl) setBtnLoading(btnEl, true, 'Mengunggah...');
+  showToast('info', 'Mengunggah ulang lampiran awal...');
+  try {
+    const res = await rpc('reuploadLampiranAwalKontrak', [SESSION.token, usulanId, lampKey, cleanUrl]);
+    if (btnEl) setBtnLoading(btnEl, false, 'Unggah Ulang');
+    if (res && res.success) {
+      showToast('success', res.message || 'Lampiran awal berhasil diunggah ulang.');
+      loadUsulanKontrakSaya({ force: true });
+    } else {
+      showToast('error', res?.message || 'Gagal mengunggah ulang lampiran awal.');
+    }
+  } catch (err) {
+    if (btnEl) setBtnLoading(btnEl, false, 'Unggah Ulang');
     showToast('error', err.message || err);
   }
 }
@@ -15919,7 +15978,7 @@ async function submitSemuaBerkasKelengkapan(usulanId) {
     if (res && res.success) {
       showToast('success', res.message || 'Seluruh berkas kelengkapan berhasil disimpan dan dikirim ke Admin.');
       if (typeof loadUsulanKontrakSaya === 'function') {
-        loadUsulanKontrakSaya();
+        loadUsulanKontrakSaya({ force: true });
       }
     } else {
       showToast('error', res?.message || 'Gagal mengirim berkas.');
@@ -16170,7 +16229,12 @@ function handleUsulanKontrakSayaResult(res) {
     }
 
     const isApprovedByAdmin = !isTidakDiperbarui && (st === 'validated_by_admin' || st === 'Disetujui' || st === 'Selesai' || st === 'contract_generated' || !!u.perjanjian_dibuat);
-    const canGenerateFinal = isApprovedByAdmin && (!isTendik || allKelengkapanApproved);
+    const lampAwalNotesUser = u.lampiran_awal_catatan || u.berkas_kelengkapan_data?.lampiran_awal_catatan || {};
+    const hasRejectedLampAwal = (u.lampiran || []).some(l => {
+      const rejReason = l.rejection_reason || lampAwalNotesUser[l.key] || '';
+      return !l.approved && String(rejReason).trim() !== '';
+    });
+    const canGenerateFinal = isApprovedByAdmin && (!isTendik || allKelengkapanApproved) && !hasRejectedLampAwal;
 
     if (isApprovedByAdmin) {
       let savedTmtBulan = normalizeMonth(u.tmt_bulan || fd.tmt_bulan);
@@ -16222,13 +16286,15 @@ function handleUsulanKontrakSayaResult(res) {
       const isAlreadySelesai = (u.status === 'Selesai' || u.status === 'contract_generated' || !!u.perjanjian_dibuat);
       const genBtnText = isAlreadySelesai ? 'Generate Ulang Dokumen Perjanjian Kerja' : 'Buat Dokumen Perjanjian Kerja Final';
 
-      const lockBannerHtml = (!canGenerateFinal && isTendik) ? `
+      const lockBannerHtml = (!canGenerateFinal && (isTendik || hasRejectedLampAwal)) ? `
         <div style="margin-top:20px; padding:16px 20px; background:#fffbeb; border:1px solid #fde68a; border-left:4px solid #f59e0b; border-radius:10px; color:#92400e; font-size:13.5px; line-height:1.6;">
           <strong style="font-size:14px; display:flex; align-items:center; gap:8px;">
             Penerbitan Dokumen Perjanjian Kerja Terkunci
           </strong>
           <div style="margin-top:4px;">
-            Penerbitan dokumen kontrak final hanya dapat diproses setelah <strong>seluruh Berkas Kelengkapan di atas berstatus Disetujui</strong> oleh Admin Kepegawaian. Silakan lengkapi berkas yang belum diunggah atau perbaiki berkas yang ditolak.
+            ${hasRejectedLampAwal
+              ? 'Terdapat <strong>Lampiran Awal yang ditolak oleh Admin</strong>. Mohon unggah ulang berkas bertanda merah di atas dan tunggu verifikasi ulang Admin.'
+              : 'Penerbitan dokumen kontrak final hanya dapat diproses setelah <strong>seluruh Berkas Kelengkapan di atas berstatus Disetujui</strong> oleh Admin Kepegawaian. Silakan lengkapi berkas yang belum diunggah atau perbaiki berkas yang ditolak.'}
           </div>
         </div>
       ` : '';
@@ -16403,15 +16469,59 @@ function handleUsulanKontrakSayaResult(res) {
       ${evaluasiInfoHtml}
       
       <h4 style="border-bottom:1px solid #eee; padding-bottom:6px; margin-bottom:10px;">Status Lampiran Usulan Awal</h4>
-      <div class="ce-dashboard-list" style="gap:8px;">
+      ${hasRejectedLampAwal ? `
+        <div style="background:#fef2f2; border:1px solid #fca5a5; border-left:4px solid #dc2626; border-radius:8px; padding:10px 14px; margin-bottom:12px; font-size:13px; color:#991b1b;">
+          <strong>Perlu Unggah Ulang Lampiran Awal:</strong> Terdapat berkas lampiran awal yang ditolak oleh Admin Kepegawaian. Silakan unggah ulang tautan file Google Drive yang benar pada berkas bertanda merah di bawah ini.
+        </div>
+      ` : ''}
+      <div class="ce-dashboard-list" style="gap:10px;">
         ${(u.lampiran || []).map(l => {
-          const label = String(l.key || '').replace(/_/g,' ').replace(/\b\w/g, c => c.toUpperCase());
-          const icon = l.approved ? `<span style="color:#16a34a; font-weight:bold;">Disetujui</span>` : `<span style="color:#d97706; font-weight:bold;">Menunggu Review</span>`;
-          const linkButton = l.url ? `<a href="${escapeHtml(l.url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none; color:#2563eb; font-size:12px; margin-left:8px; font-weight:600; display:inline-flex; align-items:center;">(Buka Link GDrive)</a>` : '';
+          const LAMP_LABEL_MAP = {
+            surat_lamaran: 'Surat Lamaran',
+            hasil_kerja: 'Hasil Kerja (Dokumentasi/PPT)',
+            pas_foto: 'Pas Foto Terbaru',
+            ktp: 'KTP',
+            kk: 'Kartu Keluarga (KK)',
+            ijazah_transkrip: 'Ijazah & Transkrip Terakhir',
+            surat_pengantar: 'Surat Pengantar Unit',
+            keterangan_sehat: 'Surat Keterangan Sehat',
+            sim_ab: 'SIM A/B (Pengemudi)',
+            str_aktif: 'STR Aktif (Medis)'
+          };
+          const label = LAMP_LABEL_MAP[l.key] || String(l.key || '').replace(/_/g,' ').replace(/\b\w/g, c => c.toUpperCase());
+          const rejReason = String(l.rejection_reason || lampAwalNotesUser[l.key] || '').trim();
+          const isAppr = !!l.approved;
+          const isRej = !isAppr && !!rejReason;
+          const badgeHtml = isAppr
+            ? '<span class="badge" style="background:#10b981; color:#fff; font-size:11.5px; padding:3px 9px; border-radius:6px; font-weight:700;">Disetujui Admin</span>'
+            : (isRej
+              ? '<span class="badge" style="background:#ef4444; color:#fff; font-size:11.5px; padding:3px 9px; border-radius:6px; font-weight:700;">Ditolak / Perlu Reupload</span>'
+              : '<span class="badge" style="background:#f59e0b; color:#fff; font-size:11.5px; padding:3px 9px; border-radius:6px; font-weight:600;">Menunggu Verifikasi Admin</span>');
+          const linkButton = l.url ? `<a href="${escapeHtml(l.url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none; color:#2563eb; font-size:12px; margin-left:8px; font-weight:600; display:inline-flex; align-items:center;">Buka File GDrive ↗</a>` : '';
+          if (isRej) {
+            const reuploadInputId = `lampiran_awal_reupload_${u.id}_${l.key}`;
+            return `
+              <div style="border:1.5px solid #fca5a5; border-radius:10px; padding:14px; background:var(--surface-alt);">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+                  <div><strong style="font-size:13.5px; color:var(--text);">${escapeHtml(label)}</strong> ${linkButton}</div>
+                  <div>${badgeHtml}</div>
+                </div>
+                <div style="background:#fef2f2; border:1px solid #fca5a5; border-radius:6px; padding:8px 12px; margin-bottom:10px; font-size:12.5px; color:#991b1b;">
+                  <strong>Catatan Penolakan / Perbaikan:</strong> ${escapeHtml(rejReason)}
+                  <div style="font-size:11.5px; margin-top:2px; color:#b91c1c;">Silakan unggah ulang tautan file Google Drive yang benar/jelas pada kolom di bawah.</div>
+                </div>
+                <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+                  <input type="url" id="${reuploadInputId}" class="field-input" style="flex:1; min-width:240px; font-size:12.5px;" placeholder="Tautan Google Drive baru (file langsung)..." value="${escapeHtml(l.url || '')}" />
+                  <button type="button" class="btn btn-primary kp-small-btn" style="padding:8px 16px; font-weight:700; font-size:12.5px;" onclick="submitReuploadLampiranAwal('${u.id}', '${l.key}', '${reuploadInputId}', this)">
+                    Unggah Ulang
+                  </button>
+                </div>
+              </div>`;
+          }
           return `
-            <div class="ce-dashboard-list-item" style="cursor:default; display:flex; justify-content:space-between; align-items:center; padding:10px 14px;">
-              <div>${escapeHtml(label)} ${linkButton}</div>
-              <div>${icon}</div>
+            <div class="ce-dashboard-list-item" style="cursor:default; display:flex; justify-content:space-between; align-items:center; padding:10px 14px; border-radius:10px; flex-wrap:wrap; gap:8px;">
+              <div><strong>${escapeHtml(label)}</strong> ${linkButton}</div>
+              <div>${badgeHtml}</div>
             </div>`;
         }).join('')}
       </div>
@@ -19553,6 +19663,7 @@ function renderKontrakReviewDetailContent_(u) {
     { key: 'hasil_kerja', label: 'Hasil Kerja (Dokumentasi/PPT)' }
   ];
 
+  const lampAwalNotes = u.lampiran_awal_catatan || u.berkas_kelengkapan_data?.lampiran_awal_catatan || {};
   const lampiranList = LAMP_DEFINITIONS.map(item => {
     let url = u[item.key + '_url'] || u.form_data?.[item.key + '_url'] || u.form_data?.[item.key] || u[item.key] || '';
     if (!url && item.key === 'ijazah_transkrip') {
@@ -19566,16 +19677,21 @@ function renderKontrakReviewDetailContent_(u) {
     }
     url = String(url || '').trim();
     const approved = !!u[item.key + '_approved'];
-    return { key: item.key, label: item.label, url, approved };
+    const rejection_reason = String(lampAwalNotes[item.key] || '').trim();
+    let status = 'unuploaded';
+    if (approved) status = 'verified';
+    else if (rejection_reason) status = 'rejected';
+    else if (url) status = 'pending';
+    return { key: item.key, label: item.label, url, approved, status, rejection_reason };
   });
 
   const presentList = lampiranList.filter(l => l.url !== '');
   const allApproved = presentList.length > 0 ? presentList.every(l => l.approved) : (u.status === 'Disetujui' || u.status === 'validated_by_admin');
 
-  const approveAllBtnHtml = (!allApproved && u.status !== 'Disetujui' && u.status !== 'validated_by_admin') ? `
-    <button type="button" class="btn btn-primary" style="background:#4caf50; border-color:#4caf50; font-weight:700; font-size:14px; padding:10px 18px;" onclick="approveAllUsulanKontrakAttachments('${u.id}')">
+  const approveAllBtnHtml = !allApproved ? `
+    <button type="button" class="btn btn-primary" style="background:#10b981; border-color:#10b981; font-weight:700; font-size:13px; padding:8px 16px;" onclick="approveAllUsulanKontrakAttachments('${u.id}')">
       Setujui Semua Lampiran Awal
-    </button>` : `<span class="badge" style="background:#4caf50; color:#fff; padding:6px 14px; font-size:13px; border-radius:6px; font-weight:bold;">Lampiran Awal Disetujui</span>`;
+    </button>` : `<span class="badge" style="background:#10b981; color:#fff; padding:6px 14px; font-size:13px; border-radius:6px; font-weight:bold;">Lampiran Awal Disetujui</span>`;
 
   let savedTmtBulan = u.tmt_bulan || u.form_data?.tmt_bulan || '';
   let savedTmtTahun = u.tmt_tahun || u.form_data?.tmt_tahun || '';
@@ -19634,7 +19750,7 @@ function renderKontrakReviewDetailContent_(u) {
         </div>
       </div>
       <div id="kontrakReview_periodePreview_${u.id}" style="font-size:12px; font-weight:600; color:#0284c7; margin-bottom:12px;">
-        ${(savedTmtBulan && savedTmtTahun && savedTstBulan && savedTstTahun) ? `Preview Terformat: 1 ${BULAN_NAMES[parseInt(savedTmtBulan, 10)-1]} ${savedTmtTahun} s.d 31 ${BULAN_NAMES[parseInt(savedTstBulan, 10)-1]} ${savedTstTahun}` : 'Pilih bulan & tahun TMT Mulai serta TST Selesai untuk melihat preview.'}
+        ${(savedTmtBulan && savedTmtTahun && savedTstBulan && savedTstTahun) ? `Preview Terformat: ${formatKontrakPeriodeRange_(savedTmtBulan, savedTmtTahun, savedTstBulan, savedTstTahun)}` : 'Pilih bulan & tahun TMT Mulai serta TST Selesai untuk melihat preview.'}
       </div>
       <div style="display:flex; justify-content:flex-end;">
         <button type="button" class="btn btn-primary" style="font-weight:600;" onclick="saveKontrakPeriodeAdmin('${u.id}')">Simpan Periode Kontrak</button>
@@ -19830,38 +19946,65 @@ function renderKontrakReviewDetailContent_(u) {
     ${tendikEvalCardHtml}
     ${adminKelengkapanHtml}
     
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-top:20px; margin-bottom:12px; flex-wrap:wrap; gap:10px;">
-      <h4 style="margin:0;">Persetujuan File Lampiran Pegawai (Awal)</h4>
-      <div>${approveAllBtnHtml}</div>
-    </div>
+    <div style="margin-top:24px; padding:18px; background:var(--surface); border:2px solid #2563eb; border-radius:10px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:10px;">
+        <div>
+          <h4 style="margin:0; color:#1d4ed8; font-size:16px;">Persetujuan File Lampiran Pegawai (Awal)</h4>
+          <div style="font-size:12.5px; color:var(--text-muted); margin-top:2px;">
+            Periksa dan setujui setiap lampiran awal pengusul di bawah ini satu per satu. Jika file buram/tidak cocok, klik Tolak (Reupload) agar pengusul mengunggah ulang dan menerima notifikasi email.
+          </div>
+        </div>
+        <div>${approveAllBtnHtml}</div>
+      </div>
 
-    <div class="ce-dashboard-list" style="margin-top:10px; gap:10px;">
-      ${lampiranList.map(l => {
-        const linkHtml = l.url 
-          ? `<a href="${escapeHtml(l.url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none; color:#1d4ed8; font-weight:600; font-size:14px; display:inline-flex; align-items:center; gap:6px;" title="Klik untuk membuka berkas Google Drive di tab baru">
-              <span>${escapeHtml(l.label)}</span>
-              <span style="font-size:12px; font-weight:700; color:#1d4ed8; background:#eff6ff; border:1px solid #bfdbfe; padding:2px 8px; border-radius:4px; display:inline-flex; align-items:center; gap:3px;">
-                Buka Link Google Drive
-              </span>
-            </a>`
-          : `<span style="color:#64748b; font-size:14px; font-weight:500;">${escapeHtml(l.label)}</span>`;
-        
-        const previewBtnHtml = l.url
-          ? `<button type="button" class="btn btn-outline" style="padding:3px 10px; font-size:12px;" onclick="openPreviewModal('${escapeHtml(l.url)}')">Preview</button>`
-          : `<span style="font-size:12px; color:#94a3b8; font-style:italic;">(Tidak diunggah)</span>`;
+      <div style="display:flex; flex-direction:column; gap:10px;">
+        ${lampiranList.map(l => {
+          const isAppr = l.approved === true || l.status === 'verified';
+          const isRej = l.status === 'rejected';
+          const isWait = !!l.url && !isAppr && !isRej;
 
-        return `
-          <div class="ce-dashboard-list-item" style="cursor:default; display:flex; justify-content:space-between; align-items:center; padding:12px 16px; background:var(--surface); border:1px solid #e2e8f0; border-radius:8px;">
-            <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
-              ${linkHtml}
-              ${previewBtnHtml}
-            </div>
-            <div style="display:flex; align-items:center; gap:8px;">
-              <input type="checkbox" onchange="toggleAttachmentApproval('${u.id}', '${l.key}', this.checked)" ${l.approved ? 'checked' : ''} style="width:20px; height:20px; cursor:pointer;" />
-              <span style="font-size:14px; font-weight:600; color:${l.approved ? '#4caf50' : '#64748b'};">${l.approved ? 'Disetujui' : 'Setujui'}</span>
-            </div>
-          </div>`;
-      }).join('')}
+          let stBadge = '<span class="badge" style="background:#94a3b8; color:#fff;">Belum Diunggah</span>';
+          if (isAppr) stBadge = '<span class="badge" style="background:#10b981; color:#fff; font-weight:700;">Disetujui</span>';
+          else if (isRej) stBadge = '<span class="badge" style="background:#ef4444; color:#fff; font-weight:700;">Ditolak (Minta Reupload)</span>';
+          else if (isWait) stBadge = '<span class="badge" style="background:#f59e0b; color:#fff; font-weight:600;">Menunggu Verifikasi Admin</span>';
+
+          return `
+            <div style="display:flex; justify-content:space-between; align-items:center; padding:12px 16px; background:var(--surface-alt); border:1px solid var(--border); border-radius:8px; flex-wrap:wrap; gap:12px;">
+              <div style="flex:1; min-width:240px;">
+                <div style="font-weight:700; font-size:13.5px; color:var(--text);">
+                  ${escapeHtml(l.label)}
+                </div>
+                ${l.url ? `
+                  <div style="margin-top:4px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <a href="${escapeHtml(l.url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none; color:#2563eb; font-size:12.5px; font-weight:600;">
+                      Buka File Google Drive
+                    </a>
+                    <button type="button" class="btn btn-outline kp-small-btn" style="padding:2px 10px; font-size:11.5px;" onclick="openPreviewModal('${escapeHtml(l.url)}')">
+                      Preview
+                    </button>
+                  </div>
+                ` : '<div style="font-size:12px; color:#94a3b8; font-style:italic; margin-top:2px;">Pegawai belum mengunggah berkas ini</div>'}
+                ${isRej && l.rejection_reason ? `
+                  <div style="font-size:11.5px; color:#b91c1c; margin-top:4px;">Alasan Penolakan: "${escapeHtml(l.rejection_reason)}"</div>
+                ` : ''}
+              </div>
+
+              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <div>${stBadge}</div>
+                ${l.url ? `
+                  <div style="display:flex; gap:6px;">
+                    <button type="button" class="btn btn-primary kp-small-btn" style="background:#10b981; border-color:#10b981; padding:5px 12px; font-size:12px;" onclick="approveLampiranAwalAdmin('${u.id}', '${l.key}', true)">
+                      Setujui
+                    </button>
+                    <button type="button" class="btn btn-outline kp-small-btn" style="color:#ef4444; border-color:#fca5a5; padding:5px 12px; font-size:12px;" onclick="approveLampiranAwalAdmin('${u.id}', '${l.key}', false)">
+                      Tolak (Reupload)
+                    </button>
+                  </div>
+                ` : ''}
+              </div>
+            </div>`;
+        }).join('')}
+      </div>
     </div>
 
     ${periodeInputHtml}
@@ -19974,18 +20117,46 @@ function backToKontrakReviewList() {
   viewKontrakReviewList(kontrakReviewSelectedUnit);
 }
 
+async function approveLampiranAwalAdmin(usulanId, lampKey, isApprove, catatan = '') {
+  if (!isApprove && !catatan) {
+    catatan = prompt('Masukkan alasan penolakan lampiran awal untuk diinfokan ke pengusul (misal: scan buram/file salah):');
+    if (catatan === null) return;
+    if (!catatan.trim()) {
+      showToast('error', 'Alasan penolakan lampiran awal wajib diisi.');
+      return;
+    }
+  }
+
+  showToast('info', isApprove ? 'Menyetujui lampiran awal...' : 'Menolak lampiran awal...');
+  try {
+    const res = await rpc('approveUsulanKontrakAttachment', [SESSION.token, usulanId, lampKey, isApprove, catatan]);
+    if (res && res.success) {
+      showToast('success', res.message || 'Status lampiran awal berhasil diperbarui.');
+      viewKontrakReviewDetail(usulanId);
+      return;
+    }
+    showToast('error', res?.message || 'Gagal memperbarui status lampiran awal.');
+  } catch (err) {
+    if (typeof google !== 'undefined' && google.script && google.script.run) {
+      google.script.run
+        .withSuccessHandler(res => {
+          if (res && res.success) {
+            showToast('success', res.message);
+            viewKontrakReviewDetail(usulanId);
+          } else {
+            showToast('error', res?.message || 'Gagal memproses persetujuan.');
+          }
+        })
+        .withFailureHandler(e => showToast('error', 'Gagal memproses persetujuan: ' + (e.message || e)))
+        .approveUsulanKontrakAttachment(SESSION.token, usulanId, lampKey, isApprove, catatan);
+    } else {
+      showToast('error', err.message || err);
+    }
+  }
+}
+
 function toggleAttachmentApproval(usulanId, lampKey, disetujui) {
-  google.script.run
-    .withSuccessHandler(res => {
-      if (res.success) {
-        showToast('success', res.message);
-        viewKontrakReviewDetail(usulanId);
-      } else {
-        showToast('error', res.message);
-      }
-    })
-    .withFailureHandler(err => showToast('error', 'Gagal memproses persetujuan: ' + (err.message || err)))
-    .approveUsulanKontrakAttachment(SESSION.token, usulanId, lampKey, disetujui);
+  approveLampiranAwalAdmin(usulanId, lampKey, disetujui);
 }
 
 function generateKontrakFromUsulanAdmin(usulanId) {
@@ -25312,7 +25483,7 @@ async function generateSkpTendikSelf(usulanId) {
         window.open(res.viewUrl, '_blank');
       }
       if (typeof loadUsulanKontrakSaya === 'function') {
-        loadUsulanKontrakSaya();
+        loadUsulanKontrakSaya({ force: true });
       }
     } else {
       showToast('error', res?.message || 'Gagal generate SKP.');
