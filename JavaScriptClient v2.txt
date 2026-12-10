@@ -18594,6 +18594,23 @@ function handleKontrakReviewSummarySuccess(res) {
       years.map(y => `<option value="${escapeHtml(y)}" ${String(currentVal) === String(y) ? 'selected' : ''}>Tahun ${escapeHtml(y)}</option>`).join('');
   }
 
+  // Populate filter status kepegawaian dropdown (pertahankan pilihan aktif)
+  const filterStatusKepSelect = document.getElementById('kontrakReviewFilterStatusKepegawaian');
+  if (filterStatusKepSelect) {
+    const currentStatusVal = filterStatusKepSelect.value || 'Semua';
+    const defaultStatuses = [
+      'Kontrak Penuh Waktu',
+      'Kontrak Paruh Waktu',
+      'Tenaga Profesional',
+      'Tenaga Kontrak Penghargaan'
+    ];
+    const statuses = Array.isArray(res.daftarStatusKepegawaian) && res.daftarStatusKepegawaian.length
+      ? res.daftarStatusKepegawaian
+      : defaultStatuses;
+    filterStatusKepSelect.innerHTML = '<option value="Semua">Semua Status Kepegawaian</option>' +
+      statuses.map(st => `<option value="${escapeHtml(st)}" ${String(currentStatusVal) === String(st) ? 'selected' : ''}>${escapeHtml(st)}</option>`).join('');
+  }
+
   // Prefill input batas waktu admin jika ada data tersimpan di server
   if (res.batas_waktu) {
     window.BATAS_WAKTU_ATASAN = res.batas_waktu;
@@ -18612,66 +18629,195 @@ function handleKontrakReviewSummarySuccess(res) {
     }
   }
   
-  renderKontrakReviewUnitCards(filterTahunSelect ? filterTahunSelect.value : 'Semua');
+  const selectedJenis = document.getElementById('kontrakReviewFilterJenisPegawai')?.value || 'Semua';
+  const selectedUmur = document.getElementById('kontrakReviewFilterUmur')?.value || 'Semua';
+  const selectedStatusKep = document.getElementById('kontrakReviewFilterStatusKepegawaian')?.value || 'Semua';
+  renderKontrakReviewUnitCards(filterTahunSelect ? filterTahunSelect.value : 'Semua', selectedJenis, selectedUmur, selectedStatusKep);
 }
 
 function filterKontrakReviewUnits() {
   const selectedYear = document.getElementById('kontrakReviewFilterTahun')?.value || 'Semua';
   const selectedJenis = document.getElementById('kontrakReviewFilterJenisPegawai')?.value || 'Semua';
-  renderKontrakReviewUnitCards(selectedYear, selectedJenis);
+  const selectedUmur = document.getElementById('kontrakReviewFilterUmur')?.value || 'Semua';
+  const selectedStatusKep = document.getElementById('kontrakReviewFilterStatusKepegawaian')?.value || 'Semua';
+  renderKontrakReviewUnitCards(selectedYear, selectedJenis, selectedUmur, selectedStatusKep);
 }
 
 function filterKontrakReviewUnitsByYear(selectedYear) {
   filterKontrakReviewUnits();
 }
 
-function renderKontrakReviewUnitCards(filterYear, filterJenis) {
+function getKontrakReviewUnitMetrics_(item, filterJenis, filterUmur, filterStatusKep) {
+  const isAgeFiltered = filterUmur === 'dibawah_57' || filterUmur === 'diatas_57';
+  const isStatusFiltered = Boolean(filterStatusKep && filterStatusKep !== 'Semua');
+  const targetStatusLower = isStatusFiltered ? String(filterStatusKep).trim().toLowerCase() : '';
+  const targetJenisKey = filterJenis === 'Tenaga Kependidikan'
+    ? 'tendik'
+    : filterJenis === 'Dosen'
+      ? 'dosen'
+      : 'all';
+
+  if (item && Array.isArray(item.filter_buckets)) {
+    let jumlah = 0;
+    let pending = 0;
+    let selesai = 0;
+    let tendik = 0;
+    let dosen = 0;
+    let diatas57 = 0;
+
+    for (const fb of item.filter_buckets) {
+      if (!fb) continue;
+      if (targetJenisKey !== 'all' && fb.jenis !== targetJenisKey) continue;
+      if (isStatusFiltered && String(fb.status_kepegawaian || '').trim().toLowerCase() !== targetStatusLower) continue;
+
+      // Hitung jumlah >= 57 dalam irisan jenis + status kepegawaian
+      if (fb.umur === 'diatas_57') {
+        diatas57 += fb.jumlah || 0;
+      }
+
+      if (isAgeFiltered && fb.umur !== filterUmur) continue;
+
+      const j = fb.jumlah || 0;
+      jumlah += j;
+      pending += fb.pending || 0;
+      selesai += fb.selesai || 0;
+      if (fb.jenis === 'dosen') dosen += j;
+      else tendik += j;
+    }
+
+    return { jumlah, pending, selesai, tendik, dosen, diatas57 };
+  }
+
+  const bd = item && item.umur_breakdown;
+  const sumJenisBuckets = (jenisObj) => {
+    if (!jenisObj) return { jumlah: 0, pending: 0, selesai: 0 };
+    if (isAgeFiltered) {
+      const b = jenisObj[filterUmur] || {};
+      return { jumlah: b.jumlah || 0, pending: b.pending || 0, selesai: b.selesai || 0 };
+    }
+    return ['dibawah_57', 'diatas_57', 'unknown'].reduce((acc, k) => {
+      const b = jenisObj[k] || {};
+      acc.jumlah += b.jumlah || 0;
+      acc.pending += b.pending || 0;
+      acc.selesai += b.selesai || 0;
+      return acc;
+    }, { jumlah: 0, pending: 0, selesai: 0 });
+  };
+
+  if (bd && (bd.tendik || bd.dosen)) {
+    const tStats = sumJenisBuckets(bd.tendik);
+    const dStats = sumJenisBuckets(bd.dosen);
+    const seniorCount = filterJenis === 'Tenaga Kependidikan'
+      ? (bd.tendik?.diatas_57?.jumlah || 0)
+      : filterJenis === 'Dosen'
+        ? (bd.dosen?.diatas_57?.jumlah || 0)
+        : ((bd.tendik?.diatas_57?.jumlah || 0) + (bd.dosen?.diatas_57?.jumlah || 0));
+
+    if (filterJenis === 'Tenaga Kependidikan') {
+      return {
+        jumlah: tStats.jumlah,
+        pending: tStats.pending,
+        selesai: tStats.selesai,
+        tendik: tStats.jumlah,
+        dosen: 0,
+        diatas57: seniorCount
+      };
+    }
+    if (filterJenis === 'Dosen') {
+      return {
+        jumlah: dStats.jumlah,
+        pending: dStats.pending,
+        selesai: dStats.selesai,
+        tendik: 0,
+        dosen: dStats.jumlah,
+        diatas57: seniorCount
+      };
+    }
+    return {
+      jumlah: tStats.jumlah + dStats.jumlah,
+      pending: tStats.pending + dStats.pending,
+      selesai: tStats.selesai + dStats.selesai,
+      tendik: tStats.jumlah,
+      dosen: dStats.jumlah,
+      diatas57: seniorCount
+    };
+  }
+
+  // Fallback untuk payload lama tanpa filter_buckets / umur_breakdown
+  const baseJumlah = filterJenis === 'Tenaga Kependidikan'
+    ? (item.tendik || 0)
+    : filterJenis === 'Dosen'
+      ? (item.dosen || 0)
+      : (item.jumlah || 0);
+  const ageJumlah = filterUmur === 'dibawah_57'
+    ? (item.umur_dibawah_57 || 0)
+    : filterUmur === 'diatas_57'
+      ? (item.umur_diatas_57 || 0)
+      : baseJumlah;
+  return {
+    jumlah: isAgeFiltered ? Math.min(baseJumlah, ageJumlah) : baseJumlah,
+    pending: item.pending || 0,
+    selesai: item.selesai || 0,
+    tendik: filterJenis === 'Dosen' ? 0 : (item.tendik || 0),
+    dosen: filterJenis === 'Tenaga Kependidikan' ? 0 : (item.dosen || 0),
+    diatas57: item.umur_diatas_57 || 0
+  };
+}
+
+function renderKontrakReviewUnitCards(filterYear, filterJenis, filterUmur, filterStatusKep) {
   const el = document.getElementById('kontrakReviewUnitList');
   if (!el) return;
   
   if (!filterYear) filterYear = document.getElementById('kontrakReviewFilterTahun')?.value || 'Semua';
   if (!filterJenis) filterJenis = document.getElementById('kontrakReviewFilterJenisPegawai')?.value || 'Semua';
+  if (!filterUmur) filterUmur = document.getElementById('kontrakReviewFilterUmur')?.value || 'Semua';
+  if (!filterStatusKep) filterStatusKep = document.getElementById('kontrakReviewFilterStatusKepegawaian')?.value || 'Semua';
 
   let list = allKontrakReviewUnits;
   if (filterYear && filterYear !== 'Semua') {
     list = list.filter(item => String(item.tahun) === String(filterYear));
   }
-  if (filterJenis && filterJenis !== 'Semua') {
-    if (filterJenis === 'Tenaga Kependidikan') {
-      list = list.filter(item => (item.tendik || 0) > 0);
-    } else if (filterJenis === 'Dosen') {
-      list = list.filter(item => (item.dosen || 0) > 0);
-    }
-  }
+
+  const enrichedList = list
+    .map(item => ({ item, metrics: getKontrakReviewUnitMetrics_(item, filterJenis, filterUmur, filterStatusKep) }))
+    .filter(entry => entry.metrics.jumlah > 0);
   
-  if (!list.length) {
+  if (!enrichedList.length) {
     el.innerHTML = '<div class="ce-dashboard-card cdc-empty">Tidak ada usulan masuk untuk kriteria ini.</div>';
     return;
   }
+
+  const umurSuffix = filterUmur === 'dibawah_57'
+    ? ' (< 57 Thn)'
+    : filterUmur === 'diatas_57'
+      ? ' (≥ 57 Thn)'
+      : '';
   
-  el.innerHTML = list.map(item => {
-    let countDisplay = `${item.jumlah} Total Usulan`;
+  el.innerHTML = enrichedList.map(({ item, metrics }) => {
+    let countDisplay = `${metrics.jumlah} Total Usulan${umurSuffix}`;
     if (filterJenis === 'Tenaga Kependidikan') {
-      countDisplay = `${item.tendik || 0} Usulan Tendik`;
+      countDisplay = `${metrics.tendik} Usulan Tendik${umurSuffix}`;
     } else if (filterJenis === 'Dosen') {
-      countDisplay = `${item.dosen || 0} Usulan Dosen`;
+      countDisplay = `${metrics.dosen} Usulan Dosen${umurSuffix}`;
     }
 
     return `
     <div class="ce-dashboard-list-item" onclick="viewKontrakReviewList('${escapeHtml(item.unit).replace(/'/g, "\\'")}', '${escapeHtml(item.tahun).replace(/'/g, "\\'")}')">
-      <div>
+      <div style="min-width:0;">
         <div class="cdli-name" style="font-weight:700; font-size:15px; color:var(--text);">${escapeHtml(item.unit)}</div>
         <div style="font-size:12.5px; color:var(--primary); font-weight:600; margin-top:3px; display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap;">
           <span>📅 Tahun Usulan:</span> <span style="background:var(--primary-soft, #dbeafe); color:var(--primary, #1d4ed8); padding:2px 8px; border-radius:4px; font-weight:700;">${escapeHtml(item.tahun)}</span>
-          ${item.tendik > 0 ? `<span style="background:#f0fdf4; color:#16a34a; padding:1px 7px; border-radius:4px; font-size:11.5px; font-weight:600;">Tendik: ${item.tendik}</span>` : ''}
-          ${item.dosen > 0 ? `<span style="background:#eff6ff; color:#2563eb; padding:1px 7px; border-radius:4px; font-size:11.5px; font-weight:600;">Dosen: ${item.dosen}</span>` : ''}
+          ${metrics.tendik > 0 ? `<span style="background:#f0fdf4; color:#16a34a; padding:1px 7px; border-radius:4px; font-size:11.5px; font-weight:600;">Tendik: ${metrics.tendik}</span>` : ''}
+          ${metrics.dosen > 0 ? `<span style="background:#eff6ff; color:#2563eb; padding:1px 7px; border-radius:4px; font-size:11.5px; font-weight:600;">Dosen: ${metrics.dosen}</span>` : ''}
+          ${filterStatusKep !== 'Semua' ? `<span class="kontrak-status-pill">${escapeHtml(filterStatusKep)}</span>` : ''}
+          ${filterUmur === 'Semua' && metrics.diatas57 > 0 ? `<span class="kontrak-umur-pill-senior">≥ 57 Thn: ${metrics.diatas57}</span>` : ''}
         </div>
       </div>
-      <div class="cdli-meta" style="text-align:right;">
+      <div class="cdli-meta" style="text-align:right; flex-shrink:0;">
         <div style="font-weight:700; font-size:14px; color:var(--text);">${countDisplay}</div>
-        <div style="font-size:12px; margin-top:3px; display:flex; gap:6px; justify-content:flex-end; align-items:center;">
-          ${item.pending > 0 ? `<span style="background:#fef3c7; color:#d97706; padding:2px 6px; border-radius:4px; font-weight:700;">⏳ ${item.pending} Menunggu</span>` : ''}
-          <span style="background:#dcfce7; color:#15803d; padding:2px 6px; border-radius:4px; font-weight:700;">✅ ${item.selesai || 0} Selesai</span>
+        <div style="font-size:12px; margin-top:3px; display:flex; gap:6px; justify-content:flex-end; align-items:center; flex-wrap:wrap;">
+          ${metrics.pending > 0 ? `<span style="background:#fef3c7; color:#d97706; padding:2px 6px; border-radius:4px; font-weight:700;">⏳ ${metrics.pending} Menunggu</span>` : ''}
+          <span style="background:#dcfce7; color:#15803d; padding:2px 6px; border-radius:4px; font-weight:700;">✅ ${metrics.selesai || 0} Selesai</span>
         </div>
       </div>
     </div>`;
@@ -18685,9 +18831,19 @@ async function viewKontrakReviewList(unit, tahun) {
   document.getElementById('kontrakReviewListState').style.display = 'block';
   
   const filterJenis = document.getElementById('kontrakReviewFilterJenisPegawai')?.value || 'Semua';
+  const filterUmur = document.getElementById('kontrakReviewFilterUmur')?.value || 'Semua';
+  const filterStatusKep = document.getElementById('kontrakReviewFilterStatusKepegawaian')?.value || 'Semua';
   let titleText = tahun ? `Daftar Usulan - ${unit} (Tahun ${tahun})` : `Daftar Usulan - ${unit}`;
   if (filterJenis && filterJenis !== 'Semua') {
     titleText += ` • ${filterJenis}`;
+  }
+  if (filterStatusKep && filterStatusKep !== 'Semua') {
+    titleText += ` • ${filterStatusKep}`;
+  }
+  if (filterUmur === 'dibawah_57') {
+    titleText += ' • Umur Di bawah 57 Tahun';
+  } else if (filterUmur === 'diatas_57') {
+    titleText += ' • Umur Di atas 57 Tahun';
   }
   document.getElementById('kontrakReviewUnitTitle').textContent = titleText;
   
@@ -18695,7 +18851,7 @@ async function viewKontrakReviewList(unit, tahun) {
   if (el) el.innerHTML = '<div class="ce-dashboard-card cdc-empty">Memuat daftar usulan...</div>';
   
   try {
-    const res = await rpc('getUsulanKontrakListByUnit', [SESSION.token, unit, tahun, filterJenis]);
+    const res = await rpc('getUsulanKontrakListByUnit', [SESSION.token, unit, tahun, filterJenis, filterUmur, filterStatusKep]);
     if (res && res.success) {
       renderKontrakReviewListItems_(res.daftar || []);
       return;
@@ -18711,7 +18867,7 @@ async function viewKontrakReviewList(unit, tahun) {
         renderKontrakReviewListItems_(res.daftar || []);
       })
       .withFailureHandler(err => showToast('error', err.message || err))
-      .getUsulanKontrakListByUnit(SESSION.token, unit, tahun);
+      .getUsulanKontrakListByUnit(SESSION.token, unit, tahun, filterJenis, filterUmur, filterStatusKep);
   }
 }
 
@@ -18719,7 +18875,13 @@ function renderKontrakReviewListItems_(daftar) {
   const el = document.getElementById('kontrakReviewDaftarPegawai');
   if (!el) return;
   if (!daftar || !daftar.length) {
-    el.innerHTML = '<div class="ce-dashboard-card cdc-empty">Tidak ada usulan untuk unit dan tahun ini.</div>';
+    const activeUmur = document.getElementById('kontrakReviewFilterUmur')?.value || 'Semua';
+    const activeStatus = document.getElementById('kontrakReviewFilterStatusKepegawaian')?.value || 'Semua';
+    const hasExtraFilter = (activeUmur && activeUmur !== 'Semua') || (activeStatus && activeStatus !== 'Semua');
+    const emptyMsg = hasExtraFilter
+      ? 'Tidak ada usulan untuk unit, tahun, dan filter yang dipilih.'
+      : 'Tidak ada usulan untuk unit dan tahun ini.';
+    el.innerHTML = `<div class="ce-dashboard-card cdc-empty">${emptyMsg}</div>`;
     return;
   }
   el.innerHTML = daftar.map(u => {
@@ -18761,15 +18923,18 @@ function renderKontrakReviewListItems_(daftar) {
       statusBg = '#fef3c7';
     }
 
+    const umurText = u.umur_label ? escapeHtml(u.umur_label) : '-';
+    const umurCls = u.umur_kategori === 'diatas_57' ? 'kontrak-umur-val is-senior' : 'kontrak-umur-val';
+
     return `
       <div class="ce-dashboard-list-item" onclick="viewKontrakReviewDetail('${u.id}')">
-        <div>
+        <div style="min-width:0;">
           <div class="cdli-name" style="font-weight:700; font-size:14.5px; color:var(--text);">${escapeHtml(u.nama)}</div>
-          <div class="cdli-sub" style="font-size:12.5px; color:var(--text-muted); margin-top:2px;">
-            NIP/NPPU/NUPK: <strong>${escapeHtml(u.nip)}</strong> &bull; Kategori: <strong>${escapeHtml(u.layanan)}</strong> &bull; Tahun: <strong>${escapeHtml(u.tahun || '-')}</strong>
+          <div class="cdli-sub" style="font-size:12.5px; color:var(--text-muted); margin-top:2px; line-height:1.45;">
+            NIP/NPPU/NUPK: <strong>${escapeHtml(u.nip)}</strong> &bull; Kategori: <strong>${escapeHtml(u.layanan)}</strong> &bull; Tahun: <strong>${escapeHtml(u.tahun || '-')}</strong> &bull; Umur: <strong class="${umurCls}">${umurText}</strong>
           </div>
         </div>
-        <div class="cdli-meta" style="font-size:12.5px; text-align:right;">
+        <div class="cdli-meta" style="font-size:12.5px; text-align:right; flex-shrink:0;">
           <div style="font-weight:600; color:var(--text-muted);">${escapeHtml(u.jenis_usulan)}</div>
           <div style="color:${statusColor}; background:${statusBg}; font-weight:700; margin-top:3px; padding:3px 8px; border-radius:4px; display:inline-block;">
             ${statusLabel}

@@ -1206,6 +1206,26 @@ button[data-loading="true"] {
     padding: 16px;
   }
 
+  .ce-dashboard-list-item {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    border-radius: 14px;
+  }
+
+  .ce-dashboard-list-item .cdli-meta {
+    text-align: left !important;
+  }
+
+  .kontrak-review-filter-item {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .kontrak-review-filter-item select {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
   .pwd-notice-actions {
     flex-wrap: wrap;
   }

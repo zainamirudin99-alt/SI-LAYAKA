@@ -308,23 +308,45 @@
                    <h3 style="margin:0;">Daftar Usulan Kontrak per Unit &amp; Tahun</h3>
                    <div class="helper-text" style="margin-top:3px;">Pilih unit kerja dan tahun usulan untuk meninjau usulan serta memverifikasi kelengkapan berkas pegawai.</div>
                  </div>
-                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                 <div class="kontrak-review-filter-bar">
                    <button type="button" class="btn btn-outline kp-small-btn" id="btnBuatNotaDinasKontrak" onclick="buatNotaDinasReviewUsulan()" style="font-weight:700; background:#f0fdf4; border-color:#16a34a; color:#15803d; display:inline-flex; align-items:center; gap:6px; box-shadow:0 1px 3px rgba(22,163,74,0.15);" title="Buat Surat Nota Dinas Telaah Perpanjangan Kontrak (Khusus Tenaga Kependidikan)">
                      📝 Buat Surat Nota Dinas
                    </button>
                    <button type="button" class="btn btn-primary kp-small-btn" onclick="openModalBulkGenerateEvaluasi()" style="font-weight:700; background:#2563eb; border-color:#2563eb; display:inline-flex; align-items:center; gap:6px; box-shadow:0 2px 6px rgba(37,99,235,0.2);" title="Generate Evaluasi Kinerja Kolektif (Khusus Tenaga Kependidikan)">
                      📄 Generate Evaluasi Kinerja Kolektif
                    </button>
-                   <label for="kontrakReviewFilterJenisPegawai" style="font-size:13px; font-weight:600; color:var(--text-muted); margin:0;">Jenis Pegawai:</label>
-                   <select id="kontrakReviewFilterJenisPegawai" class="field-input" style="width:auto; min-width:165px; padding:6px 12px; font-size:13px;" onchange="filterKontrakReviewUnits()">
-                     <option value="Semua">Semua Jenis Pegawai</option>
-                     <option value="Tenaga Kependidikan">Tenaga Kependidikan</option>
-                     <option value="Dosen">Dosen</option>
-                   </select>
-                   <label for="kontrakReviewFilterTahun" style="font-size:13px; font-weight:600; color:var(--text-muted); margin:0;">Tahun:</label>
-                   <select id="kontrakReviewFilterTahun" class="field-input" style="width:auto; min-width:130px; padding:6px 12px; font-size:13px;" onchange="filterKontrakReviewUnits()">
-                     <option value="Semua">Semua Tahun</option>
-                   </select>
+                   <div class="kontrak-review-filter-item">
+                     <label for="kontrakReviewFilterJenisPegawai">Jenis Pegawai:</label>
+                     <select id="kontrakReviewFilterJenisPegawai" class="field-input" style="width:auto; min-width:165px; padding:6px 12px; font-size:13px;" onchange="filterKontrakReviewUnits()">
+                       <option value="Semua">Semua Jenis Pegawai</option>
+                       <option value="Tenaga Kependidikan">Tenaga Kependidikan</option>
+                       <option value="Dosen">Dosen</option>
+                     </select>
+                   </div>
+                   <div class="kontrak-review-filter-item">
+                     <label for="kontrakReviewFilterStatusKepegawaian">Status Kepegawaian:</label>
+                     <select id="kontrakReviewFilterStatusKepegawaian" class="field-input" style="width:auto; min-width:190px; padding:6px 12px; font-size:13px;" onchange="filterKontrakReviewUnits()">
+                       <option value="Semua">Semua Status Kepegawaian</option>
+                       <option value="Kontrak Penuh Waktu">Kontrak Penuh Waktu</option>
+                       <option value="Kontrak Paruh Waktu">Kontrak Paruh Waktu</option>
+                       <option value="Tenaga Profesional">Tenaga Profesional</option>
+                       <option value="Tenaga Kontrak Penghargaan">Tenaga Kontrak Penghargaan</option>
+                     </select>
+                   </div>
+                   <div class="kontrak-review-filter-item">
+                     <label for="kontrakReviewFilterTahun">Tahun:</label>
+                     <select id="kontrakReviewFilterTahun" class="field-input" style="width:auto; min-width:130px; padding:6px 12px; font-size:13px;" onchange="filterKontrakReviewUnits()">
+                       <option value="Semua">Semua Tahun</option>
+                     </select>
+                   </div>
+                   <div class="kontrak-review-filter-item">
+                     <label for="kontrakReviewFilterUmur">Umur:</label>
+                     <select id="kontrakReviewFilterUmur" class="field-input" style="width:auto; min-width:155px; padding:6px 12px; font-size:13px;" onchange="filterKontrakReviewUnits()">
+                       <option value="Semua">Semua Umur</option>
+                       <option value="dibawah_57">Di bawah 57 Tahun</option>
+                       <option value="diatas_57">Di atas 57 Tahun</option>
+                     </select>
+                   </div>
                    <button type="button" class="btn btn-outline kp-small-btn" onclick="loadKontrakReviewUnits()">🔄 Refresh</button>
                  </div>
                </div>

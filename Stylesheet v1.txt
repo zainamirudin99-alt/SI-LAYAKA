@@ -1798,6 +1798,69 @@
   }
   body.theme-dark .cdli-warn { background: rgba(255, 200, 0, 0.12); color: #ffcc00; border: 1px solid rgba(255,200,0,0.4); }
 
+  .kontrak-umur-val {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .kontrak-umur-val.is-senior {
+    color: #b45309;
+  }
+  body.theme-dark .kontrak-umur-val.is-senior {
+    color: #fbbf24;
+  }
+  .kontrak-umur-pill-senior {
+    background: #fef3c7;
+    color: #92400e;
+    padding: 1px 7px;
+    border-radius: 4px;
+    font-size: 11.5px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  body.theme-dark .kontrak-umur-pill-senior {
+    background: rgba(251, 191, 36, 0.14);
+    color: #fbbf24;
+    border: 1px solid rgba(251, 191, 36, 0.32);
+  }
+  .kontrak-status-pill {
+    background: #eef2ff;
+    color: #3730a3;
+    padding: 1px 7px;
+    border-radius: 4px;
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+  body.theme-dark .kontrak-status-pill {
+    background: rgba(99, 102, 241, 0.18);
+    color: #a5b4fc;
+    border: 1px solid rgba(129, 140, 248, 0.35);
+  }
+  .kontrak-review-filter-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px 10px;
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  .kontrak-review-filter-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: nowrap;
+    max-width: 100%;
+  }
+  .kontrak-review-filter-item label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-muted);
+    margin: 0;
+    white-space: nowrap;
+  }
+  .kontrak-review-filter-item select {
+    max-width: 100%;
+  }
+
   .ce-info-card {
     padding: 16px 18px; border-radius: 11px; border: 1px dashed var(--primary);
     background: var(--surface-alt); font-size: 13.5px; line-height: 1.6; margin-top: 14px;

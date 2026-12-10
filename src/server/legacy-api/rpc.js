@@ -2855,6 +2855,239 @@ function diffDays(a, b) {
   return Math.round((d2.getTime()-d1.getTime())/86400000);
 }
 
+const BULAN_ID_MAP = {
+  januari: 1, jan: 1,
+  februari: 2, feb: 2, pebruari: 2,
+  maret: 3, mar: 3,
+  april: 4, apr: 4,
+  mei: 5, may: 5,
+  juni: 6, jun: 6,
+  juli: 7, jul: 7,
+  agustus: 8, agu: 8, agt: 8, aug: 8,
+  september: 9, sep: 9, sept: 9,
+  oktober: 10, okt: 10, oct: 10,
+  november: 11, nov: 11, nopember: 11, nop: 11,
+  desember: 12, des: 12, dec: 12
+};
+
+function isValidCalendarYmd(year, month, day) {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return false;
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const check = new Date(year, month - 1, day);
+  return check.getFullYear() === year && (check.getMonth() + 1) === month && check.getDate() === day;
+}
+
+function parseBirthDateStrict(value) {
+  if (value === null || value === undefined || value === '') return null;
+  if (value instanceof Date && !isNaN(value.getTime())) {
+    const y = value.getFullYear(), m = value.getMonth() + 1, d = value.getDate();
+    return isValidCalendarYmd(y, m, d) ? { year: y, month: m, day: d } : null;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const dt = toDate(value);
+    if (!dt) return null;
+    const y = dt.getUTCFullYear(), m = dt.getUTCMonth() + 1, d = dt.getUTCDate();
+    return isValidCalendarYmd(y, m, d) ? { year: y, month: m, day: d } : null;
+  }
+  if (typeof value === 'string') {
+    const s = value.trim();
+    if (!s || s === '-') return null;
+    // ISO YYYY-MM-DD atau ISO datetime YYYY-MM-DDTHH:mm:ss...
+    const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$/);
+    if (iso) {
+      const y = Number(iso[1]), m = Number(iso[2]), d = Number(iso[3]);
+      return isValidCalendarYmd(y, m, d) ? { year: y, month: m, day: d } : null;
+    }
+    // DD-MM-YYYY, DD/MM/YYYY, DD.MM.YYYY
+    const dmy = s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})$/);
+    if (dmy) {
+      const d = Number(dmy[1]), m = Number(dmy[2]), y = Number(dmy[3]);
+      return isValidCalendarYmd(y, m, d) ? { year: y, month: m, day: d } : null;
+    }
+    // Teks Indonesia: "10 Agustus 1995" / "10 Agu 1995"
+    const idText = s.match(/^(\d{1,2})\s+([A-Za-z]+)\.?\s+(\d{4})$/);
+    if (idText) {
+      const d = Number(idText[1]);
+      const m = BULAN_ID_MAP[String(idText[2] || '').toLowerCase()];
+      const y = Number(idText[3]);
+      if (m && isValidCalendarYmd(y, m, d)) return { year: y, month: m, day: d };
+    }
+    // Fallback parser Date standar
+    const fallback = new Date(s);
+    if (!isNaN(fallback.getTime())) {
+      const y = fallback.getFullYear(), m = fallback.getMonth() + 1, d = fallback.getDate();
+      return isValidCalendarYmd(y, m, d) ? { year: y, month: m, day: d } : null;
+    }
+  }
+  return null;
+}
+
+function getReferenceYmdWib(referenceDate) {
+  if (referenceDate instanceof Date && !isNaN(referenceDate.getTime())) {
+    return {
+      year: referenceDate.getFullYear(),
+      month: referenceDate.getMonth() + 1,
+      day: referenceDate.getDate()
+    };
+  }
+  try {
+    const formatted = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date());
+    const m = formatted.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (m) return { year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) };
+  } catch (_) {}
+  const now = new Date();
+  return { year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() };
+}
+
+function hitungUmurDetail(tglLahirValue, referenceDate) {
+  const birth = parseBirthDateStrict(tglLahirValue);
+  if (!birth) return null;
+  const ref = getReferenceYmdWib(referenceDate);
+
+  let years = ref.year - birth.year;
+  let months = ref.month - birth.month;
+  let days = ref.day - birth.day;
+
+  if (days < 0) {
+    const daysInPrevMonth = new Date(ref.year, ref.month - 1, 0).getDate();
+    days = ref.day + Math.max(0, daysInPrevMonth - birth.day);
+    months -= 1;
+  }
+  if (months < 0) {
+    months += 12;
+    years -= 1;
+  }
+  if (years < 0) return null;
+
+  return {
+    years,
+    months,
+    days,
+    label: `${years} tahun, ${months} bulan, ${days} hari`,
+    kategori: years < 57 ? 'dibawah_57' : 'diatas_57'
+  };
+}
+
+function normalizeFilterUmurKontrak(value) {
+  const v = String(value || '').trim().toLowerCase();
+  if (v === 'dibawah_57' || v === 'di bawah 57' || v === '<57') return 'dibawah_57';
+  if (v === 'diatas_57' || v === 'di atas 57' || v === '>=57' || v === '>57') return 'diatas_57';
+  return 'Semua';
+}
+
+function normalizeFilterStatusKepegawaianKontrak(value) {
+  const raw = String(value || '').trim();
+  if (!raw || raw.toLowerCase() === 'semua' || raw.toLowerCase() === 'all') return 'Semua';
+  const canonical = classifyKontrakSubtypeFromText(raw);
+  return canonical || raw;
+}
+
+function resolveUsulanStatusKepegawaian(usulan, empMeta) {
+  const u = usulan || {};
+  const fd = (u.form_data && typeof u.form_data === 'object') ? u.form_data : {};
+  const candidates = [
+    u.sub_menu,
+    empMeta && empMeta.status_kepegawaian,
+    u.fd_status_kepegawaian,
+    fd.status_kepegawaian,
+    u.status_kepegawaian,
+    u.layanan
+  ];
+  for (const c of candidates) {
+    const matched = classifyKontrakSubtypeFromText(c);
+    if (matched) return matched;
+  }
+  const fallback = String(
+    (empMeta && empMeta.status_kepegawaian) ||
+    u.fd_status_kepegawaian ||
+    fd.status_kepegawaian ||
+    u.status_kepegawaian ||
+    u.sub_menu ||
+    ''
+  ).trim();
+  return fallback || 'Lainnya';
+}
+
+function stripH7PrefixForLookup(nip) {
+  return String(nip || '').trim().replace(/^H\s*\.\s*7\s*\.\s*/i, '').trim();
+}
+
+async function fetchEmployeeReviewMetaMapByNips(db, nips) {
+  const map = new Map();
+  if (!db || !Array.isArray(nips) || nips.length === 0) return map;
+
+  const lookupSet = new Set();
+  for (const raw of nips) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) continue;
+    lookupSet.add(trimmed);
+    const stripped = stripH7PrefixForLookup(trimmed);
+    if (stripped && stripped !== trimmed) lookupSet.add(stripped);
+    if (stripped && !/^H\s*\.\s*7\s*\./i.test(trimmed)) {
+      lookupSet.add(`${CONFIG.NIP_IGNORED_PREFIX}${stripped}`);
+    }
+  }
+
+  const allKeys = Array.from(lookupSet);
+  const CHUNK_SIZE = 250;
+  for (let i = 0; i < allKeys.length; i += CHUNK_SIZE) {
+    const chunk = allKeys.slice(i, i + CHUNK_SIZE);
+    try {
+      const { data, error } = await db
+        .from('data_utama')
+        .select('nip, tgl_lhr, status_kepegawaian')
+        .in('nip', chunk);
+      if (error || !Array.isArray(data)) continue;
+      for (const row of data) {
+        const rNip = String(row?.nip || '').trim();
+        if (!rNip) continue;
+        const meta = {
+          tgl_lhr: (row?.tgl_lhr !== null && row?.tgl_lhr !== undefined && String(row.tgl_lhr).trim() !== '') ? row.tgl_lhr : '',
+          status_kepegawaian: String(row?.status_kepegawaian || '').trim()
+        };
+        map.set(rNip, meta);
+        const stripped = stripH7PrefixForLookup(rNip);
+        if (stripped && !map.has(stripped)) map.set(stripped, meta);
+      }
+    } catch (_) {}
+  }
+  return map;
+}
+
+function resolveEmployeeReviewMetaFromMap(metaMap, nip) {
+  if (!metaMap || typeof metaMap.get !== 'function') return { tgl_lhr: '', status_kepegawaian: '' };
+  const trimmed = String(nip || '').trim();
+  if (!trimmed) return { tgl_lhr: '', status_kepegawaian: '' };
+  if (metaMap.has(trimmed)) return metaMap.get(trimmed);
+  const stripped = stripH7PrefixForLookup(trimmed);
+  if (stripped && metaMap.has(stripped)) return metaMap.get(stripped);
+  return { tgl_lhr: '', status_kepegawaian: '' };
+}
+
+async function fetchTanggalLahirMapByNips(db, nips) {
+  const metaMap = await fetchEmployeeReviewMetaMapByNips(db, nips);
+  const tglMap = new Map();
+  for (const [k, v] of metaMap.entries()) {
+    if (v && v.tgl_lhr) tglMap.set(k, v.tgl_lhr);
+  }
+  return tglMap;
+}
+
+function resolveTanggalLahirFromMap(tglLhrMap, nip) {
+  if (!tglLhrMap || typeof tglLhrMap.get !== 'function') return '';
+  const trimmed = String(nip || '').trim();
+  if (!trimmed) return '';
+  if (tglLhrMap.has(trimmed)) return tglLhrMap.get(trimmed);
+  const stripped = stripH7PrefixForLookup(trimmed);
+  if (stripped && tglLhrMap.has(stripped)) return tglLhrMap.get(stripped);
+  return '';
+}
+
 // ================================================================
 // AUTH HELPERS
 // ================================================================
@@ -14088,7 +14321,7 @@ const methods = {
     requireRole(token, ['admin','super_admin']);
     const db = getDb();
     // Hanya ambil kolom metadata ringan tanpa blob tanda tangan base64 (ttd_pegawai/evaluasi_data/skp_data)
-    const lightSelect = 'nip,unit,tahun,layanan,status,diajukan_oleh_nip,diproses_oleh_nip,nama_pengaju,tanggal_diajukan,perjanjian_dibuat,fd_tahun:form_data->>tahun,fd_tahun_evaluasi:form_data->>tahun_evaluasi,fd_jenis_pegawai:form_data->>jenis_pegawai,fd_status_kepegawaian:form_data->>status_kepegawaian';
+    const lightSelect = 'nip,unit,tahun,layanan,sub_menu,status,diajukan_oleh_nip,diproses_oleh_nip,nama_pengaju,tanggal_diajukan,perjanjian_dibuat,fd_tahun:form_data->>tahun,fd_tahun_evaluasi:form_data->>tahun_evaluasi,fd_jenis_pegawai:form_data->>jenis_pegawai,fd_status_kepegawaian:form_data->>status_kepegawaian';
     const [summaryQueryRes, batasWaktu] = await Promise.all([
       db.from('usulan_kontrak').select(lightSelect).neq('status','Ditolak'),
       getSystemSetting('BATAS_WAKTU_EVALUASI_ATASAN', '')
@@ -14098,7 +14331,7 @@ const methods = {
     if (error) {
       // Fallback aman apabila driver/versi PostgREST menolak proyeksi arrow JSONB
       const fallbackRes = await db.from('usulan_kontrak')
-        .select('nip,unit,tahun,layanan,status,diajukan_oleh_nip,diproses_oleh_nip,nama_pengaju,tanggal_diajukan,perjanjian_dibuat,form_data')
+        .select('nip,unit,tahun,layanan,sub_menu,status,diajukan_oleh_nip,diproses_oleh_nip,nama_pengaju,tanggal_diajukan,perjanjian_dibuat,form_data')
         .neq('status','Ditolak');
       data = fallbackRes ? fallbackRes.data : null;
       error = fallbackRes ? fallbackRes.error : null;
@@ -14106,17 +14339,25 @@ const methods = {
         console.warn('[rpc] getUsulanKontrakNotifikasiSummary error:', error.message);
       }
     }
-    const perUnitTahun = {};
-    let totalUsulanBaru = 0;
-    (data || []).forEach(u => {
+    const validRows = (data || []).filter(u => {
       // Abaikan usulan yang diproses/dibuat langsung oleh admin di sub menu "Buat Kontrak" (bukan diusulkan oleh akun pengusul secara langsung)
       const diajukanNip = String(u.diajukan_oleh_nip || '').trim();
       const pegawaiNip = String(u.nip || '').trim();
       const diprosesNip = String(u.diproses_oleh_nip || '').trim();
       if (diajukanNip && pegawaiNip && diajukanNip !== pegawaiNip && (diajukanNip === diprosesNip || u.status === 'Selesai' || !u.nama_pengaju)) {
-        return;
+        return false;
       }
+      return true;
+    });
 
+    const empMetaMap = await fetchEmployeeReviewMetaMapByNips(db, validRows.map(u => u.nip));
+
+    const makeEmptyAgeBucket = () => ({ jumlah: 0, pending: 0, selesai: 0 });
+    const perUnitTahun = {};
+    const unitFilterBucketMaps = {};
+    const observedStatusSet = new Set();
+    let totalUsulanBaru = 0;
+    validRows.forEach(u => {
       const isPending = ['Diajukan', 'validated_by_atasan', 'evaluated_renewed', 'evaluated_extend', 'evaluated_not_renewed', 'evaluated_not_extend', 'submitted', 'in_review', 'submitted_to_atasan', 'under_atasan_review'].includes(u.status);
       if (isPending) totalUsulanBaru++;
       
@@ -14127,6 +14368,18 @@ const methods = {
       const jenisPegFd = u.fd_jenis_pegawai || u.form_data?.jenis_pegawai || '';
       const statusKepFd = u.fd_status_kepegawaian || u.form_data?.status_kepegawaian || u.status_kepegawaian || '';
       const isDosen = /dosen/i.test(u.layanan) || /dosen/i.test(jenisPegFd) || /dosen/i.test(statusKepFd);
+      const jenisKey = isDosen ? 'dosen' : 'tendik';
+
+      const empMeta = resolveEmployeeReviewMetaFromMap(empMetaMap, u.nip);
+      const statusKep = resolveUsulanStatusKepegawaian(u, empMeta);
+      if (statusKep && statusKep !== 'Lainnya') observedStatusSet.add(statusKep);
+
+      const umurInfo = hitungUmurDetail(empMeta.tgl_lhr);
+      const umurKey = umurInfo
+        ? umurInfo.kategori
+        : (statusKep === 'Tenaga Kontrak Penghargaan' ? 'diatas_57' : 'unknown');
+      const isSelesai = u.status === 'Selesai' || u.status === 'contract_generated' || !!u.perjanjian_dibuat;
+
       if (!perUnitTahun[key]) {
         perUnitTahun[key] = {
           unit,
@@ -14135,8 +14388,24 @@ const methods = {
           pending: 0,
           selesai: 0,
           tendik: 0,
-          dosen: 0
+          dosen: 0,
+          umur_dibawah_57: 0,
+          umur_diatas_57: 0,
+          umur_breakdown: {
+            tendik: {
+              dibawah_57: makeEmptyAgeBucket(),
+              diatas_57: makeEmptyAgeBucket(),
+              unknown: makeEmptyAgeBucket()
+            },
+            dosen: {
+              dibawah_57: makeEmptyAgeBucket(),
+              diatas_57: makeEmptyAgeBucket(),
+              unknown: makeEmptyAgeBucket()
+            }
+          },
+          filter_buckets: []
         };
+        unitFilterBucketMaps[key] = new Map();
       }
       perUnitTahun[key].jumlah++;
       if (isDosen) {
@@ -14147,9 +14416,39 @@ const methods = {
       if (isPending) {
         perUnitTahun[key].pending++;
       }
-      if (u.status === 'Selesai' || u.status === 'contract_generated' || !!u.perjanjian_dibuat) {
+      if (isSelesai) {
         perUnitTahun[key].selesai++;
       }
+      if (umurKey === 'dibawah_57') {
+        perUnitTahun[key].umur_dibawah_57++;
+      } else if (umurKey === 'diatas_57') {
+        perUnitTahun[key].umur_diatas_57++;
+      }
+      const bucket = perUnitTahun[key].umur_breakdown[jenisKey][umurKey];
+      bucket.jumlah++;
+      if (isPending) bucket.pending++;
+      if (isSelesai) bucket.selesai++;
+
+      const fbKey = `${jenisKey}|||${statusKep}|||${umurKey}`;
+      let fb = unitFilterBucketMaps[key].get(fbKey);
+      if (!fb) {
+        fb = {
+          jenis: jenisKey,
+          status_kepegawaian: statusKep,
+          umur: umurKey,
+          jumlah: 0,
+          pending: 0,
+          selesai: 0
+        };
+        unitFilterBucketMaps[key].set(fbKey, fb);
+      }
+      fb.jumlah++;
+      if (isPending) fb.pending++;
+      if (isSelesai) fb.selesai++;
+    });
+
+    Object.keys(perUnitTahun).forEach(key => {
+      perUnitTahun[key].filter_buckets = Array.from(unitFilterBucketMaps[key].values());
     });
 
     const daftarUnit = Object.values(perUnitTahun).sort((a, b) => {
@@ -14160,12 +14459,19 @@ const methods = {
     });
 
     const daftarTahun = [...new Set(daftarUnit.map(item => item.tahun))].sort().reverse();
+    const canonicalStatuses = Array.isArray(DASHBOARD_KONTRAK_CATEGORIES)
+      ? DASHBOARD_KONTRAK_CATEGORIES.slice()
+      : ['Kontrak Penuh Waktu', 'Kontrak Paruh Waktu', 'Tenaga Profesional', 'Tenaga Kontrak Penghargaan'];
+    const extraStatuses = Array.from(observedStatusSet)
+      .filter(s => !canonicalStatuses.includes(s))
+      .sort((a, b) => a.localeCompare(b));
+    const daftarStatusKepegawaian = [...canonicalStatuses, ...extraStatuses];
 
-    return { success: true, totalUsulanBaru, daftarUnit, daftarTahun, batas_waktu: batasWaktu };
+    return { success: true, totalUsulanBaru, daftarUnit, daftarTahun, daftarStatusKepegawaian, batas_waktu: batasWaktu };
   },
 
   async getUsulanKontrakListByUnit(args) {
-    const [token, unit, tahun, jenisPegawai] = extractArgs(args);
+    const [token, unit, tahun, jenisPegawai, filterUmurRaw, filterStatusKepRaw] = extractArgs(args);
     requireRole(token, ['admin','super_admin']);
     const db = getDb();
     let query = db.from('usulan_kontrak').select('*').neq('status','Ditolak');
@@ -14201,12 +14507,29 @@ const methods = {
       });
     }
 
+    const empMetaMap = await fetchEmployeeReviewMetaMapByNips(db, filtered.map(u => u.nip));
+    const filterUmur = normalizeFilterUmurKontrak(filterUmurRaw);
+    const filterStatusKep = normalizeFilterStatusKepegawaianKontrak(filterStatusKepRaw);
+
     const LAMP_KEYS = ['ktp','kk','pas_foto','ijazah_transkrip','surat_pengantar','surat_lamaran','sim_ab','str_aktif','keterangan_sehat','hasil_kerja'];
-    const daftar = filtered.map(u => {
+    let daftar = filtered.map(u => {
       const isDosen = /dosen/i.test(u.layanan) || /dosen/i.test(u.form_data?.jenis_pegawai) || /dosen/i.test(u.status_kepegawaian);
+      const empMeta = resolveEmployeeReviewMetaFromMap(empMetaMap, u.nip);
+      const statusKep = resolveUsulanStatusKepegawaian(u, empMeta);
+      const umurInfo = hitungUmurDetail(empMeta.tgl_lhr);
+      const umurKategori = umurInfo
+        ? umurInfo.kategori
+        : (statusKep === 'Tenaga Kontrak Penghargaan' ? 'diatas_57' : null);
       return {
         id: u.id, nip: u.nip, nama: u.nama, unit: u.unit, email: u.email,
         tahun: u.tahun || u.tahun_evaluasi || u.form_data?.tahun || u.form_data?.tahun_evaluasi || '',
+        status_kepegawaian: statusKep,
+        tanggal_lahir: empMeta.tgl_lhr ? String(empMeta.tgl_lhr) : '',
+        umur_tahun: umurInfo ? umurInfo.years : null,
+        umur_bulan: umurInfo ? umurInfo.months : null,
+        umur_hari: umurInfo ? umurInfo.days : null,
+        umur_label: umurInfo ? umurInfo.label : '',
+        umur_kategori: umurKategori,
         jenis_usulan: u.jenis_usulan, evaluasi_kinerja: u.evaluasi_kinerja,
         layanan: u.layanan, sub_menu: u.sub_menu, status: u.status,
         jenis_pegawai: isDosen ? 'Dosen' : 'Tenaga Kependidikan',
@@ -14222,7 +14545,18 @@ const methods = {
         })).filter(l => l.url),
         semua_lampiran_disetujui: LAMP_KEYS.filter(k => u[k+'_url']).every(k => u[k+'_approved'])
       };
-    }).sort((a,b) => String(a.nama).localeCompare(String(b.nama)));
+    });
+
+    if (filterUmur !== 'Semua') {
+      daftar = daftar.filter(item => item.umur_kategori === filterUmur);
+    }
+
+    if (filterStatusKep !== 'Semua') {
+      const targetNorm = filterStatusKep.toLowerCase();
+      daftar = daftar.filter(item => String(item.status_kepegawaian || '').trim().toLowerCase() === targetNorm);
+    }
+
+    daftar.sort((a,b) => String(a.nama).localeCompare(String(b.nama)));
     return { success: true, daftar };
   },
 
@@ -20247,6 +20581,15 @@ module.exports._internals = {
   assertKontrakMandiriSelfServiceAllowed,
   classifyKontrakSubtypeFromText,
   computeDashboardStatusAndKontrakStats,
+  parseBirthDateStrict,
+  hitungUmurDetail,
+  normalizeFilterUmurKontrak,
+  normalizeFilterStatusKepegawaianKontrak,
+  resolveUsulanStatusKepegawaian,
+  fetchEmployeeReviewMetaMapByNips,
+  resolveEmployeeReviewMetaFromMap,
+  fetchTanggalLahirMapByNips,
+  resolveTanggalLahirFromMap,
   DASHBOARD_KONTRAK_CATEGORIES,
   KONTRAK_PENGHARGAAN_KEY,
   KONTRAK_PENGHARGAAN_DOSEN_KEY,
