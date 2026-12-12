@@ -227,4 +227,65 @@ describe("Review Usulan Unit Kontrak — Keterangan Umur (data_utama.tgl_lhr), F
       /rpc\('getUsulanKontrakListByUnit',\s*\[SESSION\.token,\s*unit,\s*tahun,\s*filterJenis,\s*filterUmur,\s*filterStatusKep\]\)/
     );
   });
+
+  it("Review Usulan Unit menampilkan nama Atasan Langsung tepat di samping Umur (ekstraksi row, fallback NIP/data_utama & sistem)", () => {
+    const { extractUsulanAtasanFromRow } = rpcHandler._internals;
+
+    // 1. Prioritas: kolom langsung -> evaluasi_data -> form_data -> skp_data, dan abaikan '-'
+    assert.deepEqual(
+      extractUsulanAtasanFromRow({
+        atasan_nama: "Mona Martinasari, S.T., M.M.",
+        atasan_nip: "H.7.198705102021042001",
+      }),
+      { nama: "Mona Martinasari, S.T., M.M.", nip: "H.7.198705102021042001" }
+    );
+    assert.deepEqual(
+      extractUsulanAtasanFromRow({
+        atasan_nama: "-",
+        evaluasi_data: JSON.stringify({ nama_atasan: "Dr. Budi Santoso", nip_atasan: "197501012000031001" }),
+      }),
+      { nama: "Dr. Budi Santoso", nip: "197501012000031001" }
+    );
+    assert.deepEqual(
+      extractUsulanAtasanFromRow({
+        form_data: { atasan_nama: "Ir. Siti Aminah, M.T.", atasan_nip: "198002022005012002" },
+      }),
+      { nama: "Ir. Siti Aminah, M.T.", nip: "198002022005012002" }
+    );
+    assert.deepEqual(
+      extractUsulanAtasanFromRow({
+        skp_data: { nama_lengkap_atasan_langsung: "Prof. Dr. Ahmad", nip_atasan_langsung: "196803031995011001" },
+      }),
+      { nama: "Prof. Dr. Ahmad", nip: "196803031995011001" }
+    );
+    assert.deepEqual(extractUsulanAtasanFromRow({}), { nama: "", nip: "" });
+
+    // 2. Backend mengembalikan atasan_nama & atasan_nip + client merender tepat di samping Umur
+    const rpcSrc = fs.readFileSync(
+      path.join(REPO_ROOT, "src", "server", "legacy-api", "rpc.js"),
+      "utf8"
+    );
+    const clientJs = fs.readFileSync(
+      path.join(REPO_ROOT, "public", "si-layaka-client.js"),
+      "utf8"
+    );
+    const css = fs.readFileSync(
+      path.join(REPO_ROOT, "src", "styles", "silayaka-legacy.css"),
+      "utf8"
+    );
+
+    const fnStart = rpcSrc.indexOf("async getUsulanKontrakListByUnit(args)");
+    const fnEnd = rpcSrc.indexOf("async approveUsulanKontrakAttachment(args)", fnStart);
+    assert.ok(fnStart >= 0 && fnEnd > fnStart);
+    const fnSrc = rpcSrc.slice(fnStart, fnEnd);
+    assert.match(fnSrc, /atasan_nama:\s*atasanNama/);
+    assert.match(fnSrc, /atasan_nip:\s*atasanNip/);
+    assert.match(fnSrc, /resolveAtasanLangsungByUnitEsIv/);
+    assert.match(fnSrc, /resolveAtasanDosen/);
+    assert.match(
+      clientJs,
+      /Umur:\s*<strong class="\$\{umurCls\}">\$\{umurText\}<\/strong>\s*&bull;\s*Atasan Langsung:\s*<strong class="\$\{atasanCls\}">\$\{atasanText\}<\/strong>/
+    );
+    assert.match(css, /\.kontrak-atasan-val\s*\{/);
+  });
 });

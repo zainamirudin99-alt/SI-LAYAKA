@@ -3171,52 +3171,56 @@
           <!-- SECTION: REVIEW USULAN MASUK (Admin Only) -->
           <div id="kontrakAdminReviewSection" class="card kp-panel" style="display:none;">
             <div id="kontrakReviewUnitListState">
-               <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
+               <div class="kontrak-review-header-row">
                  <div>
                    <h3 style="margin:0;">Daftar Usulan Kontrak per Unit &amp; Tahun</h3>
                    <div class="helper-text" style="margin-top:3px;">Pilih unit kerja dan tahun usulan untuk meninjau usulan serta memverifikasi kelengkapan berkas pegawai.</div>
                  </div>
-                 <div class="kontrak-review-filter-bar">
-                   <button type="button" class="btn btn-outline kp-small-btn" id="btnBuatNotaDinasKontrak" onclick="buatNotaDinasReviewUsulan()" style="font-weight:700; background:#f0fdf4; border-color:#16a34a; color:#15803d; display:inline-flex; align-items:center; gap:6px; box-shadow:0 1px 3px rgba(22,163,74,0.15);" title="Buat Surat Nota Dinas Telaah Perpanjangan Kontrak (Khusus Tenaga Kependidikan)">
-                     📝 Buat Surat Nota Dinas
+                 <div class="kontrak-review-action-group">
+                   <button type="button" class="btn btn-outline kp-small-btn btn-nota-dinas" id="btnBuatNotaDinasKontrak" onclick="buatNotaDinasReviewUsulan()" title="Buat Surat Nota Dinas Telaah Perpanjangan Kontrak (Khusus Tenaga Kependidikan)">
+                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                     <span>Buat Surat Nota Dinas</span>
                    </button>
-                   <button type="button" class="btn btn-primary kp-small-btn" onclick="openModalBulkGenerateEvaluasi()" style="font-weight:700; background:#2563eb; border-color:#2563eb; display:inline-flex; align-items:center; gap:6px; box-shadow:0 2px 6px rgba(37,99,235,0.2);" title="Generate Evaluasi Kinerja Kolektif (Khusus Tenaga Kependidikan)">
-                     📄 Generate Evaluasi Kinerja Kolektif
+                   <button type="button" class="btn btn-primary kp-small-btn btn-eval-kolektif" id="btnBulkGenerateEvaluasiKontrak" onclick="openModalBulkGenerateEvaluasi()" title="Generate Evaluasi Kinerja Kolektif (Khusus Tenaga Kependidikan)">
+                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><path d="M9 14l2 2 4-4"/></svg>
+                     <span>Generate Evaluasi Kinerja Kolektif</span>
                    </button>
-                   <div class="kontrak-review-filter-item">
-                     <label for="kontrakReviewFilterJenisPegawai">Jenis Pegawai:</label>
-                     <select id="kontrakReviewFilterJenisPegawai" class="field-input" style="width:auto; min-width:165px; padding:6px 12px; font-size:13px;" onchange="filterKontrakReviewUnits()">
-                       <option value="Semua">Semua Jenis Pegawai</option>
-                       <option value="Tenaga Kependidikan">Tenaga Kependidikan</option>
-                       <option value="Dosen">Dosen</option>
-                     </select>
-                   </div>
-                   <div class="kontrak-review-filter-item">
-                     <label for="kontrakReviewFilterStatusKepegawaian">Status Kepegawaian:</label>
-                     <select id="kontrakReviewFilterStatusKepegawaian" class="field-input" style="width:auto; min-width:190px; padding:6px 12px; font-size:13px;" onchange="filterKontrakReviewUnits()">
-                       <option value="Semua">Semua Status Kepegawaian</option>
-                       <option value="Kontrak Penuh Waktu">Kontrak Penuh Waktu</option>
-                       <option value="Kontrak Paruh Waktu">Kontrak Paruh Waktu</option>
-                       <option value="Tenaga Profesional">Tenaga Profesional</option>
-                       <option value="Tenaga Kontrak Penghargaan">Tenaga Kontrak Penghargaan</option>
-                     </select>
-                   </div>
-                   <div class="kontrak-review-filter-item">
-                     <label for="kontrakReviewFilterTahun">Tahun:</label>
-                     <select id="kontrakReviewFilterTahun" class="field-input" style="width:auto; min-width:130px; padding:6px 12px; font-size:13px;" onchange="filterKontrakReviewUnits()">
-                       <option value="Semua">Semua Tahun</option>
-                     </select>
-                   </div>
-                   <div class="kontrak-review-filter-item">
-                     <label for="kontrakReviewFilterUmur">Umur:</label>
-                     <select id="kontrakReviewFilterUmur" class="field-input" style="width:auto; min-width:155px; padding:6px 12px; font-size:13px;" onchange="filterKontrakReviewUnits()">
-                       <option value="Semua">Semua Umur</option>
-                       <option value="dibawah_57">Di bawah 57 Tahun</option>
-                       <option value="diatas_57">Di atas 57 Tahun</option>
-                     </select>
-                   </div>
-                   <button type="button" class="btn btn-outline kp-small-btn" onclick="loadKontrakReviewUnits()">🔄 Refresh</button>
                  </div>
+               </div>
+               <div class="kontrak-review-filter-bar" style="margin-bottom:16px;">
+                 <div class="kontrak-review-filter-item">
+                   <label for="kontrakReviewFilterJenisPegawai">Jenis Pegawai:</label>
+                   <select id="kontrakReviewFilterJenisPegawai" class="field-input" style="width:auto; min-width:165px; padding:6px 12px; font-size:13px;" onchange="filterKontrakReviewUnits()">
+                     <option value="Semua">Semua Jenis Pegawai</option>
+                     <option value="Tenaga Kependidikan">Tenaga Kependidikan</option>
+                     <option value="Dosen">Dosen</option>
+                   </select>
+                 </div>
+                 <div class="kontrak-review-filter-item">
+                   <label for="kontrakReviewFilterStatusKepegawaian">Status Kepegawaian:</label>
+                   <select id="kontrakReviewFilterStatusKepegawaian" class="field-input" style="width:auto; min-width:190px; padding:6px 12px; font-size:13px;" onchange="filterKontrakReviewUnits()">
+                     <option value="Semua">Semua Status Kepegawaian</option>
+                     <option value="Kontrak Penuh Waktu">Kontrak Penuh Waktu</option>
+                     <option value="Kontrak Paruh Waktu">Kontrak Paruh Waktu</option>
+                     <option value="Tenaga Profesional">Tenaga Profesional</option>
+                     <option value="Tenaga Kontrak Penghargaan">Tenaga Kontrak Penghargaan</option>
+                   </select>
+                 </div>
+                 <div class="kontrak-review-filter-item">
+                   <label for="kontrakReviewFilterTahun">Tahun:</label>
+                   <select id="kontrakReviewFilterTahun" class="field-input" style="width:auto; min-width:130px; padding:6px 12px; font-size:13px;" onchange="filterKontrakReviewUnits()">
+                     <option value="Semua">Semua Tahun</option>
+                   </select>
+                 </div>
+                 <div class="kontrak-review-filter-item">
+                   <label for="kontrakReviewFilterUmur">Umur:</label>
+                   <select id="kontrakReviewFilterUmur" class="field-input" style="width:auto; min-width:155px; padding:6px 12px; font-size:13px;" onchange="filterKontrakReviewUnits()">
+                     <option value="Semua">Semua Umur</option>
+                     <option value="dibawah_57">Di bawah 57 Tahun</option>
+                     <option value="diatas_57">Di atas 57 Tahun</option>
+                   </select>
+                 </div>
+                 <button type="button" class="btn btn-outline kp-small-btn" onclick="loadKontrakReviewUnits()">🔄 Refresh</button>
                </div>
                <!-- KONTROL PENGATURAN BATAS WAKTU PENILAIAN EVALUASI ATASAN (Admin/Superadmin) -->
                <div id="adminBatasWaktuPanel" style="background:linear-gradient(135deg, #eff6ff 0%, #f0fdf4 100%); border:1px solid #bfdbfe; border-radius:10px; padding:14px 18px; margin-bottom:16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
@@ -4983,10 +4987,10 @@
         <button type="button" class="btn btn-secondary" onclick="tutupModalBulkGenerateEvaluasi()" style="padding:9px 18px; font-weight:600; font-size:13px;">
           Batal
         </button>
-        <button type="button" id="btnBulkEvalDocx" class="btn btn-outline" onclick="eksekusiBulkGenerateEvaluasi('docx')" style="padding:9px 16px; font-weight:700; font-size:13px; display:inline-flex; align-items:center; gap:6px;">
+        <button type="button" id="btnBulkEvalDocx" class="btn btn-outline kontrak-modal-btn-auto" onclick="eksekusiBulkGenerateEvaluasi('docx')" style="padding:9px 16px; font-weight:700; font-size:13px; display:inline-flex; align-items:center; gap:6px;">
           <span>📥 Unduh Gabungan .DOCX</span>
         </button>
-        <button type="button" id="btnBulkEvalGDocs" class="btn btn-primary" onclick="eksekusiBulkGenerateEvaluasi('gdocs')" style="padding:9px 20px; font-weight:700; font-size:13px; background:#2563eb; border-color:#2563eb; box-shadow:0 4px 12px rgba(37,99,235,0.25); display:inline-flex; align-items:center; gap:6px;">
+        <button type="button" id="btnBulkEvalGDocs" class="btn btn-primary kontrak-modal-btn-auto" onclick="eksekusiBulkGenerateEvaluasi('gdocs')" style="padding:9px 20px; font-weight:700; font-size:13px; background:#2563eb; border-color:#2563eb; box-shadow:0 4px 12px rgba(37,99,235,0.25); display:inline-flex; align-items:center; gap:6px;">
           <span>🌐 Buat Google Docs Baru</span>
         </button>
       </div>
@@ -5008,28 +5012,29 @@
       </div>
 
       <!-- KARTU STATUS DAN RINGKASAN DATA -->
-      <div style="background:linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%); border:1px solid #86efac; border-radius:10px; padding:16px; margin-bottom:16px;">
-        <div style="display:flex; align-items:center; gap:8px; font-weight:700; color:#15803d; font-size:14px; margin-bottom:8px;">
-          <span>✅ Dokumen Google Docs Telah Siap!</span>
+      <div class="kontrak-modal-summary-card">
+        <div style="display:flex; align-items:center; gap:8px; font-weight:700; color:#15803d; font-size:14px; margin-bottom:8px;" id="modalNotaDinasReadyTitle">
+          <span>✅ Dokumen Nota Dinas Telah Siap!</span>
         </div>
-        <div style="font-size:13px; color:#166534; line-height:1.5; margin-bottom:12px;" id="modalNotaDinasDetailTeks">
-          Dokumen Nota Dinas telaah hasil evaluasi perpanjangan kontrak telah digenerate secara otomatis ke Google Drive Anda.
+        <div style="font-size:13px; line-height:1.5; margin-bottom:12px;" id="modalNotaDinasDetailTeks">
+          Dokumen Nota Dinas telaah hasil evaluasi perpanjangan kontrak telah digenerate secara otomatis.
         </div>
+        <div id="modalNotaDinasFallbackNote" style="display:none; margin-bottom:12px; padding:8px 12px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a; color:#92400e; font-size:12px; line-height:1.45;"></div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;" id="modalNotaDinasStatsGrid">
-          <div style="background:#ffffff; border-radius:8px; padding:10px 12px; border:1px solid #bbf7d0; text-align:center;">
-            <div style="font-size:11px; color:#475569; font-weight:600;">Direkomendasikan</div>
+          <div class="kontrak-modal-stat-tile">
+            <div style="font-size:11px; color:var(--text-muted, #475569); font-weight:600;">Direkomendasikan</div>
             <div style="font-size:18px; font-weight:800; color:#15803d; margin-top:2px;" id="modalNotaDinasStatRekomendasi">0</div>
           </div>
-          <div style="background:#ffffff; border-radius:8px; padding:10px 12px; border:1px solid #bbf7d0; text-align:center;">
-            <div style="font-size:11px; color:#475569; font-weight:600;">Tidak Direkomendasikan</div>
+          <div class="kontrak-modal-stat-tile">
+            <div style="font-size:11px; color:var(--text-muted, #475569); font-weight:600;">Tidak Direkomendasikan</div>
             <div style="font-size:18px; font-weight:800; color:#b91c1c; margin-top:2px;" id="modalNotaDinasStatTidakRekomendasi">0</div>
           </div>
         </div>
       </div>
 
-      <!-- TAUTAN GOOGLE DOCS & SALIN LINK -->
-      <div style="margin-bottom:20px;">
-        <label style="display:block; font-size:12.5px; font-weight:600; color:var(--text-muted); margin-bottom:6px;">Tautan File Google Docs:</label>
+      <!-- TAUTAN DOKUMEN & SALIN LINK -->
+      <div id="modalNotaDinasLinkWrap" style="margin-bottom:20px;">
+        <label style="display:block; font-size:12.5px; font-weight:600; color:var(--text-muted); margin-bottom:6px;">Tautan File Dokumen:</label>
         <div style="display:flex; gap:8px;">
           <input type="text" id="modalNotaDinasLinkInput" class="field-input" readonly style="font-size:12px; font-family:monospace; background:var(--surface-alt); width:100%;" />
           <button type="button" class="btn btn-outline" onclick="salinLinkNotaDinas()" style="white-space:nowrap; padding:6px 14px; font-size:12.5px; font-weight:600;">
@@ -5039,11 +5044,14 @@
       </div>
 
       <!-- TOMBOL AKSI -->
-      <div style="display:flex; justify-content:flex-end; gap:10px; border-top:1px solid var(--border); padding-top:16px;">
+      <div style="display:flex; justify-content:flex-end; align-items:center; gap:10px; flex-wrap:wrap; border-top:1px solid var(--border); padding-top:16px;">
         <button type="button" class="btn btn-secondary" onclick="tutupModalNotaDinas()" style="padding:9px 18px; font-weight:600; font-size:13px;">
           Tutup
         </button>
-        <a id="modalNotaDinasOpenBtn" href="#" target="_blank" class="btn btn-primary" style="padding:9px 20px; font-weight:700; font-size:13px; background:#16a34a; border-color:#16a34a; text-decoration:none; display:inline-flex; align-items:center; gap:8px; box-shadow:0 4px 12px rgba(22,163,74,0.25);">
+        <button type="button" id="modalNotaDinasDownloadBtn" onclick="unduhNotaDinasDocx()" class="btn btn-outline kontrak-modal-btn-auto" style="display:none; padding:9px 16px; font-weight:700; font-size:13px; align-items:center; gap:6px;">
+          <span>📥 Unduh .DOCX</span>
+        </button>
+        <a id="modalNotaDinasOpenBtn" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary kontrak-modal-btn-auto" style="padding:9px 20px; font-weight:700; font-size:13px; background:#16a34a; border-color:#16a34a; text-decoration:none; display:inline-flex; align-items:center; gap:8px; box-shadow:0 4px 12px rgba(22,163,74,0.25);">
           <span>🌐 Buka Dokumen Google Docs</span>
         </a>
       </div>

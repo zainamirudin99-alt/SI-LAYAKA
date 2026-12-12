@@ -19217,13 +19217,16 @@ function renderKontrakReviewListItems_(daftar) {
 
     const umurText = u.umur_label ? escapeHtml(u.umur_label) : '-';
     const umurCls = u.umur_kategori === 'diatas_57' ? 'kontrak-umur-val is-senior' : 'kontrak-umur-val';
+    const atasanNamaRaw = String(u.atasan_nama || u.evaluasi_data?.nama_atasan || u.form_data?.atasan_nama || '').trim();
+    const atasanText = atasanNamaRaw ? escapeHtml(atasanNamaRaw) : '-';
+    const atasanCls = atasanNamaRaw ? 'kontrak-atasan-val' : 'kontrak-atasan-val is-empty';
 
     return `
       <div class="ce-dashboard-list-item" onclick="viewKontrakReviewDetail('${u.id}')">
         <div style="min-width:0;">
           <div class="cdli-name" style="font-weight:700; font-size:14.5px; color:var(--text);">${escapeHtml(u.nama)}</div>
-          <div class="cdli-sub" style="font-size:12.5px; color:var(--text-muted); margin-top:2px; line-height:1.45;">
-            NIP/NPPU/NUPK: <strong>${escapeHtml(u.nip)}</strong> &bull; Kategori: <strong>${escapeHtml(u.layanan)}</strong> &bull; Tahun: <strong>${escapeHtml(u.tahun || '-')}</strong> &bull; Umur: <strong class="${umurCls}">${umurText}</strong>
+          <div class="cdli-sub" style="font-size:12.5px; color:var(--text-muted); margin-top:2px; line-height:1.5;">
+            NIP/NPPU/NUPK: <strong>${escapeHtml(u.nip)}</strong> &bull; Kategori: <strong>${escapeHtml(u.layanan)}</strong> &bull; Tahun: <strong>${escapeHtml(u.tahun || '-')}</strong> &bull; Umur: <strong class="${umurCls}">${umurText}</strong> &bull; Atasan Langsung: <strong class="${atasanCls}">${atasanText}</strong>
           </div>
         </div>
         <div class="cdli-meta" style="font-size:12.5px; text-align:right; flex-shrink:0;">
@@ -19273,6 +19276,52 @@ function refreshKontrakReviewCurrentDetail() {
 
 /* ==================== GENERATE EVALUASI KINERJA KOLEKTIF (BULK) ==================== */
 let bulkEvalSelectedTahun = '';
+let _bulkEvalInFlight = false;
+let _bulkEvalSummarySeq = 0;
+let _notaDinasInFlight = false;
+
+function downloadBase64Docx_(base64, fileName) {
+  if (!base64) return false;
+  try {
+    const cleanB64 = String(base64).replace(/^data:[^;]+;base64,/, '');
+    const binary = atob(cleanB64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const blob = new Blob([bytes], {
+      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName || 'Dokumen.docx';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    return true;
+  } catch (err) {
+    console.warn('[downloadBase64Docx_] fallback error:', err);
+    return false;
+  }
+}
+
+function triggerDirectFileDownload_(url, fileName) {
+  if (!url) return false;
+  try {
+    const a = document.createElement('a');
+    a.href = url;
+    if (fileName) a.download = fileName;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    return true;
+  } catch (err) {
+    window.open(url, '_blank', 'noopener,noreferrer');
+    return true;
+  }
+}
 
 function openModalBulkGenerateEvaluasi() {
   const filterJenisEl = document.getElementById('kontrakReviewFilterJenisPegawai');
@@ -19292,7 +19341,7 @@ function openModalBulkGenerateEvaluasi() {
   const tahun = filterTahunEl ? filterTahunEl.value.trim() : '';
 
   if (!tahun || tahun === 'Semua') {
-    showToast('warning', 'Silakan pilih Tahun Usulan terlebih dahulu pada dropdown filter tahun di sebelah kanan sebelum melakukan generate.');
+    showToast('warning', 'Silakan pilih Tahun Usulan terlebih dahulu pada dropdown filter tahun di bawah sebelum melakukan generate.');
     if (filterTahunEl) {
       filterTahunEl.focus();
       filterTahunEl.style.outline = '2px solid #2563eb';
@@ -19312,17 +19361,18 @@ function openModalBulkGenerateEvaluasi() {
   if (resultBox) resultBox.style.display = 'none';
   if (statusAlert) statusAlert.style.display = 'none';
 
-  // Populate unit filter dropdown based on available units
+  // Deduplikasi & urutkan unit agar tidak muncul ganda lintas tahun
   if (unitFilter) {
-    unitFilter.innerHTML = '<option value="ALL">Semua Unit Kerja</option>';
+    const unitSet = new Set();
     if (Array.isArray(allKontrakReviewUnits)) {
       allKontrakReviewUnits.forEach(u => {
-        const uName = typeof u === 'string' ? u : (u.unit || u.nama_unit || '');
-        if (uName && uName !== 'Semua') {
-          unitFilter.innerHTML += `<option value="${escapeHtml(uName)}">${escapeHtml(uName)}</option>`;
-        }
+        const uName = typeof u === 'string' ? u.trim() : String(u.unit || u.nama_unit || '').trim();
+        if (uName && uName !== 'Semua') unitSet.add(uName);
       });
     }
+    const sortedUnits = Array.from(unitSet).sort((a, b) => a.localeCompare(b));
+    unitFilter.innerHTML = '<option value="ALL">Semua Unit Kerja</option>' +
+      sortedUnits.map(uName => `<option value="${escapeHtml(uName)}">${escapeHtml(uName)}</option>`).join('');
   }
 
   if (modal) modal.style.display = 'flex';
@@ -19335,24 +19385,36 @@ function tutupModalBulkGenerateEvaluasi() {
 }
 
 async function muatRingkasanBulkEvaluasi() {
+  const seq = ++_bulkEvalSummarySeq;
   const unit = document.getElementById('bulkEval_unitFilter')?.value || 'ALL';
   const totalEl = document.getElementById('bulkEval_totalUsulan');
   const siapEl = document.getElementById('bulkEval_totalSiap');
   const belumEl = document.getElementById('bulkEval_totalBelum');
   const statusAlert = document.getElementById('bulkEval_statusAlert');
+  const btnDocx = document.getElementById('btnBulkEvalDocx');
+  const btnGDocs = document.getElementById('btnBulkEvalGDocs');
 
   if (totalEl) totalEl.textContent = '...';
   if (siapEl) siapEl.textContent = '...';
   if (belumEl) belumEl.textContent = '...';
+  if (btnDocx) btnDocx.disabled = true;
+  if (btnGDocs) btnGDocs.disabled = true;
 
   try {
     const res = await rpc('getRingkasanEvaluasiByTahun', [SESSION.token, bulkEvalSelectedTahun, unit]);
+    if (seq !== _bulkEvalSummarySeq) return;
     if (res && res.success) {
-      if (totalEl) totalEl.textContent = res.total || 0;
-      if (siapEl) siapEl.textContent = res.siap || 0;
-      if (belumEl) belumEl.textContent = res.belum || 0;
+      const total = Number(res.total) || 0;
+      const siap = Number(res.siap) || 0;
+      const belum = Number(res.belum) || 0;
+      if (totalEl) totalEl.textContent = total;
+      if (siapEl) siapEl.textContent = siap;
+      if (belumEl) belumEl.textContent = belum;
 
-      if (res.siap === 0) {
+      if (btnDocx) btnDocx.disabled = siap === 0;
+      if (btnGDocs) btnGDocs.disabled = siap === 0;
+
+      if (siap === 0) {
         if (statusAlert) {
           statusAlert.style.display = 'block';
           statusAlert.innerHTML = `
@@ -19363,16 +19425,38 @@ async function muatRingkasanBulkEvaluasi() {
       } else {
         if (statusAlert) statusAlert.style.display = 'none';
       }
+    } else {
+      if (totalEl) totalEl.textContent = '0';
+      if (siapEl) siapEl.textContent = '0';
+      if (belumEl) belumEl.textContent = '0';
+      if (statusAlert) {
+        statusAlert.style.display = 'block';
+        statusAlert.innerHTML = `
+          <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:10px 14px; font-size:12.5px; color:#991b1b;">
+            ❌ ${escapeHtml(res?.message || 'Gagal memuat ringkasan data evaluasi.')}
+          </div>`;
+      }
     }
   } catch (err) {
+    if (seq !== _bulkEvalSummarySeq) return;
     console.warn('[muatRingkasanBulkEvaluasi] error:', err);
     if (totalEl) totalEl.textContent = '0';
     if (siapEl) siapEl.textContent = '0';
     if (belumEl) belumEl.textContent = '0';
+    if (statusAlert) {
+      statusAlert.style.display = 'block';
+      statusAlert.innerHTML = `
+        <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:10px 14px; font-size:12.5px; color:#991b1b;">
+          ❌ Gagal memuat ringkasan data evaluasi: ${escapeHtml(err.message || err)}
+        </div>`;
+    }
   }
 }
 
 async function eksekusiBulkGenerateEvaluasi(format) {
+  if (_bulkEvalInFlight) return;
+  _bulkEvalInFlight = true;
+
   const unit = document.getElementById('bulkEval_unitFilter')?.value || 'ALL';
   const btnGDocs = document.getElementById('btnBulkEvalGDocs');
   const btnDocx = document.getElementById('btnBulkEvalDocx');
@@ -19386,7 +19470,7 @@ async function eksekusiBulkGenerateEvaluasi(format) {
     statusAlert.style.display = 'block';
     statusAlert.innerHTML = `
       <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:12px 16px; font-size:13px; color:#1e40af; display:flex; align-items:center; gap:10px;">
-        <div style="width:20px; height:20px; border:3px solid #bfdbfe; border-top-color:#2563eb; border-radius:50%; animation:spin 0.8s linear infinite;"></div>
+        <div style="width:20px; height:20px; border:3px solid #bfdbfe; border-top-color:#2563eb; border-radius:50%; animation:spin 0.8s linear infinite; flex-shrink:0;"></div>
         <div>
           <strong>Sedang menyusun dokumen kolektif...</strong> Mohon tunggu beberapa detik sementara berkas digabungkan.
         </div>
@@ -19416,33 +19500,60 @@ async function eksekusiBulkGenerateEvaluasi(format) {
       return;
     }
 
+    window._lastBulkEvalDocx = {
+      base64: res.docxBase64 || '',
+      fileName: res.fileName || `Evaluasi_Kinerja_Kolektif_${bulkEvalSelectedTahun}.docx`,
+      downloadUrl: res.downloadUrl || ''
+    };
+
     showToast('success', res.message || 'Dokumen evaluasi kolektif berhasil dibuat!');
     if (statusAlert) statusAlert.style.display = 'none';
 
     if (resultBox && resultText && resultActions) {
       resultBox.style.display = 'block';
+      const fallbackBanner = res.fallbackNote
+        ? `<div style="margin-top:8px; padding:7px 10px; border-radius:6px; background:#fffbeb; border:1px solid #fde68a; color:#92400e; font-size:12px;">ℹ️ ${escapeHtml(res.fallbackNote)}</div>`
+        : '';
       resultText.innerHTML = `
-        Berhasil menggabungkan evaluasi kinerja untuk <strong>${res.total_pegawai || 0} pegawai</strong> pada Tahun <strong>${escapeHtml(bulkEvalSelectedTahun)}</strong>.
-        <br><span style="font-size:12px; color:#15803d;">🛡️ File evaluasi perorangan masing-masing pegawai tetap aman dan tidak terhapus.</span>`;
+        Berhasil menggabungkan evaluasi kinerja untuk <strong>${Number(res.total_pegawai) || 0} pegawai</strong> pada Tahun <strong>${escapeHtml(bulkEvalSelectedTahun)}</strong>.
+        <br><span style="font-size:12px; color:#15803d;">🛡️ File evaluasi perorangan masing-masing pegawai tetap aman dan tidak terhapus.</span>
+        ${fallbackBanner}`;
 
       let actionsHtml = '';
-      if (res.viewUrl) {
+      if (res.gdocsUrl || res.viewUrl) {
+        const targetOpenUrl = escapeHtml(res.gdocsUrl || res.viewUrl);
+        const openLabel = res.gdocsUrl ? '↗ Buka Dokumen Google Docs Baru' : '↗ Pratinjau Dokumen';
         actionsHtml += `
-          <a href="${res.viewUrl}" target="_blank" rel="noopener" class="btn btn-primary" style="text-decoration:none; padding:8px 18px; font-size:13px; font-weight:700; background:#2563eb; border-color:#2563eb; display:inline-flex; align-items:center; gap:6px;">
-            ↗ Buka Dokumen Google Docs Baru
+          <a href="${targetOpenUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-primary kontrak-modal-btn-auto" style="text-decoration:none; padding:8px 18px; font-size:13px; font-weight:700; background:#2563eb; border-color:#2563eb; display:inline-flex; align-items:center; gap:6px;">
+            ${openLabel}
           </a>`;
       }
       if (res.downloadUrl) {
         actionsHtml += `
-          <a href="${res.downloadUrl}" target="_blank" rel="noopener" class="btn btn-outline" style="text-decoration:none; padding:8px 18px; font-size:13px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
+          <a href="${escapeHtml(res.downloadUrl)}" target="_blank" rel="noopener noreferrer" download="${escapeHtml(res.fileName || '')}" class="btn btn-outline kontrak-modal-btn-auto" style="text-decoration:none; padding:8px 18px; font-size:13px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
             ⬇️ Unduh Berkas (.docx)
           </a>`;
+      } else if (res.docxBase64) {
+        actionsHtml += `
+          <button type="button" onclick="unduhLastBulkEvalDocx()" class="btn btn-outline kontrak-modal-btn-auto" style="padding:8px 18px; font-size:13px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
+            ⬇️ Unduh Berkas (.docx)
+          </button>`;
       }
       resultActions.innerHTML = actionsHtml;
     }
 
-    if (res.viewUrl) {
-      window.open(res.viewUrl, '_blank');
+    if (format === 'docx') {
+      if (res.downloadUrl) {
+        triggerDirectFileDownload_(res.downloadUrl, res.fileName);
+      } else if (res.docxBase64) {
+        downloadBase64Docx_(res.docxBase64, res.fileName);
+      }
+    } else if (res.gdocsUrl) {
+      window.open(res.gdocsUrl, '_blank', 'noopener,noreferrer');
+    } else if (res.downloadUrl) {
+      triggerDirectFileDownload_(res.downloadUrl, res.fileName);
+    } else if (res.docxBase64) {
+      downloadBase64Docx_(res.docxBase64, res.fileName);
     }
   } catch (err) {
     console.error('[eksekusiBulkGenerateEvaluasi] Error:', err);
@@ -19455,6 +19566,7 @@ async function eksekusiBulkGenerateEvaluasi(format) {
         </div>`;
     }
   } finally {
+    _bulkEvalInFlight = false;
     if (activeBtn) {
       activeBtn.disabled = false;
       activeBtn.innerHTML = originalText;
@@ -19464,10 +19576,25 @@ async function eksekusiBulkGenerateEvaluasi(format) {
   }
 }
 
+function unduhLastBulkEvalDocx() {
+  const cached = window._lastBulkEvalDocx || {};
+  if (cached.downloadUrl) {
+    triggerDirectFileDownload_(cached.downloadUrl, cached.fileName);
+    return;
+  }
+  if (cached.base64) {
+    downloadBase64Docx_(cached.base64, cached.fileName);
+    return;
+  }
+  showToast('warning', 'Berkas .DOCX tidak tersedia untuk diunduh.');
+}
+
 // ================================================================
 // FITUR NOTA DINAS REVIEW USULAN KONTRAK
 // ================================================================
 async function buatNotaDinasReviewUsulan() {
+  if (_notaDinasInFlight) return;
+
   const filterJenisEl = document.getElementById('kontrakReviewFilterJenisPegawai');
   const jenisPeg = filterJenisEl ? filterJenisEl.value.trim() : 'Semua';
 
@@ -19485,7 +19612,7 @@ async function buatNotaDinasReviewUsulan() {
   const tahun = filterTahunEl ? filterTahunEl.value.trim() : '';
 
   if (!tahun || tahun === 'Semua') {
-    showToast('warning', 'Silakan pilih Tahun Usulan terlebih dahulu pada dropdown filter tahun di sebelah kanan sebelum membuat Surat Nota Dinas.');
+    showToast('warning', 'Silakan pilih Tahun Usulan terlebih dahulu pada dropdown filter tahun di bawah sebelum membuat Surat Nota Dinas.');
     if (filterTahunEl) {
       filterTahunEl.focus();
       filterTahunEl.style.outline = '2px solid #16a34a';
@@ -19495,7 +19622,8 @@ async function buatNotaDinasReviewUsulan() {
   }
 
   const btn = document.getElementById('btnBuatNotaDinasKontrak');
-  const originalHtml = btn ? btn.innerHTML : '📝 Buat Surat Nota Dinas';
+  const originalHtml = btn ? btn.innerHTML : 'Buat Surat Nota Dinas';
+  _notaDinasInFlight = true;
 
   try {
     if (btn) {
@@ -19518,6 +19646,7 @@ async function buatNotaDinasReviewUsulan() {
     console.error('[buatNotaDinasReviewUsulan] Error:', err);
     showToast('error', 'Terjadi kesalahan: ' + (err.message || err));
   } finally {
+    _notaDinasInFlight = false;
     if (btn) {
       btn.disabled = false;
       btn.innerHTML = originalHtml;
@@ -19529,12 +19658,44 @@ function bukaModalNotaDinas(res) {
   const modal = document.getElementById('modalNotaDinasKontrak');
   if (!modal) return;
 
-  const viewUrl = res.viewUrl || '';
+  const viewUrl = String(res.viewUrl || '').trim();
+  const downloadUrl = String(res.downloadUrl || '').trim();
+  const docxBase64 = String(res.docxBase64 || '').trim();
+  const isDocx = res.outputType === 'docx' || (!viewUrl && (downloadUrl || docxBase64));
   const stats = res.stats || {};
+
+  window._lastNotaDinasDocx = {
+    downloadUrl,
+    base64: docxBase64,
+    fileName: res.fileName || `Nota_Dinas_Review_Usulan_Kontrak_${stats.tahun || ''}.docx`
+  };
 
   const subHeader = document.getElementById('modalNotaDinasSubHeader');
   if (subHeader) {
     subHeader.textContent = `Tahun Usulan: ${stats.tahun || '-'} • Total ${stats.total || 0} Pegawai Terdaftar`;
+  }
+
+  const readyTitle = document.getElementById('modalNotaDinasReadyTitle');
+  if (readyTitle) {
+    readyTitle.textContent = isDocx ? '✅ Dokumen Nota Dinas (.DOCX) Telah Siap!' : '✅ Dokumen Google Docs Telah Siap!';
+  }
+
+  const detailTeks = document.getElementById('modalNotaDinasDetailTeks');
+  if (detailTeks) {
+    detailTeks.textContent = isDocx
+      ? 'Dokumen Nota Dinas telaah hasil evaluasi perpanjangan kontrak berhasil disusun dalam format .DOCX dan siap diunduh atau dipratinjau.'
+      : 'Dokumen Nota Dinas telaah hasil evaluasi perpanjangan kontrak telah digenerate secara otomatis ke Google Drive Anda.';
+  }
+
+  const fallbackEl = document.getElementById('modalNotaDinasFallbackNote');
+  if (fallbackEl) {
+    if (res.fallbackNote) {
+      fallbackEl.textContent = res.fallbackNote;
+      fallbackEl.style.display = 'block';
+    } else {
+      fallbackEl.textContent = '';
+      fallbackEl.style.display = 'none';
+    }
   }
 
   const statRek = document.getElementById('modalNotaDinasStatRekomendasi');
@@ -19543,21 +19704,44 @@ function bukaModalNotaDinas(res) {
   const statTidak = document.getElementById('modalNotaDinasStatTidakRekomendasi');
   if (statTidak) statTidak.textContent = stats.tidak_rekomendasi ?? 0;
 
+  const primaryLink = viewUrl || downloadUrl;
+  const linkWrap = document.getElementById('modalNotaDinasLinkWrap');
   const linkInput = document.getElementById('modalNotaDinasLinkInput');
-  if (linkInput) linkInput.value = viewUrl;
+  if (linkWrap) linkWrap.style.display = primaryLink ? 'block' : 'none';
+  if (linkInput) linkInput.value = primaryLink;
+
+  const dlBtn = document.getElementById('modalNotaDinasDownloadBtn');
+  if (dlBtn) {
+    dlBtn.style.display = (downloadUrl || docxBase64) ? 'inline-flex' : 'none';
+  }
 
   const openBtn = document.getElementById('modalNotaDinasOpenBtn');
   if (openBtn) {
-    openBtn.href = viewUrl || '#';
-    openBtn.onclick = function(e) {
-      if (!viewUrl) {
-        e.preventDefault();
-        showToast('warning', 'Tautan dokumen tidak tersedia.');
-      }
-    };
+    if (viewUrl) {
+      openBtn.href = viewUrl;
+      openBtn.style.display = 'inline-flex';
+      openBtn.innerHTML = isDocx ? '<span>🌐 Pratinjau Dokumen</span>' : '<span>🌐 Buka Dokumen Google Docs</span>';
+      openBtn.onclick = null;
+    } else {
+      openBtn.href = '#';
+      openBtn.style.display = 'none';
+    }
   }
 
   modal.style.display = 'flex';
+}
+
+function unduhNotaDinasDocx() {
+  const cached = window._lastNotaDinasDocx || {};
+  if (cached.downloadUrl) {
+    triggerDirectFileDownload_(cached.downloadUrl, cached.fileName);
+    return;
+  }
+  if (cached.base64) {
+    downloadBase64Docx_(cached.base64, cached.fileName);
+    return;
+  }
+  showToast('warning', 'Berkas .DOCX tidak tersedia untuk diunduh.');
 }
 
 function tutupModalNotaDinas() {
@@ -19571,15 +19755,19 @@ function salinLinkNotaDinas() {
     showToast('warning', 'Tidak ada tautan yang dapat disalin.');
     return;
   }
-  navigator.clipboard.writeText(linkInput.value)
-    .then(() => {
-      showToast('success', 'Tautan Google Docs berhasil disalin ke clipboard!');
-    })
-    .catch(() => {
-      linkInput.select();
-      document.execCommand('copy');
-      showToast('success', 'Tautan berhasil disalin!');
-    });
+  const fallbackCopy = () => {
+    linkInput.select();
+    linkInput.setSelectionRange(0, 99999);
+    document.execCommand('copy');
+    showToast('success', 'Tautan berhasil disalin!');
+  };
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    navigator.clipboard.writeText(linkInput.value)
+      .then(() => showToast('success', 'Tautan dokumen berhasil disalin ke clipboard!'))
+      .catch(fallbackCopy);
+  } else {
+    fallbackCopy();
+  }
 }
 
 async function viewKontrakReviewDetail(usulanId) {
