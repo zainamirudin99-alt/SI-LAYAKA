@@ -4673,34 +4673,50 @@ async function runGenerate(payload, btn) {
 }
 
 /* ------------------------- MODAL PREVIEW / DOWNLOAD ------------------------- */
-function openPreviewModal(url) {
+function buildPreviewEmbedUrl_(rawUrl) {
+  const cleanUrl = String(rawUrl || '').trim();
+  if (!cleanUrl) return '';
+  if (!cleanUrl.includes('drive.google.com') && !cleanUrl.includes('docs.google.com')) {
+    return cleanUrl;
+  }
+  const pubSlideMatch = cleanUrl.match(/docs\.google\.com\/presentation\/d\/e\/([a-zA-Z0-9_-]+)/);
+  if (pubSlideMatch) return `https://docs.google.com/presentation/d/e/${pubSlideMatch[1]}/embed`;
+  const slideMatch = cleanUrl.match(/docs\.google\.com\/presentation\/d\/([a-zA-Z0-9_-]+)/);
+  if (slideMatch) return `https://docs.google.com/presentation/d/${slideMatch[1]}/preview`;
+  const docMatch = cleanUrl.match(/docs\.google\.com\/document\/d\/([a-zA-Z0-9_-]+)/);
+  if (docMatch) return `https://docs.google.com/document/d/${docMatch[1]}/preview`;
+  const sheetMatch = cleanUrl.match(/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
+  if (sheetMatch) return `https://docs.google.com/spreadsheets/d/${sheetMatch[1]}/preview`;
+  const fileMatch = cleanUrl.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
+  if (fileMatch) return `https://drive.google.com/file/d/${fileMatch[1]}/preview`;
+  const idParamMatch = cleanUrl.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (idParamMatch) return `https://drive.google.com/file/d/${idParamMatch[1]}/preview`;
+  if (cleanUrl.includes('/view')) return cleanUrl.replace(/\/view.*/, '/preview');
+  if (cleanUrl.includes('/edit')) return cleanUrl.replace(/\/edit.*/, '/preview');
+  return cleanUrl;
+}
+
+function openPreviewModal(url, options) {
   if (!url) {
     showToast('error', 'URL file lampiran tidak valid atau kosong.');
     return;
   }
 
-  document.getElementById('modalTitle').textContent = 'Preview Dokumen';
-  
-  let cleanUrl = String(url).trim();
-  let embedUrl = cleanUrl;
+  const opts = (options && typeof options === 'object') ? options : {};
+  const modalTitleText = String(opts.title || 'Preview Dokumen');
+  const subtitleText = String(opts.subtitle || 'Tampilan Dokumen Lampiran');
+  document.getElementById('modalTitle').textContent = modalTitleText;
 
-  // Transformasi Google Drive & Google Docs URL agar dapat di-embed dalam iframe
-  if (cleanUrl.includes('drive.google.com') || cleanUrl.includes('docs.google.com')) {
-    if (cleanUrl.includes('/view')) {
-      embedUrl = cleanUrl.replace(/\/view.*/, '/preview');
-    } else if (cleanUrl.includes('/edit')) {
-      embedUrl = cleanUrl.replace(/\/edit.*/, '/preview');
-    } else if (cleanUrl.includes('/open?id=')) {
-      const fileId = cleanUrl.split('id=')[1]?.split('&')[0];
-      if (fileId) embedUrl = `https://drive.google.com/file/d/${fileId}/preview`;
-    } else if (cleanUrl.includes('/file/d/')) {
-      const parts = cleanUrl.split('/file/d/')[1]?.split('/');
-      if (parts && parts[0]) embedUrl = `https://drive.google.com/file/d/${parts[0]}/preview`;
-    } else if (cleanUrl.includes('/document/d/')) {
-      const parts = cleanUrl.split('/document/d/')[1]?.split('/');
-      if (parts && parts[0]) embedUrl = `https://docs.google.com/document/d/${parts[0]}/preview`;
-    }
+  const cleanUrl = String(url).trim();
+  if (!/^(https?:\/\/|blob:|data:image\/)/i.test(cleanUrl)) {
+    showToast('error', 'URL pratinjau tidak valid.');
+    return;
   }
+  const embedUrl = String(opts.embedUrl || '').trim() || buildPreviewEmbedUrl_(cleanUrl);
+  const safeCleanUrl = escapeHtml(cleanUrl);
+  const safeEmbedUrl = escapeHtml(embedUrl);
+  const safeTitle = escapeHtml(modalTitleText);
+  const safeSubtitle = escapeHtml(subtitleText);
 
   const isImage = /\.(jpg|jpeg|png|webp|gif|svg)(\?.*)?$/i.test(cleanUrl) || cleanUrl.startsWith('data:image/');
 
@@ -4708,21 +4724,21 @@ function openPreviewModal(url) {
   if (isImage) {
     contentHtml = `
       <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; padding:16px; min-height:300px; max-height:80vh; overflow:auto;">
-        <img src="${cleanUrl}" alt="Preview Dokumen" style="max-width:100%; max-height:68vh; object-fit:contain; border-radius:8px; box-shadow:0 4px 14px rgba(0,0,0,0.15); margin-bottom:14px;" />
+        <img src="${safeCleanUrl}" alt="${safeTitle}" style="max-width:100%; max-height:68vh; object-fit:contain; border-radius:8px; box-shadow:0 4px 14px rgba(0,0,0,0.15); margin-bottom:14px;" />
         <div>
-          <a class="btn btn-outline" href="${cleanUrl}" target="_blank" rel="noopener" style="font-size:13px; text-decoration:none;">↗️ Buka Gambar di Tab Baru</a>
+          <a class="btn btn-outline" href="${safeCleanUrl}" target="_blank" rel="noopener noreferrer" style="font-size:13px; text-decoration:none;">Buka Gambar di Tab Baru ↗</a>
         </div>
       </div>`;
   } else {
     contentHtml = `
       <div style="display:flex; flex-direction:column; height:75vh; width:100%;">
-        <div style="padding:8px 12px; background:var(--surface-alt, #f1f5f9); border-bottom:1px solid var(--border, #cbd5e1); display:flex; justify-content:space-between; align-items:center; font-size:13px;">
-          <span style="color:var(--text-muted, #475569); font-weight:500;">📄 Tampilan Dokumen Lampiran</span>
-          <a class="btn btn-outline" href="${cleanUrl}" target="_blank" rel="noopener" style="padding:4px 10px; font-size:12px; text-decoration:none;">
-            ↗️ Buka di Tab Baru / Download
+        <div style="padding:8px 12px; background:var(--surface-alt, #f1f5f9); border-bottom:1px solid var(--border, #cbd5e1); display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; font-size:13px;">
+          <span style="color:var(--text-muted, #475569); font-weight:600;">${safeSubtitle}</span>
+          <a class="btn btn-outline" href="${safeCleanUrl}" target="_blank" rel="noopener noreferrer" style="padding:4px 10px; font-size:12px; text-decoration:none;">
+            Buka di Tab Baru / Download ↗
           </a>
         </div>
-        <iframe src="${embedUrl}" style="flex:1; width:100%; border:none; background:#fff;" allow="autoplay"></iframe>
+        <iframe src="${safeEmbedUrl}" title="${safeTitle}" style="flex:1; width:100%; border:none; background:#fff;" allow="autoplay"></iframe>
       </div>`;
   }
 
@@ -11020,6 +11036,9 @@ function loadKontrakAksesKategoriList() {
 
   // Muat status toggle Pilihan Jenis Usulan Kontrak (Pembaruan Kontrak & Usulan Baru)
   loadPengaturanJenisUsulanKontrak_();
+
+  // Muat tautan contoh Hasil Kerja (Dokumentasi / PowerPoint)
+  loadPengaturanContohHasilKerja_();
 }
 
 function bindKontrakAksesPegawaiSearch_() {
@@ -11279,6 +11298,163 @@ async function loadPengaturanJenisUsulanKontrak_() {
 
   bindToggle(cbPembaruan, lblPembaruan, 'pembaruan');
   bindToggle(cbBaru, lblBaru, 'baru');
+}
+
+function updateContohHasilKerjaAdminBadge_(url) {
+  const badge = document.getElementById('badgeStatusContohHasilKerja');
+  const btnHapus = document.getElementById('btnHapusContohHasilKerja');
+  const hasUrl = !!String(url || '').trim();
+  if (badge) {
+    badge.textContent = hasUrl ? 'Tersedia' : 'Belum Diatur';
+    badge.dataset.state = hasUrl ? 'all' : 'none';
+  }
+  if (btnHapus) {
+    btnHapus.style.display = hasUrl ? 'inline-flex' : 'none';
+  }
+}
+
+async function loadPengaturanContohHasilKerja_() {
+  const input = document.getElementById('inputContohHasilKerjaUrl');
+  if (!input) return;
+  try {
+    const res = await rpc('getPengaturanContohHasilKerja', [SESSION.token]);
+    const url = String((res && res.url) || '').trim();
+    window._kontrakContohHasilKerjaUrl = url;
+    input.value = url;
+    updateContohHasilKerjaAdminBadge_(url);
+  } catch (e) {
+    console.warn('loadPengaturanContohHasilKerja_ error:', e);
+    updateContohHasilKerjaAdminBadge_(window._kontrakContohHasilKerjaUrl || '');
+  }
+}
+
+async function simpanContohHasilKerjaAdmin() {
+  const input = document.getElementById('inputContohHasilKerjaUrl');
+  const btn = document.getElementById('btnSimpanContohHasilKerja');
+  if (!input) return;
+  const rawUrl = String(input.value || '').trim();
+  if (!rawUrl) {
+    showToast('error', 'Masukkan tautan Google Drive contoh Hasil Kerja terlebih dahulu, atau klik Hapus untuk mengosongkan.');
+    input.focus();
+    return;
+  }
+  const prevText = btn ? btn.textContent : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Menyimpan...';
+  }
+  try {
+    const res = await rpc('setPengaturanContohHasilKerja', [SESSION.token, rawUrl]);
+    if (res && res.success) {
+      const savedUrl = String(res.url || '').trim();
+      window._kontrakContohHasilKerjaUrl = savedUrl;
+      input.value = savedUrl;
+      updateContohHasilKerjaAdminBadge_(savedUrl);
+      showToast('success', res.message || 'Link contoh Hasil Kerja berhasil disimpan.');
+    } else {
+      showToast('error', (res && res.message) || 'Gagal menyimpan link contoh Hasil Kerja.');
+    }
+  } catch (err) {
+    showToast('error', 'Gagal menyimpan link contoh Hasil Kerja: ' + (err.message || err));
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = prevText || 'Simpan Link';
+    }
+  }
+}
+
+async function hapusContohHasilKerjaAdmin() {
+  if (!confirm('Hapus link contoh Hasil Kerja? Pegawai tidak akan melihat file contoh sampai link baru diatur.')) return;
+  const input = document.getElementById('inputContohHasilKerjaUrl');
+  const btn = document.getElementById('btnHapusContohHasilKerja');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await rpc('setPengaturanContohHasilKerja', [SESSION.token, '']);
+    if (res && res.success) {
+      window._kontrakContohHasilKerjaUrl = '';
+      if (input) input.value = '';
+      updateContohHasilKerjaAdminBadge_('');
+      showToast('success', res.message || 'Link contoh Hasil Kerja berhasil dihapus.');
+    } else {
+      showToast('error', (res && res.message) || 'Gagal menghapus link contoh Hasil Kerja.');
+    }
+  } catch (err) {
+    showToast('error', 'Gagal menghapus link contoh Hasil Kerja: ' + (err.message || err));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function previewContohHasilKerjaAdmin() {
+  const input = document.getElementById('inputContohHasilKerjaUrl');
+  const rawUrl = String((input && input.value) || window._kontrakContohHasilKerjaUrl || '').trim();
+  if (!rawUrl) {
+    showToast('error', 'Belum ada tautan Google Drive contoh Hasil Kerja untuk ditampilkan.');
+    if (input) input.focus();
+    return;
+  }
+  if (!/^https?:\/\/(drive|docs)\.google\.com\//i.test(rawUrl)) {
+    showToast('error', 'Tautan contoh Hasil Kerja harus berupa tautan Google Drive / Google Slides / Google Docs.');
+    return;
+  }
+  if (/\/folders\//i.test(rawUrl)) {
+    showToast('error', 'Tautan harus berupa file Google Drive langsung, bukan tautan folder.');
+    return;
+  }
+  openPreviewModal(rawUrl, {
+    title: 'Contoh Hasil Kerja (Dokumentasi / PowerPoint)',
+    subtitle: 'Preview Contoh Dokumen Hasil Kerja'
+  });
+}
+
+async function bukaContohHasilKerjaModal() {
+  const modalTitle = document.getElementById('modalTitle');
+  const modalBody = document.getElementById('modalBody');
+  const modalOverlay = document.getElementById('modalOverlay');
+  const titleText = 'Contoh Hasil Kerja (Dokumentasi / PowerPoint)';
+
+  if (modalTitle) modalTitle.textContent = titleText;
+  if (modalBody) {
+    modalBody.innerHTML = `
+      <div class="kontrak-contoh-empty-state">
+        <div class="kontrak-contoh-spinner" aria-hidden="true"></div>
+        <div style="font-size:13.5px; color:var(--text-muted, #64748b); font-weight:500;">Memuat pratinjau contoh Hasil Kerja...</div>
+      </div>`;
+  }
+  if (modalOverlay) modalOverlay.style.display = 'flex';
+
+  let url = String(window._kontrakContohHasilKerjaUrl || '').trim();
+  let embedUrl = '';
+  try {
+    const res = await rpc('getPengaturanContohHasilKerja', [SESSION.token]);
+    if (res && res.success) {
+      url = String(res.url || '').trim();
+      embedUrl = String(res.embed_url || '').trim();
+      window._kontrakContohHasilKerjaUrl = url;
+    }
+  } catch (err) {
+    console.warn('bukaContohHasilKerjaModal fetch error:', err);
+  }
+
+  if (!url) {
+    if (modalBody) {
+      modalBody.innerHTML = `
+        <div class="kontrak-contoh-empty-state">
+          <div style="font-size:15px; font-weight:700; color:var(--text, #0f172a);">Contoh Hasil Kerja Belum Tersedia</div>
+          <p style="margin:0; max-width:440px; font-size:13px; line-height:1.55; color:var(--text-muted, #64748b);">
+            Admin Kepegawaian belum mengatur tautan Google Drive contoh Hasil Kerja. Silakan hubungi Admin atau unggah dokumentasi pekerjaan / presentasi PowerPoint Anda ke Google Drive.
+          </p>
+        </div>`;
+    }
+    return;
+  }
+
+  openPreviewModal(url, {
+    title: titleText,
+    subtitle: 'Contoh Dokumentasi / PowerPoint Hasil Kerja',
+    embedUrl: embedUrl
+  });
 }
 
 /** Mengelola toggle Alur Pengusulan Dosen seperti Tendik (dengan review Atasan Langsung manual) */
@@ -16018,6 +16194,9 @@ function handleUsulanKontrakSayaResult(res) {
     if (boot && boot.alur_dosen_tendik_aktif !== undefined) {
       window._alurDosenTendikAktif = !!boot.alur_dosen_tendik_aktif;
     }
+    if (boot && boot.contoh_hasil_kerja_url !== undefined) {
+      window._kontrakContohHasilKerjaUrl = String(boot.contoh_hasil_kerja_url || '').trim();
+    }
     loadAndApplyJenisUsulanKontrakForForm_(boot ? boot.jenis_usulan_cfg : null);
     populateKontrakUserFormProfile(boot);
   } else {
@@ -16500,10 +16679,13 @@ function handleUsulanKontrakSayaResult(res) {
           const linkButton = l.url ? `<a href="${escapeHtml(l.url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none; color:#2563eb; font-size:12px; margin-left:8px; font-weight:600; display:inline-flex; align-items:center;">Buka File GDrive ↗</a>` : '';
           if (isRej) {
             const reuploadInputId = `lampiran_awal_reupload_${u.id}_${l.key}`;
+            const contohBtnHtml = l.key === 'hasil_kerja'
+              ? ` <button type="button" class="btn-contoh-hasil-kerja" onclick="bukaContohHasilKerjaModal()" aria-label="Lihat contoh dokumen Hasil Kerja" style="margin-left:6px;"><span>Contoh</span></button>`
+              : '';
             return `
               <div style="border:1.5px solid #fca5a5; border-radius:10px; padding:14px; background:var(--surface-alt);">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
-                  <div><strong style="font-size:13.5px; color:var(--text);">${escapeHtml(label)}</strong> ${linkButton}</div>
+                  <div style="display:flex; align-items:center; flex-wrap:wrap; gap:4px;"><strong style="font-size:13.5px; color:var(--text);">${escapeHtml(label)}</strong>${contohBtnHtml} ${linkButton}</div>
                   <div>${badgeHtml}</div>
                 </div>
                 <div style="background:#fef2f2; border:1px solid #fca5a5; border-radius:6px; padding:8px 12px; margin-bottom:10px; font-size:12.5px; color:#991b1b;">

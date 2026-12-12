@@ -101,6 +101,54 @@ function getLampiranUrl(data, k) {
   return String(url || '').trim();
 }
 
+const KONTRAK_CONTOH_HASIL_KERJA_SETTING_KEY = 'KONTRAK_CONTOH_HASIL_KERJA_URL';
+
+function validateKontrakContohHasilKerjaUrl(rawUrl) {
+  const cleaned = String(rawUrl || '').trim();
+  if (!cleaned) return { valid: true, url: '' };
+  let parsed;
+  try {
+    parsed = new URL(cleaned);
+  } catch (_) {
+    return { valid: false, message: 'Format tautan contoh Hasil Kerja tidak valid. Gunakan tautan lengkap https://drive.google.com/...' };
+  }
+  if (!['https:', 'http:'].includes(parsed.protocol)) {
+    return { valid: false, message: 'Tautan harus menggunakan protokol https://.' };
+  }
+  const host = parsed.hostname.toLowerCase();
+  const isGoogleHost = host === 'drive.google.com' || host === 'docs.google.com';
+  if (!isGoogleHost) {
+    return { valid: false, message: 'Tautan contoh Hasil Kerja harus berupa tautan file Google Drive / Google Slides / Google Docs.' };
+  }
+  if (isGdriveFolderUrl(cleaned)) {
+    return { valid: false, message: 'Tautan contoh Hasil Kerja harus langsung menuju ke FILE Google Drive, bukan tautan FOLDER.' };
+  }
+  return { valid: true, url: cleaned };
+}
+
+function buildGdriveEmbedPreviewUrl(rawUrl) {
+  const cleanUrl = String(rawUrl || '').trim();
+  if (!cleanUrl) return '';
+  if (!cleanUrl.includes('drive.google.com') && !cleanUrl.includes('docs.google.com')) {
+    return cleanUrl;
+  }
+  const pubSlideMatch = cleanUrl.match(/docs\.google\.com\/presentation\/d\/e\/([a-zA-Z0-9_-]+)/);
+  if (pubSlideMatch) return `https://docs.google.com/presentation/d/e/${pubSlideMatch[1]}/embed`;
+  const slideMatch = cleanUrl.match(/docs\.google\.com\/presentation\/d\/([a-zA-Z0-9_-]+)/);
+  if (slideMatch) return `https://docs.google.com/presentation/d/${slideMatch[1]}/preview`;
+  const docMatch = cleanUrl.match(/docs\.google\.com\/document\/d\/([a-zA-Z0-9_-]+)/);
+  if (docMatch) return `https://docs.google.com/document/d/${docMatch[1]}/preview`;
+  const sheetMatch = cleanUrl.match(/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
+  if (sheetMatch) return `https://docs.google.com/spreadsheets/d/${sheetMatch[1]}/preview`;
+  const fileMatch = cleanUrl.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
+  if (fileMatch) return `https://drive.google.com/file/d/${fileMatch[1]}/preview`;
+  const idParamMatch = cleanUrl.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (idParamMatch) return `https://drive.google.com/file/d/${idParamMatch[1]}/preview`;
+  if (cleanUrl.includes('/view')) return cleanUrl.replace(/\/view.*/, '/preview');
+  if (cleanUrl.includes('/edit')) return cleanUrl.replace(/\/edit.*/, '/preview');
+  return cleanUrl;
+}
+
 function isGdriveFolderUrl(url) {
   if (!url) return false;
   const s = String(url).toLowerCase();
@@ -10201,6 +10249,35 @@ const methods = {
     };
   },
 
+  async getPengaturanContohHasilKerja(args) {
+    const [token] = extractArgs(args);
+    verifyToken(token);
+    const url = String(await getSystemSetting(KONTRAK_CONTOH_HASIL_KERJA_SETTING_KEY, '') || '').trim();
+    return {
+      success: true,
+      url,
+      embed_url: buildGdriveEmbedPreviewUrl(url)
+    };
+  },
+
+  async setPengaturanContohHasilKerja(args) {
+    const [token, rawUrl] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const check = validateKontrakContohHasilKerjaUrl(rawUrl);
+    if (!check.valid) {
+      return { success: false, message: check.message };
+    }
+    await setSystemSetting(KONTRAK_CONTOH_HASIL_KERJA_SETTING_KEY, check.url, decoded.nip);
+    return {
+      success: true,
+      url: check.url,
+      embed_url: buildGdriveEmbedPreviewUrl(check.url),
+      message: check.url
+        ? 'Link contoh Hasil Kerja berhasil disimpan.'
+        : 'Link contoh Hasil Kerja berhasil dihapus.'
+    };
+  },
+
   // ---- PERMOHONAN IZIN & PERUBAHAN ATASAN LANGSUNG (TENDIK KONTRAK) ----
 
   async getStatusUbahAtasanKontrakSaya(args) {
@@ -14285,9 +14362,10 @@ const methods = {
         const jenisPegStr = String(emp?.jenis_peg || emp?.jenis_pegawai || emp?.jabatan || '').toLowerCase();
         const isDosenEmp = jenisPegStr.includes('dosen');
 
-        const [jenisUsulanCfg, valAlurDosen, rawChangeReq, atasanTendik, atasanDosen] = await Promise.all([
+        const [jenisUsulanCfg, valAlurDosen, contohHasilKerjaUrl, rawChangeReq, atasanTendik, atasanDosen] = await Promise.all([
           getKontrakJenisUsulanSettings(db).catch(() => ({ pembaruan_aktif: true, usulan_baru_aktif: true })),
           getSystemSetting('ALUR_DOSEN_SEPERTI_TENDIK', 'false').catch(() => 'false'),
+          getSystemSetting(KONTRAK_CONTOH_HASIL_KERJA_SETTING_KEY, '').catch(() => ''),
           getAtasanChangeRequestByNip(db, cleanNip).catch(() => null),
           isDosenEmp ? Promise.resolve(null) : resolveAtasanLangsungByUnitEsIv(db, emp).catch(() => null),
           isDosenEmp ? resolveAtasanDosen(db, emp).catch(() => null) : Promise.resolve(null)
@@ -14305,6 +14383,7 @@ const methods = {
             employee: emp || null,
             jenis_usulan_cfg: jenisUsulanCfg,
             alur_dosen_tendik_aktif: (valAlurDosen === 'true' || valAlurDosen === true),
+            contoh_hasil_kerja_url: String(contohHasilKerjaUrl || '').trim(),
             atasan_change_request: activeChangeReq,
             atasan_tendik: atasanTendik,
             atasan_dosen: atasanDosen
@@ -20896,6 +20975,9 @@ module.exports._internals = {
   getRejectedInitialAttachments,
   hasAllRequiredFinalBerkasApproved,
   sendUsulanKontrakEmailSafe,
+  KONTRAK_CONTOH_HASIL_KERJA_SETTING_KEY,
+  validateKontrakContohHasilKerjaUrl,
+  buildGdriveEmbedPreviewUrl,
   DASHBOARD_KONTRAK_CATEGORIES,
   KONTRAK_PENGHARGAAN_KEY,
   KONTRAK_PENGHARGAAN_DOSEN_KEY,
