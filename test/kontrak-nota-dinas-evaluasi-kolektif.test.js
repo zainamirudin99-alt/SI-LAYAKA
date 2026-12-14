@@ -31,23 +31,45 @@ function createMockRes() {
   };
 }
 
-describe("Optimasi Tombol Buat Surat Nota Dinas & Generate Evaluasi Kinerja Kolektif (Review Usulan Unit)", () => {
-  it("generateEvaluasiKolektifDocxBuffer menghasilkan ZIP/DOCX valid tanpa entitas HTML &bull;, aman XML control chars, dan warna rekomendasi akurat", () => {
+function assertXmlWellFormed(xml, label) {
+  const stripped = String(xml || "")
+    .replace(/<\?[\s\S]*?\?>/g, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, "");
+  const stack = [];
+  const tagRe = /<(\/)?([a-zA-Z0-9:_-]+)(?:\s[^>]*?)?(\/)?>/g;
+  let m;
+  while ((m = tagRe.exec(stripped)) !== null) {
+    const [, isClose, tagName, isSelfClose] = m;
+    if (isSelfClose) continue;
+    if (isClose) {
+      const top = stack.pop();
+      assert.strictEqual(top, tagName, `${label}: XML tag mismatch </${tagName}> (expected </${top || "EOF"}>)`);
+    } else {
+      stack.push(tagName);
+    }
+  }
+  assert.strictEqual(stack.length, 0, `${label}: Unclosed XML tags: ${stack.join(", ")}`);
+}
+
+describe("Nota Dinas & Generate Evaluasi Kinerja Kolektif (Dosen + Tenaga Kependidikan + Lampiran SKP)", () => {
+  it("generateEvaluasiKolektifDocxBuffer menyertakan Halaman 1 Rekapitulasi + 2 lampiran per pegawai (Evaluasi Kinerja & SKP), urutan Dosen dahulu, XML well-formed tanpa &bull;", () => {
     const { generateEvaluasiKolektifDocxBuffer } = rpcHandler._internals;
 
     const buf = generateEvaluasiKolektifDocxBuffer(
       [
         {
-          nama: "Ani & Budi <Test>\u0007",
-          nip: "199501012020011001",
-          unit: "DOSDM",
-          jabatan: "Pengadministrasi Umum",
-          status_kepegawaian: "Kontrak Penuh Waktu",
+          nama: "Dr. Ani & Budi <Dosen>\u0007",
+          nip: "198001012020011001",
+          jenis_peg: "Dosen",
+          unit: "Fakultas Teknik",
+          jabatan: "Dosen",
+          status_kepegawaian: "Tenaga Profesional",
           tahun_evaluasi: "2026",
           nomor_surat: "001/EVAL/2026",
-          tgl_buat: "12 Desember 2026",
-          atasan_langsung: "Mona Martinasari, S.T., M.M.",
-          nip_atasan_langsung: "H.7.198705102021042001",
+          tgl_buat: "14 Desember 2026",
+          atasan_langsung: "Prof. Dekan FT",
+          nip_atasan_langsung: "196801011995011001",
           orientasi_pelayanan: 3,
           inisiatif_kerja: 3,
           komitmen: 3,
@@ -55,20 +77,56 @@ describe("Optimasi Tombol Buat Surat Nota Dinas & Generate Evaluasi Kinerja Kole
           kehadiran: 3,
           disiplin: 3,
           hasil_kerja: 3,
+          has_score_data: true,
           total_skor: 21,
           is_lolos: true,
           rekomendasi: "Direkomendasikan Pembaruan Kontrak s.d 31 Desember 2027",
+          has_skp: true,
+          skp: {
+            has_skp: true,
+            bulan_awal_penilaian: "JANUARI",
+            hari_akhir_penilaian: "31",
+            bulan_akhir_penilaian: "DESEMBER",
+            tahun_penilaian: "2027",
+            tgl_buat: "14 Desember 2026",
+            nama_lengkap: "Dr. Ani & Budi <Dosen>",
+            nip: "198001012020011001",
+            pangkat: "Penata",
+            golongan: "III/c",
+            jabatan: "Dosen",
+            unit_es_ii: "Fakultas Teknik",
+            nama_lengkap_atasan_langsung: "Prof. Dekan FT",
+            nip_atasan_langsung: "196801011995011001",
+            hasil_kerja_utama: [
+              {
+                nama_hasil_kerja_utama: "Publikasi Internasional Q1",
+                ukuran_keberhasilan_hasil_kerja_utama: "2 artikel terindeks Scopus",
+              },
+            ],
+            hasil_kerja_tambahan: [
+              {
+                nama_hasil_kerja_tambahan: "Pengabdian Masyarakat",
+                ukuran_keberhasilan_hasil_kerja_tambahan: "1 kegiatan tersertifikasi",
+              },
+            ],
+            ekspektasi_berorientasi_pelayanan: "Responsif membimbing mahasiswa",
+            ekspektasi_akuntabel: "Transparan & disiplin",
+          },
         },
         {
-          nama: "Candra Gagal",
+          nama: "Candra Tendik",
           nip: "199601012020011002",
+          jenis_peg: "Tenaga Kependidikan",
           unit: "DOSDM",
           jabatan: "Teknisi",
           status_kepegawaian: "Kontrak Paruh Waktu",
           tahun_evaluasi: "2026",
+          has_score_data: true,
           total_skor: 15,
           is_lolos: false,
           rekomendasi: "Tidak Direkomendasikan",
+          has_skp: false,
+          skp: { has_skp: false },
         },
       ],
       "2026",
@@ -81,18 +139,35 @@ describe("Optimasi Tombol Buat Surat Nota Dinas & Generate Evaluasi Kinerja Kole
 
     const zip = new PizZip(buf);
     const docXml = zip.file("word/document.xml").asText();
-    assert.ok(!docXml.includes("&bull;"), "DOCX XML tidak boleh mengandung entitas HTML &bull; (korup di Word)");
-    assert.ok(docXml.includes("&#8226;"), "Bullet harus memakai numeric character reference valid &#8226;");
-    assert.ok(!/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(docXml), "Control char ilegal harus dibersihkan dari XML");
-    assert.ok(docXml.includes("Ani &amp; Budi &lt;Test&gt;"), "Karakter khusus XML harus di-escape");
-    assert.ok(docXml.includes('w:val="15803D"'), "Item lolos harus berwarna hijau");
-    assert.ok(docXml.includes('w:val="B91C1C"'), "Item tidak lolos (meski skor >= 11 tapi ada nilai 1) harus berwarna merah");
+    assertXmlWellFormed(docXml, "EvaluasiKolektif:word/document.xml");
+
+    assert.ok(!docXml.includes("&bull;"), "DOCX XML tidak boleh mengandung entitas HTML &bull;");
+    assert.ok(docXml.includes("&#8226;"), "Bullet harus memakai numeric character reference &#8226;");
+    assert.ok(!/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(docXml), "Control char ilegal harus dibersihkan");
+    assert.ok(docXml.includes("Dr. Ani &amp; Budi &lt;Dosen&gt;"), "Karakter khusus XML harus di-escape");
+    assert.ok(docXml.includes("JENIS PEGAWAI"), "Halaman 1 Rekapitulasi harus mencantumkan kolom JENIS PEGAWAI");
+    assert.ok(docXml.includes("Dosen: 1 &#8226; Tenaga Kependidikan: 1"), "Ringkasan Halaman 1 harus memisahkan jumlah Dosen & Tendik");
+    assert.ok(docXml.includes("LAMPIRAN 1.1"), "Lampiran 1.1 Evaluasi Kinerja pegawai pertama harus ada");
+    assert.ok(docXml.includes("LAMPIRAN 1.2"), "Lampiran 1.2 SKP pegawai pertama harus ada");
+    assert.ok(docXml.includes("LAMPIRAN 2.1"), "Lampiran 2.1 Evaluasi Kinerja pegawai kedua harus ada");
+    assert.ok(docXml.includes("LAMPIRAN 2.2"), "Lampiran 2.2 SKP pegawai kedua harus ada");
+    assert.ok(docXml.includes("Publikasi Internasional Q1"), "Rencana Hasil Kerja Utama SKP harus ikut tergenerate");
+    assert.ok(docXml.includes("PERILAKU KERJA (BerAKHLAK)"), "Tabel Perilaku Kerja BerAKHLAK SKP harus ikut tergenerate");
+    assert.ok(docXml.includes("Formulir SKP untuk pegawai ini belum diisi"), "Pegawai tanpa SKP menampilkan catatan fallback rapi");
+    assert.ok(docXml.indexOf("Dr. Ani &amp; Budi") < docXml.indexOf("Candra Tendik"), "Urutan Dosen harus sebelum Tendik");
+    assert.ok(docXml.includes('w:val="15803D"'), "Item lolos berwarna hijau");
+    assert.ok(docXml.includes('w:val="B91C1C"'), "Item tidak lolos berwarna merah");
   });
 
-  it("isTendikReviewUsulanForTahun & hasUsulanEvaluasiSelesai menyaring konsisten untuk ringkasan, evaluasi kolektif, dan nota dinas", () => {
-    const { isTendikReviewUsulanForTahun, hasUsulanEvaluasiSelesai } = rpcHandler._internals;
+  it("isKontrakReviewUsulanForTahun mencakup Dosen & Tendik (mengecualikan admin-direct), sementara isTendikReviewUsulanForTahun tetap kompatibel", () => {
+    const {
+      isKontrakReviewUsulanForTahun,
+      isTendikReviewUsulanForTahun,
+      classifyKontrakJenisPegawai,
+      hasUsulanEvaluasiSelesai,
+      hasUsulanSkpData,
+    } = rpcHandler._internals;
 
-    // Tendik valid via tahun langsung
     const tendikValid = {
       nip: "199501012020011001",
       diajukan_oleh_nip: "199501012020011001",
@@ -101,16 +176,21 @@ describe("Optimasi Tombol Buat Surat Nota Dinas & Generate Evaluasi Kinerja Kole
       layanan: "Kontrak Tendik",
       status: "validated_by_atasan",
       evaluasi_data: JSON.stringify({ total_skor: 18 }),
+      skp_data: JSON.stringify({ tahun_penilaian: "2027", hasil_kerja_utama: [{ nama_hasil_kerja_utama: "A" }] }),
     };
+    assert.strictEqual(isKontrakReviewUsulanForTahun(tendikValid, "2026"), true);
+    assert.strictEqual(isKontrakReviewUsulanForTahun(tendikValid, "2027"), false);
     assert.strictEqual(isTendikReviewUsulanForTahun(tendikValid, "2026"), true);
-    assert.strictEqual(isTendikReviewUsulanForTahun(tendikValid, "2027"), false);
+    assert.strictEqual(classifyKontrakJenisPegawai(tendikValid, null), "Tenaga Kependidikan");
     assert.strictEqual(hasUsulanEvaluasiSelesai(tendikValid), true);
+    assert.strictEqual(hasUsulanSkpData(tendikValid), true);
 
-    // Dosen harus dikecualikan
-    const dosenRow = Object.assign({}, tendikValid, { layanan: "Kontrak Dosen" });
+    const dosenRow = Object.assign({}, tendikValid, { layanan: "Kontrak Dosen", skp_data: "{}" });
+    assert.strictEqual(isKontrakReviewUsulanForTahun(dosenRow, "2026"), true);
     assert.strictEqual(isTendikReviewUsulanForTahun(dosenRow, "2026"), false);
+    assert.strictEqual(classifyKontrakJenisPegawai(dosenRow, null), "Dosen");
+    assert.strictEqual(hasUsulanSkpData(dosenRow), false);
 
-    // Entri buatan manual admin (bukan pengajuan mandiri) harus dikecualikan
     const adminDirectRow = {
       nip: "199501012020011001",
       diajukan_oleh_nip: "198001012005011001",
@@ -119,34 +199,38 @@ describe("Optimasi Tombol Buat Surat Nota Dinas & Generate Evaluasi Kinerja Kole
       layanan: "Kontrak Tendik",
       status: "Selesai",
     };
+    assert.strictEqual(isKontrakReviewUsulanForTahun(adminDirectRow, "2026"), false);
     assert.strictEqual(isTendikReviewUsulanForTahun(adminDirectRow, "2026"), false);
 
-    // Fallback tahun dari tanggal_diajukan + belum dievaluasi
     const belumEval = {
       nip: "199901012024011001",
-      layanan: "Kontrak Tendik",
+      layanan: "Kontrak Dosen",
       tanggal_diajukan: "2026-11-10T02:00:00.000Z",
       status: "submitted_to_atasan",
       evaluasi_data: {},
     };
-    assert.strictEqual(isTendikReviewUsulanForTahun(belumEval, "2026"), true);
+    assert.strictEqual(isKontrakReviewUsulanForTahun(belumEval, "2026"), true);
     assert.strictEqual(hasUsulanEvaluasiSelesai(belumEval), false);
   });
 
-  it("buildNotaDinasReviewDataContext mengelompokkan 4 kategori status kepegawaian akurat dari data_utama & usulan", () => {
+  it("buildNotaDinasReviewDataContext memisahkan hitungan Dosen & Tendik, mengisi jenis_peg, dan mengurutkan Dosen terlebih dahulu lalu Tendik", () => {
     const { buildNotaDinasReviewDataContext } = rpcHandler._internals;
 
     const metaMap = new Map([
-      ["1001", { nama_lengkap: "Pegawai Penuh", status_kepegawaian: "Kontrak Penuh Waktu", unit_es_ii: "DOSDM", jabatan: "Staf" }],
-      ["1002", { nama_lengkap: "Pegawai Penghargaan", status_kepegawaian: "Tenaga Kontrak Penghargaan", unit_es_ii: "FH", jabatan: "Arsiparis" }],
-      ["1003", { nama_lengkap: "Pegawai Profesional", status_kepegawaian: "Tenaga Profesional", unit_es_ii: "FT", jabatan: "Analis" }],
+      ["1001", { nama_lengkap: "Budi Tendik", jenis_peg: "Tenaga Kependidikan", status_kepegawaian: "Kontrak Penuh Waktu", unit_es_ii: "DOSDM", jabatan: "Staf" }],
+      ["1002", { nama_lengkap: "Prof. Siti Dosen", jenis_peg: "Dosen", status_kepegawaian: "Tenaga Kontrak Penghargaan", unit_es_ii: "FH", jabatan: "Dosen" }],
+      ["1003", { nama_lengkap: "Citra Tendik", jenis_peg: "Tenaga Kependidikan", status_kepegawaian: "Tenaga Profesional", unit_es_ii: "FT", jabatan: "Analis" }],
+      ["1004", { nama_lengkap: "Dr. Ahmad Dosen", jenis_peg: "Dosen", status_kepegawaian: "Kontrak Paruh Waktu", unit_es_ii: "FSM", jabatan: "Dosen" }],
+      ["1005", { nama_lengkap: "Dr. Zainal Dosen", jenis_peg: "Dosen", status_kepegawaian: "Kontrak Penuh Waktu", unit_es_ii: "FEB", jabatan: "Dosen" }],
     ]);
 
     const rows = [
       {
         nip: "1001",
-        nama: "Pegawai Penuh",
+        nama: "Budi Tendik",
         unit: "DOSDM",
+        layanan: "Kontrak Tendik",
+        status: "validated_by_admin",
         evaluasi_data: {
           orientasi_pelayanan: 3, inisiatif_kerja: 2, komitmen: 3, kerjasama: 2, kehadiran: 3, disiplin: 2, hasil_kerja: 3,
           total_skor: 18,
@@ -155,8 +239,10 @@ describe("Optimasi Tombol Buat Surat Nota Dinas & Generate Evaluasi Kinerja Kole
       },
       {
         nip: "1002",
-        nama: "Pegawai Penghargaan",
+        nama: "Prof. Siti Dosen",
         unit: "FH",
+        layanan: "Kontrak Dosen",
+        status: "validated_by_atasan",
         evaluasi_data: {
           orientasi_pelayanan: 2, inisiatif_kerja: 2, komitmen: 2, kerjasama: 2, kehadiran: 2, disiplin: 2, hasil_kerja: 2,
           total_skor: 14,
@@ -165,25 +251,128 @@ describe("Optimasi Tombol Buat Surat Nota Dinas & Generate Evaluasi Kinerja Kole
       },
       {
         nip: "1003",
-        nama: "Pegawai Profesional",
+        nama: "Citra Tendik",
         unit: "FT",
+        layanan: "Kontrak Tendik",
+        status: "evaluated_not_renewed",
         evaluasi_data: {
           orientasi_pelayanan: 1, inisiatif_kerja: 2, komitmen: 2, kerjasama: 2, kehadiran: 2, disiplin: 2, hasil_kerja: 2,
           total_skor: 13,
           rekomendasi: "Tidak Direkomendasikan",
         },
       },
+      {
+        // Dosen jalur standar (disetujui tanpa skor 7 kriteria) -> tetap dihitung Direkomendasikan
+        nip: "1004",
+        nama: "Dr. Ahmad Dosen",
+        unit: "FSM",
+        layanan: "Kontrak Dosen",
+        status: "Disetujui",
+        evaluasi_kinerja: "Baik",
+        evaluasi_data: {},
+      },
+      {
+        nip: "1005",
+        nama: "Dr. Zainal Dosen",
+        unit: "FEB",
+        layanan: "Kontrak Dosen",
+        status: "evaluated_not_renewed",
+        evaluasi_data: {
+          orientasi_pelayanan: 1, inisiatif_kerja: 1, komitmen: 2, kerjasama: 2, kehadiran: 2, disiplin: 1, hasil_kerja: 2,
+          total_skor: 11,
+          rekomendasi: "Tidak Direkomendasikan",
+        },
+      },
     ];
 
     const ctx = buildNotaDinasReviewDataContext(rows, "2026", metaMap);
-    assert.strictEqual(ctx.jumlah_rekomendasi, 2);
-    assert.strictEqual(ctx.jumlah_tidak_rekomendasi, 1);
+    assert.strictEqual(ctx.jumlah_rekomendasi, 3);
+    assert.strictEqual(ctx.jumlah_tidak_rekomendasi, 2);
+    assert.strictEqual(ctx.jumlah_rekomendasi_dosen, 2);
+    assert.strictEqual(ctx.jumlah_tidak_rekomendasi_dosen, 1);
+    assert.strictEqual(ctx.jumlah_rekomendasi_tendik, 1);
+    assert.strictEqual(ctx.jumlah_tidak_rekomendasi_tendik, 1);
     assert.strictEqual(ctx.jumlah_rekomendasi_kontrak_penuh_waktu, 1);
+    assert.strictEqual(ctx.jumlah_rekomendasi_kontrak_paruh_waktu, 1);
     assert.strictEqual(ctx.jumlah_rekomendasi_tenaga_kontrak_penghargaan, 1);
+    assert.strictEqual(ctx.jumlah_tidak_rekomendasi_kontrak_penuh_waktu, 1);
     assert.strictEqual(ctx.jumlah_tidak_rekomendasi_tenaga_profesional, 1);
-    assert.strictEqual(ctx.daftar_kontrak.length, 3);
-    assert.strictEqual(ctx.daftar_kontrak[1].status_kepegawaian, "Tenaga Kontrak Penghargaan");
-    assert.strictEqual(ctx.daftar_kontrak[0].total_skor, 18);
+
+    // Urutan wajib: Dosen (direkomendasikan dulu, abjad) lalu Tenaga Kependidikan (direkomendasikan dulu, abjad)
+    assert.strictEqual(ctx.daftar_kontrak.length, 5);
+    assert.deepStrictEqual(
+      ctx.daftar_kontrak.map((r) => [r.no, r.jenis_peg, r.nama_lengkap]),
+      [
+        [1, "Dosen", "Dr. Ahmad Dosen"],
+        [2, "Dosen", "Prof. Siti Dosen"],
+        [3, "Dosen", "Dr. Zainal Dosen"],
+        [4, "Tenaga Kependidikan", "Budi Tendik"],
+        [5, "Tenaga Kependidikan", "Citra Tendik"],
+      ]
+    );
+  });
+
+  it("polishNotaDinasDocxBuffer merapikan float twips, tblGridChange Google Docs, split-run header, tblHeader, cantSplit, dan keepNext tanpa merusak XML", () => {
+    const { polishNotaDinasDocxBuffer } = rpcHandler._internals;
+    const zip = new PizZip();
+    const rawDocXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+  <w:tbl>
+    <w:tblPr><w:tblW w:w="9360.5" w:type="dxa"/></w:tblPr>
+    <w:tblGrid><w:gridCol w:w="1200"/><w:gridCol w:w="400"/><w:gridCol w:w="7760"/><w:tblGridChange w:id="0"><w:tblGrid><w:gridCol w:w="1200"/><w:gridCol w:w="400"/><w:gridCol w:w="7760"/></w:tblGrid></w:tblGridChange></w:tblGrid>
+    <w:tr><w:trPr><w:cantSplit w:val="0"/><w:tblHeader w:val="0"/></w:trPr><w:tc><w:p><w:r><w:t>Yth.</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Dari</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Hal</w:t></w:r></w:p></w:tc></w:tr>
+  </w:tbl>
+  <w:tbl>
+    <w:tblPr><w:tblW w:w="9360.2" w:type="dxa"/></w:tblPr>
+    <w:tblGrid><w:gridCol w:w="1712.5"/><w:gridCol w:w="1412.5"/><w:gridCol w:w="1562.5"/><w:gridCol w:w="1562.5"/><w:gridCol w:w="1562.5"/><w:gridCol w:w="1562.5"/><w:tblGridChange w:id="0"><w:tblGrid><w:gridCol w:w="1712.5"/></w:tblGrid></w:tblGridChange></w:tblGrid>
+    <w:tr><w:trPr><w:cantSplit w:val="0"/></w:trPr>
+      <w:tc><w:p><w:pPr><w:spacing w:before="120.5" w:after="120.5"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>No.</w:t></w:r></w:p></w:tc>
+      <w:tc><w:p><w:r><w:t>Kontrak Penuh Waktu</w:t></w:r></w:p></w:tc>
+      <w:tc><w:p><w:r><w:t>Kontrak Paruh Waktu</w:t></w:r></w:p></w:tc>
+      <w:tc><w:p><w:r><w:t>Kontrak Tenaga Profesional</w:t></w:r></w:p></w:tc>
+      <w:tc><w:p><w:r><w:t>Tenaga Kontrak Penghargaa</w:t></w:r><w:r><w:t>n</w:t></w:r></w:p></w:tc>
+      <w:tc><w:p><w:r><w:t>Jumlah</w:t></w:r></w:p></w:tc>
+    </w:tr>
+    <w:tr><w:trPr><w:cantSplit w:val="0"/></w:trPr>
+      <w:tc><w:p><w:r><w:t>Direkomendasikan</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>0</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>3</w:t></w:r></w:p></w:tc>
+    </w:tr>
+  </w:tbl>
+  <w:tbl>
+    <w:tblPr><w:tblW w:w="9359.999" w:type="dxa"/></w:tblPr>
+    <w:tblGrid><w:gridCol w:w="1559.9999999999998"/><w:gridCol w:w="1559.9999999999998"/><w:gridCol w:w="1559.9999999999998"/><w:gridCol w:w="1559.9999999999998"/><w:gridCol w:w="1559.9999999999998"/><w:gridCol w:w="1559.9999999999998"/><w:tblGridChange w:id="0"><w:tblGrid><w:gridCol w:w="1559.9999999999998"/></w:tblGrid></w:tblGridChange></w:tblGrid>
+    <w:tr><w:trPr><w:cantSplit w:val="0"/></w:trPr>
+      <w:tc><w:tcPr><w:shd w:fill="EFEFEF" w:val="clear"/></w:tcPr><w:p><w:r><w:t>No.</w:t></w:r></w:p></w:tc>
+      <w:tc><w:p><w:r><w:t>Nama</w:t></w:r></w:p></w:tc>
+      <w:tc><w:p><w:r><w:t>NUPK</w:t></w:r></w:p></w:tc>
+      <w:tc><w:p><w:r><w:t>Jenis Pegawai</w:t></w:r></w:p></w:tc>
+      <w:tc><w:p><w:r><w:t>Status Kepegawaian</w:t></w:r></w:p></w:tc>
+      <w:tc><w:p><w:r><w:t>Rekomendasi</w:t></w:r></w:p></w:tc>
+    </w:tr>
+    <w:tr><w:trPr><w:cantSplit w:val="0"/></w:trPr>
+      <w:tc><w:p><w:r><w:t>1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Dr. Ahmad</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>198001</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Dosen</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Tenaga Profesional</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Direkomendasikan</w:t></w:r></w:p></w:tc>
+    </w:tr>
+  </w:tbl>
+  <w:p><w:r><w:t>Demikian nota dinas ini disampaikan, mohon arahan dan persetujuan lebih lanjut.</w:t></w:r></w:p>
+  <w:tbl>
+    <w:tblPr><w:tblW w:w="9360" w:type="dxa"/></w:tblPr>
+    <w:tblGrid><w:gridCol w:w="4680"/><w:gridCol w:w="4680"/></w:tblGrid>
+    <w:tr><w:trPr><w:cantSplit w:val="0"/></w:trPr><w:tc><w:p/></w:tc><w:tc><w:p><w:r><w:t>Semarang, 14 Desember 2026 Direktur Organisasi dan SDM</w:t></w:r></w:p></w:tc></w:tr>
+  </w:tbl>
+</w:body></w:document>`;
+    zip.file("word/document.xml", rawDocXml);
+    const inputBuf = zip.generate({ type: "nodebuffer" });
+
+    const outBuf = polishNotaDinasDocxBuffer(inputBuf);
+    const outZip = new PizZip(outBuf);
+    const outXml = outZip.file("word/document.xml").asText();
+
+    assertXmlWellFormed(outXml, "PolishedNotaDinas:word/document.xml");
+    assert.strictEqual((outXml.match(/\bw:(?:w|before|after|line|left|right|top|bottom)="\d+\.\d+"/g) || []).length, 0, "Tidak boleh ada float twips tersisa");
+    assert.strictEqual((outXml.match(/<w:cantSplit\s+w:val="0"\s*\/>/g) || []).length, 0, "Semua cantSplit w:val=0 harus diganti cantSplit aktif");
+    assert.strictEqual((outXml.match(/<w:tblHeader\s*\/>/g) || []).length, 2, "Tabel Rekapitulasi dan Daftar Nama harus memakai tblHeader");
+    assert.ok(outXml.includes('<w:gridCol w:w="1900"/><w:gridCol w:w="1520"/><w:gridCol w:w="1520"/><w:gridCol w:w="1560"/><w:gridCol w:w="1680"/><w:gridCol w:w="1180"/>'), "Lebar kolom Tabel Rekapitulasi harus proporsional");
+    assert.ok(outXml.includes('<w:gridCol w:w="540"/><w:gridCol w:w="2160"/><w:gridCol w:w="1860"/><w:gridCol w:w="1320"/><w:gridCol w:w="1500"/><w:gridCol w:w="1980"/>'), "Lebar kolom Tabel Daftar Nama harus proporsional");
+    assert.ok(/Demikian nota dinas[\s\S]*?<\/w:p>/i.test(outXml) && outXml.includes("<w:keepNext/>"), "Paragraf penutup harus memiliki keepNext");
   });
 
   it("RPC getRingkasanEvaluasiByTahun, generateEvaluasiKolektif & generateNotaDinasReviewKontrak menegakkan RBAC & validasi tahun", async () => {
@@ -218,14 +407,14 @@ describe("Optimasi Tombol Buat Surat Nota Dinas & Generate Evaluasi Kinerja Kole
     }
   });
 
-  it("Backend bebas N+1/response.json() mentah, dan UI/Client/CSS tersinkron rapi tanpa tombol melebar 100%", () => {
+  it("Backend bebas N+1/response.json() mentah, UI/Client/CSS mendukung Dosen & Tendik tanpa blokir Tendik-only", () => {
     const rpcSrc = fs.readFileSync(path.join(REPO_ROOT, "src", "server", "legacy-api", "rpc.js"), "utf8");
     const viewKontrakHtml = fs.readFileSync(path.join(REPO_ROOT, "src", "generated", "views", "view-kontrak.html"), "utf8");
     const modalsHtml = fs.readFileSync(path.join(REPO_ROOT, "src", "generated", "legacy-modals.html"), "utf8");
     const clientJs = fs.readFileSync(path.join(REPO_ROOT, "public", "si-layaka-client.js"), "utf8");
     const css = fs.readFileSync(path.join(REPO_ROOT, "src", "styles", "silayaka-legacy.css"), "utf8");
 
-    // 1. Backend generateEvaluasiKolektif: pakai batch fetchEmployeeReviewMetaMapByNips (tanpa findEmployeeByNip per baris) & timeout <= 42s
+    // 1. Backend generateEvaluasiKolektif: pakai batch fetchEmployeeReviewMetaMapByNips (tanpa N+1), mencakup Dosen + Tendik + SKP
     const evalStart = rpcSrc.indexOf("async generateEvaluasiKolektif(args)");
     const notaStart = rpcSrc.indexOf("async generateNotaDinasReviewKontrak(args)", evalStart);
     const exportStart = rpcSrc.indexOf("async exportUsulanMasukToGoogleDocs(args)", notaStart);
@@ -233,20 +422,28 @@ describe("Optimasi Tombol Buat Surat Nota Dinas & Generate Evaluasi Kinerja Kole
 
     const evalSrc = rpcSrc.slice(evalStart, notaStart);
     assert.match(evalSrc, /fetchEmployeeReviewMetaMapByNips/);
+    assert.match(evalSrc, /isKontrakReviewUsulanForTahun/);
+    assert.match(evalSrc, /hasUsulanSkpData/);
     assert.ok(!evalSrc.includes("findEmployeeByNip("), "generateEvaluasiKolektif tidak boleh query N+1 findEmployeeByNip per pegawai");
     assert.match(evalSrc, /42000/);
 
-    // 2. Backend generateNotaDinasReviewKontrak: pakai parseGasResponse + AbortController + dukungan .docx lokal
+    // 2. Backend generateNotaDinasReviewKontrak: parseGasResponse + AbortController + docxRenderTemplate + polishNotaDinasDocxBuffer
     const notaSrc = rpcSrc.slice(notaStart, exportStart);
     assert.match(notaSrc, /parseGasResponse\(/);
     assert.match(notaSrc, /AbortController/);
     assert.match(notaSrc, /docxRenderTemplate\(/);
+    assert.match(notaSrc, /polishNotaDinasDocxBuffer\(/);
+    assert.match(notaSrc, /isKontrakReviewUsulanForTahun/);
     assert.ok(!notaSrc.includes("await response.json()"), "Tidak boleh memakai response.json() mentah pada respon GAS");
 
-    // 3. UI toolbar: kedua tombol sejajar di .kontrak-review-action-group + modal punya tombol unduh .DOCX
+    // 3. UI toolbar & modals: mendukung Dosen + Tendik, punya rincian split & tombol Unduh .DOCX Rapi
     assert.match(viewKontrakHtml, /class="kontrak-review-action-group"/);
     assert.match(viewKontrakHtml, /id="btnBuatNotaDinasKontrak"/);
     assert.match(viewKontrakHtml, /id="btnBulkGenerateEvaluasiKontrak"/);
+    assert.match(viewKontrakHtml, /id="btnBuatNotaDinasKontrak"[^>]*title="[^"]*Dosen &amp; Tenaga Kependidikan[^"]*"/);
+    assert.match(viewKontrakHtml, /id="btnBulkGenerateEvaluasiKontrak"[^>]*title="[^"]*Dosen &amp; Tenaga Kependidikan[^"]*"/);
+    assert.match(modalsHtml, /id="bulkEval_breakdownText"/);
+    assert.match(modalsHtml, /id="modalNotaDinasSplitInfo"/);
     assert.match(modalsHtml, /id="modalNotaDinasDownloadBtn"/);
     assert.match(modalsHtml, /id="modalNotaDinasFallbackNote"/);
 
@@ -257,16 +454,24 @@ describe("Optimasi Tombol Buat Surat Nota Dinas & Generate Evaluasi Kinerja Kole
       assert.strictEqual(opens, closes, `Tag <div> pada ${name} harus seimbang`);
     }
 
-    // 5. Client JS: anti double-click, dedupe unit, fallback base64 DOCX, clipboard guard
+    // 5. Client JS: tidak lagi memblokir tombol hanya untuk Tenaga Kependidikan, anti double-click & fallback DOCX tetap utuh
+    const openBulkIdx = clientJs.indexOf("function openModalBulkGenerateEvaluasi()");
+    const closeBulkIdx = clientJs.indexOf("function tutupModalBulkGenerateEvaluasi()", openBulkIdx);
+    const notaFnIdx = clientJs.indexOf("async function buatNotaDinasReviewUsulan()");
+    const bukaNotaIdx = clientJs.indexOf("function bukaModalNotaDinas(res)", notaFnIdx);
+    assert.ok(openBulkIdx > 0 && closeBulkIdx > openBulkIdx && notaFnIdx > 0 && bukaNotaIdx > notaFnIdx);
+    assert.ok(!clientJs.slice(openBulkIdx, closeBulkIdx).includes("jenisPeg !== 'Tenaga Kependidikan'"), "openModalBulkGenerateEvaluasi tidak boleh memblokir Dosen / Semua");
+    assert.ok(!clientJs.slice(notaFnIdx, bukaNotaIdx).includes("jenisPeg !== 'Tenaga Kependidikan'"), "buatNotaDinasReviewUsulan tidak boleh memblokir Dosen / Semua");
     assert.match(clientJs, /function downloadBase64Docx_\(/);
     assert.match(clientJs, /let _bulkEvalInFlight = false;/);
     assert.match(clientJs, /let _notaDinasInFlight = false;/);
     assert.match(clientJs, /function unduhNotaDinasDocx\(\)/);
     assert.match(clientJs, /navigator\.clipboard && typeof navigator\.clipboard\.writeText === 'function'/);
 
-    // 6. CSS: .btn-primary di toolbar & modal memakai width: auto !important
+    // 6. CSS: .btn-primary di toolbar & modal width: auto + .kontrak-modal-split-strip
     assert.match(css, /\.kontrak-review-action-group \.btn[\s\S]{0,120}width:\s*auto\s*!important/);
     assert.match(css, /\.btn-nota-dinas\s*\{/);
     assert.match(css, /\.btn-eval-kolektif\s*\{/);
+    assert.match(css, /\.kontrak-modal-split-strip\s*\{/);
   });
 });

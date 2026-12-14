@@ -19324,19 +19324,6 @@ function triggerDirectFileDownload_(url, fileName) {
 }
 
 function openModalBulkGenerateEvaluasi() {
-  const filterJenisEl = document.getElementById('kontrakReviewFilterJenisPegawai');
-  const jenisPeg = filterJenisEl ? filterJenisEl.value.trim() : 'Semua';
-
-  if (jenisPeg !== 'Tenaga Kependidikan') {
-    showToast('warning', 'Generate Evaluasi Kinerja Kolektif hanya dapat digunakan jika memilih Jenis Pegawai "Tenaga Kependidikan". Silakan pilih Tenaga Kependidikan terlebih dahulu.');
-    if (filterJenisEl) {
-      filterJenisEl.focus();
-      filterJenisEl.style.outline = '2px solid #2563eb';
-      setTimeout(() => { if (filterJenisEl) filterJenisEl.style.outline = ''; }, 2500);
-    }
-    return;
-  }
-
   const filterTahunEl = document.getElementById('kontrakReviewFilterTahun');
   const tahun = filterTahunEl ? filterTahunEl.value.trim() : '';
 
@@ -19390,6 +19377,7 @@ async function muatRingkasanBulkEvaluasi() {
   const totalEl = document.getElementById('bulkEval_totalUsulan');
   const siapEl = document.getElementById('bulkEval_totalSiap');
   const belumEl = document.getElementById('bulkEval_totalBelum');
+  const breakdownEl = document.getElementById('bulkEval_breakdownText');
   const statusAlert = document.getElementById('bulkEval_statusAlert');
   const btnDocx = document.getElementById('btnBulkEvalDocx');
   const btnGDocs = document.getElementById('btnBulkEvalGDocs');
@@ -19397,6 +19385,7 @@ async function muatRingkasanBulkEvaluasi() {
   if (totalEl) totalEl.textContent = '...';
   if (siapEl) siapEl.textContent = '...';
   if (belumEl) belumEl.textContent = '...';
+  if (breakdownEl) breakdownEl.textContent = 'Memuat rincian Dosen, Tenaga Kependidikan, dan SKP...';
   if (btnDocx) btnDocx.disabled = true;
   if (btnGDocs) btnGDocs.disabled = true;
 
@@ -19407,9 +19396,15 @@ async function muatRingkasanBulkEvaluasi() {
       const total = Number(res.total) || 0;
       const siap = Number(res.siap) || 0;
       const belum = Number(res.belum) || 0;
+      const siapDosen = Number(res.siap_dosen) || 0;
+      const siapTendik = Number(res.siap_tendik) || 0;
+      const siapSkp = Number(res.siap_skp) || 0;
       if (totalEl) totalEl.textContent = total;
       if (siapEl) siapEl.textContent = siap;
       if (belumEl) belumEl.textContent = belum;
+      if (breakdownEl) {
+        breakdownEl.innerHTML = `Dosen siap: <strong>${siapDosen}</strong> &bull; Tenaga Kependidikan siap: <strong>${siapTendik}</strong> &bull; Lampiran SKP terisi: <strong>${siapSkp}</strong>`;
+      }
 
       if (btnDocx) btnDocx.disabled = siap === 0;
       if (btnGDocs) btnGDocs.disabled = siap === 0;
@@ -19419,7 +19414,7 @@ async function muatRingkasanBulkEvaluasi() {
           statusAlert.style.display = 'block';
           statusAlert.innerHTML = `
             <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:10px 14px; font-size:12.5px; color:#92400e;">
-              ⚠️ Belum ada pegawai yang memiliki evaluasi kinerja selesai pada tahun <strong>${escapeHtml(bulkEvalSelectedTahun)}</strong> untuk lingkup ini.
+              ⚠️ Belum ada pegawai (Dosen/Tendik) yang memiliki evaluasi kinerja selesai pada tahun <strong>${escapeHtml(bulkEvalSelectedTahun)}</strong> untuk lingkup ini.
             </div>`;
         }
       } else {
@@ -19429,6 +19424,7 @@ async function muatRingkasanBulkEvaluasi() {
       if (totalEl) totalEl.textContent = '0';
       if (siapEl) siapEl.textContent = '0';
       if (belumEl) belumEl.textContent = '0';
+      if (breakdownEl) breakdownEl.textContent = 'Gagal memuat rincian Dosen & Tenaga Kependidikan.';
       if (statusAlert) {
         statusAlert.style.display = 'block';
         statusAlert.innerHTML = `
@@ -19514,9 +19510,13 @@ async function eksekusiBulkGenerateEvaluasi(format) {
       const fallbackBanner = res.fallbackNote
         ? `<div style="margin-top:8px; padding:7px 10px; border-radius:6px; background:#fffbeb; border:1px solid #fde68a; color:#92400e; font-size:12px;">ℹ️ ${escapeHtml(res.fallbackNote)}</div>`
         : '';
+      const totPeg = Number(res.total_pegawai) || 0;
+      const totDosen = Number(res.total_dosen) || 0;
+      const totTendik = Number(res.total_tendik) || 0;
+      const totSkp = Number(res.total_skp) || 0;
       resultText.innerHTML = `
-        Berhasil menggabungkan evaluasi kinerja untuk <strong>${Number(res.total_pegawai) || 0} pegawai</strong> pada Tahun <strong>${escapeHtml(bulkEvalSelectedTahun)}</strong>.
-        <br><span style="font-size:12px; color:#15803d;">🛡️ File evaluasi perorangan masing-masing pegawai tetap aman dan tidak terhapus.</span>
+        Berhasil menyusun <strong>Evaluasi Kinerja &amp; SKP Kolektif</strong> untuk <strong>${totPeg} pegawai</strong> (${totDosen} Dosen, ${totTendik} Tenaga Kependidikan &bull; ${totSkp} SKP terisi) pada Tahun <strong>${escapeHtml(bulkEvalSelectedTahun)}</strong>.
+        <br><span style="font-size:12px; color:#15803d;">🛡️ Halaman 1 berisi rekapitulasi, dilanjutkan 2 lampiran per pegawai (Evaluasi Kinerja + SKP), urutan Dosen dahulu lalu Tenaga Kependidikan. File perorangan tetap aman.</span>
         ${fallbackBanner}`;
 
       let actionsHtml = '';
@@ -19595,19 +19595,6 @@ function unduhLastBulkEvalDocx() {
 async function buatNotaDinasReviewUsulan() {
   if (_notaDinasInFlight) return;
 
-  const filterJenisEl = document.getElementById('kontrakReviewFilterJenisPegawai');
-  const jenisPeg = filterJenisEl ? filterJenisEl.value.trim() : 'Semua';
-
-  if (jenisPeg !== 'Tenaga Kependidikan') {
-    showToast('warning', 'Pembuatan Surat Nota Dinas hanya dapat digunakan jika memilih Jenis Pegawai "Tenaga Kependidikan". Silakan pilih Tenaga Kependidikan terlebih dahulu.');
-    if (filterJenisEl) {
-      filterJenisEl.focus();
-      filterJenisEl.style.outline = '2px solid #16a34a';
-      setTimeout(() => { if (filterJenisEl) filterJenisEl.style.outline = ''; }, 2500);
-    }
-    return;
-  }
-
   const filterTahunEl = document.getElementById('kontrakReviewFilterTahun');
   const tahun = filterTahunEl ? filterTahunEl.value.trim() : '';
 
@@ -19667,12 +19654,12 @@ function bukaModalNotaDinas(res) {
   window._lastNotaDinasDocx = {
     downloadUrl,
     base64: docxBase64,
-    fileName: res.fileName || `Nota_Dinas_Review_Usulan_Kontrak_${stats.tahun || ''}.docx`
+    fileName: res.docxFileName || res.fileName || `Nota_Dinas_Review_Usulan_Kontrak_${stats.tahun || ''}.docx`
   };
 
   const subHeader = document.getElementById('modalNotaDinasSubHeader');
   if (subHeader) {
-    subHeader.textContent = `Tahun Usulan: ${stats.tahun || '-'} • Total ${stats.total || 0} Pegawai Terdaftar`;
+    subHeader.textContent = `Tahun Usulan: ${stats.tahun || '-'} • Total ${stats.total || 0} Pegawai (Urutan: Dosen lalu Tendik)`;
   }
 
   const readyTitle = document.getElementById('modalNotaDinasReadyTitle');
@@ -19703,6 +19690,15 @@ function bukaModalNotaDinas(res) {
 
   const statTidak = document.getElementById('modalNotaDinasStatTidakRekomendasi');
   if (statTidak) statTidak.textContent = stats.tidak_rekomendasi ?? 0;
+
+  const splitInfoEl = document.getElementById('modalNotaDinasSplitInfo');
+  if (splitInfoEl) {
+    const dRek = Number(stats.dosen_rekomendasi) || 0;
+    const dTdk = Number(stats.dosen_tidak_rekomendasi) || 0;
+    const tRek = Number(stats.tendik_rekomendasi) || 0;
+    const tTdk = Number(stats.tendik_tidak_rekomendasi) || 0;
+    splitInfoEl.innerHTML = `Dosen: <strong>${dRek}</strong> direkomendasikan / <strong>${dTdk}</strong> tidak &bull; Tenaga Kependidikan: <strong>${tRek}</strong> direkomendasikan / <strong>${tTdk}</strong> tidak`;
+  }
 
   const primaryLink = viewUrl || downloadUrl;
   const linkWrap = document.getElementById('modalNotaDinasLinkWrap');

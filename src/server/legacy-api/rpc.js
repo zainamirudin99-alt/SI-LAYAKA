@@ -3222,7 +3222,7 @@ async function fetchEmployeeReviewMetaMapByNips(db, nips) {
     try {
       const { data, error } = await db
         .from('data_utama')
-        .select('nip, nama_lengkap, nama, jabatan, tgl_lhr, status_kepegawaian, unit_es_ii, unit_es_iii, unit_es_iv')
+        .select('nip, nama_lengkap, nama, jabatan, jenis_peg, pangkat, golongan, tgl_lhr, status_kepegawaian, unit_es_ii, unit_es_iii, unit_es_iv')
         .in('nip', chunk);
       if (error || !Array.isArray(data)) continue;
       for (const row of data) {
@@ -3232,6 +3232,9 @@ async function fetchEmployeeReviewMetaMapByNips(db, nips) {
           nama_lengkap: String(row?.nama_lengkap || row?.nama || '').trim(),
           nama: String(row?.nama || row?.nama_lengkap || '').trim(),
           jabatan: String(row?.jabatan || '').trim(),
+          jenis_peg: String(row?.jenis_peg || '').trim(),
+          pangkat: String(row?.pangkat || '').trim(),
+          golongan: String(row?.golongan || '').trim(),
           tgl_lhr: (row?.tgl_lhr !== null && row?.tgl_lhr !== undefined && String(row.tgl_lhr).trim() !== '') ? row.tgl_lhr : '',
           status_kepegawaian: String(row?.status_kepegawaian || '').trim(),
           unit_es_ii: String(row?.unit_es_ii || '').trim(),
@@ -3248,7 +3251,7 @@ async function fetchEmployeeReviewMetaMapByNips(db, nips) {
 }
 
 function resolveEmployeeReviewMetaFromMap(metaMap, nip) {
-  const empty = { nama_lengkap: '', nama: '', jabatan: '', tgl_lhr: '', status_kepegawaian: '', unit_es_ii: '', unit_es_iii: '', unit_es_iv: '' };
+  const empty = { nama_lengkap: '', nama: '', jabatan: '', jenis_peg: '', pangkat: '', golongan: '', tgl_lhr: '', status_kepegawaian: '', unit_es_ii: '', unit_es_iii: '', unit_es_iv: '' };
   if (!metaMap || typeof metaMap.get !== 'function') return empty;
   const trimmed = String(nip || '').trim();
   if (!trimmed) return empty;
@@ -3310,7 +3313,17 @@ function extractUsulanAtasanFromRow(u) {
   return { nama, nip };
 }
 
-function isTendikReviewUsulanForTahun(u, targetTahun) {
+function classifyKontrakJenisPegawai(u, empMeta) {
+  const fd = parseJsonObjectSafe(u && u.form_data);
+  const isDosen =
+    /dosen/i.test(String((u && u.layanan) || '')) ||
+    /dosen/i.test(String(fd.jenis_pegawai || fd.jenis_peg || '')) ||
+    /dosen/i.test(String((u && u.status_kepegawaian) || '')) ||
+    /dosen/i.test(String((empMeta && (empMeta.jenis_peg || empMeta.jenis_pegawai)) || ''));
+  return isDosen ? 'Dosen' : 'Tenaga Kependidikan';
+}
+
+function isKontrakReviewUsulanForTahun(u, targetTahun) {
   if (!u || typeof u !== 'object') return false;
   const diajukanNip = String(u.diajukan_oleh_nip || '').trim();
   const pegawaiNip = String(u.nip || '').trim();
@@ -3327,8 +3340,12 @@ function isTendikReviewUsulanForTahun(u, targetTahun) {
     (u.tanggal_diajukan ? new Date(u.tanggal_diajukan).getFullYear() : '') ||
     ''
   ).trim();
-  const isDosen = /dosen/i.test(u.layanan || '') || /dosen/i.test(fd.jenis_pegawai || '') || /dosen/i.test(u.status_kepegawaian || '');
-  return uTahun === String(targetTahun || '').trim() && !isDosen;
+  return uTahun === String(targetTahun || '').trim();
+}
+
+function isTendikReviewUsulanForTahun(u, targetTahun) {
+  if (!isKontrakReviewUsulanForTahun(u, targetTahun)) return false;
+  return classifyKontrakJenisPegawai(u, null) !== 'Dosen';
 }
 
 function hasUsulanEvaluasiSelesai(u, edOverride) {
@@ -3338,13 +3355,29 @@ function hasUsulanEvaluasiSelesai(u, edOverride) {
     Number(ed.total_skor) > 0 ||
     Number(ed.orientasi_pelayanan) > 0 ||
     u.evaluasi_doc_url ||
-    ['validated_by_atasan', 'validated_by_admin', 'Selesai', 'evaluated_renewed', 'evaluated_extend', 'evaluated_not_renewed', 'evaluated_not_extend'].includes(u.status)
+    ['validated_by_atasan', 'validated_by_admin', 'Disetujui', 'Selesai', 'contract_generated', 'evaluated_renewed', 'evaluated_extend', 'evaluated_not_renewed', 'evaluated_not_extend'].includes(u.status)
+  );
+}
+
+function hasUsulanSkpData(u, skpOverride) {
+  if (!u || typeof u !== 'object') return false;
+  const skp = skpOverride || parseJsonObjectSafe(u.skp_data);
+  return Boolean(
+    u.skp_dibuat ||
+    u.skp_file_url ||
+    skp.nama_lengkap ||
+    skp.tahun_penilaian ||
+    (Array.isArray(skp.hasil_kerja_utama) && skp.hasil_kerja_utama.length > 0)
   );
 }
 
 function buildNotaDinasReviewDataContext(rows, targetTahun, empMetaMap) {
   let jumlah_rekomendasi = 0;
   let jumlah_tidak_rekomendasi = 0;
+  let jumlah_rekomendasi_dosen = 0;
+  let jumlah_tidak_rekomendasi_dosen = 0;
+  let jumlah_rekomendasi_tendik = 0;
+  let jumlah_tidak_rekomendasi_tendik = 0;
   let jumlah_rekomendasi_kontrak_penuh_waktu = 0;
   let jumlah_rekomendasi_kontrak_paruh_waktu = 0;
   let jumlah_rekomendasi_tenaga_profesional = 0;
@@ -3354,7 +3387,7 @@ function buildNotaDinasReviewDataContext(rows, targetTahun, empMetaMap) {
   let jumlah_tidak_rekomendasi_tenaga_profesional = 0;
   let jumlah_tidak_rekomendasi_tenaga_kontrak_penghargaan = 0;
 
-  const daftar_kontrak = [];
+  const rawEntries = [];
   const nextYear = (parseInt(targetTahun, 10) || new Date().getFullYear()) + 1;
 
   for (let i = 0; i < (rows || []).length; i++) {
@@ -3362,6 +3395,8 @@ function buildNotaDinasReviewDataContext(rows, targetTahun, empMetaMap) {
     const ed = parseJsonObjectSafe(u.evaluasi_data);
     const fd = parseJsonObjectSafe(u.form_data);
     const empMeta = resolveEmployeeReviewMetaFromMap(empMetaMap, u.nip);
+    const jenisPeg = classifyKontrakJenisPegawai(u, empMeta);
+    const isDosen = jenisPeg === 'Dosen';
 
     const parsedKriteriaSum = (
       (parseInt(ed.orientasi_pelayanan, 10) || 0) +
@@ -3373,6 +3408,7 @@ function buildNotaDinasReviewDataContext(rows, targetTahun, empMetaMap) {
       (parseInt(ed.hasil_kerja, 10) || 0)
     );
     const totalSkor = Number(ed.total_skor) > 0 ? Number(ed.total_skor) : parsedKriteriaSum;
+    const hasScoreData = Number(ed.total_skor) > 0 || Number(ed.orientasi_pelayanan) > 0 || parsedKriteriaSum > 0;
 
     const rawKriteria = [
       parseInt(ed.orientasi_pelayanan, 10) || 2,
@@ -3384,27 +3420,35 @@ function buildNotaDinasReviewDataContext(rows, targetTahun, empMetaMap) {
       parseInt(ed.hasil_kerja, 10) || 2
     ];
     const hasNilai1 = rawKriteria.some(v => v === 1);
-    const isLolos = !hasNilai1 && totalSkor >= 14;
+    const isLolosSkor = !hasNilai1 && totalSkor >= 14;
+
+    const statusLower = String(u.status || '').trim().toLowerCase();
+    const isExplicitlyNotRenewedStatus = ['evaluated_not_renewed', 'evaluated_not_extend', 'closed_not_renewed', 'closed_not_extended'].includes(statusLower);
+    const isApprovedStatus = ['validated_by_atasan', 'validated_by_admin', 'disetujui', 'selesai', 'contract_generated', 'evaluated_renewed', 'evaluated_extend'].includes(statusLower);
 
     const rawRek = String(ed.rekomendasi || u.evaluasi_kinerja || '').trim();
+    const rekLower = rawRek.toLowerCase();
     let isRek = false;
     let rekomendasiTeks = '';
 
-    if (rawRek) {
-      const rekLower = rawRek.toLowerCase();
-      if (rekLower.includes('tidak')) {
-        isRek = false;
-        rekomendasiTeks = rawRek;
-      } else if (rekLower.includes('perpanjang') || rekLower.includes('pembaruan') || rekLower.includes('rekomendasi')) {
-        isRek = isLolos;
-        rekomendasiTeks = rawRek;
+    if (isExplicitlyNotRenewedStatus || (rawRek && rekLower.includes('tidak'))) {
+      isRek = false;
+      rekomendasiTeks = rawRek && rekLower.includes('tidak') ? rawRek : 'Tidak Direkomendasikan';
+    } else if (hasScoreData) {
+      isRek = isLolosSkor;
+      if (rawRek && (rekLower.includes('perpanjang') || rekLower.includes('pembaruan') || rekLower.includes('rekomendasi'))) {
+        rekomendasiTeks = isRek ? rawRek : 'Tidak Direkomendasikan';
       } else {
-        isRek = isLolos;
-        rekomendasiTeks = isRek ? `Diperpanjang Kontrak s.d. 31 Desember ${nextYear}` : 'Tidak Diperpanjang';
+        rekomendasiTeks = isRek ? `Direkomendasikan Pembaruan Kontrak s.d. 31 Desember ${nextYear}` : 'Tidak Direkomendasikan';
       }
+    } else if (isApprovedStatus || (isDosen && /^(sangat\s+baik|baik)$/i.test(String(u.evaluasi_kinerja || '').trim()))) {
+      isRek = true;
+      rekomendasiTeks = (rawRek && (rekLower.includes('perpanjang') || rekLower.includes('pembaruan') || rekLower.includes('rekomendasi')))
+        ? rawRek
+        : `Direkomendasikan Pembaruan Kontrak s.d. 31 Desember ${nextYear}`;
     } else {
-      isRek = isLolos;
-      rekomendasiTeks = isRek ? `Diperpanjang Kontrak s.d. 31 Desember ${nextYear}` : 'Tidak Diperpanjang';
+      isRek = false;
+      rekomendasiTeks = 'Tidak Direkomendasikan';
     }
 
     const resolvedStatus = resolveUsulanStatusKepegawaian(u, empMeta);
@@ -3431,33 +3475,67 @@ function buildNotaDinasReviewDataContext(rows, targetTahun, empMetaMap) {
 
     if (isRek) {
       jumlah_rekomendasi++;
+      if (isDosen) jumlah_rekomendasi_dosen++;
+      else jumlah_rekomendasi_tendik++;
       if (statusKategori === 'kontrak_penuh_waktu') jumlah_rekomendasi_kontrak_penuh_waktu++;
       else if (statusKategori === 'kontrak_paruh_waktu') jumlah_rekomendasi_kontrak_paruh_waktu++;
       else if (statusKategori === 'tenaga_profesional') jumlah_rekomendasi_tenaga_profesional++;
       else if (statusKategori === 'tenaga_kontrak_penghargaan') jumlah_rekomendasi_tenaga_kontrak_penghargaan++;
     } else {
       jumlah_tidak_rekomendasi++;
+      if (isDosen) jumlah_tidak_rekomendasi_dosen++;
+      else jumlah_tidak_rekomendasi_tendik++;
       if (statusKategori === 'kontrak_penuh_waktu') jumlah_tidak_rekomendasi_kontrak_penuh_waktu++;
       else if (statusKategori === 'kontrak_paruh_waktu') jumlah_tidak_rekomendasi_kontrak_paruh_waktu++;
       else if (statusKategori === 'tenaga_profesional') jumlah_tidak_rekomendasi_tenaga_profesional++;
       else if (statusKategori === 'tenaga_kontrak_penghargaan') jumlah_tidak_rekomendasi_tenaga_kontrak_penghargaan++;
     }
 
-    daftar_kontrak.push({
-      no: i + 1,
-      nama_lengkap: u.nama || empMeta.nama_lengkap || fd.nama_lengkap || fd.nama || '-',
-      nip: u.nip || '-',
-      unit: u.unit || empMeta.unit_es_ii || '-',
-      jabatan: u.jabatan || empMeta.jabatan || 'Tenaga Kependidikan Kontrak',
+    const cleanSingleLine = (val) => String(val === null || val === undefined ? '' : val).replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+    rawEntries.push({
+      isDosen,
+      isRek,
+      nama_lengkap: cleanSingleLine(u.nama || u.nama_lengkap || empMeta.nama_lengkap || fd.nama_lengkap || fd.nama || '-'),
+      nip: cleanSingleLine(u.nip || '-'),
+      jenis_peg: jenisPeg,
+      jenis_pegawai: jenisPeg,
+      unit: cleanSingleLine(u.unit || empMeta.unit_es_ii || '-'),
+      jabatan: cleanSingleLine(u.jabatan || empMeta.jabatan || (isDosen ? 'Dosen Kontrak' : 'Tenaga Kependidikan Kontrak')),
       status_kepegawaian: statusLabel,
       total_skor: totalSkor,
-      rekomendasi: rekomendasiTeks
+      rekomendasi: cleanSingleLine(rekomendasiTeks)
     });
   }
+
+  // Urutan wajib: Dosen terlebih dahulu, lalu Tenaga Kependidikan; di tiap grup Direkomendasikan dulu, lalu abjad nama
+  rawEntries.sort((a, b) => {
+    const jpDiff = (a.isDosen ? 0 : 1) - (b.isDosen ? 0 : 1);
+    if (jpDiff !== 0) return jpDiff;
+    const rekDiff = (a.isRek ? 0 : 1) - (b.isRek ? 0 : 1);
+    if (rekDiff !== 0) return rekDiff;
+    return String(a.nama_lengkap || '').localeCompare(String(b.nama_lengkap || ''), 'id');
+  });
+
+  const daftar_kontrak = rawEntries.map((entry, idx) => ({
+    no: idx + 1,
+    nama_lengkap: entry.nama_lengkap,
+    nip: entry.nip,
+    jenis_peg: entry.jenis_peg,
+    jenis_pegawai: entry.jenis_pegawai,
+    unit: entry.unit,
+    jabatan: entry.jabatan,
+    status_kepegawaian: entry.status_kepegawaian,
+    total_skor: entry.total_skor,
+    rekomendasi: entry.rekomendasi
+  }));
 
   return {
     jumlah_rekomendasi,
     jumlah_tidak_rekomendasi,
+    jumlah_rekomendasi_dosen,
+    jumlah_tidak_rekomendasi_dosen,
+    jumlah_rekomendasi_tendik,
+    jumlah_tidak_rekomendasi_tendik,
     jumlah_rekomendasi_kontrak_penuh_waktu,
     jumlah_rekomendasi_kontrak_paruh_waktu,
     jumlah_rekomendasi_tenaga_profesional,
@@ -3471,6 +3549,181 @@ function buildNotaDinasReviewDataContext(rows, targetTahun, empMetaMap) {
     tahun: String(targetTahun || '').trim(),
     tahun_usulan: String(targetTahun || '').trim()
   };
+}
+
+function polishNotaDinasDocxBuffer(renderedBuffer) {
+  if (!renderedBuffer || !Buffer.isBuffer(renderedBuffer)) return renderedBuffer;
+  try {
+    const PizZip = require('pizzip');
+    const zip = new PizZip(renderedBuffer);
+    const roundDecimalTwips = (xmlStr) =>
+      String(xmlStr || '').replace(/\bw:(w|before|after|line|left|right|top|bottom)="(\d+\.\d+)"/g, (_, attr, num) => `w:${attr}="${Math.round(parseFloat(num))}"`);
+
+    const applyRowNoSplit = (trXml, isHeaderRow) => {
+      let out = trXml;
+      if (/<w:trPr\b[^>]*>[\s\S]*?<\/w:trPr>/i.test(out)) {
+        out = out.replace(/<w:trPr\b[^>]*>[\s\S]*?<\/w:trPr>/i, (trPr) => {
+          let next = trPr.replace(/<w:cantSplit(?:\s+[^>]*)?\/>/gi, '');
+          next = next.replace(/<w:tblHeader(?:\s+[^>]*)?\/>/gi, '');
+          const tags = isHeaderRow ? '<w:cantSplit/><w:tblHeader/>' : '<w:cantSplit/>';
+          return next.replace(/<\/w:trPr>/i, `${tags}</w:trPr>`);
+        });
+      } else {
+        const tags = isHeaderRow ? '<w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>' : '<w:trPr><w:cantSplit/></w:trPr>';
+        out = out.replace(/<w:tr\b[^>]*>/i, (openTag) => `${openTag}${tags}`);
+      }
+      return out;
+    };
+
+    const applyCellWidthsAndPolish = (trXml, colWidths, opts = {}) => {
+      let colIdx = 0;
+      return trXml.replace(/<w:tc\b[^>]*>[\s\S]*?<\/w:tc>/gi, (tcXml) => {
+        const width = colWidths[colIdx] || colWidths[colWidths.length - 1] || 1500;
+        const align = Array.isArray(opts.aligns) ? opts.aligns[colIdx] : null;
+        colIdx++;
+
+        let nextTc = tcXml;
+        const marXml = opts.cellMar || '<w:tcMar><w:top w:w="65" w:type="dxa"/><w:left w:w="85" w:type="dxa"/><w:bottom w:w="65" w:type="dxa"/><w:right w:w="85" w:type="dxa"/></w:tcMar>';
+        if (/<w:tcPr\b[^>]*>[\s\S]*?<\/w:tcPr>/i.test(nextTc)) {
+          nextTc = nextTc.replace(/<w:tcPr\b[^>]*>[\s\S]*?<\/w:tcPr>/i, (tcPr) => {
+            let p = tcPr.replace(/<w:tcW\b[^>]*\/>/gi, '');
+            p = p.replace(/<w:vAlign\b[^>]*\/>/gi, '');
+            if (opts.cellMar) {
+              p = p.replace(/<w:tcMar\b[^>]*>[\s\S]*?<\/w:tcMar>/gi, '');
+            }
+            p = p.replace(/<w:tcPr\b[^>]*>/i, (open) => `${open}<w:tcW w:w="${width}" w:type="dxa"/>`);
+            return p.replace(/<\/w:tcPr>/i, `${opts.cellMar ? marXml : ''}<w:vAlign w:val="center"/></w:tcPr>`);
+          });
+        } else {
+          nextTc = nextTc.replace(/<w:tc\b[^>]*>/i, (open) => `${open}<w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${marXml}<w:vAlign w:val="center"/></w:tcPr>`);
+        }
+
+        if (opts.compactSpacing || align) {
+          nextTc = nextTc.replace(/<w:pPr\b[^>]*>[\s\S]*?<\/w:pPr>/gi, (pPr) => {
+            let p = pPr;
+            if (opts.compactSpacing) {
+              p = p.replace(/<w:spacing\b[^>]*\/>/gi, '');
+              p = p.replace(/<\/w:pPr>/i, '<w:spacing w:before="20" w:after="20" w:line="240" w:lineRule="auto"/></w:pPr>');
+            }
+            if (align) {
+              p = p.replace(/<w:jc\b[^>]*\/>/gi, '');
+              p = p.replace(/<\/w:pPr>/i, `<w:jc w:val="${align}"/></w:pPr>`);
+            }
+            return p;
+          });
+        }
+
+        if (opts.fontHalfPt) {
+          const szVal = String(opts.fontHalfPt);
+          nextTc = nextTc.replace(/<w:rPr\b[^>]*>[\s\S]*?<\/w:rPr>/gi, (rPr) => {
+            let r = rPr.replace(/<w:sz\b[^>]*\/>/gi, '').replace(/<w:szCs\b[^>]*\/>/gi, '');
+            return r.replace(/<\/w:rPr>/i, `<w:sz w:val="${szVal}"/><w:szCs w:val="${szVal}"/></w:rPr>`);
+          });
+        }
+
+        return nextTc;
+      });
+    };
+
+    const rewriteTblGrid = (tblXml, colWidths) => {
+      const totalW = colWidths.reduce((s, w) => s + w, 0);
+      let out = tblXml.replace(/<w:tblGridChange\b[^>]*>[\s\S]*?<\/w:tblGridChange>/gi, '');
+      if (/<w:tblW\b[^>]*\/>/i.test(out)) {
+        out = out.replace(/<w:tblW\b[^>]*\/>/i, `<w:tblW w:w="${totalW}" w:type="dxa"/>`);
+      } else {
+        out = out.replace(/<w:tblPr\b[^>]*>/i, (open) => `${open}<w:tblW w:w="${totalW}" w:type="dxa"/>`);
+      }
+      if (/<w:tblLayout\b[^>]*\/>/i.test(out)) {
+        out = out.replace(/<w:tblLayout\b[^>]*\/>/i, '<w:tblLayout w:type="fixed"/>');
+      } else {
+        out = out.replace(/<\/w:tblPr>/i, '<w:tblLayout w:type="fixed"/></w:tblPr>');
+      }
+      const gridCols = colWidths.map((w) => `<w:gridCol w:w="${w}"/>`).join('');
+      out = out.replace(/<w:tblGrid\b[^>]*>[\s\S]*?<\/w:tblGrid>/i, `<w:tblGrid>${gridCols}</w:tblGrid>`);
+      return out;
+    };
+
+    for (const xf of Object.keys(zip.files)) {
+      if (!xf.endsWith('.xml') || !xf.startsWith('word/')) continue;
+      let xml = roundDecimalTwips(zip.file(xf).asText());
+
+      if (xf === 'word/document.xml') {
+        xml = xml.replace(/<w:tbl\b[^>]*>[\s\S]*?<\/w:tbl>/gi, (tblXml) => {
+          const plain = tblXml
+            .replace(/<\/w:(?:p|tc|tr)\b[^>]*>/gi, ' ')
+            .replace(/<[^>]+>/g, '')
+            .replace(/\s+/g, ' ');
+
+          // 1. Tabel Daftar Nama Pegawai Kontrak (6 kolom: No | Nama | NUPK | Jenis Pegawai | Status Kepegawaian | Rekomendasi)
+          if (/Jenis\s+Pegawai/i.test(plain) && /Rekomendasi/i.test(plain) && /Status\s+Kepegawaian/i.test(plain)) {
+            const widths = [540, 2160, 1860, 1320, 1500, 1980]; // total 9360 dxa
+            let nextTbl = rewriteTblGrid(tblXml, widths);
+            let rIdx = 0;
+            nextTbl = nextTbl.replace(/<w:tr\b[^>]*>[\s\S]*?<\/w:tr>/gi, (trXml) => {
+              const isHeader = rIdx === 0;
+              rIdx++;
+              const noSplit = applyRowNoSplit(trXml, isHeader);
+              return applyCellWidthsAndPolish(noSplit, widths, {
+                compactSpacing: true,
+                fontHalfPt: isHeader ? 20 : 19,
+                aligns: isHeader
+                  ? ['center', 'center', 'center', 'center', 'center', 'center']
+                  : ['center', 'left', 'center', 'left', 'left', 'left'],
+                cellMar: isHeader
+                  ? '<w:tcMar><w:top w:w="80" w:type="dxa"/><w:left w:w="75" w:type="dxa"/><w:bottom w:w="80" w:type="dxa"/><w:right w:w="75" w:type="dxa"/></w:tcMar>'
+                  : '<w:tcMar><w:top w:w="60" w:type="dxa"/><w:left w:w="75" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:right w:w="75" w:type="dxa"/></w:tcMar>'
+              });
+            });
+            return nextTbl;
+          }
+
+          // 2. Tabel Rekapitulasi Usulan Pembaruan Kontrak Kerja (6 kolom)
+          if (/Kontrak\s+Penuh\s+Waktu/i.test(plain) && /Tenaga\s+Kontrak\s+Penghargaan/i.test(plain)) {
+            const widths = [1900, 1520, 1520, 1560, 1680, 1180]; // total 9360 dxa
+            let nextTbl = rewriteTblGrid(tblXml, widths);
+            let rIdx = 0;
+            nextTbl = nextTbl.replace(/<w:tr\b[^>]*>[\s\S]*?<\/w:tr>/gi, (trXml) => {
+              const isHeader = rIdx === 0;
+              rIdx++;
+              const noSplit = applyRowNoSplit(trXml, isHeader);
+              return applyCellWidthsAndPolish(noSplit, widths, {
+                compactSpacing: true,
+                fontHalfPt: 19,
+                aligns: isHeader
+                  ? ['center', 'center', 'center', 'center', 'center', 'center']
+                  : ['left', 'center', 'center', 'center', 'center', 'center'],
+                cellMar: '<w:tcMar><w:top w:w="65" w:type="dxa"/><w:left w:w="65" w:type="dxa"/><w:bottom w:w="65" w:type="dxa"/><w:right w:w="65" w:type="dxa"/></w:tcMar>'
+              });
+            });
+            return nextTbl;
+          }
+
+          // 3. Tabel Blok Tanda Tangan Direktur OSDM & Tabel Kop Nota Dinas (anti terpotong antar halaman)
+          if ((/Direktur\s+Organisasi/i.test(plain) && /Semarang/i.test(plain)) || (/Yth\./i.test(plain) && /Dari/i.test(plain) && /Hal/i.test(plain))) {
+            return tblXml.replace(/<w:tr\b[^>]*>[\s\S]*?<\/w:tr>/gi, (trXml) => applyRowNoSplit(trXml, false));
+          }
+
+          return tblXml;
+        });
+
+        // Jaga kalimat penutup "Demikian nota dinas ini disampaikan..." agar menyatu dengan blok tanda tangan
+        xml = xml.replace(/<w:p\b[^>]*>(?:(?!<w:p\b)[\s\S])*?Demikian\s+nota\s+dinas[\s\S]*?<\/w:p>/i, (pXml) => {
+          if (/<w:keepNext\b/i.test(pXml)) return pXml;
+          if (/<w:pPr\b[^>]*>[\s\S]*?<\/w:pPr>/i.test(pXml)) {
+            return pXml.replace(/<\/w:pPr>/i, '<w:keepNext/></w:pPr>');
+          }
+          return pXml.replace(/<w:p\b[^>]*>/i, (open) => `${open}<w:pPr><w:keepNext/></w:pPr>`);
+        });
+      }
+
+      zip.file(xf, xml);
+    }
+
+    return zip.generate({ type: 'nodebuffer', compression: 'DEFLATE' });
+  } catch (err) {
+    console.warn('[polishNotaDinasDocxBuffer] notice:', err.message);
+    return renderedBuffer;
+  }
 }
 
 // ================================================================
@@ -5186,47 +5439,60 @@ function generateEvaluasiKolektifDocxBuffer(items, tahun, unitLabel) {
     .replace(/'/g, '&apos;');
 
   const safeItems = Array.isArray(items) ? items : [];
+  const dosenCount = safeItems.filter(it => /^dosen$/i.test(String(it.jenis_peg || it.jenis_pegawai || ''))).length;
+  const tendikCount = safeItems.length - dosenCount;
+  const skpCount = safeItems.filter(it => Boolean(it.has_skp || (it.skp && it.skp.has_skp))).length;
+  const fontRun = '<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/>';
 
-  // 1. Rekapitulasi Table Rows
+  // 1. Rekapitulasi Table Rows (Halaman 1 — Dosen terlebih dahulu, lalu Tenaga Kependidikan)
   let rekapRows = '';
   safeItems.forEach((it, idx) => {
     const isLolos = typeof it.is_lolos === 'boolean'
       ? it.is_lolos
       : !/tidak/i.test(String(it.rekomendasi || ''));
-    rekapRows += `<w:tr>
-      <w:tc><w:tcPr><w:tcW w:w="600" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>${idx + 1}</w:t></w:r></w:p></w:tc>
-      <w:tc><w:tcPr><w:tcW w:w="2500" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="20"/></w:rPr><w:t xml:space="preserve">${esc(it.nama || '-')}</w:t></w:r><w:r><w:rPr><w:sz w:val="18"/><w:color w:val="666666"/></w:rPr><w:br/><w:t xml:space="preserve">NIP: ${esc(it.nip || '-')}</w:t></w:r></w:p></w:tc>
-      <w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t xml:space="preserve">${esc(it.unit || '-')}</w:t></w:r></w:p></w:tc>
-      <w:tc><w:tcPr><w:tcW w:w="1200" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/><w:color w:val="1E40AF"/></w:rPr><w:t>${Number(it.total_skor) || 0} / 21</w:t></w:r></w:p></w:tc>
-      <w:tc><w:tcPr><w:tcW w:w="2300" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="20"/><w:color w:val="${isLolos ? '15803D' : 'B91C1C'}"/></w:rPr><w:t xml:space="preserve">${esc(it.rekomendasi || '-')}</w:t></w:r></w:p></w:tc>
+    const jenisLabel = String(it.jenis_peg || it.jenis_pegawai || 'Tenaga Kependidikan');
+    const isDosenItem = /^dosen$/i.test(jenisLabel);
+    const hasSkpItem = Boolean(it.has_skp || (it.skp && it.skp.has_skp));
+    const skorCellText = it.has_score_data === false ? 'Evaluasi Standar' : `${Number(it.total_skor) || 0} / 21`;
+    rekapRows += `<w:tr><w:trPr><w:cantSplit/></w:trPr>
+      <w:tc><w:tcPr><w:tcW w:w="520" w:type="dxa"/><w:tcMar><w:top w:w="60" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:left w:w="60" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="19"/></w:rPr><w:t>${idx + 1}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="2360" w:type="dxa"/><w:tcMar><w:top w:w="60" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:left w:w="80" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="19"/></w:rPr><w:t xml:space="preserve">${esc(it.nama || '-')}</w:t></w:r><w:r><w:rPr>${fontRun}<w:sz w:val="17"/><w:color w:val="555555"/></w:rPr><w:br/><w:t xml:space="preserve">NIP/NUPK: ${esc(it.nip || '-')}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="1340" w:type="dxa"/><w:tcMar><w:top w:w="60" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:left w:w="70" w:type="dxa"/><w:right w:w="70" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/><w:color w:val="${isDosenItem ? '4338CA' : '0F766E'}"/></w:rPr><w:t xml:space="preserve">${esc(jenisLabel)}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="1960" w:type="dxa"/><w:tcMar><w:top w:w="60" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:left w:w="75" w:type="dxa"/><w:right w:w="75" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${esc(it.unit || '-')}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="960" w:type="dxa"/><w:tcMar><w:top w:w="60" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:left w:w="60" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="19"/><w:color w:val="1E40AF"/></w:rPr><w:t>${esc(skorCellText)}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="2220" w:type="dxa"/><w:tcMar><w:top w:w="60" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:left w:w="75" w:type="dxa"/><w:right w:w="75" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/><w:color w:val="${isLolos ? '15803D' : 'B91C1C'}"/></w:rPr><w:t xml:space="preserve">${esc(it.rekomendasi || '-')}</w:t></w:r><w:r><w:rPr>${fontRun}<w:sz w:val="16"/><w:color w:val="${hasSkpItem ? '1E40AF' : '64748B'}"/></w:rPr><w:br/><w:t xml:space="preserve">Lampiran: Evaluasi Kinerja + SKP (${hasSkpItem ? 'Terisi' : 'Belum Diisi'})</w:t></w:r></w:p></w:tc>
     </w:tr>`;
   });
 
   let pagesXml = `
-    <!-- HALAMAN REKAPITULASI -->
-    <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="28"/></w:rPr><w:t>REKAPITULASI EVALUASI KINERJA KOLEKTIF PEGAWAI KONTRAK</w:t></w:r></w:p>
-    <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/><w:color w:val="2563EB"/></w:rPr><w:t xml:space="preserve">UNIVERSITAS DIPONEGORO - TAHUN ${esc(tahun)}</w:t></w:r></w:p>
-    <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:sz w:val="20"/><w:color w:val="666666"/></w:rPr><w:t xml:space="preserve">Lingkup Unit Kerja: ${esc(unitLabel)} &#8226; Total Pegawai: ${safeItems.length} Orang</w:t></w:r></w:p>
-    <w:p/>
+    <!-- HALAMAN 1: REKAPITULASI -->
+    <w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="26"/></w:rPr><w:t>REKAPITULASI EVALUASI KINERJA &amp; SKP KOLEKTIF PEGAWAI KONTRAK</w:t></w:r></w:p>
+    <w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="22"/><w:color w:val="1D4ED8"/></w:rPr><w:t xml:space="preserve">UNIVERSITAS DIPONEGORO - TAHUN ${esc(tahun)}</w:t></w:r></w:p>
+    <w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="120"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="19"/><w:color w:val="475569"/></w:rPr><w:t xml:space="preserve">Lingkup Unit Kerja: ${esc(unitLabel)} &#8226; Total: ${safeItems.length} Orang (Dosen: ${dosenCount} &#8226; Tenaga Kependidikan: ${tendikCount}) &#8226; SKP Terisi: ${skpCount}</w:t></w:r></w:p>
     <w:tbl>
-      <w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="6" w:space="0" w:color="333333"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="333333"/><w:left w:val="single" w:sz="6" w:space="0" w:color="333333"/><w:right w:val="single" w:sz="6" w:space="0" w:color="333333"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/></w:tblBorders></w:tblPr>
-      <w:tr>
-        <w:tc><w:tcPr><w:tcW w:w="600" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="20"/></w:rPr><w:t>NO</w:t></w:r></w:p></w:tc>
-        <w:tc><w:tcPr><w:tcW w:w="2500" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="20"/></w:rPr><w:t>NAMA &amp; NIP</w:t></w:r></w:p></w:tc>
-        <w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="20"/></w:rPr><w:t>UNIT KERJA</w:t></w:r></w:p></w:tc>
-        <w:tc><w:tcPr><w:tcW w:w="1200" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="20"/></w:rPr><w:t>SKOR</w:t></w:r></w:p></w:tc>
-        <w:tc><w:tcPr><w:tcW w:w="2300" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="20"/></w:rPr><w:t>REKOMENDASI</w:t></w:r></w:p></w:tc>
+      <w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="single" w:sz="6" w:space="0" w:color="333333"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="333333"/><w:left w:val="single" w:sz="6" w:space="0" w:color="333333"/><w:right w:val="single" w:sz="6" w:space="0" w:color="333333"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/></w:tblBorders></w:tblPr>
+      <w:tblGrid><w:gridCol w:w="520"/><w:gridCol w:w="2360"/><w:gridCol w:w="1340"/><w:gridCol w:w="1960"/><w:gridCol w:w="960"/><w:gridCol w:w="2220"/></w:tblGrid>
+      <w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>
+        <w:tc><w:tcPr><w:tcW w:w="520" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="19"/></w:rPr><w:t>NO</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="2360" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="19"/></w:rPr><w:t>NAMA &amp; NIP/NUPK</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="1340" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="19"/></w:rPr><w:t>JENIS PEGAWAI</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="1960" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="19"/></w:rPr><w:t>UNIT KERJA</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="960" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="19"/></w:rPr><w:t>SKOR</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="2220" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="19"/></w:rPr><w:t>REKOMENDASI &amp; SKP</w:t></w:r></w:p></w:tc>
       </w:tr>
       ${rekapRows}
     </w:tbl>
     <w:p><w:r><w:br w:type="page"/></w:r></w:p>
   `;
 
-  // 2. Formulir Evaluasi Lengkap Tiap Pegawai
+  // 2. Untuk setiap pegawai (urutan: Dosen terlebih dahulu lalu Tenaga Kependidikan):
+  //    Lampiran [n].1 = Formulir Evaluasi Kinerja, Lampiran [n].2 = Formulir Sasaran Kinerja Pegawai (SKP)
   safeItems.forEach((it, idx) => {
     const isLolos = typeof it.is_lolos === 'boolean'
       ? it.is_lolos
       : !/tidak/i.test(String(it.rekomendasi || ''));
+    const jenisLabel = String(it.jenis_peg || it.jenis_pegawai || 'Tenaga Kependidikan');
+    const isDosenItem = /^dosen$/i.test(jenisLabel);
     const kriteria = [
       { no: '1', nama: 'Orientasi Pelayanan', skor: Number(it.orientasi_pelayanan) || 1 },
       { no: '2', nama: 'Inisiatif Kerja', skor: Number(it.inisiatif_kerja) || 1 },
@@ -5239,71 +5505,230 @@ function generateEvaluasiKolektifDocxBuffer(items, tahun, unitLabel) {
 
     let kriteriaRows = '';
     kriteria.forEach(k => {
-      kriteriaRows += `<w:tr>
-        <w:tc><w:tcPr><w:tcW w:w="800" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>${k.no}</w:t></w:r></w:p></w:tc>
-        <w:tc><w:tcPr><w:tcW w:w="5600" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t xml:space="preserve">${esc(k.nama)}</w:t></w:r></w:p></w:tc>
-        <w:tc><w:tcPr><w:tcW w:w="2600" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>${k.skor} / 3</w:t></w:r></w:p></w:tc>
+      kriteriaRows += `<w:tr><w:trPr><w:cantSplit/></w:trPr>
+        <w:tc><w:tcPr><w:tcW w:w="800" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="21"/></w:rPr><w:t>${k.no}</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="5960" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="21"/></w:rPr><w:t xml:space="preserve">${esc(k.nama)}</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="2600" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="21"/></w:rPr><w:t>${it.has_score_data === false ? '-' : `${k.skor} / 3`}</w:t></w:r></w:p></w:tc>
       </w:tr>`;
     });
 
+    // LAMPIRAN [n].1 — FORMULIR EVALUASI KINERJA
     pagesXml += `
-      <!-- FORMULIR EVALUASI PEGAWAI ${idx + 1} -->
-      <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="28"/></w:rPr><w:t>FORMULIR PENILAIAN / EVALUASI KINERJA TKK</w:t></w:r></w:p>
-      <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t xml:space="preserve">Tahun Evaluasi: ${esc(it.tahun_evaluasi || tahun)}</w:t></w:r></w:p>
-      <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t xml:space="preserve">Nomor: ${esc(it.nomor_surat || '-')}</w:t></w:r></w:p>
+      <!-- LAMPIRAN ${idx + 1}.1: EVALUASI KINERJA (${esc(jenisLabel)}) -->
+      <w:p><w:pPr><w:jc w:val="right"/><w:spacing w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/><w:color w:val="${isDosenItem ? '4338CA' : '0F766E'}"/></w:rPr><w:t xml:space="preserve">LAMPIRAN ${idx + 1}.1 &#8226; EVALUASI KINERJA (${esc(jenisLabel.toUpperCase())})</w:t></w:r></w:p>
+      <w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="30"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="26"/></w:rPr><w:t>FORMULIR PENILAIAN / EVALUASI KINERJA PEGAWAI KONTRAK</w:t></w:r></w:p>
+      <w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="21"/></w:rPr><w:t xml:space="preserve">Tahun Evaluasi: ${esc(it.tahun_evaluasi || tahun)} &#8226; Nomor: ${esc(it.nomor_surat || '-')}</w:t></w:r></w:p>
       <w:p/>
       <w:tbl>
-        <w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:left w:val="none"/><w:right w:val="none"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="EEEEEE"/><w:insideV w:val="none"/></w:tblBorders></w:tblPr>
-        <w:tr>
-          <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>Nama Pegawai</w:t></w:r></w:p></w:tc>
-          <w:tc><w:tcPr><w:tcW w:w="300" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>:</w:t></w:r></w:p></w:tc>
-          <w:tc><w:tcPr><w:tcW w:w="5700" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t xml:space="preserve">${esc(it.nama || '-')}</w:t></w:r></w:p></w:tc>
+        <w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:left w:val="none"/><w:right w:val="none"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="EEEEEE"/><w:insideV w:val="none"/></w:tblBorders></w:tblPr>
+        <w:tblGrid><w:gridCol w:w="2900"/><w:gridCol w:w="300"/><w:gridCol w:w="6160"/></w:tblGrid>
+        <w:tr><w:trPr><w:cantSplit/></w:trPr>
+          <w:tc><w:tcPr><w:tcW w:w="2900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="21"/></w:rPr><w:t>Nama Pegawai</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="300" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="21"/></w:rPr><w:t>:</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="6160" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="21"/></w:rPr><w:t xml:space="preserve">${esc(it.nama || '-')}</w:t></w:r></w:p></w:tc>
         </w:tr>
-        <w:tr>
-          <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>NIP</w:t></w:r></w:p></w:tc>
-          <w:tc><w:tcPr><w:tcW w:w="300" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>:</w:t></w:r></w:p></w:tc>
-          <w:tc><w:tcPr><w:tcW w:w="5700" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t xml:space="preserve">${esc(it.nip || '-')}</w:t></w:r></w:p></w:tc>
+        <w:tr><w:trPr><w:cantSplit/></w:trPr>
+          <w:tc><w:tcPr><w:tcW w:w="2900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="21"/></w:rPr><w:t>NIP / NPPU / NUPK</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="300" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="21"/></w:rPr><w:t>:</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="6160" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="21"/></w:rPr><w:t xml:space="preserve">${esc(it.nip || '-')}</w:t></w:r></w:p></w:tc>
         </w:tr>
-        <w:tr>
-          <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>Jabatan</w:t></w:r></w:p></w:tc>
-          <w:tc><w:tcPr><w:tcW w:w="300" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>:</w:t></w:r></w:p></w:tc>
-          <w:tc><w:tcPr><w:tcW w:w="5700" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t xml:space="preserve">${esc(it.jabatan || '-')}</w:t></w:r></w:p></w:tc>
+        <w:tr><w:trPr><w:cantSplit/></w:trPr>
+          <w:tc><w:tcPr><w:tcW w:w="2900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="21"/></w:rPr><w:t>Jenis Pegawai</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="300" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="21"/></w:rPr><w:t>:</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="6160" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="21"/></w:rPr><w:t xml:space="preserve">${esc(jenisLabel)}</w:t></w:r></w:p></w:tc>
         </w:tr>
-        <w:tr>
-          <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>Unit Kerja</w:t></w:r></w:p></w:tc>
-          <w:tc><w:tcPr><w:tcW w:w="300" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>:</w:t></w:r></w:p></w:tc>
-          <w:tc><w:tcPr><w:tcW w:w="5700" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t xml:space="preserve">${esc(it.unit || '-')}</w:t></w:r></w:p></w:tc>
+        <w:tr><w:trPr><w:cantSplit/></w:trPr>
+          <w:tc><w:tcPr><w:tcW w:w="2900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="21"/></w:rPr><w:t>Jabatan</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="300" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="21"/></w:rPr><w:t>:</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="6160" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="21"/></w:rPr><w:t xml:space="preserve">${esc(it.jabatan || '-')}</w:t></w:r></w:p></w:tc>
         </w:tr>
-        <w:tr>
-          <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>Status Kepegawaian</w:t></w:r></w:p></w:tc>
-          <w:tc><w:tcPr><w:tcW w:w="300" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>:</w:t></w:r></w:p></w:tc>
-          <w:tc><w:tcPr><w:tcW w:w="5700" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t xml:space="preserve">${esc(it.status_kepegawaian || '-')}</w:t></w:r></w:p></w:tc>
+        <w:tr><w:trPr><w:cantSplit/></w:trPr>
+          <w:tc><w:tcPr><w:tcW w:w="2900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="21"/></w:rPr><w:t>Unit Kerja</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="300" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="21"/></w:rPr><w:t>:</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="6160" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="21"/></w:rPr><w:t xml:space="preserve">${esc(it.unit || '-')}</w:t></w:r></w:p></w:tc>
+        </w:tr>
+        <w:tr><w:trPr><w:cantSplit/></w:trPr>
+          <w:tc><w:tcPr><w:tcW w:w="2900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="21"/></w:rPr><w:t>Status Kepegawaian</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="300" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="21"/></w:rPr><w:t>:</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="6160" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="21"/></w:rPr><w:t xml:space="preserve">${esc(it.status_kepegawaian || '-')}</w:t></w:r></w:p></w:tc>
         </w:tr>
       </w:tbl>
       <w:p/>
-      <w:p><w:r><w:rPr><w:b/><w:sz w:val="24"/></w:rPr><w:t>A. HASIL EVALUASI 7 KRITERIA KINERJA</w:t></w:r></w:p>
+      <w:p><w:pPr><w:spacing w:after="60"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="22"/></w:rPr><w:t>A. HASIL EVALUASI 7 KRITERIA KINERJA</w:t></w:r></w:p>
       <w:tbl>
-        <w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:left w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:right w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/></w:tblBorders></w:tblPr>
-        <w:tr>
-          <w:tc><w:tcPr><w:tcW w:w="800" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>NO</w:t></w:r></w:p></w:tc>
-          <w:tc><w:tcPr><w:tcW w:w="5600" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>KRITERIA PENILAIAN</w:t></w:r></w:p></w:tc>
-          <w:tc><w:tcPr><w:tcW w:w="2600" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>SKOR (1 - 3)</w:t></w:r></w:p></w:tc>
+        <w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:left w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:right w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/></w:tblBorders></w:tblPr>
+        <w:tblGrid><w:gridCol w:w="800"/><w:gridCol w:w="5960"/><w:gridCol w:w="2600"/></w:tblGrid>
+        <w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>
+          <w:tc><w:tcPr><w:tcW w:w="800" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="21"/></w:rPr><w:t>NO</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="5960" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="21"/></w:rPr><w:t>KRITERIA PENILAIAN</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="2600" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="21"/></w:rPr><w:t>SKOR (1 - 3)</w:t></w:r></w:p></w:tc>
         </w:tr>
         ${kriteriaRows}
-        <w:tr>
-          <w:tc><w:tcPr><w:tcW w:w="6400" w:type="dxa"/><w:gridSpan w:val="2"/><w:shd w:val="clear" w:color="auto" w:fill="F8FAFC"/></w:tcPr><w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>TOTAL SKOR (MAKSIMAL 21):</w:t></w:r></w:p></w:tc>
-          <w:tc><w:tcPr><w:tcW w:w="2600" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F8FAFC"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="24"/><w:color w:val="1E3A8A"/></w:rPr><w:t>${Number(it.total_skor) || 0} / 21</w:t></w:r></w:p></w:tc>
+        <w:tr><w:trPr><w:cantSplit/></w:trPr>
+          <w:tc><w:tcPr><w:tcW w:w="6760" w:type="dxa"/><w:gridSpan w:val="2"/><w:shd w:val="clear" w:color="auto" w:fill="F8FAFC"/></w:tcPr><w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="21"/></w:rPr><w:t>TOTAL SKOR (MAKSIMAL 21):</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="2600" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F8FAFC"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="22"/><w:color w:val="1E3A8A"/></w:rPr><w:t>${it.has_score_data === false ? esc(it.evaluasi_kinerja || 'Baik') : `${Number(it.total_skor) || 0} / 21`}</w:t></w:r></w:p></w:tc>
         </w:tr>
       </w:tbl>
       <w:p/>
-      <w:p><w:r><w:rPr><w:b/><w:sz w:val="24"/></w:rPr><w:t>B. REKOMENDASI ATASAN LANGSUNG</w:t></w:r></w:p>
-      <w:p><w:r><w:rPr><w:b/><w:sz w:val="22"/><w:color w:val="${isLolos ? '15803D' : 'B91C1C'}"/></w:rPr><w:t xml:space="preserve">${esc(it.rekomendasi || '-')}</w:t></w:r></w:p>
+      <w:p><w:pPr><w:spacing w:after="40"/><w:keepNext/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="22"/></w:rPr><w:t>B. REKOMENDASI ATASAN LANGSUNG</w:t></w:r></w:p>
+      <w:p><w:pPr><w:spacing w:after="120"/><w:keepNext/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="21"/><w:color w:val="${isLolos ? '15803D' : 'B91C1C'}"/></w:rPr><w:t xml:space="preserve">${esc(it.rekomendasi || '-')}</w:t></w:r></w:p>
+      <w:p><w:pPr><w:jc w:val="right"/><w:keepNext/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="21"/></w:rPr><w:t xml:space="preserve">Semarang, ${esc(it.tgl_buat || '-')}</w:t></w:r></w:p>
+      <w:p><w:pPr><w:jc w:val="right"/><w:keepNext/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="21"/></w:rPr><w:t>Atasan Langsung,</w:t></w:r></w:p>
+      <w:p><w:pPr><w:jc w:val="right"/><w:keepNext/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="19"/><w:color w:val="666666"/></w:rPr><w:t>(Telah Divalidasi)</w:t></w:r></w:p>
+      <w:p><w:pPr><w:jc w:val="right"/><w:keepNext/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:u w:val="single"/><w:sz w:val="21"/></w:rPr><w:t xml:space="preserve">${esc(it.atasan_langsung || 'Atasan Langsung')}</w:t></w:r></w:p>
+      <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="21"/></w:rPr><w:t xml:space="preserve">NIP: ${esc(it.nip_atasan_langsung || '-')}</w:t></w:r></w:p>
+      <w:p><w:r><w:br w:type="page"/></w:r></w:p>
+    `;
+
+    // LAMPIRAN [n].2 — FORMULIR SASARAN KINERJA PEGAWAI (SKP)
+    const skp = (it.skp && typeof it.skp === 'object') ? it.skp : {};
+    const skpHasData = Boolean(it.has_skp || skp.has_skp);
+    const skpBlnAwal = String(skp.bulan_awal_penilaian || 'JANUARI').toUpperCase();
+    const skpBlnAkhir = String(skp.bulan_akhir_penilaian || 'DESEMBER').toUpperCase();
+    const skpHariAkhir = String(skp.hari_akhir_penilaian || '31');
+    const skpThn = String(skp.tahun_penilaian || ((parseInt(it.tahun_evaluasi || tahun, 10) || new Date().getFullYear()) + 1));
+    const skpTglBuat = String(skp.tgl_buat || it.tgl_buat || '-');
+    const skpPegPangkatGol = [skp.pangkat || it.pangkat || 'Tanpa Golongan', skp.golongan || it.golongan || 'Tanpa Golongan']
+      .filter((v, i, arr) => v && (i === 0 || v !== arr[0]))
+      .join(', ');
+    const skpAtPangkatGol = [skp.pangkat_atasan_langsung || '', skp.golongan_atasan_langsung || '']
+      .filter(Boolean)
+      .join(', ') || '-';
+    const hkuArr = Array.isArray(skp.hasil_kerja_utama) && skp.hasil_kerja_utama.length > 0
+      ? skp.hasil_kerja_utama
+      : [{ nama_hasil_kerja_utama: '-', ukuran_keberhasilan_hasil_kerja_utama: '-' }];
+    const hktArr = Array.isArray(skp.hasil_kerja_tambahan) && skp.hasil_kerja_tambahan.length > 0
+      ? skp.hasil_kerja_tambahan
+      : [{ nama_hasil_kerja_tambahan: '-', ukuran_keberhasilan_hasil_kerja_tambahan: '-' }];
+
+    const hkuRowsXml = hkuArr.map((row, hIdx) => `<w:tr><w:trPr><w:cantSplit/></w:trPr>
+      <w:tc><w:tcPr><w:tcW w:w="640" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="19"/></w:rPr><w:t>${hIdx + 1}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="4560" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="19"/></w:rPr><w:t xml:space="preserve">${esc(row.nama_hasil_kerja_utama || '-')}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="4160" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="19"/></w:rPr><w:t xml:space="preserve">${esc(row.ukuran_keberhasilan_hasil_kerja_utama || '-')}</w:t></w:r></w:p></w:tc>
+    </w:tr>`).join('');
+
+    const hktRowsXml = hktArr.map((row, hIdx) => `<w:tr><w:trPr><w:cantSplit/></w:trPr>
+      <w:tc><w:tcPr><w:tcW w:w="640" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="19"/></w:rPr><w:t>${hIdx + 1}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="4560" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="19"/></w:rPr><w:t xml:space="preserve">${esc(row.nama_hasil_kerja_tambahan || '-')}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="4160" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="19"/></w:rPr><w:t xml:space="preserve">${esc(row.ukuran_keberhasilan_hasil_kerja_tambahan || '-')}</w:t></w:r></w:p></w:tc>
+    </w:tr>`).join('');
+
+    const perilakuList = [
+      { no: '1', aspek: 'Berorientasi Pelayanan', eksp: skp.ekspektasi_berorientasi_pelayanan || '-' },
+      { no: '2', aspek: 'Akuntabel', eksp: skp.ekspektasi_akuntabel || '-' },
+      { no: '3', aspek: 'Kompeten', eksp: skp.ekspektasi_kompeten || '-' },
+      { no: '4', aspek: 'Harmonis', eksp: skp.ekspektasi_harmonis || '-' },
+      { no: '5', aspek: 'Loyal', eksp: skp.ekspektasi_loyal || '-' },
+      { no: '6', aspek: 'Adaptif', eksp: skp.ekspektasi_adaptif || '-' },
+      { no: '7', aspek: 'Kolaboratif', eksp: skp.ekspektasi_kolaboratif || '-' }
+    ];
+    const perilakuRowsXml = perilakuList.map(p => `<w:tr><w:trPr><w:cantSplit/></w:trPr>
+      <w:tc><w:tcPr><w:tcW w:w="640" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="15" w:after="15"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="18"/></w:rPr><w:t>${p.no}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="2720" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="15" w:after="15"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${esc(p.aspek)}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="6000" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="15" w:after="15"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${esc(p.eksp)}</w:t></w:r></w:p></w:tc>
+    </w:tr>`).join('');
+
+    const skpStatusNoteXml = skpHasData
+      ? ''
+      : `<w:p><w:pPr><w:spacing w:before="40" w:after="80"/></w:pPr><w:r><w:rPr>${fontRun}<w:i/><w:sz w:val="19"/><w:color w:val="B45309"/></w:rPr><w:t xml:space="preserve">Catatan: Formulir SKP untuk pegawai ini belum diisi / tidak diperlukan (status: ${esc(it.rekomendasi || '-')}).</w:t></w:r></w:p>`;
+
+    pagesXml += `
+      <!-- LAMPIRAN ${idx + 1}.2: SASARAN KINERJA PEGAWAI (SKP) (${esc(jenisLabel)}) -->
+      <w:p><w:pPr><w:jc w:val="right"/><w:spacing w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/><w:color w:val="${isDosenItem ? '4338CA' : '0F766E'}"/></w:rPr><w:t xml:space="preserve">LAMPIRAN ${idx + 1}.2 &#8226; SASARAN KINERJA PEGAWAI / SKP (${esc(jenisLabel.toUpperCase())})</w:t></w:r></w:p>
+      <w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="24"/></w:rPr><w:t>SASARAN KINERJA PEGAWAI KONTRAK</w:t></w:r></w:p>
+      <w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="20"/></w:rPr><w:t>UNIVERSITAS DIPONEGORO</w:t></w:r></w:p>
+      <w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="80"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="19"/></w:rPr><w:t xml:space="preserve">PERIODE KONTRAK: 1 ${esc(skpBlnAwal)} - ${esc(skpHariAkhir)} ${esc(skpBlnAkhir)} ${esc(skpThn)}</w:t></w:r></w:p>
+      ${skpStatusNoteXml}
+      <w:tbl>
+        <w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:left w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:right w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/></w:tblBorders></w:tblPr>
+        <w:tblGrid><w:gridCol w:w="1680"/><w:gridCol w:w="3000"/><w:gridCol w:w="1680"/><w:gridCol w:w="3000"/></w:tblGrid>
+        <w:tr><w:trPr><w:cantSplit/></w:trPr>
+          <w:tc><w:tcPr><w:tcW w:w="4680" w:type="dxa"/><w:gridSpan w:val="2"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="19"/></w:rPr><w:t>PEGAWAI YANG DINILAI</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="4680" w:type="dxa"/><w:gridSpan w:val="2"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="19"/></w:rPr><w:t>PEJABAT PENILAI KINERJA</w:t></w:r></w:p></w:tc>
+        </w:tr>
+        <w:tr><w:trPr><w:cantSplit/></w:trPr>
+          <w:tc><w:tcPr><w:tcW w:w="1680" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>1. NAMA</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr>${fontRun}<w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${esc(skp.nama_lengkap || it.nama || '-')}</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="1680" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>1. NAMA</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr>${fontRun}<w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${esc(skp.nama_lengkap_atasan_langsung || it.atasan_langsung || '-')}</w:t></w:r></w:p></w:tc>
+        </w:tr>
+        <w:tr><w:trPr><w:cantSplit/></w:trPr>
+          <w:tc><w:tcPr><w:tcW w:w="1680" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>2. NIP/NUPK</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr>${fontRun}<w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${esc(skp.nip || it.nip || '-')}</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="1680" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>2. NIP</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr>${fontRun}<w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${esc(skp.nip_atasan_langsung || it.nip_atasan_langsung || '-')}</w:t></w:r></w:p></w:tc>
+        </w:tr>
+        <w:tr><w:trPr><w:cantSplit/></w:trPr>
+          <w:tc><w:tcPr><w:tcW w:w="1680" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>3. PANGKAT/GOL</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr>${fontRun}<w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${esc(skpPegPangkatGol || 'Tanpa Golongan')}</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="1680" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>3. PANGKAT/GOL</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr>${fontRun}<w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${esc(skpAtPangkatGol)}</w:t></w:r></w:p></w:tc>
+        </w:tr>
+        <w:tr><w:trPr><w:cantSplit/></w:trPr>
+          <w:tc><w:tcPr><w:tcW w:w="1680" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>4. JABATAN</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr>${fontRun}<w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${esc(skp.jabatan || it.jabatan || '-')}</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="1680" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>4. JABATAN</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr>${fontRun}<w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${esc(skp.tutam_atasan_langsung || '-')}</w:t></w:r></w:p></w:tc>
+        </w:tr>
+        <w:tr><w:trPr><w:cantSplit/></w:trPr>
+          <w:tc><w:tcPr><w:tcW w:w="1680" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>5. UNIT KERJA</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr>${fontRun}<w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${esc(skp.unit_es_ii || it.unit || '-')}</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="1680" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>5. UNIT KERJA</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr>${fontRun}<w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${esc(skp.unit_es_ii_atasan_langsung || it.unit || '-')}</w:t></w:r></w:p></w:tc>
+        </w:tr>
+      </w:tbl>
       <w:p/>
-      <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t xml:space="preserve">Semarang, ${esc(it.tgl_buat || '-')}</w:t></w:r></w:p>
-      <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>Atasan Langsung,</w:t></w:r></w:p>
-      <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:sz w:val="20"/><w:color w:val="666666"/></w:rPr><w:t>(Telah Divalidasi)</w:t></w:r></w:p>
-      <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:b/><w:u w:val="single"/><w:sz w:val="22"/></w:rPr><w:t xml:space="preserve">${esc(it.atasan_langsung || 'Atasan Langsung')}</w:t></w:r></w:p>
-      <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t xml:space="preserve">NIP: ${esc(it.nip_atasan_langsung || '-')}</w:t></w:r></w:p>
+      <w:p><w:pPr><w:spacing w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="20"/></w:rPr><w:t>HASIL KERJA</w:t></w:r></w:p>
+      <w:tbl>
+        <w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:left w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:right w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/></w:tblBorders></w:tblPr>
+        <w:tblGrid><w:gridCol w:w="640"/><w:gridCol w:w="4560"/><w:gridCol w:w="4160"/></w:tblGrid>
+        <w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>
+          <w:tc><w:tcPr><w:tcW w:w="640" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>NO</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="4560" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>RENCANA HASIL KERJA</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="4160" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>UKURAN KEBERHASILAN / TARGET</w:t></w:r></w:p></w:tc>
+        </w:tr>
+        <w:tr><w:trPr><w:cantSplit/></w:trPr>
+          <w:tc><w:tcPr><w:tcW w:w="9360" w:type="dxa"/><w:gridSpan w:val="3"/><w:shd w:val="clear" w:color="auto" w:fill="F8FAFC"/></w:tcPr><w:p><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>A. UTAMA</w:t></w:r></w:p></w:tc>
+        </w:tr>
+        ${hkuRowsXml}
+        <w:tr><w:trPr><w:cantSplit/></w:trPr>
+          <w:tc><w:tcPr><w:tcW w:w="9360" w:type="dxa"/><w:gridSpan w:val="3"/><w:shd w:val="clear" w:color="auto" w:fill="F8FAFC"/></w:tcPr><w:p><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>B. TAMBAHAN</w:t></w:r></w:p></w:tc>
+        </w:tr>
+        ${hktRowsXml}
+      </w:tbl>
+      <w:p/>
+      <w:p><w:pPr><w:spacing w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="20"/></w:rPr><w:t>PERILAKU KERJA (BerAKHLAK)</w:t></w:r></w:p>
+      <w:tbl>
+        <w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:left w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:right w:val="single" w:sz="6" w:space="0" w:color="444444"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/></w:tblBorders></w:tblPr>
+        <w:tblGrid><w:gridCol w:w="640"/><w:gridCol w:w="2720"/><w:gridCol w:w="6000"/></w:tblGrid>
+        <w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>
+          <w:tc><w:tcPr><w:tcW w:w="640" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>NO</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="2720" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>ASPEK PERILAKU</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="6000" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>EKSPEKTASI KHUSUS PIMPINAN</w:t></w:r></w:p></w:tc>
+        </w:tr>
+        ${perilakuRowsXml}
+      </w:tbl>
+      <w:p/>
+      <w:tbl>
+        <w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="none"/><w:bottom w:val="none"/><w:left w:val="none"/><w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/></w:tblBorders></w:tblPr>
+        <w:tblGrid><w:gridCol w:w="4680"/><w:gridCol w:w="4680"/></w:tblGrid>
+        <w:tr><w:trPr><w:cantSplit/></w:trPr>
+          <w:tc><w:tcPr><w:tcW w:w="4680" w:type="dxa"/></w:tcPr>
+            <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="19"/></w:rPr><w:t xml:space="preserve">Semarang, ${esc(skpTglBuat)}</w:t></w:r></w:p>
+            <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="19"/></w:rPr><w:t>Pegawai yang Dinilai,</w:t></w:r></w:p>
+            <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="18"/><w:color w:val="666666"/></w:rPr><w:t>(Telah Ditandatangani)</w:t></w:r></w:p>
+            <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:u w:val="single"/><w:sz w:val="19"/></w:rPr><w:t xml:space="preserve">${esc(skp.nama_lengkap || it.nama || '-')}</w:t></w:r></w:p>
+            <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">NUPK ${esc(skp.nip || it.nip || '-')}</w:t></w:r></w:p>
+          </w:tc>
+          <w:tc><w:tcPr><w:tcW w:w="4680" w:type="dxa"/></w:tcPr>
+            <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="19"/></w:rPr><w:t xml:space="preserve">Semarang, ${esc(skpTglBuat)}</w:t></w:r></w:p>
+            <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="19"/></w:rPr><w:t>Pejabat Penilai Kinerja,</w:t></w:r></w:p>
+            <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="18"/><w:color w:val="666666"/></w:rPr><w:t>(Telah Divalidasi)</w:t></w:r></w:p>
+            <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:u w:val="single"/><w:sz w:val="19"/></w:rPr><w:t xml:space="preserve">${esc(skp.nama_lengkap_atasan_langsung || it.atasan_langsung || 'Atasan Langsung')}</w:t></w:r></w:p>
+            <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">NIP ${esc(skp.nip_atasan_langsung || it.nip_atasan_langsung || '-')}</w:t></w:r></w:p>
+          </w:tc>
+        </w:tr>
+      </w:tbl>
     `;
 
     if (idx < safeItems.length - 1) {
@@ -15995,14 +16420,25 @@ const methods = {
     const { data, error } = await query;
     if (error) throw error;
 
-    const rows = (data || []).filter(u => isTendikReviewUsulanForTahun(u, targetTahun));
+    const rows = (data || []).filter(u => isKontrakReviewUsulanForTahun(u, targetTahun));
 
     let siapCount = 0;
     let belumCount = 0;
+    let totalDosen = 0;
+    let siapDosen = 0;
+    let totalTendik = 0;
+    let siapTendik = 0;
+    let siapSkp = 0;
 
     rows.forEach(u => {
+      const isDosen = classifyKontrakJenisPegawai(u, null) === 'Dosen';
+      if (isDosen) totalDosen++;
+      else totalTendik++;
       if (hasUsulanEvaluasiSelesai(u)) {
         siapCount++;
+        if (isDosen) siapDosen++;
+        else siapTendik++;
+        if (hasUsulanSkpData(u)) siapSkp++;
       } else {
         belumCount++;
       }
@@ -16014,7 +16450,12 @@ const methods = {
       unit: unit || 'ALL',
       total: rows.length,
       siap: siapCount,
-      belum: belumCount
+      belum: belumCount,
+      total_dosen: totalDosen,
+      siap_dosen: siapDosen,
+      total_tendik: totalTendik,
+      siap_tendik: siapTendik,
+      siap_skp: siapSkp
     };
   },
 
@@ -16036,40 +16477,57 @@ const methods = {
     const { data, error } = await query;
     if (error) throw error;
 
-    const rows = (data || []).filter(u => isTendikReviewUsulanForTahun(u, targetTahun));
+    const rows = (data || []).filter(u => isKontrakReviewUsulanForTahun(u, targetTahun));
     const evaluatedRows = rows
-      .map(u => ({ u, ed: parseJsonObjectSafe(u.evaluasi_data), fd: parseJsonObjectSafe(u.form_data) }))
+      .map(u => ({
+        u,
+        ed: parseJsonObjectSafe(u.evaluasi_data),
+        fd: parseJsonObjectSafe(u.form_data),
+        sd: parseJsonObjectSafe(u.skp_data)
+      }))
       .filter(({ u, ed }) => hasUsulanEvaluasiSelesai(u, ed));
 
     if (!evaluatedRows.length) {
       return {
         success: false,
-        message: `Tidak ditemukan pegawai yang telah selesai evaluasi kinerjanya pada Tahun ${targetTahun} untuk lingkup yang dipilih.`
+        message: `Tidak ditemukan pegawai (Dosen/Tendik) yang telah selesai evaluasi kinerjanya pada Tahun ${targetTahun} untuk lingkup yang dipilih.`
       };
     }
 
-    // Batch-lookup data_utama (pegawai + atasan_nip tanpa nama) dalam 1 query agar tidak N+1 / timeout
+    // Batch-lookup data_utama (pegawai + atasan_nip) dalam 1 query agar bebas N+1 / timeout
     const directAtasanList = evaluatedRows.map(({ u }) => extractUsulanAtasanFromRow(u));
     const lookupNips = evaluatedRows.map(({ u }) => u.nip);
     for (const at of directAtasanList) {
-      if (!at.nama && at.nip) lookupNips.push(at.nip);
+      if (at.nip) lookupNips.push(at.nip);
     }
     const empMetaMap = await fetchEmployeeReviewMetaMapByNips(db, lookupNips);
 
     const nextYear = (parseInt(targetTahun, 10) || new Date().getFullYear()) + 1;
     const todayStr = formatTanggalIndonesia(new Date());
 
-    // Ambil data yang sudah dinilai evaluasinya (HANYA READ-ONLY, TIDAK MENGUBAH / MENGHAPUS BERKAS INDIVIDU)
-    const items = evaluatedRows.map(({ u, ed, fd }, idx) => {
+    // Ambil data Evaluasi Kinerja + SKP (HANYA READ-ONLY, TIDAK MENGUBAH / MENGHAPUS BERKAS INDIVIDU)
+    const items = evaluatedRows.map(({ u, ed, fd, sd }, idx) => {
       const empData = resolveEmployeeReviewMetaFromMap(empMetaMap, u.nip);
+      const jenisPeg = classifyKontrakJenisPegawai(u, empData);
+      const isDosen = jenisPeg === 'Dosen';
       const directAt = directAtasanList[idx];
       let atasanNama = directAt.nama;
       const atasanNip = directAt.nip;
+      const atMeta = atasanNip ? resolveEmployeeReviewMetaFromMap(empMetaMap, atasanNip) : {};
       if (!atasanNama && atasanNip) {
-        const atMeta = resolveEmployeeReviewMetaFromMap(empMetaMap, atasanNip);
         atasanNama = atMeta.nama_lengkap || atMeta.nama || '';
       }
 
+      const parsedKriteriaSum = (
+        (parseInt(ed.orientasi_pelayanan, 10) || 0) +
+        (parseInt(ed.inisiatif_kerja, 10) || 0) +
+        (parseInt(ed.komitmen, 10) || 0) +
+        (parseInt(ed.kerjasama, 10) || 0) +
+        (parseInt(ed.kehadiran, 10) || 0) +
+        (parseInt(ed.disiplin, 10) || 0) +
+        (parseInt(ed.hasil_kerja, 10) || 0)
+      );
+      const hasScoreData = Number(ed.total_skor) > 0 || Number(ed.orientasi_pelayanan) > 0 || parsedKriteriaSum > 0;
       const rawKriteria = [
         parseInt(ed.orientasi_pelayanan, 10) || 2,
         parseInt(ed.inisiatif_kerja, 10) || 2,
@@ -16080,9 +16538,13 @@ const methods = {
         parseInt(ed.hasil_kerja, 10) || 2
       ];
       const sumKriteria = rawKriteria.reduce((acc, v) => acc + v, 0);
-      const totalSkor = Number(ed.total_skor) > 0 ? Number(ed.total_skor) : sumKriteria;
+      const totalSkor = hasScoreData ? (Number(ed.total_skor) > 0 ? Number(ed.total_skor) : sumKriteria) : 0;
       const hasNilai1 = rawKriteria.some(v => v === 1);
-      const isLolos = !hasNilai1 && totalSkor >= 14;
+      const statusLower = String(u.status || '').trim().toLowerCase();
+      const isNotRenewed = ['evaluated_not_renewed', 'evaluated_not_extend', 'closed_not_renewed', 'closed_not_extended'].includes(statusLower);
+      const isLolos = hasScoreData
+        ? (!hasNilai1 && totalSkor >= 14)
+        : !isNotRenewed;
 
       let rekomendasi = String(ed.rekomendasi || '').trim();
       if (!rekomendasi || rekomendasi.includes('Diperbarui Kontrak') || rekomendasi.includes('Diperpanjang Kontrak')) {
@@ -16091,13 +16553,54 @@ const methods = {
         rekomendasi = 'Tidak Direkomendasikan';
       }
 
+      const pegNama = u.nama || empData.nama_lengkap || empData.nama || fd.nama_lengkap || '-';
+      const pegUnit = u.unit || empData.unit_es_ii || '-';
+      const pegJabatan = u.jabatan || empData.jabatan || fd.jabatan || (isDosen ? 'Dosen Kontrak' : 'Tenaga Kependidikan Kontrak');
+      const hasSkp = hasUsulanSkpData(u, sd);
+      const skpThn = getDefaultSkpTahunPenilaian(sd.tahun_penilaian);
+      const skpObj = {
+        has_skp: hasSkp,
+        bulan_awal_penilaian: String(sd.bulan_awal_penilaian || 'JANUARI').trim().toUpperCase(),
+        bulan_akhir_penilaian: String(sd.bulan_akhir_penilaian || 'DESEMBER').trim().toUpperCase(),
+        hari_akhir_penilaian: String(sd.hari_akhir_penilaian || '31').trim(),
+        tahun_penilaian: String(skpThn),
+        tgl_buat: sd.tgl_buat || ed.tanggal_penilaian || todayStr,
+        nama_lengkap: sd.nama_lengkap || pegNama,
+        nip: sd.nip || u.nip || '-',
+        pangkat: sd.pangkat || empData.pangkat || 'Tanpa Golongan',
+        golongan: sd.golongan || empData.golongan || 'Tanpa Golongan',
+        jabatan: sd.jabatan || pegJabatan,
+        unit_es_ii: sd.unit_es_ii || pegUnit,
+        nama_lengkap_atasan_langsung: sd.nama_lengkap_atasan_langsung || atasanNama || 'Atasan Langsung',
+        nip_atasan_langsung: sd.nip_atasan_langsung || atasanNip || '-',
+        pangkat_atasan_langsung: sd.pangkat_atasan_langsung || atMeta.pangkat || '',
+        golongan_atasan_langsung: sd.golongan_atasan_langsung || atMeta.golongan || '',
+        tutam_atasan_langsung: sd.tutam_atasan_langsung || atMeta.jabatan || '',
+        unit_es_ii_atasan_langsung: sd.unit_es_ii_atasan_langsung || atMeta.unit_es_ii || pegUnit,
+        hasil_kerja_utama: Array.isArray(sd.hasil_kerja_utama) ? sd.hasil_kerja_utama : [],
+        hasil_kerja_tambahan: Array.isArray(sd.hasil_kerja_tambahan) ? sd.hasil_kerja_tambahan : [],
+        ekspektasi_berorientasi_pelayanan: sd.ekspektasi_berorientasi_pelayanan || '',
+        ekspektasi_akuntabel: sd.ekspektasi_akuntabel || '',
+        ekspektasi_kompeten: sd.ekspektasi_kompeten || '',
+        ekspektasi_harmonis: sd.ekspektasi_harmonis || '',
+        ekspektasi_loyal: sd.ekspektasi_loyal || '',
+        ekspektasi_adaptif: sd.ekspektasi_adaptif || '',
+        ekspektasi_kolaboratif: sd.ekspektasi_kolaboratif || '',
+        skp_file_url: u.skp_file_url || sd.skp_file_url || ''
+      };
+
       return {
         id: u.id,
         nip: u.nip || '-',
-        nama: u.nama || empData.nama_lengkap || empData.nama || fd.nama_lengkap || '-',
-        unit: u.unit || empData.unit_es_ii || '-',
-        jabatan: u.jabatan || empData.jabatan || fd.jabatan || 'Tenaga Kependidikan Kontrak',
+        nama: pegNama,
+        jenis_peg: jenisPeg,
+        jenis_pegawai: jenisPeg,
+        unit: pegUnit,
+        jabatan: pegJabatan,
+        pangkat: empData.pangkat || 'Tanpa Golongan',
+        golongan: empData.golongan || 'Tanpa Golongan',
         status_kepegawaian: resolveUsulanStatusKepegawaian(u, empData) || u.status_kepegawaian || empData.status_kepegawaian || 'Pegawai Kontrak',
+        evaluasi_kinerja: u.evaluasi_kinerja || 'Baik',
         tahun_evaluasi: targetTahun,
         nomor_surat: ed.nomor_surat || u.nomor_surat || '-',
         tgl_buat: ed.tanggal_penilaian || ed.tgl_penilaian || todayStr,
@@ -16110,25 +16613,38 @@ const methods = {
         kehadiran: rawKriteria[4],
         disiplin: rawKriteria[5],
         hasil_kerja: rawKriteria[6],
+        has_score_data: hasScoreData,
         total_skor: totalSkor,
         is_lolos: isLolos,
         rekomendasi: rekomendasi,
         ttd: ed.ttd || ed.ttd_base64 || '',
-        evaluasi_doc_url: u.evaluasi_doc_url || ed.evaluasi_doc_url || ''
+        evaluasi_doc_url: u.evaluasi_doc_url || ed.evaluasi_doc_url || '',
+        has_skp: hasSkp,
+        skp_file_url: skpObj.skp_file_url,
+        skp: skpObj
       };
     });
 
-    // Urutkan secara aman berdasarkan unit lalu nama pegawai
-    items.sort((a, b) =>
-      String(a.unit || '').localeCompare(String(b.unit || '')) ||
-      String(a.nama || '').localeCompare(String(b.nama || ''))
-    );
+    // Urutkan wajib: Dosen terlebih dahulu, lalu Tenaga Kependidikan, kemudian unit dan nama pegawai
+    items.sort((a, b) => {
+      const jpA = /^dosen$/i.test(String(a.jenis_peg || '')) ? 0 : 1;
+      const jpB = /^dosen$/i.test(String(b.jenis_peg || '')) ? 0 : 1;
+      if (jpA !== jpB) return jpA - jpB;
+      return (
+        String(a.unit || '').localeCompare(String(b.unit || ''), 'id') ||
+        String(a.nama || '').localeCompare(String(b.nama || ''), 'id')
+      );
+    });
+
+    const totalDosen = items.filter(it => /^dosen$/i.test(String(it.jenis_peg || ''))).length;
+    const totalTendik = items.length - totalDosen;
+    const totalSkp = items.filter(it => it.has_skp).length;
 
     const unitLabel = (!unit || unit === 'ALL' || unit === 'Semua') ? 'Semua Unit Kerja' : unit;
     const safeUnitStr = (!unit || unit === 'ALL' || unit === 'Semua') ? 'Semua_Unit' : String(unit).replace(/[^a-zA-Z0-9]/g, '_');
-    const fileNameDocx = `Evaluasi_Kinerja_Kolektif_Tahun_${targetTahun}_${safeUnitStr}_${Date.now()}.docx`;
+    const fileNameDocx = `Evaluasi_Kinerja_SKP_Kolektif_Tahun_${targetTahun}_${safeUnitStr}_${Date.now()}.docx`;
 
-    // 1. Generate Buffer DOCX Kolektif (valid OpenXML)
+    // 1. Generate Buffer DOCX Kolektif (Halaman 1 Rekap + tiap pegawai: Lampiran Evaluasi Kinerja & SKP)
     const renderedBuffer = generateEvaluasiKolektifDocxBuffer(items, targetTahun, unitLabel);
     const docB64 = renderedBuffer.toString('base64');
     let downloadUrl = '';
@@ -16159,15 +16675,18 @@ const methods = {
             body: JSON.stringify({
               method: 'mergeEvaluasiKolektifGDocs',
               params: [
-                `Evaluasi Kinerja Kolektif Tahun ${targetTahun} - ${unitLabel}`,
+                `Evaluasi Kinerja & SKP Kolektif Tahun ${targetTahun} - ${unitLabel}`,
                 items.map(it => ({
                   id: it.id,
                   nip: it.nip,
                   nama: it.nama,
+                  jenis_peg: it.jenis_peg,
                   unit: it.unit,
                   total_skor: it.total_skor,
                   rekomendasi: it.rekomendasi,
-                  doc_url: it.evaluasi_doc_url
+                  doc_url: it.evaluasi_doc_url,
+                  skp_url: it.skp_file_url,
+                  has_skp: it.has_skp
                 }))
               ],
               remoteSession: { id: shortId, data: { nip: decoded.nip, nama: decoded.nama, role: 'admin' } }
@@ -16180,29 +16699,32 @@ const methods = {
             gdocsUrl = gasJson.viewUrl || gasJson.docViewUrl || gasJson.url || '';
           } else {
             fallbackNote = (gasJson && gasJson.message)
-              ? `Sinkronisasi Google Docs terkendala (${gasJson.message}); dokumen arsip .DOCX tetap tersedia untuk diunduh.`
-              : 'Sinkronisasi Google Docs terkendala; dokumen arsip .DOCX tetap tersedia untuk diunduh.';
+              ? `Sinkronisasi Google Docs terkendala (${gasJson.message}); dokumen arsip .DOCX (Evaluasi + SKP) tetap tersedia untuk diunduh.`
+              : 'Sinkronisasi Google Docs terkendala; dokumen arsip .DOCX (Evaluasi + SKP) tetap tersedia untuk diunduh.';
           }
         } catch (gErr) {
           clearTimeout(timeoutId);
           console.warn('[generateEvaluasiKolektif] GAS notice:', gErr.message);
           fallbackNote = gErr.name === 'AbortError'
-            ? 'Waktu tunggu Google Docs habis; dokumen arsip .DOCX tetap berhasil dibuat dan siap diunduh.'
-            : 'Layanan Google Docs sementara tidak merespons; dokumen arsip .DOCX tetap berhasil dibuat dan siap diunduh.';
+            ? 'Waktu tunggu Google Docs habis; dokumen arsip .DOCX (Evaluasi + SKP) tetap berhasil dibuat dan siap diunduh.'
+            : 'Layanan Google Docs sementara tidak merespons; dokumen arsip .DOCX (Evaluasi + SKP) tetap berhasil dibuat dan siap diunduh.';
         }
       } else {
-        fallbackNote = 'Integrasi Google Docs belum aktif di server; dokumen arsip .DOCX tetap tersedia untuk diunduh.';
+        fallbackNote = 'Integrasi Google Docs belum aktif di server; dokumen arsip .DOCX (Evaluasi + SKP) tetap tersedia untuk diunduh.';
       }
     }
 
     const finalViewUrl = gdocsUrl || (downloadUrl ? `https://docs.google.com/viewer?url=${encodeURIComponent(downloadUrl)}&embedded=true` : '');
 
-    // JAMINAN KEAMANAN: Tidak ada modifikasi ke kolom evaluasi_doc_url perorangan di database!
+    // JAMINAN KEAMANAN: Tidak ada modifikasi ke kolom evaluasi_doc_url / skp_file_url perorangan di database!
     return {
       success: true,
       format: reqFormat,
       fileName: fileNameDocx,
       total_pegawai: items.length,
+      total_dosen: totalDosen,
+      total_tendik: totalTendik,
+      total_skp: totalSkp,
       tahun: targetTahun,
       unit: unitLabel,
       viewUrl: finalViewUrl,
@@ -16210,7 +16732,7 @@ const methods = {
       gdocsUrl: gdocsUrl || null,
       docxBase64: (!downloadUrl && !gdocsUrl) ? docB64 : undefined,
       fallbackNote: fallbackNote || '',
-      message: `Berhasil membuat dokumen evaluasi kinerja kolektif untuk ${items.length} pegawai pada Tahun ${targetTahun}.`
+      message: `Berhasil membuat dokumen Evaluasi Kinerja & SKP kolektif untuk ${items.length} pegawai (${totalDosen} Dosen, ${totalTendik} Tendik) pada Tahun ${targetTahun}.`
     };
   },
 
@@ -16248,7 +16770,7 @@ const methods = {
     const tmpl = tmplList.find(t => /kontrak/i.test(String(t?.layanan || ''))) || tmplList[0];
     const templateFileId = String(tmpl.file_id || tmpl.id || '').trim();
 
-    // 2. Ambil seluruh data usulan kontrak Tendik pada tahun terpilih (READ-ONLY)
+    // 2. Ambil seluruh data usulan kontrak (Dosen & Tenaga Kependidikan) pada tahun terpilih (READ-ONLY)
     const { data: allUsulan, error: uErr } = await db.from('usulan_kontrak')
       .select('*')
       .neq('status', 'Ditolak')
@@ -16256,16 +16778,16 @@ const methods = {
 
     if (uErr) throw uErr;
 
-    const rows = (allUsulan || []).filter(u => isTendikReviewUsulanForTahun(u, targetTahun));
+    const rows = (allUsulan || []).filter(u => isKontrakReviewUsulanForTahun(u, targetTahun));
 
     if (!rows.length) {
       return {
         success: false,
-        message: `Tidak ada usulan kontrak Tenaga Kependidikan yang terdaftar pada Tahun ${targetTahun}.`
+        message: `Tidak ada usulan kontrak (Dosen / Tenaga Kependidikan) yang terdaftar pada Tahun ${targetTahun}.`
       };
     }
 
-    // 3. Batch lookup data_utama (1 query) agar klasifikasi status kepegawaian & biodata akurat
+    // 3. Batch lookup data_utama (1 query) agar jenis_peg & status kepegawaian akurat
     const empMetaMap = await fetchEmployeeReviewMetaMapByNips(db, rows.map(u => u.nip));
     const dataContext = buildNotaDinasReviewDataContext(rows, targetTahun, empMetaMap);
 
@@ -16273,7 +16795,11 @@ const methods = {
       tahun: targetTahun,
       total: dataContext.daftar_kontrak.length,
       rekomendasi: dataContext.jumlah_rekomendasi,
-      tidak_rekomendasi: dataContext.jumlah_tidak_rekomendasi
+      tidak_rekomendasi: dataContext.jumlah_tidak_rekomendasi,
+      dosen_rekomendasi: dataContext.jumlah_rekomendasi_dosen,
+      dosen_tidak_rekomendasi: dataContext.jumlah_tidak_rekomendasi_dosen,
+      tendik_rekomendasi: dataContext.jumlah_rekomendasi_tendik,
+      tendik_tidak_rekomendasi: dataContext.jumlah_tidak_rekomendasi_tendik
     };
 
     const fileNameDocx = `Nota_Dinas_Review_Usulan_Kontrak_${targetTahun}_${Date.now()}.docx`;
@@ -16285,7 +16811,8 @@ const methods = {
 
     const renderNotaDinasLocalDocx = async (fallbackNote = '') => {
       const templateBuffer = await downloadTemplateBuffer(templateFileId);
-      const renderedBuffer = docxRenderTemplate(templateBuffer, dataContext);
+      const rawRenderedBuffer = docxRenderTemplate(templateBuffer, dataContext);
+      const renderedBuffer = polishNotaDinasDocxBuffer(rawRenderedBuffer);
       const docB64 = renderedBuffer.toString('base64');
       let downloadUrl = '';
       try {
@@ -16311,7 +16838,7 @@ const methods = {
       };
     };
 
-    // 4A. Template berbasis .docx -> render langsung di Node.js (cepat & bebas error GAS)
+    // 4A. Template berbasis .docx -> render langsung di Node.js + poles tata letak tabel
     if (isDocxTemplate) {
       try {
         return await renderNotaDinasLocalDocx('');
@@ -16323,7 +16850,14 @@ const methods = {
       }
     }
 
-    // 4B. Template Google Docs -> panggil GAS dengan AbortController timeout + parseGasResponse, fallback lokal bila GAS terkendala
+    // 4B. Template Google Docs -> siapkan salinan .DOCX rapi + panggil GAS (paralel tidak perlu, render lokal cepat & jadi cadangan siap cetak)
+    let polishedDocxRes = null;
+    try {
+      polishedDocxRes = await renderNotaDinasLocalDocx('');
+    } catch (localPreErr) {
+      console.warn('[generateNotaDinasReviewKontrak] pre-render polished DOCX notice:', localPreErr.message);
+    }
+
     const gasUrl = process.env.GOOGLE_SCRIPT_URL;
     let gasFailReason = '';
     if (gasUrl) {
@@ -16341,7 +16875,7 @@ const methods = {
       let timeoutId;
       try {
         const ctrl = new AbortController();
-        timeoutId = setTimeout(() => ctrl.abort(), 42000);
+        timeoutId = setTimeout(() => ctrl.abort(), 38000);
         const response = await fetch(gasUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -16372,8 +16906,11 @@ const methods = {
             success: true,
             outputType: 'gdocs',
             viewUrl: resolvedViewUrl,
+            downloadUrl: (polishedDocxRes && polishedDocxRes.downloadUrl) || '',
+            docxBase64: (polishedDocxRes && !polishedDocxRes.downloadUrl) ? polishedDocxRes.docxBase64 : undefined,
             fileId: gasResult.fileId,
             fileName: gasResult.fileName || `Nota_Dinas_Review_Usulan_${targetTahun}.gdoc`,
+            docxFileName: fileNameDocx,
             message: `Surat Nota Dinas untuk tahun ${targetTahun} berhasil dibuat.`,
             stats
           };
@@ -16389,17 +16926,18 @@ const methods = {
       gasFailReason = 'GOOGLE_SCRIPT_URL belum dikonfigurasi di server.';
     }
 
-    // Fallback otomatis ke render lokal .docx agar tombol tetap berhasil tanpa error
-    try {
-      return await renderNotaDinasLocalDocx(
-        `Layanan Google Docs sementara terkendala (${gasFailReason}); dokumen Nota Dinas dibuat otomatis dalam format .DOCX.`
-      );
-    } catch (fbErr) {
-      return {
-        success: false,
-        message: 'Gagal membuat Surat Nota Dinas: ' + gasFailReason
-      };
+    // Fallback otomatis ke hasil render .DOCX rapi
+    if (polishedDocxRes && polishedDocxRes.success) {
+      return Object.assign({}, polishedDocxRes, {
+        fallback_docx: true,
+        fallbackNote: `Layanan Google Docs sementara terkendala (${gasFailReason}); dokumen Nota Dinas siap cetak dibuat otomatis dalam format .DOCX.`
+      });
     }
+
+    return {
+      success: false,
+      message: 'Gagal membuat Surat Nota Dinas: ' + gasFailReason
+    };
   },
 
   async exportUsulanMasukToGoogleDocs(args) {
@@ -21175,9 +21713,14 @@ module.exports._internals = {
   fetchTanggalLahirMapByNips,
   resolveTanggalLahirFromMap,
   extractUsulanAtasanFromRow,
+  classifyKontrakJenisPegawai,
+  isKontrakReviewUsulanForTahun,
   isTendikReviewUsulanForTahun,
   hasUsulanEvaluasiSelesai,
+  hasUsulanSkpData,
   buildNotaDinasReviewDataContext,
+  polishNotaDinasDocxBuffer,
+  docxRenderTemplate,
   generateEvaluasiKolektifDocxBuffer,
   getFirstWeekdayStartDayOfMonth,
   formatTmtKontrakIndonesia,

@@ -586,9 +586,9 @@
             📄
           </div>
           <div>
-            <h3 style="margin:0; font-size:17px; font-weight:800; color:var(--text);">Generate Evaluasi Kinerja Kolektif</h3>
+            <h3 style="margin:0; font-size:17px; font-weight:800; color:var(--text);">Generate Evaluasi Kinerja &amp; SKP Kolektif</h3>
             <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">
-              Membuat file baru berisi kompilasi formulir evaluasi kinerja semua pegawai di tahun terpilih
+              Halaman 1 Rekapitulasi + 2 lampiran per pegawai (Evaluasi Kinerja &amp; SKP), urutan Dosen dahulu lalu Tenaga Kependidikan
             </div>
           </div>
         </div>
@@ -632,6 +632,9 @@
             <div style="font-size:11px; color:#b45309; text-transform:uppercase; font-weight:600;">Belum Dinilai Atasan</div>
             <div id="bulkEval_totalBelum" style="font-size:20px; font-weight:800; color:#d97706; margin-top:2px;">0</div>
           </div>
+        </div>
+        <div id="bulkEval_breakdownText" class="kontrak-modal-split-strip" style="margin-top:10px;">
+          Dosen siap: <strong>0</strong> &bull; Tenaga Kependidikan siap: <strong>0</strong> &bull; Lampiran SKP terisi: <strong>0</strong>
         </div>
       </div>
 
@@ -695,6 +698,9 @@
             <div style="font-size:18px; font-weight:800; color:#b91c1c; margin-top:2px;" id="modalNotaDinasStatTidakRekomendasi">0</div>
           </div>
         </div>
+        <div id="modalNotaDinasSplitInfo" class="kontrak-modal-split-strip" style="margin-top:10px;">
+          Dosen: <strong>0</strong> rek / <strong>0</strong> tidak &bull; Tenaga Kependidikan: <strong>0</strong> rek / <strong>0</strong> tidak
+        </div>
       </div>
 
       <!-- TAUTAN DOKUMEN & SALIN LINK -->
@@ -714,7 +720,7 @@
           Tutup
         </button>
         <button type="button" id="modalNotaDinasDownloadBtn" onclick="unduhNotaDinasDocx()" class="btn btn-outline kontrak-modal-btn-auto" style="display:none; padding:9px 16px; font-weight:700; font-size:13px; align-items:center; gap:6px;">
-          <span>📥 Unduh .DOCX</span>
+          <span>📥 Unduh .DOCX Rapi</span>
         </button>
         <a id="modalNotaDinasOpenBtn" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary kontrak-modal-btn-auto" style="padding:9px 20px; font-weight:700; font-size:13px; background:#16a34a; border-color:#16a34a; text-decoration:none; display:inline-flex; align-items:center; gap:8px; box-shadow:0 4px 12px rgba(22,163,74,0.25);">
           <span>🌐 Buka Dokumen Google Docs</span>

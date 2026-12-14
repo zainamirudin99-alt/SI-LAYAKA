@@ -1940,6 +1940,28 @@
     background: rgba(15, 23, 42, 0.72);
     border-color: rgba(52, 211, 153, 0.28);
   }
+  .kontrak-modal-split-strip {
+    font-size: 12px;
+    line-height: 1.45;
+    text-align: center;
+    padding: 7px 12px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.78);
+    border: 1px solid var(--border, #e2e8f0);
+    color: var(--text-muted, #475569);
+  }
+  .kontrak-modal-split-strip strong {
+    color: var(--text, #0f172a);
+    font-weight: 700;
+  }
+  body.theme-dark .kontrak-modal-split-strip {
+    background: rgba(15, 23, 42, 0.65);
+    border-color: rgba(148, 163, 184, 0.24);
+    color: #cbd5e1;
+  }
+  body.theme-dark .kontrak-modal-split-strip strong {
+    color: #f8fafc;
+  }
   .kontrak-review-filter-bar {
     display: flex;
     align-items: center;
