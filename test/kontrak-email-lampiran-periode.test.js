@@ -216,4 +216,23 @@ describe("Email Notifikasi Kontrak Pengusul, Approval/Reupload Lampiran Awal & P
     assert.match(rpcSrc, /sendUsulanKontrakEmailSafe\(row,\s*'file_rejected'/);
     assert.match(rpcSrc, /sendUsulanKontrakEmailSafe\((?:state|row|mergedRow),\s*'ready_to_generate'\)/);
   });
+
+  it("default Tahun Penilaian Formulir SKP adalah tahun berikutnya (misal 2026 -> 2027) dengan tetap menghormati nilai tersimpan", () => {
+    const { getDefaultSkpTahunPenilaian } = rpcHandler._internals;
+
+    assert.strictEqual(getDefaultSkpTahunPenilaian("", new Date(2026, 11, 14)), 2027);
+    assert.strictEqual(getDefaultSkpTahunPenilaian(null, new Date(2026, 0, 1)), 2027);
+    assert.strictEqual(getDefaultSkpTahunPenilaian(undefined, new Date(2027, 5, 10)), 2028);
+    assert.strictEqual(getDefaultSkpTahunPenilaian("abc", new Date(2028, 11, 31)), 2029);
+    // Nilai eksplisit / tersimpan tetap dipertahankan
+    assert.strictEqual(getDefaultSkpTahunPenilaian("2026", new Date(2026, 11, 14)), 2026);
+    assert.strictEqual(getDefaultSkpTahunPenilaian(2028, new Date(2026, 11, 14)), 2028);
+
+    const clientJs = fs.readFileSync(path.join(REPO_ROOT, "public", "si-layaka-client.js"), "utf8");
+    const rpcSrc = fs.readFileSync(path.join(REPO_ROOT, "src", "server", "legacy-api", "rpc.js"), "utf8");
+
+    assert.match(clientJs, /function getDefaultSkpTahunPenilaian_\(refDate\)[\s\S]{0,160}return d\.getFullYear\(\) \+ 1;/);
+    assert.match(clientJs, /const savedThn = parseInt\(saved\.tahun_penilaian, 10\);\s*const thnSekarang = \(Number\.isFinite\(savedThn\) && savedThn > 0\) \? savedThn : getDefaultSkpTahunPenilaian_\(\);/);
+    assert.match(rpcSrc, /const thnPenilaian = getDefaultSkpTahunPenilaian\(payloadData\.tahun_penilaian\);/);
+  });
 });

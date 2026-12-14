@@ -259,6 +259,13 @@ function formatTstKontrakIndonesia(bulan, tahun, opts = {}) {
   return `${dayStr} ${BULAN_ID[m - 1]} ${y}`;
 }
 
+function getDefaultSkpTahunPenilaian(rawValue, refDate) {
+  const parsed = parseInt(rawValue, 10);
+  if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  const d = (refDate instanceof Date && !Number.isNaN(refDate.getTime())) ? refDate : new Date();
+  return d.getFullYear() + 1;
+}
+
 function formatPeriodeKontrakRange(tmtBulan, tmtTahun, tstBulan, tstTahun, opts = {}) {
   const tmtStr = formatTmtKontrakIndonesia(tmtBulan, tmtTahun, opts);
   const tstStr = formatTstKontrakIndonesia(tstBulan, tstTahun, opts);
@@ -17944,7 +17951,7 @@ const methods = {
     const BULAN_NAMES = ['JANUARI', 'FEBRUARI', 'MARET', 'APRIL', 'MEI', 'JUNI', 'JULI', 'AGUSTUS', 'SEPTEMBER', 'OKTOBER', 'NOVEMBER', 'DESEMBER'];
     const blnAwal = String(payloadData.bulan_awal_penilaian || 'JANUARI').trim().toUpperCase();
     const blnAkhir = String(payloadData.bulan_akhir_penilaian || 'DESEMBER').trim().toUpperCase();
-    const thnPenilaian = parseInt(payloadData.tahun_penilaian || new Date().getFullYear(), 10);
+    const thnPenilaian = getDefaultSkpTahunPenilaian(payloadData.tahun_penilaian);
     let blnAkhirIdx = BULAN_NAMES.indexOf(blnAkhir);
     if (blnAkhirIdx === -1) blnAkhirIdx = 11;
     const calcHariAkhir = String(new Date(thnPenilaian, blnAkhirIdx + 1, 0).getDate());
@@ -21176,6 +21183,7 @@ module.exports._internals = {
   formatTmtKontrakIndonesia,
   formatTstKontrakIndonesia,
   formatPeriodeKontrakRange,
+  getDefaultSkpTahunPenilaian,
   getRejectedInitialAttachments,
   hasAllRequiredFinalBerkasApproved,
   sendUsulanKontrakEmailSafe,

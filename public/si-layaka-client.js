@@ -25248,17 +25248,22 @@ function switchKontrakDocTab(usulanId, tabName) {
   }
 }
 
+function getDefaultSkpTahunPenilaian_(refDate) {
+  const d = (refDate instanceof Date && !Number.isNaN(refDate.getTime())) ? refDate : new Date();
+  return d.getFullYear() + 1;
+}
+
 function calculateSkpHariAkhir(blnAkhir, thn) {
   const idx = SKP_BULAN_LIST.findIndex(b => b.toLowerCase() === String(blnAkhir || '').toLowerCase());
   const monthIdx = (idx >= 0) ? idx : 11;
-  const year = parseInt(thn || new Date().getFullYear(), 10);
+  const year = parseInt(thn || getDefaultSkpTahunPenilaian_(), 10);
   return new Date(year, monthIdx + 1, 0).getDate();
 }
 
 function onSkpPeriodeChange(usulanId) {
   const blnAwal = document.getElementById('skp_blnAwal_' + usulanId)?.value || 'Januari';
   const blnAkhir = document.getElementById('skp_blnAkhir_' + usulanId)?.value || 'Desember';
-  const thn = document.getElementById('skp_thnPenilaian_' + usulanId)?.value || new Date().getFullYear();
+  const thn = document.getElementById('skp_thnPenilaian_' + usulanId)?.value || getDefaultSkpTahunPenilaian_();
   const lastDay = calculateSkpHariAkhir(blnAkhir, thn);
   
   const elHari = document.getElementById('skp_hariAkhir_' + usulanId);
@@ -25274,7 +25279,7 @@ function onSkpPeriodeChange(usulanId) {
 function onSkpHariAkhirChange(usulanId) {
   const blnAwal = document.getElementById('skp_blnAwal_' + usulanId)?.value || 'Januari';
   const blnAkhir = document.getElementById('skp_blnAkhir_' + usulanId)?.value || 'Desember';
-  const thn = document.getElementById('skp_thnPenilaian_' + usulanId)?.value || new Date().getFullYear();
+  const thn = document.getElementById('skp_thnPenilaian_' + usulanId)?.value || getDefaultSkpTahunPenilaian_();
   const elHari = document.getElementById('skp_hariAkhir_' + usulanId);
   const curHari = elHari ? elHari.value : '31';
   const badge = document.getElementById('skp_periodeBadge_' + usulanId);
@@ -25286,7 +25291,8 @@ function onSkpHariAkhirChange(usulanId) {
 function renderSkpFormHtml(u, atasanParam = null) {
   const fd = u.form_data || {};
   const saved = u.skp_data || {};
-  const thnSekarang = Number(saved.tahun_penilaian || u.tahun || new Date().getFullYear());
+  const savedThn = parseInt(saved.tahun_penilaian, 10);
+  const thnSekarang = (Number.isFinite(savedThn) && savedThn > 0) ? savedThn : getDefaultSkpTahunPenilaian_();
   const blnAwalSel = saved.bulan_awal_penilaian || 'Januari';
   const blnAkhirSel = saved.bulan_akhir_penilaian || 'Desember';
   const lastDay = saved.hari_akhir_penilaian || calculateSkpHariAkhir(blnAkhirSel, thnSekarang);
@@ -25797,7 +25803,7 @@ function collectSkpFormData(usulanId) {
 
   const blnAwal = (document.getElementById('skp_blnAwal_' + targetId) || document.querySelector('[id^="skp_blnAwal_"]'))?.value || 'Januari';
   const blnAkhir = (document.getElementById('skp_blnAkhir_' + targetId) || document.querySelector('[id^="skp_blnAkhir_"]'))?.value || 'Desember';
-  const thn = (document.getElementById('skp_thnPenilaian_' + targetId) || document.querySelector('[id^="skp_thnPenilaian_"]'))?.value || new Date().getFullYear();
+  const thn = (document.getElementById('skp_thnPenilaian_' + targetId) || document.querySelector('[id^="skp_thnPenilaian_"]'))?.value || getDefaultSkpTahunPenilaian_();
   const elHari = document.getElementById('skp_hariAkhir_' + targetId) || document.querySelector('[id^="skp_hariAkhir_"]');
   const hariAkhir = elHari ? elHari.value : String(calculateSkpHariAkhir(blnAkhir, thn));
   const tglBuatStr = (document.getElementById('skp_tglBuat_' + targetId) || document.querySelector('[id^="skp_tglBuat_"]'))?.value || formatTanggalIndonesia(new Date());
