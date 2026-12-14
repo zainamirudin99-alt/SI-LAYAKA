@@ -2207,7 +2207,7 @@ export function Kp4BuatWizard({
           </div>
           <button type="button" className="kp4-btn kp4-btn-sm" onClick={() => void loadBootstrap()}>
             <RefreshCw size={14} />
-            <span>Segarkan</span>
+            <span>Refresh</span>
           </button>
         </div>
 

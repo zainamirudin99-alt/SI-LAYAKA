@@ -684,7 +684,7 @@ export function Kp4Step4StatusSummary({
               onClick={() => void onRefreshStatus()}
             >
               {refreshing ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-              <span>Segarkan Status</span>
+              <span>Refresh Status</span>
             </button>
           ) : null}
         </div>

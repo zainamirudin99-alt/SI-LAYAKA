@@ -27188,6 +27188,200 @@ const GUIDE_REGISTRY = {
         }
       }
     }
+  },
+
+  "kp4": {
+    title: "KP4 (Tunjangan Keluarga)",
+    icon: "📋",
+    subMenus: {
+      "kp4-buat": {
+        title: "Buat KP4",
+        roles: ["user", "admin", "super_admin"],
+        defaultRole: "user",
+        roleGuides: {
+          "user": {
+            badge: "Sebagai Pegawai / Pengusul KP4",
+            steps: [
+              {
+                title: "1. Tahap 1 — Dokumen & Prasyarat",
+                desc: "Pilih Tahun KP4, tempel tautan Google Drive file KP4 Lama lalu klik 'Cek' untuk memastikan file dapat diakses. Khusus pegawai perempuan (terdeteksi otomatis dari Data Utama), jawab pertanyaan tanggungan suami tidak bekerja / orang tua — jika 'Ya', lampirkan tautan bukti Cortex Pajak. Selanjutnya pilih apakah ada perubahan data dibanding KP4 sebelumnya; jika 'Ya', lampirkan dokumen pendukung yang relevan (KK, Akta Nikah, Akta Kelahiran Anak, Surat Keterangan Kuliah, dsb.)."
+              },
+              {
+                title: "2. Tahap 2 — Data Otomatis, Keluarga & Generate Dokumen",
+                desc: "Periksa identitas kepegawaian yang ditarik otomatis dari Data Utama, kategori template (PNS atau Pegawai Tetap Undip / Calon Pegawai Tetap Undip Non ASN), dan atasan penandatangan ({{pimpinan_unit_kerja}} sesuai tugas tambahan/jabatan). Lengkapi kolom yang sesuai placeholder template (NIK, alamat, gaji pokok, MKG, TMT, pasangan, serta tabel daftar anak/tanggungan). Klik 'Simpan Draft' atau 'Generate Dokumen' (kolom opsional kosong otomatis diisi tanda '-')."
+              },
+              {
+                title: "3. Tahap 3 — Periksa Dokumen & Tanda Tangan Pengusul",
+                desc: "Buka 'Buka / Preview Dokumen' atau unduh versi PDF / DOCX / Google Docs untuk memeriksa kesesuaian seluruh isian dan tabel keluarga. Bubuhkan tanda tangan pada kanvas 'Tanda Tangan Pengusul' lalu klik 'Simpan Tanda Tangan Pengusul' (tanda tangan dapat diubah ulang sebelum pengajuan dikirim)."
+              },
+              {
+                title: "4. Pilih Jalur Penyelesaian (Digital vs Hardfile)",
+                desc: "Setelah TTD pengusul tersimpan, pilih salah satu jalur: (A) Jalur Digital — teruskan ke Atasan Langsung yang terdeteksi otomatis untuk ditandatangani secara digital di sistem, atau (B) Jalur Hardfile — unggah tautan Google Drive hasil scan KP4 bertanda tangan basah agar status langsung menjadi 'Selesai'."
+              },
+              {
+                title: "5. Tahap 4 — Pantau Status, Perbaikan & Buat Ulang",
+                desc: "Pantau status pada Tahap 4 atau tabel 'Riwayat Pengajuan KP4 Saya' (gunakan tombol 'Refresh Status' / 'Refresh'). Jika atasan mengembalikan pengajuan ('Perlu Perbaikan'), klik 'Perbaiki' sesuai catatan atasan. Untuk memperbarui dokumen yang sudah pernah diajukan dengan data yang sama, klik 'Buat Ulang' — data baru otomatis menggantikan data lama pada baris riwayat yang sama tanpa membuat duplikat."
+              }
+            ],
+            tips: "Pastikan seluruh tautan Google Drive diatur ke akses 'Siapa saja yang memiliki link dapat melihat' dan klik tombol 'Cek' sebelum lanjut. Gunakan tombol 'Buat Ulang' bila perlu merevisi data KP4 agar riwayat tetap rapi di baris yang sama.",
+            flowchart: [
+              { id: 1, type: "start", icon: "📋", title: "Buka Sub-Menu Buat KP4", desc: "Pilih Tahun KP4 & masukkan link Google Drive KP4 Lama" },
+              { id: 2, type: "process", icon: "📂", title: "Tahap 1: Prasyarat & Dokumen", desc: "Jawab kondisi khusus perempuan (Cortex Pajak) & status perubahan data beserta lampirannya" },
+              { id: 3, type: "process", icon: "📝", title: "Tahap 2: Validasi Form & Generate", desc: "Sesuaikan data PNS / PTU Non ASN & tabel keluarga sesuai placeholder template lalu Generate" },
+              { id: 4, type: "process", icon: "✍️", title: "Tahap 3: Preview & TTD Pengusul", desc: "Cek PDF/DOCX/GDocs lalu simpan tanda tangan digital pengusul" },
+              { id: 5, type: "decision", icon: "🔀", title: "Pilih Jalur Penyelesaian", desc: "Tentukan metode penandatanganan atasan",
+                branches: [
+                  { label: "Jalur A: TTD Digital Atasan", desc: "Teruskan ke Atasan Langsung → Menunggu Review/TTD → Disetujui (atau dikembalikan untuk perbaikan)." },
+                  { label: "Jalur B: Upload Hardfile TTD Basah", desc: "Unggah link GDrive scan KP4 bertanda tangan basah → Status langsung Selesai." }
+                ]
+              },
+              { id: 6, type: "end", icon: "✅", title: "Tahap 4: Dokumen Final & Riwayat", desc: "Unduh KP4 final kapan saja atau gunakan 'Buat Ulang' (in-place) bila diperlukan" }
+            ]
+          },
+          "admin": {
+            badge: "Sebagai Admin / Super Admin Kepegawaian",
+            steps: [
+              {
+                title: "1. Akses Penuh Tanpa Terpengaruh Toggle",
+                desc: "Admin dan Super Admin selalu dapat mengakses sub-menu 'Buat KP4' meskipun toggle akses untuk Role User atau Akun Normal sedang dinonaktifkan di Dashboard KP4."
+              },
+              {
+                title: "2. Deteksi Template & Atasan Penandatangan Otomatis",
+                desc: "Sistem otomatis memetakan template KP4 berdasarkan status kepegawaian pada Data Utama (PNS vs Pegawai Tetap Undip / Calon Pegawai Tetap Undip Non ASN) dan mengisi placeholder {{pimpinan_unit_kerja}} dari jabatan/tugas tambahan atasan langsung."
+              },
+              {
+                title: "3. Alur 4 Tahap & Pengelolaan Template",
+                desc: "Gunakan alur 4 tahap yang sama untuk pengajuan KP4 pribadi maupun uji coba template. Perubahan template dokumen KP4 (PNS & PTU Non ASN) dilakukan terpusat di menu 'Manajemen Template' dengan kategori layanan 'KP4'."
+              },
+              {
+                title: "4. Riwayat & Buat Ulang In-Place",
+                desc: "Pantau daftar ajuan pribadi pada tabel 'Riwayat Pengajuan KP4 Saya', tekan 'Refresh' untuk memperbarui status, atau klik 'Buat Ulang' untuk menimpa data pada baris yang sama."
+              }
+            ],
+            tips: "Bila ingin memperbarui susunan kolom Tahap 2 atau format dokumen KP4, cukup unggah template DOCX terbaru di menu Template (Layanan: KP4) — form Tahap 2 otomatis memindai placeholder aktif dari template.",
+            flowchart: [
+              { id: 1, type: "start", icon: "🛡️", title: "Akses Buat KP4 (Admin)", desc: "Selalu aktif tanpa tergantung toggle Role User/Normal" },
+              { id: 2, type: "process", icon: "🏷️", title: "Deteksi Template PNS / PTU", desc: "Sistem membaca placeholder template KP4 aktif & atasan penandatangan" },
+              { id: 3, type: "process", icon: "✍️", title: "Generate & TTD Pengusul", desc: "Preview PDF/DOCX/GDocs, simpan TTD pengusul, pilih jalur Digital atau Hardfile" },
+              { id: 4, type: "end", icon: "✅", title: "Selesai / Siap Review", desc: "Teruskan ke Atasan Langsung atau simpan hardfile final" }
+            ]
+          }
+        }
+      },
+      "kp4-review": {
+        title: "Review KP4",
+        roles: ["atasan", "admin", "super_admin"],
+        defaultRole: "atasan",
+        roleGuides: {
+          "atasan": {
+            badge: "Sebagai Atasan Langsung Penandatangan",
+            steps: [
+              {
+                title: "1. Akses Sub-Menu Review KP4",
+                desc: "Sub-menu 'Review KP4' tampil otomatis beserta lencana jumlah antrean bila terdapat pengajuan KP4 bawahan yang ditujukan kepada Anda. Gunakan kolom pencarian Nama/NIP, filter Tahun, Status, urutan tanggal, dan tombol 'Refresh'."
+              },
+              {
+                title: "2. Periksa Detail & Berkas Pengusul",
+                desc: "Klik baris pengajuan untuk membuka modal review. Verifikasi profil pengusul, kategori template (PNS / PTU Non ASN), status perubahan data, tautan Google Drive KP4 Lama, bukti Cortex Pajak (jika ada), dokumen pendukung perubahan, serta preview dokumen KP4 yang sudah ditandatangani pengusul."
+              },
+              {
+                title: "3. Setujui & Bubuhkan TTD Digital Atasan",
+                desc: "Jika seluruh data dan berkas sudah benar, pilih aksi 'Setujui & Tanda Tangani', bubuhkan tanda tangan digital pada kanvas TTD Atasan, lalu simpan. Sistem otomatis menyematkan TTD atasan ke dokumen KP4 final dan mengubah status menjadi 'Disetujui'."
+              },
+              {
+                title: "4. Kembalikan untuk Perbaikan (Jika Ada Ketidaksesuaian)",
+                desc: "Bila ditemukan kekeliruan data atau lampiran belum sesuai, pilih 'Kembalikan untuk Perbaikan' dan tuliskan catatan perbaikan (minimal 5 karakter). Pengajuan kembali ke pengusul dengan status 'Perlu Perbaikan'."
+              },
+              {
+                title: "5. Tandai Selesai",
+                desc: "Pengajuan berstatus 'Disetujui' yang seluruh proses administrasinya telah rampung dapat ditandai 'Selesai' agar tercatat tuntas pada monitoring unit."
+              }
+            ],
+            tips: "Pastikan dokumen pendukung perubahan data (KK, akta, atau surat kuliah) pada tautan Google Drive sudah terbuka dan cocok dengan susunan keluarga pada preview KP4 sebelum menandatangani.",
+            flowchart: [
+              { id: 1, type: "start", icon: "👔", title: "Buka Review KP4", desc: "Lihat daftar pengajuan bawahan yang menunggu persetujuan" },
+              { id: 2, type: "process", icon: "🔍", title: "Audit Detail & Lampiran", desc: "Cek identitas, link KP4 Lama, berkas pendukung & preview dokumen bertanda tangan pengusul" },
+              { id: 3, type: "decision", icon: "⚖️", title: "Keputusan Review Atasan", desc: "Apakah seluruh data dan lampiran KP4 sudah sesuai?",
+                branches: [
+                  { label: "Perlu Perbaikan", desc: "Isi catatan perbaikan (min. 5 karakter) → kembali ke pengusul untuk revisi." },
+                  { label: "Disetujui", desc: "Bubuhkan TTD digital atasan → dokumen KP4 final otomatis terbit." }
+                ]
+              },
+              { id: 4, type: "end", icon: "✅", title: "Disetujui / Selesai", desc: "Dokumen KP4 final siap diunduh pengusul, atasan, dan Admin OSDM" }
+            ]
+          },
+          "admin": {
+            badge: "Sebagai Admin / Super Admin Kepegawaian",
+            steps: [
+              {
+                title: "1. Pilih Cakupan Tampilan Review",
+                desc: "Gunakan dropdown cakupan di kanan atas: 'Tugas Review Saya' untuk meninjau pengajuan di mana Anda menjadi atasan langsung, atau 'Pantau Semua Pengajuan (Admin)' untuk memonitor seluruh ajuan KP4 lintas unit."
+              },
+              {
+                title: "2. Filter & Pencarian Cepat",
+                desc: "Saring daftar berdasarkan Nama/NIP pengusul, Tahun, Status pengajuan, urutan terbaru/terlama, dan klik 'Refresh' untuk memperbarui antrean."
+              },
+              {
+                title: "3. Penegakan Kewenangan Tanda Tangan",
+                desc: "Pada cakupan 'Pantau Semua Pengajuan', Admin dapat memeriksa detail, berkas GDrive, preview dokumen, serta menandai status 'Disetujui' menjadi 'Selesai'. Aksi tanda tangan atasan tetap terkunci secara ketat hanya untuk NIP atasan langsung yang bersangkutan."
+              }
+            ],
+            tips: "Gunakan mode 'Pantau Semua Pengajuan (Admin)' untuk menindaklanjuti pengajuan yang masih tertahan di tahap 'Menunggu Review / TTD Atasan' lintas fakultas atau direktorat.",
+            flowchart: [
+              { id: 1, type: "start", icon: "🛡️", title: "Buka Review KP4 (Admin)", desc: "Pilih cakupan 'Tugas Review Saya' atau 'Pantau Semua Pengajuan'" },
+              { id: 2, type: "process", icon: "🔎", title: "Filter & Inspeksi Berkas", desc: "Cek status, catatan perbaikan, berkas GDrive & preview dokumen" },
+              { id: 3, type: "decision", icon: "🔐", title: "Cek Kewenangan Aksi", desc: "Apakah Admin juga tercatat sebagai atasan langsung pengajuan?",
+                branches: [
+                  { label: "Ya (Atasan Langsung)", desc: "Dapat menyetujui + TTD digital atau mengembalikan perbaikan." },
+                  { label: "Pemantauan Admin", desc: "Pantau detail, preview dokumen, dan tandai Selesai jika sudah Disetujui." }
+                ]
+              },
+              { id: 4, type: "end", icon: "✅", title: "Monitoring Tuntas", desc: "Seluruh antrean KP4 terpantau transparan dan aman" }
+            ]
+          }
+        }
+      },
+      "kp4-dashboard": {
+        title: "Dashboard dan Pengaturan KP4",
+        roles: ["admin", "super_admin"],
+        defaultRole: "admin",
+        roleGuides: {
+          "admin": {
+            badge: "Sebagai Admin / Super Admin OSDM",
+            steps: [
+              {
+                title: "1. Kontrol Akses Menu KP4 (Role User & Akun Normal)",
+                desc: "Gunakan sakelar pada kartu 'Kontrol Akses Menu KP4' untuk mengaktifkan atau menonaktifkan akses sub-menu 'Buat KP4' bagi Role User (Operator/Unit) dan Akun Normal (Pegawai) secara independen. Perubahan tersimpan di Supabase dan langsung berlaku di frontend maupun API backend."
+              },
+              {
+                title: "2. Filter Monitoring, Refresh & Kartu KPI",
+                desc: "Saring data berdasarkan Tahun dan Unit Kerja (klik 'Refresh' untuk menyinkronkan data terbaru). Pantau 4 metrik KPI (Total Unit Kerja, Unit Sudah KP4, Unit Belum KP4, Total Pengajuan) beserta Pie Chart Penyelesaian per Unit dan grafik Volume Pengajuan per Unit."
+              },
+              {
+                title: "3. Audit Tabel Monitoring & Preview Dokumen Final",
+                desc: "Cari pegawai berdasarkan Nama, NIP, atau Unit Kerja pada tabel monitoring. Periksa tautan Google Drive KP4 Lama, seluruh berkas pendukung, status perubahan, NIK, serta klik 'Lihat Dokumen' untuk meninjau/mengunduh PDF, DOCX, atau Google Docs final."
+              },
+              {
+                title: "4. Tandai Selesai & Hapus Ajuan Bermasalah",
+                desc: "Klik tombol 'Selesai' pada baris berstatus 'Disetujui' untuk menutup proses, atau klik tombol 'Hapus' (disertai konfirmasi) apabila terdapat pengajuan yang tidak valid / perlu dibersihkan dari database."
+              },
+              {
+                title: "5. Ekspor Laporan Excel / CSV & Pengelolaan Template",
+                desc: "Klik 'Ekspor Excel (.xlsx)' atau 'Ekspor Spreadsheet (.csv)' untuk mengunduh rekap monitoring sesuai filter Tahun & Unit aktif. Pembaruan template KP4 (PNS & Pegawai Tetap Undip Non ASN) dikelola melalui menu 'Manajemen Template'."
+              }
+            ],
+            tips: "Suatu unit kerja dihitung 'Sudah KP4' pada Pie Chart apabila memiliki minimal 1 pengajuan terkirim (status Menunggu Review/TTD Atasan, Disetujui, atau Selesai — bukan Draft).",
+            flowchart: [
+              { id: 1, type: "start", icon: "📊", title: "Buka Dashboard & Pengaturan KP4", desc: "Pusat kontrol akses, analitik, dan monitoring KP4" },
+              { id: 2, type: "process", icon: "🔐", title: "Atur Toggle Akses Role", desc: "Aktif/nonaktifkan akses Buat KP4 bagi Role User dan Akun Normal" },
+              { id: 3, type: "process", icon: "📈", title: "Filter Tahun/Unit & Analisis KPI", desc: "Pantau Pie Chart unit selesai dan grafik volume per unit kerja" },
+              { id: 4, type: "process", icon: "🔎", title: "Audit Tabel & Tindak Lanjut", desc: "Lihat dokumen final, tandai Selesai, atau hapus ajuan tidak valid" },
+              { id: 5, type: "end", icon: "📥", title: "Ekspor Rekap (.xlsx / .csv)", desc: "Unduh laporan monitoring KP4 resmi sesuai filter aktif" }
+            ]
+          }
+        }
+      }
+    }
   }
 };
 
@@ -27226,6 +27420,21 @@ function getAppUserRoleCategory() {
  * - Atasan: alur & panduan yang relevan untuk atasan
  * - Admin & Superadmin: semua alur dan panduan
  */
+function getVisibleKp4GuideSubKeys_(allSubMenuKeys, isAdmin) {
+  if (isAdmin) return allSubMenuKeys;
+  const subDomMap = {
+    "kp4-buat": "navSubKp4Buat",
+    "kp4-review": "navSubKp4Review",
+    "kp4-dashboard": "navSubKp4Dashboard"
+  };
+  const visible = allSubMenuKeys.filter(k => {
+    if (k === "kp4-dashboard") return false;
+    const el = document.getElementById(subDomMap[k]);
+    return Boolean(el && el.style.display !== "none");
+  });
+  return visible.length > 0 ? visible : ["kp4-buat"];
+}
+
 function detectCurrentActiveGuideContext() {
   const userCategory = getAppUserRoleCategory();
   const isAdmin = (userCategory === "admin");
@@ -27239,6 +27448,7 @@ function detectCurrentActiveGuideContext() {
     { id: "view-check-kgb", key: "check-kgb" },
     { id: "view-kenaikan-pangkat", key: "kenaikan-pangkat" },
     { id: "view-kontrak", key: "kontrak" },
+    { id: "view-kp4", key: "kp4" },
     { id: "view-pensiun", key: "pensiun" },
     { id: "view-pmk", key: "pmk" },
     { id: "view-buat-sk", key: "buat-sk" },
@@ -27273,7 +27483,9 @@ function detectCurrentActiveGuideContext() {
 
     // Ambil sub-menu yang sah berdasarkan role pengguna
     let allowedSubMenuKeys = allSubMenuKeys;
-    if (!isAdmin) {
+    if (activeMenuKey === "kp4") {
+      allowedSubMenuKeys = getVisibleKp4GuideSubKeys_(allSubMenuKeys, isAdmin);
+    } else if (!isAdmin) {
       allowedSubMenuKeys = allSubMenuKeys.filter(k => {
         const sm = menuConfig.subMenus[k];
         if (!sm || !sm.roleGuides) return false;
@@ -27317,6 +27529,17 @@ function detectCurrentActiveGuideContext() {
           }
         }
       }
+    } else if (activeMenuKey === "kp4") {
+      const activeKp4Sub = document.querySelector('#navSubmenuKp4 .nav-subitem.active');
+      const kp4TabFromDom = activeKp4Sub ? activeKp4Sub.getAttribute('data-kp4-tab') : "";
+      const curPath = (window.location && window.location.pathname) ? window.location.pathname : "";
+      const kp4TabFromPath = curPath.startsWith("/kp4/review")
+        ? "review"
+        : (curPath.startsWith("/kp4/dashboard") ? "dashboard" : (curPath.startsWith("/kp4/buat") ? "buat" : ""));
+      const resolvedKp4Key = `kp4-${kp4TabFromDom || kp4TabFromPath || "buat"}`;
+      if (allowedSubMenuKeys.includes(resolvedKp4Key)) {
+        activeSubMenuKey = resolvedKp4Key;
+      }
     } else if (activeMenuKey === "buat-sk") {
       const buatSkTabs = [
         { id: "tabBuatSkUsulSk", key: "tabBuatSkUsulSk" },
@@ -27354,6 +27577,10 @@ function detectCurrentActiveGuideContext() {
   if (!isAdmin) {
     if (userCategory === "atasan" && activeSubConfig && activeSubConfig.roleGuides && activeSubConfig.roleGuides["atasan"]) {
       activeRoleKey = "atasan";
+    } else if (activeSubConfig && activeSubConfig.roleGuides && activeSubConfig.roleGuides["user"]) {
+      activeRoleKey = "user";
+    } else if (activeSubConfig && activeSubConfig.roleGuides) {
+      activeRoleKey = Object.keys(activeSubConfig.roleGuides)[0];
     } else {
       activeRoleKey = "user";
     }
@@ -27515,7 +27742,9 @@ function renderGuideContent() {
     const allSubMenuKeys = Object.keys(menuConfig.subMenus);
     let visibleSubMenuKeys = allSubMenuKeys;
 
-    if (!isAdmin) {
+    if (state.activeMenuKey === "kp4") {
+      visibleSubMenuKeys = getVisibleKp4GuideSubKeys_(allSubMenuKeys, isAdmin);
+    } else if (!isAdmin) {
       visibleSubMenuKeys = allSubMenuKeys.filter(k => {
         const sm = menuConfig.subMenus[k];
         if (!sm || !sm.roleGuides) return false;
@@ -27576,7 +27805,9 @@ function renderGuideContent() {
       }
     } else {
       // User / Normal / Atasan: Muncul HANYA sesuai rolenya tanpa switcher admin
-      const targetRole = (userCategory === "atasan" && subMenuConfig.roleGuides["atasan"]) ? "atasan" : "user";
+      const targetRole = (userCategory === "atasan" && subMenuConfig.roleGuides["atasan"])
+        ? "atasan"
+        : (subMenuConfig.roleGuides["user"] ? "user" : Object.keys(subMenuConfig.roleGuides)[0]);
       const userLabel = roleLabels[targetRole] || "👤 Pegawai / Pengusul";
       roleSwitcherEl.innerHTML = `<span class="guide-role-label">Panduan Khusus Role Anda: <strong>${userLabel}</strong></span>`;
       roleSwitcherEl.style.display = "flex";

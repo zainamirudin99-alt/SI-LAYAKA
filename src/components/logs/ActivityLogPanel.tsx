@@ -395,10 +395,10 @@ export function ActivityLogPanel({
               className="slog-btn"
               disabled={loading}
               onClick={() => void loadLogs()}
-              title="Segarkan data log terbaru"
+              title="Refresh data log terbaru"
             >
               <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-              <span>Segarkan</span>
+              <span>Refresh</span>
             </button>
           </div>
         </div>

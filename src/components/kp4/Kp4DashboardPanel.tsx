@@ -245,7 +245,7 @@ export function Kp4DashboardPanel({
               onClick={() => void loadDashboard(true)}
             >
               <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-              <span>Segarkan</span>
+              <span>Refresh</span>
             </button>
           </div>
 

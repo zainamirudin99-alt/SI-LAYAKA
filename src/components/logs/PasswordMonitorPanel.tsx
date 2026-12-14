@@ -200,14 +200,14 @@ export function PasswordMonitorPanel({ isActive }: { isActive: boolean }) {
               className="slog-btn"
               onClick={() => void loadPasswordMonitor()}
               disabled={loading}
-              aria-label="Muat ulang data monitoring password"
+              aria-label="Refresh data monitoring password"
             >
               {loading ? (
                 <Loader2 size={14} className="animate-spin" />
               ) : (
                 <RefreshCw size={14} />
               )}
-              <span>Segarkan Data</span>
+              <span>Refresh</span>
             </button>
           </div>
         </div>

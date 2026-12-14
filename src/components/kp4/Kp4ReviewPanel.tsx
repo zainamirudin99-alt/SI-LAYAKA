@@ -251,7 +251,7 @@ export function Kp4ReviewPanel({
             ) : null}
             <button type="button" className="kp4-btn kp4-btn-sm" onClick={() => void loadList()}>
               <RefreshCw size={14} />
-              <span>Segarkan</span>
+              <span>Refresh</span>
             </button>
           </div>
         </div>
