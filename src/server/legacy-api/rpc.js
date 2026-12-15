@@ -3348,12 +3348,67 @@ function isTendikReviewUsulanForTahun(u, targetTahun) {
   return classifyKontrakJenisPegawai(u, null) !== 'Dosen';
 }
 
+const EVALUASI_KRITERIA_KEYS = [
+  'orientasi_pelayanan',
+  'inisiatif_kerja',
+  'komitmen',
+  'kerjasama',
+  'kehadiran',
+  'disiplin',
+  'hasil_kerja'
+];
+
+function parseEvaluasiSkorValue(val) {
+  if (val === undefined || val === null || val === '') return 0;
+  const num = Number(val);
+  return Number.isInteger(num) && num >= 1 && num <= 3 ? num : 0;
+}
+
+function extractEvaluasiKriteriaScores(evalData, fallbackVal = 0) {
+  const ed = parseJsonObjectSafe(evalData);
+  let kriteriaArr = null;
+  if (Array.isArray(ed.kriteria)) {
+    kriteriaArr = ed.kriteria;
+  } else if (typeof ed.kriteria === 'string' && ed.kriteria.trim()) {
+    try {
+      const parsed = JSON.parse(ed.kriteria);
+      if (Array.isArray(parsed)) kriteriaArr = parsed;
+    } catch (_) {}
+  }
+
+  return EVALUASI_KRITERIA_KEYS.map((key, idx) => {
+    const fromArr = kriteriaArr && idx < kriteriaArr.length ? parseEvaluasiSkorValue(kriteriaArr[idx]) : 0;
+    if (fromArr) return fromArr;
+    const fromNamed = parseEvaluasiSkorValue(ed[key]);
+    if (fromNamed) return fromNamed;
+    return fallbackVal;
+  });
+}
+
+function buildCanonicalEvaluasiKriteriaFields(scores) {
+  const arr = Array.isArray(scores) ? scores : [];
+  const clean = EVALUASI_KRITERIA_KEYS.map((_, idx) => parseEvaluasiSkorValue(arr[idx]));
+  const result = { kriteria: clean };
+  for (let i = 0; i < EVALUASI_KRITERIA_KEYS.length; i++) {
+    result[EVALUASI_KRITERIA_KEYS[i]] = clean[i];
+  }
+  return result;
+}
+
+function normalizeEvaluasiKriteriaFields(evalData) {
+  const scores = extractEvaluasiKriteriaScores(evalData, 0);
+  if (!scores.some(v => v >= 1 && v <= 3)) return null;
+  const filled = scores.map(v => (v >= 1 && v <= 3 ? v : 2));
+  return buildCanonicalEvaluasiKriteriaFields(filled);
+}
+
 function hasUsulanEvaluasiSelesai(u, edOverride) {
   if (!u || typeof u !== 'object') return false;
   const ed = edOverride || parseJsonObjectSafe(u.evaluasi_data);
+  const parsedScores = extractEvaluasiKriteriaScores(ed, 0);
   return !!(
     Number(ed.total_skor) > 0 ||
-    Number(ed.orientasi_pelayanan) > 0 ||
+    parsedScores.some(v => v >= 1 && v <= 3) ||
     u.evaluasi_doc_url ||
     ['validated_by_atasan', 'validated_by_admin', 'Disetujui', 'Selesai', 'contract_generated', 'evaluated_renewed', 'evaluated_extend', 'evaluated_not_renewed', 'evaluated_not_extend'].includes(u.status)
   );
@@ -3398,27 +3453,15 @@ function buildNotaDinasReviewDataContext(rows, targetTahun, empMetaMap) {
     const jenisPeg = classifyKontrakJenisPegawai(u, empMeta);
     const isDosen = jenisPeg === 'Dosen';
 
-    const parsedKriteriaSum = (
-      (parseInt(ed.orientasi_pelayanan, 10) || 0) +
-      (parseInt(ed.inisiatif_kerja, 10) || 0) +
-      (parseInt(ed.komitmen, 10) || 0) +
-      (parseInt(ed.kerjasama, 10) || 0) +
-      (parseInt(ed.kehadiran, 10) || 0) +
-      (parseInt(ed.disiplin, 10) || 0) +
-      (parseInt(ed.hasil_kerja, 10) || 0)
-    );
-    const totalSkor = Number(ed.total_skor) > 0 ? Number(ed.total_skor) : parsedKriteriaSum;
-    const hasScoreData = Number(ed.total_skor) > 0 || Number(ed.orientasi_pelayanan) > 0 || parsedKriteriaSum > 0;
+    const parsedScores = extractEvaluasiKriteriaScores(ed, 0);
+    const parsedKriteriaSum = parsedScores.reduce((acc, v) => acc + v, 0);
+    const hasAllParsedScores = parsedScores.every(v => v >= 1 && v <= 3);
+    const totalSkor = hasAllParsedScores
+      ? parsedKriteriaSum
+      : (Number(ed.total_skor) > 0 ? Number(ed.total_skor) : parsedKriteriaSum);
+    const hasScoreData = Number(ed.total_skor) > 0 || parsedKriteriaSum > 0;
 
-    const rawKriteria = [
-      parseInt(ed.orientasi_pelayanan, 10) || 2,
-      parseInt(ed.inisiatif_kerja, 10) || 2,
-      parseInt(ed.komitmen, 10) || 2,
-      parseInt(ed.kerjasama, 10) || 2,
-      parseInt(ed.kehadiran, 10) || 2,
-      parseInt(ed.disiplin, 10) || 2,
-      parseInt(ed.hasil_kerja, 10) || 2
-    ];
+    const rawKriteria = parsedScores.map(v => (v >= 1 && v <= 3 ? v : 2));
     const hasNilai1 = rawKriteria.some(v => v === 1);
     const isLolosSkor = !hasNilai1 && totalSkor >= 14;
 
@@ -5225,14 +5268,8 @@ function buildEvaluasiTkkDataContext(usulan, evalData, empData, atasanEmp) {
   const tahunEvaluasi = Number((evalData && (evalData.tahun_evaluasi || evalData.tahun)) || (usulan && (usulan.tahun_evaluasi || usulan.tahun)) || now.getFullYear());
   const tglBuat = (evalData && evalData.tgl_buat) || formatTanggalIndonesia(now);
 
-  const ed = evalData || {};
-  const p1 = Math.max(1, Math.min(3, Number(ed.orientasi_pelayanan || (ed.kriteria && ed.kriteria[0]) || 1)));
-  const p2 = Math.max(1, Math.min(3, Number(ed.inisiatif_kerja || (ed.kriteria && ed.kriteria[1]) || 1)));
-  const p3 = Math.max(1, Math.min(3, Number(ed.komitmen || (ed.kriteria && ed.kriteria[2]) || 1)));
-  const p4 = Math.max(1, Math.min(3, Number(ed.kerjasama || (ed.kriteria && ed.kriteria[3]) || 1)));
-  const p5 = Math.max(1, Math.min(3, Number(ed.kehadiran || (ed.kriteria && ed.kriteria[4]) || 1)));
-  const p6 = Math.max(1, Math.min(3, Number(ed.disiplin || (ed.kriteria && ed.kriteria[5]) || 1)));
-  const p7 = Math.max(1, Math.min(3, Number(ed.hasil_kerja || (ed.kriteria && ed.kriteria[6]) || 1)));
+  const ed = parseJsonObjectSafe(evalData);
+  const [p1, p2, p3, p4, p5, p6, p7] = extractEvaluasiKriteriaScores(ed, 1);
 
   const totalSkor = p1 + p2 + p3 + p4 + p5 + p6 + p7;
   const hasNilai1 = [p1, p2, p3, p4, p5, p6, p7].some(v => v === 1);
@@ -15751,7 +15788,11 @@ const methods = {
       getSystemSetting('ALUR_DOSEN_SEPERTI_TENDIK', 'false').catch(() => 'false')
     ]);
     const formDataObj = parseJsonObjectSafe(data.form_data);
-    const evaluasiDataObj = parseJsonObjectSafe(data.evaluasi_data);
+    const rawEvaluasiDataObj = parseJsonObjectSafe(data.evaluasi_data);
+    const normalizedEvalKriteria = normalizeEvaluasiKriteriaFields(rawEvaluasiDataObj);
+    const evaluasiDataObj = normalizedEvalKriteria
+      ? Object.assign({}, rawEvaluasiDataObj, normalizedEvalKriteria)
+      : rawEvaluasiDataObj;
     const skpDataObj = parseJsonObjectSafe(data.skp_data);
     const berkasDataObj = parseJsonObjectSafe(data.berkas_kelengkapan_data);
     const notes = (berkasDataObj.catatan && typeof berkasDataObj.catatan === 'object') ? berkasDataObj.catatan : {};
@@ -15782,7 +15823,7 @@ const methods = {
       evaluasi_data: evaluasiDataObj,
       skp_data: skpDataObj,
       berkas_kelengkapan_data: berkasDataObj
-    });
+    }, normalizedEvalKriteria ? { evaluasi_kriteria: normalizedEvalKriteria.kriteria } : {});
     const ttl = (formDataObj.tempat_tanggal_lahir || formDataObj.ttl || (emp ? ((emp.tempat_lahir || '') + (emp.tanggal_lahir ? (', ' + formatTanggalIndonesia(emp.tanggal_lahir)) : '')) : '')) || '-';
     return {
       success: true,
@@ -16518,27 +16559,15 @@ const methods = {
         atasanNama = atMeta.nama_lengkap || atMeta.nama || '';
       }
 
-      const parsedKriteriaSum = (
-        (parseInt(ed.orientasi_pelayanan, 10) || 0) +
-        (parseInt(ed.inisiatif_kerja, 10) || 0) +
-        (parseInt(ed.komitmen, 10) || 0) +
-        (parseInt(ed.kerjasama, 10) || 0) +
-        (parseInt(ed.kehadiran, 10) || 0) +
-        (parseInt(ed.disiplin, 10) || 0) +
-        (parseInt(ed.hasil_kerja, 10) || 0)
-      );
-      const hasScoreData = Number(ed.total_skor) > 0 || Number(ed.orientasi_pelayanan) > 0 || parsedKriteriaSum > 0;
-      const rawKriteria = [
-        parseInt(ed.orientasi_pelayanan, 10) || 2,
-        parseInt(ed.inisiatif_kerja, 10) || 2,
-        parseInt(ed.komitmen, 10) || 2,
-        parseInt(ed.kerjasama, 10) || 2,
-        parseInt(ed.kehadiran, 10) || 2,
-        parseInt(ed.disiplin, 10) || 2,
-        parseInt(ed.hasil_kerja, 10) || 2
-      ];
+      const parsedScores = extractEvaluasiKriteriaScores(ed, 0);
+      const parsedKriteriaSum = parsedScores.reduce((acc, v) => acc + v, 0);
+      const hasAllParsedScores = parsedScores.every(v => v >= 1 && v <= 3);
+      const hasScoreData = Number(ed.total_skor) > 0 || parsedKriteriaSum > 0;
+      const rawKriteria = parsedScores.map(v => (v >= 1 && v <= 3 ? v : 2));
       const sumKriteria = rawKriteria.reduce((acc, v) => acc + v, 0);
-      const totalSkor = hasScoreData ? (Number(ed.total_skor) > 0 ? Number(ed.total_skor) : sumKriteria) : 0;
+      const totalSkor = hasScoreData
+        ? (hasAllParsedScores ? parsedKriteriaSum : (Number(ed.total_skor) > 0 ? Number(ed.total_skor) : sumKriteria))
+        : 0;
       const hasNilai1 = rawKriteria.some(v => v === 1);
       const statusLower = String(u.status || '').trim().toLowerCase();
       const isNotRenewed = ['evaluated_not_renewed', 'evaluated_not_extend', 'closed_not_renewed', 'closed_not_extended'].includes(statusLower);
@@ -17198,6 +17227,13 @@ const methods = {
     if (data.evaluasi_data && typeof data.evaluasi_data === 'string') {
       try { data.evaluasi_data = JSON.parse(data.evaluasi_data); } catch (_) {}
     }
+    if (data.evaluasi_data && typeof data.evaluasi_data === 'object') {
+      const normalizedKriteria = normalizeEvaluasiKriteriaFields(data.evaluasi_data);
+      if (normalizedKriteria) {
+        data.evaluasi_data = Object.assign({}, data.evaluasi_data, normalizedKriteria);
+        data.evaluasi_kriteria = normalizedKriteria.kriteria;
+      }
+    }
     if (data.skp_data && typeof data.skp_data === 'string') {
       try { data.skp_data = JSON.parse(data.skp_data); } catch (_) {}
     }
@@ -17309,16 +17345,15 @@ const methods = {
       };
     }
 
-    const p1 = Number(ed.orientasi_pelayanan || (ed.kriteria && ed.kriteria[0]) || 0);
-    const p2 = Number(ed.inisiatif_kerja || (ed.kriteria && ed.kriteria[1]) || 0);
-    const p3 = Number(ed.komitmen || (ed.kriteria && ed.kriteria[2]) || 0);
-    const p4 = Number(ed.kerjasama || (ed.kriteria && ed.kriteria[3]) || 0);
-    const p5 = Number(ed.kehadiran || (ed.kriteria && ed.kriteria[4]) || 0);
-    const p6 = Number(ed.disiplin || (ed.kriteria && ed.kriteria[5]) || 0);
-    const p7 = Number(ed.hasil_kerja || (ed.kriteria && ed.kriteria[6]) || 0);
+    const [p1, p2, p3, p4, p5, p6, p7] = extractEvaluasiKriteriaScores(ed, 0);
     const ttdSig = ed.ttd || ed.ttd_base64 || '';
 
     const kriteriaVals = [p1, p2, p3, p4, p5, p6, p7];
+    const canonicalKriteriaFields = buildCanonicalEvaluasiKriteriaFields(kriteriaVals);
+    const prevEvalData = parseJsonObjectSafe(usulan.evaluasi_data);
+    const prevKriteria = extractEvaluasiKriteriaScores(prevEvalData, 0);
+    const prevHasKriteria = prevKriteria.every(v => v >= 1 && v <= 3);
+    const kriteriaChanged = prevHasKriteria && prevKriteria.join(',') !== kriteriaVals.join(',');
     const hasNilai1 = kriteriaVals.some(v => v === 1);
     const totalSkor = p1 + p2 + p3 + p4 + p5 + p6 + p7;
     const isLolos = !hasNilai1 && totalSkor >= 14;
@@ -17394,8 +17429,8 @@ const methods = {
     const isGDocs = targetType === 'gdocs' || (tmpl && tmpl.tipe === 'gdocs' && targetType !== 'docx');
     const needsGDocs = (isGDocs && (!evalDocUrl || !evalDocUrl.includes('docs.google.com')));
 
-    // Hanya generate dokumen evaluasi jika belum pernah ada, mode preview, template GDocs tapi belum link GDocs, atau skor berubah
-    if (!evalDocUrl || isPreviewOnly || needsGDocs || (usulan.evaluasi_skor !== undefined && usulan.evaluasi_skor !== totalSkor)) {
+    // Hanya generate dokumen evaluasi jika belum pernah ada, mode preview, template GDocs tapi belum link GDocs, kriteria berubah, atau skor berubah
+    if (!evalDocUrl || isPreviewOnly || needsGDocs || kriteriaChanged || (usulan.evaluasi_skor !== undefined && usulan.evaluasi_skor !== totalSkor)) {
       try {
         if (tmpl && tmpl.file_id) {
           // Jika template berupa Google Docs dan GAS aktif, buat salinan Google Docs
@@ -17406,14 +17441,18 @@ const methods = {
               const timeoutId = setTimeout(() => ctrl.abort(), 15000); // 15 detik timeout agar responsif
 
               // Rampingkan form_data dan evaluasi_data agar transmisi jaringan ringan
-              const cleanFormDataForGas = Object.assign({}, usulan.form_data || {});
+              const cleanFormDataForGas = Object.assign({}, parseJsonObjectSafe(usulan.form_data));
               delete cleanFormDataForGas.ttd_pegawai;
               delete cleanFormDataForGas.tanda_tangan_pegawai;
               delete cleanFormDataForGas.ttd_pengusul;
               delete cleanFormDataForGas.foto;
               delete cleanFormDataForGas.pas_foto;
+              delete cleanFormDataForGas.hasil_kerja;
 
-              const cleanEvaluasiDataForGas = Object.assign({}, usulan.evaluasi_data || {}, ed);
+              const cleanEvaluasiDataForGas = Object.assign({}, prevEvalData, ed, canonicalKriteriaFields, {
+                total_skor: totalSkor,
+                rekomendasi: dataCtx.rekomendasi
+              });
               delete cleanEvaluasiDataForGas.ttd_base64;
               delete cleanEvaluasiDataForGas.ttd;
               delete cleanEvaluasiDataForGas.ttd_atasan;
@@ -17521,7 +17560,7 @@ const methods = {
     const updatePayload = {
       evaluasi_skor: totalSkor,
       evaluasi_rekomendasi: dataCtx.rekomendasi,
-      evaluasi_data: Object.assign({}, ed, {
+      evaluasi_data: Object.assign({}, ed, canonicalKriteriaFields, {
         total_skor: totalSkor,
         rekomendasi: dataCtx.rekomendasi,
         evaluasi_pdf_url: evalPdfSnapshot,
@@ -17680,14 +17719,19 @@ const methods = {
           const ctrl = new AbortController();
           const timeoutId = setTimeout(() => ctrl.abort(), 35000); // 35 detik agar GAS memiliki waktu render Google Docs
 
-          const cleanFormDataForGas = Object.assign({}, usulan.form_data || {});
+          const cleanFormDataForGas = Object.assign({}, parseJsonObjectSafe(usulan.form_data));
           delete cleanFormDataForGas.ttd_pegawai;
           delete cleanFormDataForGas.tanda_tangan_pegawai;
           delete cleanFormDataForGas.ttd_pengusul;
           delete cleanFormDataForGas.foto;
           delete cleanFormDataForGas.pas_foto;
+          delete cleanFormDataForGas.hasil_kerja;
 
-          const cleanEvaluasiDataForGas = Object.assign({}, usulan.evaluasi_data || {}, ed);
+          const normalizedEvalForGas = normalizeEvaluasiKriteriaFields(ed);
+          const cleanEvaluasiDataForGas = Object.assign({}, parseJsonObjectSafe(usulan.evaluasi_data), ed, normalizedEvalForGas || {}, {
+            total_skor: dataCtx.total_skor,
+            rekomendasi: dataCtx.rekomendasi
+          });
           delete cleanEvaluasiDataForGas.ttd_base64;
           delete cleanEvaluasiDataForGas.ttd;
           delete cleanEvaluasiDataForGas.ttd_atasan;
@@ -21409,6 +21453,7 @@ function hasUsulanAtasanEvaluasiOrSkp(usulan) {
   const hasEvalObj = Boolean(
     evalData.total_skor ||
     evalData.orientasi_pelayanan ||
+    (Array.isArray(evalData.kriteria) && evalData.kriteria.length > 0) ||
     evalData.divalidasi_atasan ||
     evalData.rekomendasi
   );
@@ -21716,6 +21761,10 @@ module.exports._internals = {
   classifyKontrakJenisPegawai,
   isKontrakReviewUsulanForTahun,
   isTendikReviewUsulanForTahun,
+  extractEvaluasiKriteriaScores,
+  buildCanonicalEvaluasiKriteriaFields,
+  normalizeEvaluasiKriteriaFields,
+  buildEvaluasiTkkDataContext,
   hasUsulanEvaluasiSelesai,
   hasUsulanSkpData,
   buildNotaDinasReviewDataContext,

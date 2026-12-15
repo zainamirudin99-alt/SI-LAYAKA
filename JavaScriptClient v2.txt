@@ -17083,6 +17083,82 @@ function renderKontrakAtasanReviewList(daftar) {
   }).join('');
 }
 
+const EVALUASI_KRITERIA_KEYS_ = [
+  'orientasi_pelayanan',
+  'inisiatif_kerja',
+  'komitmen',
+  'kerjasama',
+  'kehadiran',
+  'disiplin',
+  'hasil_kerja'
+];
+
+function parseEvaluasiSkorVal_(val) {
+  if (val === undefined || val === null || val === '') return 0;
+  const num = Number(val);
+  return Number.isInteger(num) && num >= 1 && num <= 3 ? num : 0;
+}
+
+function extractEvaluasiKriteriaScores_(u) {
+  const ed = (u && u.evaluasi_data && typeof u.evaluasi_data === 'object') ? u.evaluasi_data : {};
+  let kriteriaArr = null;
+  if (Array.isArray(ed.kriteria)) {
+    kriteriaArr = ed.kriteria;
+  } else if (typeof ed.kriteria === 'string' && ed.kriteria.trim()) {
+    try {
+      const parsed = JSON.parse(ed.kriteria);
+      if (Array.isArray(parsed)) kriteriaArr = parsed;
+    } catch (_) {}
+  } else if (u && Array.isArray(u.evaluasi_kriteria)) {
+    kriteriaArr = u.evaluasi_kriteria;
+  }
+
+  return EVALUASI_KRITERIA_KEYS_.map((key, idx) => {
+    const fromArr = kriteriaArr && idx < kriteriaArr.length ? parseEvaluasiSkorVal_(kriteriaArr[idx]) : 0;
+    if (fromArr) return fromArr;
+    const fromTop = u && Array.isArray(u.evaluasi_kriteria) && idx < u.evaluasi_kriteria.length
+      ? parseEvaluasiSkorVal_(u.evaluasi_kriteria[idx])
+      : 0;
+    if (fromTop) return fromTop;
+    const fromNamed = parseEvaluasiSkorVal_(ed[key]);
+    if (fromNamed) return fromNamed;
+    return 2;
+  });
+}
+
+function syncActiveEvaluasiDetailScores_(detail, kriteria, res, ttdBase64) {
+  if (!detail) return;
+  const savedKriteria = Array.isArray(kriteria) && kriteria.length === 7 ? kriteria.slice(0, 7) : null;
+  if (res) {
+    detail.evaluasi_doc_url = res.docUrl || res.viewUrl || detail.evaluasi_doc_url;
+    if (res.totalSkor !== undefined) detail.evaluasi_skor = res.totalSkor;
+    if (res.rekomendasi) detail.evaluasi_rekomendasi = res.rekomendasi;
+    detail.lastGeneratedEvaluasiResult = res;
+  }
+  if (!detail.evaluasi_data || typeof detail.evaluasi_data !== 'object') {
+    detail.evaluasi_data = {};
+  }
+  if (res && (res.docUrl || res.viewUrl)) {
+    detail.evaluasi_data.evaluasi_doc_url = res.docUrl || res.viewUrl;
+  }
+  if (ttdBase64) {
+    detail.evaluasi_data.ttd_base64 = ttdBase64;
+  }
+  if (res && res.totalSkor !== undefined) {
+    detail.evaluasi_data.total_skor = res.totalSkor;
+  }
+  if (res && res.rekomendasi) {
+    detail.evaluasi_data.rekomendasi = res.rekomendasi;
+  }
+  if (savedKriteria) {
+    detail.evaluasi_kriteria = savedKriteria;
+    detail.evaluasi_data.kriteria = savedKriteria;
+    for (let i = 0; i < EVALUASI_KRITERIA_KEYS_.length; i++) {
+      detail.evaluasi_data[EVALUASI_KRITERIA_KEYS_[i]] = savedKriteria[i];
+    }
+  }
+}
+
 async function openModalEvaluasiTkk(usulanId) {
   activeEvaluasiUsulanId = usulanId;
   lastGeneratedEvaluasiResult = null;
@@ -17120,6 +17196,7 @@ async function openModalEvaluasiTkk(usulanId) {
       window.activeTtdAtasan = u.evaluasi_data?.ttd_base64 || u.evaluasi_data?.ttd || u.ttd_atasan || '';
     }
     const at = res.atasan_info || res.atasan || {};
+    const savedScores = extractEvaluasiKriteriaScores_(u);
 
     const existingDocUrl = u.evaluasi_doc_url || u.evaluasi_data?.evaluasi_doc_url || u.doc_evaluasi_url || '';
     if (existingDocUrl) {
@@ -17131,7 +17208,8 @@ async function openModalEvaluasiTkk(usulanId) {
         gdocsUrl: existingDocUrl.includes('docs.google.com') ? existingDocUrl : '',
         fileName: 'Formulir_Evaluasi_' + (u.nama || 'Pegawai').replace(/[^a-zA-Z0-9]/g, '_') + '.docx',
         totalSkor: u.evaluasi_data?.total_skor || u.evaluasi_skor,
-        rekomendasi: u.evaluasi_data?.rekomendasi || u.evaluasi_rekomendasi
+        rekomendasi: u.evaluasi_data?.rekomendasi || u.evaluasi_rekomendasi,
+        kriteriaKey: savedScores.join(',')
       };
       window.lastGeneratedEvaluasiResult = lastGeneratedEvaluasiResult;
       activeEvaluasiDetail.lastGeneratedEvaluasiResult = lastGeneratedEvaluasiResult;
@@ -17226,19 +17304,9 @@ async function openModalEvaluasiTkk(usulanId) {
     switchEvalModalStep(1);
 
     // Fill existing criteria scores if available
-    const scores = u.evaluasi_kriteria || (u.evaluasi_data ? [
-      u.evaluasi_data.orientasi_pelayanan,
-      u.evaluasi_data.inisiatif_kerja,
-      u.evaluasi_data.komitmen,
-      u.evaluasi_data.kerjasama,
-      u.evaluasi_data.kehadiran,
-      u.evaluasi_data.disiplin,
-      u.evaluasi_data.hasil_kerja
-    ] : [2, 2, 2, 2, 2, 2, 2]);
-
     for (let i = 1; i <= 7; i++) {
-      const val = scores[i - 1] || 2;
-      const r = document.querySelector(`input[name="eval_p${i}"][value="${val}"]`);
+      const val = savedScores[i - 1];
+      const r = modal.querySelector(`input[name="eval_p${i}"][value="${val}"]`) || document.querySelector(`input[name="eval_p${i}"][value="${val}"]`);
       if (r) r.checked = true;
     }
 
@@ -17417,12 +17485,12 @@ async function simpanEvaluasiDanKirimLangsungKeAdmin() {
     if (btn) setBtnLoading(btn, false, 'Simpan &amp; Kirim Usulan ke Admin Kepegawaian &rarr;');
 
     if (res && res.success) {
+      if (Array.isArray(payload.kriteria) && payload.kriteria.length === 7) {
+        res.kriteriaKey = payload.kriteria.join(',');
+      }
       lastGeneratedEvaluasiResult = res;
       window.lastGeneratedEvaluasiResult = res;
-      if (activeEvaluasiDetail) {
-        activeEvaluasiDetail.evaluasi_doc_url = res.docUrl || res.viewUrl || activeEvaluasiDetail.evaluasi_doc_url;
-        activeEvaluasiDetail.lastGeneratedEvaluasiResult = res;
-      }
+      syncActiveEvaluasiDetailScores_(activeEvaluasiDetail, payload.kriteria, res, ttdBase64);
       showToast('success', res.message || 'Hasil evaluasi kinerja berhasil divalidasi dan dikirim ke Admin Kepegawaian.');
       tutupModalEvaluasiTkk();
       if (typeof loadKontrakAtasanReviewList === 'function') {
@@ -17479,15 +17547,12 @@ async function generateEvaluasiDanLanjutKeSkp() {
 
     const res = await rpc('simpanDanGenerateEvaluasiTkk', [SESSION.token, activeEvaluasiUsulanId, payload, false, false]);
     if (res && res.success) {
+      if (Array.isArray(payload.kriteria) && payload.kriteria.length === 7) {
+        res.kriteriaKey = payload.kriteria.join(',');
+      }
       lastGeneratedEvaluasiResult = res;
       window.lastGeneratedEvaluasiResult = res;
-      if (activeEvaluasiDetail) {
-        activeEvaluasiDetail.evaluasi_doc_url = res.docUrl || res.viewUrl || activeEvaluasiDetail.evaluasi_doc_url;
-        activeEvaluasiDetail.lastGeneratedEvaluasiResult = res;
-        if (!activeEvaluasiDetail.evaluasi_data) activeEvaluasiDetail.evaluasi_data = {};
-        activeEvaluasiDetail.evaluasi_data.evaluasi_doc_url = res.docUrl || res.viewUrl;
-        activeEvaluasiDetail.evaluasi_data.ttd_base64 = ttdBase64;
-      }
+      syncActiveEvaluasiDetailScores_(activeEvaluasiDetail, payload.kriteria, res, ttdBase64);
       showToast('success', 'Formulir evaluasi kinerja berhasil dibuat & disimpan. Melanjutkan ke langkah kedua: Sasaran Kinerja Pegawai (SKP)...');
       if (btn) setBtnLoading(btn, false, 'Generate Form Evaluasi & Lanjut ke SKP &rarr;');
       switchEvalModalStep(2);
@@ -17911,6 +17976,13 @@ function collectEvaluasiTkkPayload() {
   return {
     keputusan,
     kriteria,
+    orientasi_pelayanan: kriteria[0],
+    inisiatif_kerja: kriteria[1],
+    komitmen: kriteria[2],
+    kerjasama: kriteria[3],
+    kehadiran: kriteria[4],
+    disiplin: kriteria[5],
+    hasil_kerja: kriteria[6],
     total_skor: totalSkor,
     has_nilai_1: hasNilai1,
     nomor_surat: nomorSurat,
@@ -18195,10 +18267,13 @@ function submitFromPreviewSkp() {
 async function previewDocxEvaluasiTkk() {
   if (!activeEvaluasiUsulanId) return;
 
-  // Jika formulir evaluasi sudah digenerate (dari Langkah 1 atau data tersimpan sebelumnya), langsung buka dokumen tanpa generate ulang
-  const cached = lastGeneratedEvaluasiResult || 
-    window.lastGeneratedEvaluasiResult || 
-    activeEvaluasiDetail?.lastGeneratedEvaluasiResult || 
+  const payload = collectEvaluasiTkkPayload();
+  const currentKriteriaKey = Array.isArray(payload.kriteria) ? payload.kriteria.join(',') : '';
+
+  // Jika formulir evaluasi sudah digenerate dengan kriteria yang sama, langsung buka dokumen tanpa generate ulang
+  const cached = lastGeneratedEvaluasiResult ||
+    window.lastGeneratedEvaluasiResult ||
+    activeEvaluasiDetail?.lastGeneratedEvaluasiResult ||
     (activeEvaluasiDetail?.evaluasi_doc_url ? {
       success: true,
       viewUrl: activeEvaluasiDetail.evaluasi_doc_url,
@@ -18207,10 +18282,12 @@ async function previewDocxEvaluasiTkk() {
       gdocsUrl: activeEvaluasiDetail.evaluasi_doc_url.includes('docs.google.com') ? activeEvaluasiDetail.evaluasi_doc_url : '',
       fileName: 'Formulir_Evaluasi_' + (activeEvaluasiDetail?.nama || 'Pegawai').replace(/[^a-zA-Z0-9]/g, '_') + '.docx',
       totalSkor: activeEvaluasiDetail?.evaluasi_data?.total_skor || activeEvaluasiDetail?.evaluasi_skor,
-      rekomendasi: activeEvaluasiDetail?.evaluasi_data?.rekomendasi || activeEvaluasiDetail?.evaluasi_rekomendasi
+      rekomendasi: activeEvaluasiDetail?.evaluasi_data?.rekomendasi || activeEvaluasiDetail?.evaluasi_rekomendasi,
+      kriteriaKey: extractEvaluasiKriteriaScores_(activeEvaluasiDetail).join(',')
     } : null);
 
-  if (cached && (cached.viewUrl || cached.docUrl || cached.base64)) {
+  const isCacheFresh = Boolean(cached && (!cached.kriteriaKey || !currentKriteriaKey || cached.kriteriaKey === currentKriteriaKey));
+  if (isCacheFresh && (cached.viewUrl || cached.docUrl || cached.base64)) {
     const gdocsUrl = cached.gdocsUrl || (cached.viewUrl && cached.viewUrl.includes('docs.google.com') ? cached.viewUrl : (cached.docUrl && cached.docUrl.includes('docs.google.com') ? cached.docUrl : ''));
     if (gdocsUrl) {
       window.open(gdocsUrl, '_blank');
@@ -18220,7 +18297,6 @@ async function previewDocxEvaluasiTkk() {
   }
 
   try {
-    const payload = collectEvaluasiTkkPayload();
     showToast('info', 'Membuat preview dokumen formulir evaluasi...');
     const res = await rpc('simpanDanGenerateEvaluasiTkk', [SESSION.token, activeEvaluasiUsulanId, payload, true]);
     if (res && res.success) {
@@ -19964,7 +20040,13 @@ function hasUsulanAtasanEvaluasiOrSkp_(u) {
   const ed = (u.evaluasi_data && typeof u.evaluasi_data === 'object') ? u.evaluasi_data : {};
   const sd = (u.skp_data && typeof u.skp_data === 'object') ? u.skp_data : {};
   const hasScore = u.evaluasi_skor !== undefined && u.evaluasi_skor !== null && String(u.evaluasi_skor).trim() !== '' && Number.isFinite(Number(u.evaluasi_skor));
-  const hasEvalObj = Boolean(ed.total_skor || ed.orientasi_pelayanan || ed.divalidasi_atasan || ed.rekomendasi);
+  const hasEvalObj = Boolean(
+    ed.total_skor ||
+    ed.orientasi_pelayanan ||
+    (Array.isArray(ed.kriteria) && ed.kriteria.length > 0) ||
+    ed.divalidasi_atasan ||
+    ed.rekomendasi
+  );
   const hasSkp = Boolean(u.skp_dibuat || u.skp_file_url || sd.nama_lengkap || sd.tahun_penilaian);
   return Boolean(hasScore || u.evaluasi_doc_url || u.evaluasi_rekomendasi || hasEvalObj || hasSkp);
 }
