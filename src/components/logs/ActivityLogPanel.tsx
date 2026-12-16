@@ -16,6 +16,8 @@ import {
   ScrollText,
   Search,
   ShieldAlert,
+  UserPlus,
+  UserX,
 } from "lucide-react";
 import {
   ACTION_TYPE_LABELS,
@@ -58,6 +60,13 @@ export function ActivityLogPanel({
   const pageSize = 50;
 
   const [exporting, setExporting] = useState<ExportFormat | null>(null);
+  const [loginRegisterEnabled, setLoginRegisterEnabled] = useState<boolean>(true);
+  const [loginSettingLoaded, setLoginSettingLoaded] = useState(false);
+  const [savingLoginSetting, setSavingLoginSetting] = useState(false);
+  const [loginSettingMeta, setLoginSettingMeta] = useState<{
+    updatedAt: string | null;
+    updatedBy: string | null;
+  }>({ updatedAt: null, updatedBy: null });
   const shouldRender = isActive || hasNavigated;
 
   const buildFilterQuery = useCallback(
@@ -112,6 +121,84 @@ export function ActivityLogPanel({
     [buildFilterQuery, page]
   );
 
+  const loadLoginRegisterSetting = useCallback(async (signal?: AbortSignal) => {
+    const res = await kp4FetchJson<{
+      loginRegisterEnabled?: boolean;
+      updatedAt?: string | null;
+      updatedBy?: string | null;
+    }>("/api/logs/settings", signal ? { signal } : undefined);
+    if (signal?.aborted) return;
+    if (res.ok && typeof res.data.loginRegisterEnabled === "boolean") {
+      setLoginRegisterEnabled(res.data.loginRegisterEnabled);
+      setLoginSettingMeta({
+        updatedAt: res.data.updatedAt ?? null,
+        updatedBy: res.data.updatedBy ?? null,
+      });
+      setLoginSettingLoaded(true);
+    }
+  }, []);
+
+  const handleToggleLoginRegister = async () => {
+    if (savingLoginSetting) return;
+    const nextEnabled = !loginRegisterEnabled;
+    setSavingLoginSetting(true);
+    const res = await kp4FetchJson<{
+      loginRegisterEnabled?: boolean;
+      updatedAt?: string | null;
+      updatedBy?: string | null;
+      message?: string;
+    }>("/api/logs/settings", {
+      method: "PATCH",
+      body: JSON.stringify({ loginRegisterEnabled: nextEnabled }),
+    });
+    setSavingLoginSetting(false);
+
+    if (!res.ok) {
+      kp4Notify("error", res.data.message || "Gagal memperbarui pengaturan Daftar Akun.");
+      return;
+    }
+
+    const applied =
+      typeof res.data.loginRegisterEnabled === "boolean"
+        ? res.data.loginRegisterEnabled
+        : nextEnabled;
+    setLoginRegisterEnabled(applied);
+    setLoginSettingMeta({
+      updatedAt: res.data.updatedAt ?? null,
+      updatedBy: res.data.updatedBy ?? null,
+    });
+    setLoginSettingLoaded(true);
+
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("silayaka:login-register-setting-changed", {
+          detail: { enabled: applied },
+        })
+      );
+    }
+
+    kp4Notify(
+      "success",
+      res.data.message ||
+        (applied
+          ? "Opsi Daftar Akun pada halaman login berhasil diaktifkan."
+          : "Opsi Daftar Akun pada halaman login berhasil dinonaktifkan.")
+    );
+    void loadLogs();
+  };
+
+  useEffect(() => {
+    if (!shouldRender || activeSubTab !== "aktivitas") return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void loadLoginRegisterSetting(controller.signal);
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [shouldRender, activeSubTab, loadLoginRegisterSetting]);
+
   useEffect(() => {
     if (!shouldRender || activeSubTab !== "aktivitas") return;
     const controller = new AbortController();
@@ -132,11 +219,12 @@ export function ActivityLogPanel({
       setActiveSubTab(nextTab);
       if (nextTab === "aktivitas") {
         void loadLogs();
+        void loadLoginRegisterSetting();
       }
     };
     window.addEventListener("silayaka:activity-log-navigate", onNav);
     return () => window.removeEventListener("silayaka:activity-log-navigate", onNav);
-  }, [loadLogs]);
+  }, [loadLogs, loadLoginRegisterSetting]);
 
   const switchLogSubTab = (tab: LogSubTab) => {
     setActiveSubTab(tab);
@@ -394,11 +482,81 @@ export function ActivityLogPanel({
               type="button"
               className="slog-btn"
               disabled={loading}
-              onClick={() => void loadLogs()}
+              onClick={() => {
+                void loadLogs();
+                void loadLoginRegisterSetting();
+              }}
               title="Refresh data log terbaru"
             >
               <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
               <span>Refresh</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Kontrol Akses Daftar Akun di Halaman Login (Khusus Super Admin) */}
+      <section className="slog-card slog-setting-card" aria-label="Pengaturan Daftar Akun Login">
+        <div className="slog-setting-row">
+          <div className="slog-setting-info">
+            <div
+              className={`slog-setting-icon${loginRegisterEnabled ? " is-enabled" : " is-disabled"}`}
+              aria-hidden="true"
+            >
+              {loginRegisterEnabled ? <UserPlus size={18} /> : <UserX size={18} />}
+            </div>
+            <div className="slog-setting-copy">
+              <div className="slog-setting-title-row">
+                <h3 className="slog-setting-title">Opsi Daftar Akun pada Halaman Login</h3>
+                <span
+                  className={`slog-setting-pill${loginRegisterEnabled ? " is-enabled" : " is-disabled"}`}
+                >
+                  {loginRegisterEnabled ? "Aktif" : "Dinonaktifkan"}
+                </span>
+              </div>
+              <p className="slog-setting-desc">
+                {loginRegisterEnabled
+                  ? "Tab \"Daftar Akun\" ditampilkan pada halaman login dan pendaftaran akun baru diizinkan."
+                  : "Tab \"Daftar Akun\" disembunyikan dari halaman login dan permintaan registrasi baru ditolak server."}
+              </p>
+              {loginSettingLoaded && loginSettingMeta.updatedAt ? (
+                <div className="slog-setting-meta">
+                  Terakhir diubah: {formatLogTimestampWib(loginSettingMeta.updatedAt)}
+                  {loginSettingMeta.updatedBy ? ` oleh ${loginSettingMeta.updatedBy}` : ""}
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="slog-setting-control">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={loginRegisterEnabled}
+              aria-label={
+                loginRegisterEnabled
+                  ? "Nonaktifkan Daftar Akun pada halaman login"
+                  : "Aktifkan Daftar Akun pada halaman login"
+              }
+              disabled={savingLoginSetting}
+              onClick={() => void handleToggleLoginRegister()}
+              className={`slog-switch-btn${loginRegisterEnabled ? " is-on" : " is-off"}`}
+            >
+              <span className="slog-switch-track" aria-hidden="true">
+                <span className="slog-switch-thumb" />
+              </span>
+              <span className="slog-switch-label">
+                {savingLoginSetting ? (
+                  <>
+                    <Loader2 size={13} className="animate-spin" />
+                    <span>Menyimpan...</span>
+                  </>
+                ) : loginRegisterEnabled ? (
+                  "Aktif (Klik untuk Nonaktifkan)"
+                ) : (
+                  "Nonaktif (Klik untuk Aktifkan)"
+                )}
+              </span>
             </button>
           </div>
         </div>

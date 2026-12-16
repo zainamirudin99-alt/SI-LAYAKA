@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   ArrowRight,
   Building2,
@@ -22,6 +22,7 @@ import {
 interface LoginScreenProps {
   logosHtml: string;
   initialAuthenticated?: boolean;
+  initialLoginRegisterEnabled?: boolean;
 }
 
 const StaticLogos = React.memo(
@@ -31,8 +32,72 @@ const StaticLogos = React.memo(
   () => true
 );
 
-export function LoginScreen({ logosHtml, initialAuthenticated = false }: LoginScreenProps) {
+export function LoginScreen({
+  logosHtml,
+  initialAuthenticated = false,
+  initialLoginRegisterEnabled = true,
+}: LoginScreenProps) {
   const [showPassword, setShowPassword] = useState(false);
+  const [loginRegisterOverride, setLoginRegisterOverride] = useState<boolean | null>(null);
+  const loginRegisterEnabled = loginRegisterOverride ?? initialLoginRegisterEnabled;
+
+  const syncLoginConfig = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const res = await fetch("/api/auth/login-config", {
+        method: "GET",
+        cache: "no-store",
+        signal,
+      });
+      if (!res.ok) return;
+      const json = (await res.json()) as { loginRegisterEnabled?: boolean };
+      if (typeof json.loginRegisterEnabled === "boolean") {
+        setLoginRegisterOverride(json.loginRegisterEnabled);
+      }
+    } catch {
+      // Abaikan gangguan jaringan sementara; pertahankan state SSR awal
+    }
+  }, []);
+
+  useEffect(() => {
+    const onChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ enabled?: boolean }>).detail;
+      if (typeof detail?.enabled === "boolean") {
+        setLoginRegisterOverride(detail.enabled);
+      }
+    };
+    const onRefresh = () => {
+      void syncLoginConfig();
+    };
+    const onPageShow = (ev: PageTransitionEvent) => {
+      if (ev.persisted) void syncLoginConfig();
+    };
+    window.addEventListener("silayaka:login-register-setting-changed", onChanged);
+    window.addEventListener("silayaka:refresh-login-config", onRefresh);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      window.removeEventListener("silayaka:login-register-setting-changed", onChanged);
+      window.removeEventListener("silayaka:refresh-login-config", onRefresh);
+      window.removeEventListener("pageshow", onPageShow);
+    };
+  }, [syncLoginConfig]);
+
+  useEffect(() => {
+    if (loginRegisterEnabled) return;
+    const tabMasuk = document.getElementById("tab-masuk");
+    const tabDaftar = document.getElementById("tab-daftar");
+    const paneLogin = document.getElementById("pane-login");
+    const paneRegister = document.getElementById("pane-register");
+    const subtitle = document.getElementById("authSubtitle");
+    const regErr = document.getElementById("registerError");
+    if (tabMasuk) tabMasuk.classList.add("active");
+    if (tabDaftar) tabDaftar.classList.remove("active");
+    if (paneLogin) paneLogin.classList.add("active");
+    if (paneRegister) paneRegister.classList.remove("active");
+    if (regErr) regErr.style.display = "none";
+    if (subtitle) {
+      subtitle.textContent = "Silakan masuk menggunakan NIP/NPPU/NUPK dan password Anda";
+    }
+  }, [loginRegisterEnabled]);
 
   return (
     <div id="loginScreen" style={initialAuthenticated ? { display: "none" } : undefined}>
@@ -186,7 +251,12 @@ export function LoginScreen({ logosHtml, initialAuthenticated = false }: LoginSc
               </p>
             </div>
 
-            <div className="auth-switch" data-auth-group="auth">
+            <div
+              className="auth-switch"
+              data-auth-group="auth"
+              hidden={!loginRegisterEnabled}
+              style={loginRegisterEnabled ? undefined : { display: "none" }}
+            >
               <button
                 type="button"
                 className="auth-switch-btn active"
@@ -200,6 +270,8 @@ export function LoginScreen({ logosHtml, initialAuthenticated = false }: LoginSc
                 className="auth-switch-btn"
                 data-auth-target="pane-register"
                 id="tab-daftar"
+                disabled={!loginRegisterEnabled}
+                hidden={!loginRegisterEnabled}
               >
                 DAFTAR AKUN
               </button>
@@ -381,7 +453,14 @@ export function LoginScreen({ logosHtml, initialAuthenticated = false }: LoginSc
             </div>
 
             {/* Pane Register */}
-            <div className="auth-pane" data-auth-group-pane="auth" id="pane-register">
+            <div
+              className="auth-pane"
+              data-auth-group-pane="auth"
+              id="pane-register"
+              hidden={!loginRegisterEnabled}
+              aria-hidden={!loginRegisterEnabled}
+              style={loginRegisterEnabled ? undefined : { display: "none" }}
+            >
               <div
                 className="helper-text"
                 style={{
@@ -409,6 +488,7 @@ export function LoginScreen({ logosHtml, initialAuthenticated = false }: LoginSc
                       id="regNama"
                       autoComplete="name"
                       required
+                      disabled={!loginRegisterEnabled}
                       placeholder="Masukkan nama lengkap beserta gelar"
                     />
                   </div>
@@ -424,6 +504,7 @@ export function LoginScreen({ logosHtml, initialAuthenticated = false }: LoginSc
                       id="regNip"
                       autoComplete="username"
                       required
+                      disabled={!loginRegisterEnabled}
                       placeholder="Masukkan NIP/NPPU/NUPK"
                     />
                   </div>
@@ -438,6 +519,7 @@ export function LoginScreen({ logosHtml, initialAuthenticated = false }: LoginSc
                       type="text"
                       id="regUnitKerja"
                       required
+                      disabled={!loginRegisterEnabled}
                       placeholder="cth. Fakultas Teknik"
                     />
                   </div>
@@ -449,6 +531,7 @@ export function LoginScreen({ logosHtml, initialAuthenticated = false }: LoginSc
                   type="submit"
                   id="registerSubmitBtn"
                   className="btn btn-primary"
+                  disabled={!loginRegisterEnabled}
                   style={{
                     width: "100%",
                     display: "flex",

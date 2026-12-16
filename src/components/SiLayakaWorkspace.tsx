@@ -34,6 +34,7 @@ interface SiLayakaWorkspaceProps {
   initialSession: InitialSilayakaSession | null;
   initialRoute: SilayakaRoute;
   requestedPath: string;
+  initialLoginRegisterEnabled?: boolean;
 }
 
 interface NextAuthBridgeApi {
@@ -256,6 +257,7 @@ export function SiLayakaWorkspace({
   initialSession,
   initialRoute,
   requestedPath,
+  initialLoginRegisterEnabled = true,
 }: SiLayakaWorkspaceProps) {
   const [activeRoute, setActiveRoute] = useState<SilayakaRoute>(initialRoute || DEFAULT_ROUTE);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
@@ -418,7 +420,11 @@ export function SiLayakaWorkspace({
       </div>
 
       {/* Native React/Next.js Login & Register Screen (hidden immediately on authenticated new tabs) */}
-      <LoginScreen logosHtml={logosHtml} initialAuthenticated={isInitiallyAuthenticated} />
+      <LoginScreen
+        logosHtml={logosHtml}
+        initialAuthenticated={isInitiallyAuthenticated}
+        initialLoginRegisterEnabled={initialLoginRegisterEnabled}
+      />
 
       {/* Native React/Next.js App Shell (Sidebar + Topbar + 11 Modular Domain View Slices) */}
       <div id="appShell" style={isInitiallyAuthenticated ? { display: "block" } : undefined}>

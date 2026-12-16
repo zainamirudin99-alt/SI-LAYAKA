@@ -729,3 +729,200 @@ body.theme-dark .slog-btn-danger {
   gap: 10px;
   margin-top: 18px;
 }
+
+/* Kontrol Pengaturan Daftar Akun pada Login (Submenu Aktivitas Sistem) */
+.slog-setting-card {
+  padding: 16px 20px;
+}
+
+.slog-setting-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 18px;
+}
+
+.slog-setting-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.slog-setting-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.slog-setting-icon.is-enabled {
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+}
+body.theme-dark .slog-setting-icon.is-enabled {
+  background: rgba(16, 185, 129, 0.2);
+  color: #34d399;
+}
+
+.slog-setting-icon.is-disabled {
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+}
+body.theme-dark .slog-setting-icon.is-disabled {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fbbf24;
+}
+
+.slog-setting-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.slog-setting-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.slog-setting-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--slog-heading);
+}
+
+.slog-setting-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.slog-setting-pill.is-enabled {
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+}
+body.theme-dark .slog-setting-pill.is-enabled {
+  background: rgba(16, 185, 129, 0.22);
+  color: #6ee7b7;
+}
+
+.slog-setting-pill.is-disabled {
+  background: rgba(220, 38, 38, 0.12);
+  color: #b91c1c;
+}
+body.theme-dark .slog-setting-pill.is-disabled {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+}
+
+.slog-setting-desc {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.slog-setting-meta {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.slog-setting-control {
+  flex-shrink: 0;
+}
+
+.slog-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 7px 13px 7px 9px;
+  border-radius: 12px;
+  border: 1px solid var(--slog-border-strong);
+  background: var(--slog-input-bg);
+  color: var(--slog-heading);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.slog-switch-btn:hover:not(:disabled) {
+  border-color: var(--slog-primary);
+  background: var(--slog-primary-soft);
+}
+
+.slog-switch-btn:focus-visible {
+  outline: none;
+  border-color: var(--slog-primary);
+  box-shadow: 0 0 0 3px var(--slog-ring);
+}
+
+.slog-switch-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.slog-switch-track {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  background: #94a3b8;
+  transition: background 0.18s ease;
+  flex-shrink: 0;
+}
+
+.slog-switch-btn.is-on .slog-switch-track {
+  background: #059669;
+}
+
+.slog-switch-btn.is-off .slog-switch-track {
+  background: #dc2626;
+}
+
+.slog-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.28);
+  transition: transform 0.18s ease;
+}
+
+.slog-switch-btn.is-on .slog-switch-thumb {
+  transform: translateX(16px);
+}
+
+.slog-switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .slog-setting-control {
+    width: 100%;
+  }
+  .slog-switch-btn {
+    width: 100%;
+    justify-content: space-between;
+  }
+}

@@ -8,6 +8,8 @@ import {
 } from "@/lib/routes";
 import { getServerSilayakaSession } from "@/server/auth-session";
 import { getGeneratedWorkspaceSlices } from "@/server/generated-slices";
+import { getKp4Supabase } from "@/lib/kp4/db";
+import { getLoginRegisterSetting } from "@/lib/auth-registration-setting";
 
 export function buildWorkspaceMetadata(pathname: string): Metadata {
   const matched = resolveRouteByPath(pathname);
@@ -27,7 +29,16 @@ export async function renderWorkspaceRoute(pathname: string) {
     notFound();
   }
 
-  const initialSession = await getServerSilayakaSession();
+  const [initialSession, loginRegisterSetting] = await Promise.all([
+    getServerSilayakaSession(),
+    (async () => {
+      try {
+        return await getLoginRegisterSetting(getKp4Supabase());
+      } catch {
+        return { enabled: true, updatedAt: null, updatedBy: null };
+      }
+    })(),
+  ]);
   const { route: effectiveRoute } = initialSession?.user
     ? resolveAuthorizedRoute(pathname, initialSession.user)
     : { route: matched ?? DEFAULT_ROUTE };
@@ -42,6 +53,7 @@ export async function renderWorkspaceRoute(pathname: string) {
       initialSession={initialSession}
       initialRoute={effectiveRoute}
       requestedPath={pathname}
+      initialLoginRegisterEnabled={loginRegisterSetting.enabled}
     />
   );
 }

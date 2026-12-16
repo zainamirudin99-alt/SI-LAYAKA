@@ -851,6 +851,36 @@ const KONTRAK_JENIS_USULAN_SETTING_KEYS = {
   baru: 'KONTRAK_JENIS_BARU_AKTIF'
 };
 
+const LOGIN_REGISTER_SETTING_KEY = 'LOGIN_REGISTER_ENABLED';
+
+function setLoginRegisterEnabledCache(enabled) {
+  MEMORY_SYSTEM_SETTINGS[LOGIN_REGISTER_SETTING_KEY] = enabled ? 'true' : 'false';
+}
+
+async function isLoginRegisterEnabled() {
+  try {
+    const db = getDb();
+    const { data: row, error } = await db
+      .from('system_settings')
+      .select('value')
+      .eq('key', LOGIN_REGISTER_SETTING_KEY)
+      .maybeSingle();
+    if (!error && row && row.value !== undefined && row.value !== null) {
+      MEMORY_SYSTEM_SETTINGS[LOGIN_REGISTER_SETTING_KEY] = String(row.value);
+      return parseBoolSetting(row.value, true);
+    }
+    if (!error && !row) {
+      if (MEMORY_SYSTEM_SETTINGS[LOGIN_REGISTER_SETTING_KEY] !== undefined) {
+        return parseBoolSetting(MEMORY_SYSTEM_SETTINGS[LOGIN_REGISTER_SETTING_KEY], true);
+      }
+      return true;
+    }
+  } catch (e) {
+    // Fallback ke cache memori / default true apabila tabel belum tersedia
+  }
+  return parseBoolSetting(MEMORY_SYSTEM_SETTINGS[LOGIN_REGISTER_SETTING_KEY], true);
+}
+
 function parseBoolSetting(raw, defaultVal = true) {
   if (raw === undefined || raw === null || raw === '') return defaultVal;
   if (typeof raw === 'boolean') return raw;
@@ -8502,6 +8532,14 @@ const methods = {
   },
 
   async register(args) {
+    const registerEnabled = await isLoginRegisterEnabled();
+    if (!registerEnabled) {
+      return {
+        success: false,
+        statusCode: 403,
+        message: 'Pendaftaran akun baru pada halaman login sedang dinonaktifkan oleh Super Admin. Silakan hubungi Administrator DOSDM apabila NIP/NPPU/NUPK Anda belum terdaftar.'
+      };
+    }
     const [nama, nipInput, unitKerja] = extractArgs(args);
     const namaTrim=String(nama||'').trim(),nipTrim=String(nipInput||'').trim(),unitTrim=String(unitKerja||'').trim();
     if (!namaTrim||!nipTrim||!unitTrim) return {success:false,message:'Nama, NIP, dan Unit Kerja wajib diisi.'};
@@ -21794,6 +21832,9 @@ module.exports._internals = {
   getStoredUserPassword,
   saveUserPasswordHash,
   resetUserPasswordToDefault,
+  LOGIN_REGISTER_SETTING_KEY,
+  isLoginRegisterEnabled,
+  setLoginRegisterEnabledCache,
   gantiPasswordProfil: (token, oldPass, newPass) => methods.gantiPasswordProfil([token, oldPass, newPass]),
   signToken,
   verifyToken,

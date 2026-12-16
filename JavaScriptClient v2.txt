@@ -439,6 +439,9 @@ function resetLocalAuthState_() {
   if (appEl) appEl.style.display = 'none';
   if (loginEl) loginEl.style.display = 'flex';
   if (formEl) formEl.reset();
+  try {
+    window.dispatchEvent(new CustomEvent('silayaka:refresh-login-config'));
+  } catch (_) {}
 }
 
 async function fetchNextAuthBridgeSession_() {
@@ -628,6 +631,10 @@ function bindAuthSwitch() {
   const subtitle = document.getElementById('authSubtitle');
   buttons.forEach(btn => {
     btn.addEventListener('click', () => {
+      if (btn.disabled || btn.hidden) return;
+      const targetPane = document.getElementById(btn.dataset.authTarget);
+      if (targetPane && targetPane.hidden) return;
+
       buttons.forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
 
@@ -635,20 +642,27 @@ function bindAuthSwitch() {
         pane.classList.toggle('active', pane.id === btn.dataset.authTarget);
       });
 
-      document.getElementById('loginError').style.display = 'none';
-      document.getElementById('registerError').style.display = 'none';
+      const loginErr = document.getElementById('loginError');
+      const regErr = document.getElementById('registerError');
+      if (loginErr) loginErr.style.display = 'none';
+      if (regErr) regErr.style.display = 'none';
 
-      subtitle.textContent = btn.dataset.authTarget === 'pane-register'
-        ? 'Daftar menggunakan Nama, NIP/NPPU/NUPK, dan Unit Kerja Anda'
-        : 'Silakan masuk menggunakan NIP/NPPU/NUPK dan password Anda';
+      if (subtitle) {
+        subtitle.textContent = btn.dataset.authTarget === 'pane-register'
+          ? 'Daftar menggunakan Nama, NIP/NPPU/NUPK, dan Unit Kerja Anda'
+          : 'Silakan masuk menggunakan NIP/NPPU/NUPK dan password Anda';
+      }
     });
   });
 }
 
 function bindRegisterForm() {
   const form = document.getElementById('registerForm');
+  if (!form) return;
   form.addEventListener('submit', (e) => {
     e.preventDefault();
+    const paneReg = document.getElementById('pane-register');
+    if (paneReg && paneReg.hidden) return;
     const nama = document.getElementById('regNama').value.trim();
     const nip = document.getElementById('regNip').value.trim();
     const unitKerja = document.getElementById('regUnitKerja').value.trim();
