@@ -13642,83 +13642,94 @@ function openKontrakResultModal(res) {
   // 2. Akun Admin & Super Admin: Sesuai format template (Google Docs atau DOCX Word)
   if (!isAdmin || res.outputType === 'pdf') {
     const pdfLink = fileUrl;
-    linksHtml = `<a class="btn btn-primary" style="text-decoration:none; padding:12px 24px; font-weight:700; font-size:14px; border-radius:8px; display:inline-flex; align-items:center; gap:8px; box-shadow:0 4px 12px rgba(37,99,235,0.25);" href="${pdfLink}" target="_blank" rel="noopener" download="${escapeHtml(downloadFileName)}">📥 Unduh / Buka Dokumen PDF (${escapeHtml(downloadFileName)})</a>`;
+    linksHtml = `<a class="btn btn-primary kontrak-result-cta" href="${pdfLink}" target="_blank" rel="noopener" download="${escapeHtml(downloadFileName)}">📥 Unduh / Buka Dokumen PDF (${escapeHtml(downloadFileName)})</a>`;
   } else if (res.isDocx || res.outputType === 'docx') {
     const docxLink = fileUrl;
-    linksHtml = `<a class="btn btn-primary" style="text-decoration:none; padding:12px 24px; font-weight:700; font-size:14px; border-radius:8px; display:inline-flex; align-items:center; gap:8px; box-shadow:0 4px 12px rgba(37,99,235,0.25);" href="${docxLink}" download="${escapeHtml(downloadFileName)}">📥 Unduh Dokumen MS Word (.docx) (${escapeHtml(downloadFileName)})</a>`;
+    linksHtml = `<a class="btn btn-primary kontrak-result-cta" href="${docxLink}" download="${escapeHtml(downloadFileName)}">📥 Unduh Dokumen MS Word (.docx) (${escapeHtml(downloadFileName)})</a>`;
   } else {
     const gdocsLink = fileUrl;
-    linksHtml = `<a class="btn btn-primary" style="text-decoration:none; padding:12px 24px; font-weight:700; font-size:14px; border-radius:8px; display:inline-flex; align-items:center; gap:8px; box-shadow:0 4px 12px rgba(37,99,235,0.25);" href="${gdocsLink}" target="_blank" rel="noopener">📄 Buka File Google Docs (${escapeHtml(downloadFileName)}) ↗</a>`;
+    linksHtml = `<a class="btn btn-primary kontrak-result-cta" href="${gdocsLink}" target="_blank" rel="noopener">📄 Buka File Google Docs (${escapeHtml(downloadFileName)}) ↗</a>`;
   }
 
   document.getElementById('modalBody').innerHTML = `
-    <div style="padding:16px 20px;">
-      <div style="text-align:center; margin-bottom:18px;">
-        <div style="font-size:32px; margin-bottom:6px;">🎉</div>
-        <p style="margin:0 0 14px; font-size:15px; font-weight:600; color:var(--text, #1e293b);">
+    <div class="kontrak-result-modal-wrap">
+      <div class="kontrak-result-hero">
+        <div class="kontrak-result-hero-icon" aria-hidden="true">🎉</div>
+        <p class="kontrak-result-hero-title">
           Dokumen Perjanjian Kerja berhasil dibuat dan tersimpan.
         </p>
-        <div style="display:flex; justify-content:center; margin-bottom:6px;">
+        <div class="kontrak-result-cta-wrap">
           ${linksHtml}
         </div>
       </div>
 
       <!-- KETERANGAN PENCETAKAN & RANGKAP DOKUMEN -->
-      <div style="background:var(--surface-alt, #f8fafc); border:1px solid var(--border, #e2e8f0); border-radius:12px; padding:16px 18px; margin-top:14px; text-align:left;">
-        <div style="display:flex; align-items:center; gap:8px; margin-bottom:12px; border-bottom:1px solid var(--border, #e2e8f0); padding-bottom:8px;">
-          <span style="font-size:18px;">📋</span>
-          <span style="font-weight:700; font-size:14.5px; color:var(--text, #1e293b);">Petunjuk Pencetakan &amp; Penandatanganan Dokumen</span>
+      <div class="kontrak-print-guide">
+        <div class="kontrak-print-guide-header">
+          <span aria-hidden="true" style="font-size:18px;">📋</span>
+          <span>Petunjuk Pencetakan &amp; Penandatanganan Dokumen</span>
         </div>
 
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:14px;">
-          <div style="background:var(--surface, #ffffff); border:1px solid var(--border, #e2e8f0); border-radius:8px; padding:10px 14px; display:flex; align-items:center; gap:10px;">
-            <span style="font-size:22px;">🖨️</span>
+        <div class="kontrak-print-summary-grid">
+          <div class="kontrak-print-summary-tile">
+            <span aria-hidden="true" style="font-size:22px;">🖨️</span>
             <div>
-              <div style="font-size:11px; color:var(--text-muted, #64748b); font-weight:600; text-transform:uppercase; letter-spacing:0.5px;">Ukuran Kertas</div>
-              <div style="font-size:13.5px; font-weight:700; color:var(--text, #0f172a);">Folio / F4</div>
+              <div class="kontrak-print-summary-label">Ukuran Kertas</div>
+              <div class="kontrak-print-summary-val">Folio / F4</div>
             </div>
           </div>
-          <div style="background:var(--surface, #ffffff); border:1px solid var(--border, #e2e8f0); border-radius:8px; padding:10px 14px; display:flex; align-items:center; gap:10px;">
-            <span style="font-size:22px;">📑</span>
+          <div class="kontrak-print-summary-tile">
+            <span aria-hidden="true" style="font-size:22px;">📑</span>
             <div>
-              <div style="font-size:11px; color:var(--text-muted, #64748b); font-weight:600; text-transform:uppercase; letter-spacing:0.5px;">Jumlah Salinan</div>
-              <div style="font-size:13.5px; font-weight:700; color:var(--text, #0f172a);">Dicetak 3 (Tiga) Rangkap</div>
+              <div class="kontrak-print-summary-label">Jumlah Salinan</div>
+              <div class="kontrak-print-summary-val">Perjanjian Kerja: 3 (Tiga) Rangkap</div>
+              <div class="kontrak-print-summary-sub">Surat Pernyataan: Hanya 1x (1 Rangkap)</div>
             </div>
           </div>
         </div>
 
-        <div style="font-size:13px; font-weight:700; color:var(--text, #334155); margin-bottom:8px; display:flex; align-items:center; gap:6px;">
-          <span>✍️</span> Ketentuan Pembubuhan Meterai &amp; Tanda Tangan:
+        <div class="kontrak-print-section-title">
+          <span aria-hidden="true">✍️</span> Ketentuan Pembubuhan Meterai &amp; Tanda Tangan:
         </div>
 
-        <div style="display:flex; flex-direction:column; gap:8px;">
+        <div class="kontrak-print-rule-list">
           <!-- Rangkap 1 -->
-          <div style="background:var(--surface, #ffffff); border:1px solid var(--border, #cbd5e1); border-left:4px solid #2563eb; border-radius:6px; padding:10px 14px; font-size:13px; line-height:1.5;">
-            <div style="margin-bottom:2px;">
-              <span style="background:#dbeafe; color:#1d4ed8; font-weight:700; font-size:11px; padding:2px 8px; border-radius:4px; text-transform:uppercase; letter-spacing:0.3px;">Dokumen Rangkap ke-1</span>
+          <div class="kontrak-print-rule-card kontrak-print-rule--blue">
+            <div>
+              <span class="kontrak-print-badge kontrak-print-badge--blue">Dokumen Rangkap ke-1</span>
             </div>
-            <div style="color:var(--text, #334155); margin-top:4px;">
+            <div class="kontrak-print-rule-text">
               Bubuhkan <strong>Meterai (Rp 10.000)</strong> pada kolom tanda tangan <strong>Pihak Kesatu</strong>.
             </div>
           </div>
 
           <!-- Rangkap 2 -->
-          <div style="background:var(--surface, #ffffff); border:1px solid var(--border, #cbd5e1); border-left:4px solid #16a34a; border-radius:6px; padding:10px 14px; font-size:13px; line-height:1.5;">
-            <div style="margin-bottom:2px;">
-              <span style="background:#dcfce7; color:#15803d; font-weight:700; font-size:11px; padding:2px 8px; border-radius:4px; text-transform:uppercase; letter-spacing:0.3px;">Dokumen Rangkap ke-2</span>
+          <div class="kontrak-print-rule-card kontrak-print-rule--green">
+            <div>
+              <span class="kontrak-print-badge kontrak-print-badge--green">Dokumen Rangkap ke-2</span>
             </div>
-            <div style="color:var(--text, #334155); margin-top:4px;">
+            <div class="kontrak-print-rule-text">
               Bubuhkan <strong>Meterai (Rp 10.000)</strong> pada kolom tanda tangan <strong>Pihak Kedua</strong> lalu ditandatangani.
             </div>
           </div>
 
           <!-- Rangkap 3 -->
-          <div style="background:var(--surface, #ffffff); border:1px solid var(--border, #cbd5e1); border-left:4px solid #64748b; border-radius:6px; padding:10px 14px; font-size:13px; line-height:1.5;">
-            <div style="margin-bottom:2px;">
-              <span style="background:#f1f5f9; color:#475569; font-weight:700; font-size:11px; padding:2px 8px; border-radius:4px; text-transform:uppercase; letter-spacing:0.3px;">Dokumen Rangkap ke-3</span>
+          <div class="kontrak-print-rule-card kontrak-print-rule--slate">
+            <div>
+              <span class="kontrak-print-badge kontrak-print-badge--slate">Dokumen Rangkap ke-3</span>
             </div>
-            <div style="color:var(--text, #334155); margin-top:4px;">
+            <div class="kontrak-print-rule-text">
               <strong>Tidak perlu diberi Meterai</strong>, langsung ditandatangani Saudara sebagai <strong>Pihak Kedua</strong>.
+            </div>
+          </div>
+
+          <!-- Surat Pernyataan -->
+          <div class="kontrak-print-rule-card kontrak-print-rule--amber">
+            <div>
+              <span class="kontrak-print-badge kontrak-print-badge--amber">Surat Pernyataan &bull; Cetak 1x</span>
+            </div>
+            <div class="kontrak-print-rule-text">
+              Untuk <strong>Surat Pernyataan</strong> hanya dicetak <strong>1x (1 Rangkap)</strong>, lalu <strong>ditandatangani</strong> dan diberi <strong>Meterai (Rp 10.000)</strong>.
             </div>
           </div>
         </div>
