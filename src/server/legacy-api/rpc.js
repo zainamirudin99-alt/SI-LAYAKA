@@ -962,6 +962,7 @@ function isJenisUsulanKontrakDiizinkan(jenisUsulan, settings) {
 }
 
 const ATASAN_SPLIT_MODE_SETTING_KEY = 'ATASAN_SPLIT_SOURCE_MODE';
+const ATASAN_DOSEN_UNIT_OVERRIDE_SETTING_KEY = 'KONTRAK_ATASAN_DOSEN_UNIT_OVERRIDE';
 const INVALID_ORG_PLACEHOLDERS = new Set(['-', '--', '---', 'n/a', 'n a', 'na', 'null', 'undefined', 'tidak ada', 'belum diisi', 'kosong']);
 
 function normalizeOrgKey(raw) {
@@ -1331,7 +1332,7 @@ function doesRowMatchOrgContext(row, empCtx, isDosen, opts = {}) {
 function formatMasterAtasanResult(row, empCtx, jabatanLevel, isDosen) {
   const nip = cleanNipKey(row.nip);
   const nama = String(row.nama_lengkap || row.nama || nip).trim();
-  const orgLabel = String((isDosen ? row.prodi : (row.unit_kerja || row.prodi)) || row.unit_es_iii || empCtx.orgName || empCtx.unitEsIii || '').trim();
+  const orgLabel = String((isDosen ? row.prodi : (row.unit_kerja || row.prodi)) || row.unit_es_iii || empCtx.orgName || empCtx.unitEsIii || (isDosen ? (empCtx.unitEsIi || row.unit_es_ii) : '') || '').trim();
   return {
     nip,
     nama_lengkap: nama,
@@ -1547,8 +1548,164 @@ async function getAtasanSplitSourceMode(db, opts = {}) {
   return mode;
 }
 
+function parseAtasanDosenUnitOverrideRules(rawVal) {
+  if (!rawVal) return [];
+  let parsed = rawVal;
+  if (typeof rawVal === 'string') {
+    const trimmed = rawVal.trim();
+    if (!trimmed) return [];
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (_) {
+      return [];
+    }
+  }
+  const items = Array.isArray(parsed) ? parsed : (parsed && typeof parsed === 'object' ? [parsed] : []);
+  const out = [];
+  for (const item of items) {
+    if (!item || typeof item !== 'object' || item.aktif === false) continue;
+    const jenisPeg = String(item.jenis_pegawai || '').trim().toLowerCase();
+    // Pengaman ketat: override ini HANYA boleh berlaku untuk jenis pegawai Dosen (tidak pernah Tendik)
+    if (jenisPeg !== 'dosen') continue;
+    const unitEsIiNorm = normalizeOrgKey(item.unit_es_ii || '');
+    if (!unitEsIiNorm) continue;
+    const atasanNip = cleanNipKey(item.atasan_nip || '');
+    const rawPatterns = Array.isArray(item.atasan_role_patterns)
+      ? item.atasan_role_patterns
+      : (typeof item.atasan_role_pattern === 'string' && item.atasan_role_pattern.trim() ? [item.atasan_role_pattern] : []);
+    const rolePatterns = Array.from(new Set(rawPatterns.map(p => normalizeOrgKey(p)).filter(Boolean)));
+    if (!atasanNip && rolePatterns.length === 0) continue;
+    out.push({
+      unitEsIi: String(item.unit_es_ii || '').trim(),
+      unitEsIiNorm,
+      atasanNip,
+      rolePatterns
+    });
+  }
+  return out;
+}
+
+function hasNormalizedTokenPhrase(normText, normPhrase) {
+  if (!normText || !normPhrase) return false;
+  const escaped = normPhrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|\\s)${escaped}(?:$|\\s)`).test(normText);
+}
+
+function matchAtasanDosenUnitOverrideRow(rows, rule, empCtx) {
+  if (!rule || !empCtx || empCtx.isDosen !== true || !empCtx.unitEsIiNorm) return null;
+  if (empCtx.unitEsIiNorm !== rule.unitEsIiNorm) return null;
+
+  const byNip = new Map();
+  for (const row of (Array.isArray(rows) ? rows : [])) {
+    if (!row || row.aktif === false) continue;
+    const nip = cleanNipKey(row.nip);
+    if (!nip) continue;
+    // Tetap tolak Supervisor/Manajer untuk Dosen
+    const tendikRole = classifyTendikAtasanRole(row.jabatan, row.detail_tutam);
+    if (tendikRole === 'SUPERVISOR' || tendikRole === 'MANAJER') continue;
+
+    const rowEs2Norm = normalizeOrgKey(row.unit_es_ii_norm || row.unit_es_ii || '');
+    const roleText = normalizeOrgKey(`${row.jabatan || ''} ${row.detail_tutam || ''} ${row.tutam_key || ''}`);
+
+    // Isolasi ketat unit_es_ii: tidak pernah menyeberang ke fakultas/unit lain
+    if (rowEs2Norm && rowEs2Norm !== rule.unitEsIiNorm) continue;
+
+    if (rule.atasanNip) {
+      if (nip !== rule.atasanNip) continue;
+    } else {
+      const sameUnit = rowEs2Norm === rule.unitEsIiNorm || hasNormalizedTokenPhrase(roleText, rule.unitEsIiNorm);
+      if (!sameUnit) continue;
+      const matchedPattern = rule.rolePatterns.some(pat => hasNormalizedTokenPhrase(roleText, pat));
+      if (!matchedPattern) continue;
+    }
+
+    if (!byNip.has(nip)) byNip.set(nip, row);
+  }
+
+  const unique = Array.from(byNip.values());
+  const unitLabel = empCtx.orgName || empCtx.unitEsIi || rule.unitEsIi;
+  if (unique.length === 1) {
+    return {
+      success: true,
+      ambiguous: false,
+      not_found: false,
+      source: 'atasan_langsung',
+      matched_by: 'unit_es_ii_dosen_override',
+      jabatan_level: 'PEJABAT_TUTAM',
+      prodi: unitLabel,
+      unit_es_iv: unitLabel,
+      unit_kerja: '',
+      atasan: formatMasterAtasanResult(unique[0], empCtx, 'PEJABAT_TUTAM', true)
+    };
+  }
+  if (unique.length > 1) {
+    return {
+      success: false,
+      ambiguous: true,
+      multiple: true,
+      not_found: false,
+      source: 'atasan_langsung',
+      matched_by: 'unit_es_ii_dosen_override',
+      reason: 'AMBIGUOUS_UNIT_OVERRIDE',
+      prodi: unitLabel,
+      unit_es_iv: unitLabel,
+      unit_kerja: '',
+      candidates: unique.map(r => formatMasterAtasanResult(r, empCtx, 'PEJABAT_TUTAM', true)),
+      message: `Terdeteksi lebih dari satu pejabat yang cocok (${unique.length} kandidat) untuk aturan Atasan Langsung Dosen pada "${rule.unitEsIi}". Hubungi Administrator Kepegawaian untuk verifikasi.`
+    };
+  }
+  return null;
+}
+
+async function getAtasanDosenUnitOverrideRules(db, opts = {}) {
+  if (!opts.skipCache) {
+    const cached = getCachedRef('atasan_dosen_unit_override_rules');
+    if (cached) return cached;
+  }
+  let rules = [];
+  try {
+    if (db && typeof db.from === 'function') {
+      const { data } = await db.from('system_settings')
+        .select('value')
+        .eq('key', ATASAN_DOSEN_UNIT_OVERRIDE_SETTING_KEY)
+        .maybeSingle();
+      if (data && data.value) {
+        rules = parseAtasanDosenUnitOverrideRules(data.value);
+      }
+    }
+  } catch (_) {}
+  if (!opts.skipCache) {
+    setCachedRef('atasan_dosen_unit_override_rules', rules, 30 * 1000);
+  }
+  return rules;
+}
+
+async function resolveAtasanDosenUnitOverride(db, empCtx, opts = {}) {
+  if (!empCtx || empCtx.isDosen !== true || !empCtx.unitEsIiNorm) return null;
+  const rules = await getAtasanDosenUnitOverrideRules(db, opts);
+  const matchedRule = rules.find(r => r.unitEsIiNorm === empCtx.unitEsIiNorm);
+  if (!matchedRule) return null;
+
+  let allRows = (!opts.skipCache) ? getCachedRef('atasan_langsung_all_rows') : null;
+  if (!allRows) {
+    try {
+      allRows = await fetchAllAtasanLangsungRows(db);
+      if (!opts.skipCache) {
+        setCachedRef('atasan_langsung_all_rows', allRows, 60 * 1000);
+      }
+    } catch (err) {
+      if (!isMissingRelationError(err)) {
+        console.warn('[resolveAtasanDosenUnitOverride] Error querying atasan_langsung:', err.message);
+      }
+      return null;
+    }
+  }
+  return matchAtasanDosenUnitOverrideRow(allRows, matchedRule, empCtx);
+}
+
 function clearAtasanSplitCaches() {
   invalidateCachedRef('atasan_split_source_mode');
+  invalidateCachedRef('atasan_dosen_unit_override_rules');
   invalidateCachedRef('atasan_tendik:');
   invalidateCachedRef('atasan_dosen:');
   invalidateCachedRef('atasan_dosen_active_rows');
@@ -1934,12 +2091,11 @@ async function resolveAtasanTendik(db, empOrUnit, opts = {}) {
 
 async function resolveAtasanDosen(db, empOrProdi, opts = {}) {
   const empCtx = extractEmployeeOrgContext(empOrProdi, { isDosen: true });
-  if (!empCtx.orgNorm && !empCtx.orgKodeNorm && !empCtx.unitEsIiiNorm) {
-    return resolveAtasanDosenFromRows([], empCtx);
-  }
-
   const mode = opts.forceMode || await getAtasanSplitSourceMode(db, opts);
   if (mode === 'legacy') {
+    if (!empCtx.orgNorm && !empCtx.orgKodeNorm && !empCtx.unitEsIiiNorm) {
+      return resolveAtasanDosenFromRows([], empCtx);
+    }
     return {
       success: false,
       not_found: true,
@@ -1954,6 +2110,21 @@ async function resolveAtasanDosen(db, empOrProdi, opts = {}) {
   if (!opts.skipCache) {
     const cached = getCachedRef(cacheKey);
     if (cached) return cached;
+  }
+
+  // Override berbasis system_settings khusus unit_es_ii + jenis pegawai Dosen (mis. FK Dosen -> Wakil Dekan II FK)
+  if (empCtx.unitEsIiNorm && opts.disableUnitOverride !== true) {
+    const unitOverride = await resolveAtasanDosenUnitOverride(db, empCtx, opts);
+    if (unitOverride && (unitOverride.success || unitOverride.ambiguous)) {
+      if (unitOverride.success && !opts.skipCache) {
+        setCachedRef(cacheKey, unitOverride, 60 * 1000);
+      }
+      return unitOverride;
+    }
+  }
+
+  if (!empCtx.orgNorm && !empCtx.orgKodeNorm && !empCtx.unitEsIiiNorm) {
+    return resolveAtasanDosenFromRows([], empCtx);
   }
 
   let rows = [];
@@ -22467,6 +22638,9 @@ module.exports._internals = {
   parseCanonicalProdiInfo,
   matchProdiCanonicalTier,
   getDosenRowProdiMatchTier,
+  parseAtasanDosenUnitOverrideRules,
+  matchAtasanDosenUnitOverrideRow,
+  resolveAtasanDosenUnitOverride,
   extractEmployeeOrgContext,
   doesRowMatchOrgContext,
   resolveAtasanTendikFromRows,
