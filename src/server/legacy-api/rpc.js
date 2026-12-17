@@ -1018,16 +1018,107 @@ function classifyDosenAtasanRole(jabatan, detailTutam = '', explicitLevel = '') 
     .replace(/_/g, ' ')
     .toLowerCase()
     .trim();
+  const lvl = String(explicitLevel || '').trim().toUpperCase();
   if (combined) {
     if (/\bsupervisor\b|\bmanajer\b|\bmanager\b/.test(combined)) return null;
-    if (/\bketua\s+program\s+studi\b|\bketua\s+prodi\b|\bkaprodi\b|\bkps\b/.test(combined)) {
+    if (/\b(?:wakil\s+(?:ketua|koordinator|kaprodi|koprodi)|sekretaris|anggota)\b/.test(combined)) return null;
+    if (/\b(?:ketua|ka\.?|koordinator)\s+(?:program|progam|prog\.?)\s*studi\b|\b(?:ketua|ka\.?|koordinator)\s+(?:prodi|progdi|ps)\b|\b(?:kaprodi|koprodi|kps)\b/.test(combined)) {
+      return 'KETUA_PRODI';
+    }
+    const withoutAcademicRank = combined.replace(/\blektor\s+kepala\b/g, '').trim();
+    if (
+      lvl === 'KETUA_PRODI' &&
+      !/\b(?:dekan|wakil|rektor|direktur|kepala|ketua|koordinator|subkoordinator|manajer|manager|supervisor|sekretaris|bendahara)\b/.test(withoutAcademicRank)
+    ) {
       return 'KETUA_PRODI';
     }
     return null;
   }
-  const lvl = String(explicitLevel || '').trim().toUpperCase();
   if (lvl === 'KETUA_PRODI') return 'KETUA_PRODI';
   return null;
+}
+
+const PRODI_DEGREE_RULES = [
+  { key: 'sp2', re: /\b(?:program\s+)?(?:sub\s*spesialis|spesialis\s*2|sp\s*2)\b/g },
+  { key: 'sp1', re: /\b(?:program\s+)?(?:spesialis\s*1|sp\s*1|spesialis|ppds)\b/g },
+  { key: 'profesi', re: /\b(?:program\s+)?(?:pendidikan\s+)?profesi\b/g },
+  { key: 'd4', re: /\b(?:program\s+)?(?:sarjana\s+terapan|diploma\s+(?:iv|4|empat)|d\s*iv|d\s*4|s\s*tr)\b/g },
+  { key: 'd3', re: /\b(?:program\s+)?(?:diploma\s+(?:iii|3|tiga)|d\s*iii|d\s*3)\b/g },
+  { key: 'd2', re: /\b(?:program\s+)?(?:diploma\s+(?:ii|2|dua)|d\s*ii|d\s*2)\b/g },
+  { key: 'd1', re: /\b(?:program\s+)?(?:diploma\s+(?:i|1|satu)|d\s*i|d\s*1)\b/g },
+  { key: 's3', re: /\b(?:program\s+)?(?:jenjang\s+)?(?:doktor|doktoral|strata\s*(?:iii|3|tiga)|s\s*3)\b/g },
+  { key: 's2', re: /\b(?:program\s+)?(?:jenjang\s+)?(?:magister|strata\s*(?:ii|2|dua)|s\s*2)\b/g },
+  { key: 's1', re: /\b(?:program\s+)?(?:jenjang\s+)?(?:sarjana|strata\s*(?:i|1|satu)|s\s*1)\b/g }
+];
+
+function parseCanonicalProdiInfo(rawStr, unitEs2Norm = '') {
+  let norm = normalizeOrgKey(rawStr);
+  if (!norm) {
+    return { rawNorm: '', degree: '', core: '', coreNoIlmu: '', canonical: '', canonicalNoIlmu: '' };
+  }
+  const rawNorm = norm;
+  const es2Norm = normalizeOrgKey(unitEs2Norm);
+  if (es2Norm && norm.endsWith(' ' + es2Norm)) {
+    const trimmedEs2 = norm.slice(0, -(es2Norm.length + 1)).trim();
+    if (trimmedEs2.length >= 3) norm = trimmedEs2;
+  }
+
+  let degree = '';
+  let remainder = norm;
+  for (const rule of PRODI_DEGREE_RULES) {
+    rule.re.lastIndex = 0;
+    if (rule.re.test(remainder)) {
+      degree = rule.key;
+      rule.re.lastIndex = 0;
+      remainder = remainder.replace(rule.re, ' ').replace(/\s+/g, ' ').trim();
+      break;
+    }
+  }
+
+  let prev = '';
+  while (remainder && remainder !== prev) {
+    prev = remainder;
+    const next = remainder
+      .replace(/^(?:program\s+studi|prodi|progdi|prog\s+studi|jurusan|departemen|program|jenjang)\s+/, '')
+      .replace(/\s+(?:program|jenjang)$/, '')
+      .trim();
+    if (next && (next.length >= 4 || (degree && next.length >= 2))) {
+      remainder = next;
+    }
+  }
+
+  const core = remainder || norm;
+  const coreNoIlmu = (core.startsWith('ilmu ') && core.slice(5).trim().length >= 4)
+    ? core.slice(5).trim()
+    : core;
+  const canonical = degree ? `${degree} ${core}`.trim() : core;
+  const canonicalNoIlmu = degree ? `${degree} ${coreNoIlmu}`.trim() : coreNoIlmu;
+
+  return { rawNorm, degree, core, coreNoIlmu, canonical, canonicalNoIlmu };
+}
+
+function matchProdiCanonicalTier(empProdiRaw, candidateProdiRaw, unitEs2Norm = '') {
+  const empNorm = normalizeOrgKey(empProdiRaw);
+  const candNorm = normalizeOrgKey(candidateProdiRaw);
+  if (!empNorm || !candNorm) return 0;
+  if (empNorm === candNorm) return 1;
+
+  const a = parseCanonicalProdiInfo(empNorm, unitEs2Norm);
+  const b = parseCanonicalProdiInfo(candNorm, unitEs2Norm);
+  if (!a.core || !b.core) return 0;
+
+  // Tier 1: derajat sama + inti nama prodi sama persis (mis. "S1 - Hukum" <-> "Program Studi Hukum Program Sarjana" / "Hukum (S1)")
+  if (a.canonical && b.canonical && a.canonical === b.canonical) return 1;
+
+  // Tier 2: derajat sama + alias nomenklatur "Ilmu ..." (mis. "S1 - Hukum" <-> "S1 Ilmu Hukum" / "Program Studi Ilmu Hukum Program Sarjana")
+  if (a.degree === b.degree && a.coreNoIlmu && a.coreNoIlmu === b.coreNoIlmu) return 2;
+
+  // Tier 3: salah satu sisi tanpa label jenjang sedangkan sisi lain S1 (umum di master Prodi S1, tidak pernah bocor ke S2/S3)
+  if (((a.degree === 's1' && !b.degree) || (!a.degree && b.degree === 's1')) && a.coreNoIlmu && a.coreNoIlmu === b.coreNoIlmu) {
+    return 3;
+  }
+
+  return 0;
 }
 
 function extractEmployeeOrgContext(empOrUnit, opts = {}) {
@@ -1137,7 +1228,7 @@ function extractTutamUnitCandidates(detailTutam, empEs2Norm = '', rowJabatan = '
     if (stripped.length >= 4) set.add(stripped);
   };
 
-  const m = tutamNorm.match(/^(?:(?:plt|pjs|plh)\s+)?(?:supervisor|manajer|manager|ketua|kaprodi|kps|kepala|koordinator|subkoordinator|sub\s+koordinator|direktur)\s+(.+)$/);
+  const m = tutamNorm.match(/^(?:(?:plt|pjs|plh|pj)\s+)?(?:supervisor|manajer|manager|(?:ketua|ka|koordinator)\s+(?:program|progam|prog)\s+studi|(?:ketua|ka|koordinator)\s+(?:prodi|progdi|ps)|ketua|kaprodi|koprodi|kps|kepala|koordinator|subkoordinator|sub\s+koordinator|direktur)\s+(.+)$/);
   if (m) {
     const rem = m[1].replace(/^(?:pada|di|urusan)\s+/, '').trim();
     if (rem) {
@@ -1169,12 +1260,57 @@ function doesTutamMatchTargetUnit(detailTutam, targetNorm, empEs2Norm = '', rowJ
   return candidates.some((cand) => cand === targetNorm || (targetStripped.length >= 4 && cand === targetStripped));
 }
 
+function getDosenRowProdiMatchTier(row, empCtx) {
+  if (!row || !empCtx || row.aktif === false) return 0;
+  const rowKode = String(row.prodi_kode || '').trim();
+  const rowKodeNorm = normalizeOrgKey(rowKode);
+  const rowUnitEsIiNorm = normalizeOrgKey(row.unit_es_ii_norm || row.unit_es_ii || '');
+
+  if (empCtx.unitEsIiNorm && rowUnitEsIiNorm && empCtx.unitEsIiNorm !== rowUnitEsIiNorm) {
+    return 0;
+  }
+  if (empCtx.orgKodeNorm && rowKodeNorm) {
+    return empCtx.orgKodeNorm === rowKodeNorm ? 1 : 0;
+  }
+  if (!empCtx.orgNorm) return 0;
+
+  let bestTier = 0;
+  const considerTier = (t) => {
+    if (t > 0 && (bestTier === 0 || t < bestTier)) bestTier = t;
+  };
+
+  const rowOrgRaw = String(row.prodi || row.unit_es_iv || row.subbagian || '').trim();
+  const rowOrgNorm = normalizeOrgKey(row.prodi_norm || rowOrgRaw);
+  if (rowOrgNorm) {
+    considerTier(matchProdiCanonicalTier(empCtx.orgNorm, rowOrgNorm, empCtx.unitEsIiNorm));
+  }
+  if (rowOrgRaw && normalizeOrgKey(rowOrgRaw) !== rowOrgNorm) {
+    considerTier(matchProdiCanonicalTier(empCtx.orgNorm, rowOrgRaw, empCtx.unitEsIiNorm));
+  }
+
+  const tutamText = String(row.detail_tutam || row.jabatan || '').trim();
+  if (tutamText && (!rowOrgNorm || bestTier === 0)) {
+    const tutamCandidates = extractTutamUnitCandidates(tutamText, empCtx.unitEsIiNorm, row.jabatan);
+    for (const cand of tutamCandidates) {
+      considerTier(matchProdiCanonicalTier(empCtx.orgNorm, cand, empCtx.unitEsIiNorm));
+    }
+  }
+
+  return bestTier;
+}
+
 function doesRowMatchOrgContext(row, empCtx, isDosen, opts = {}) {
   if (!row || row.aktif === false) return false;
-  const rowKode = String(isDosen ? (row.prodi_kode || '') : (row.unit_kode || '')).trim();
+  if (isDosen) {
+    const tier = getDosenRowProdiMatchTier(row, empCtx);
+    const maxTier = Number(opts && opts.maxTier) || 3;
+    return tier > 0 && tier <= maxTier;
+  }
+
+  const rowKode = String(row.unit_kode || '').trim();
   const rowKodeNorm = normalizeOrgKey(rowKode);
-  const rowOrgRaw = isDosen ? (row.prodi || '') : (row.unit_kerja || row.prodi || '');
-  const rowOrgNorm = normalizeOrgKey(isDosen ? (row.prodi_norm || rowOrgRaw) : (row.unit_norm || rowOrgRaw));
+  const rowOrgRaw = row.unit_kerja || row.prodi || '';
+  const rowOrgNorm = normalizeOrgKey(row.unit_norm || rowOrgRaw);
   const rowUnitEsIiNorm = normalizeOrgKey(row.unit_es_ii || '');
 
   // Jika keduanya memiliki unit_es_ii, wajib cocok persis kecuali Pass 2 lintas home-faculty (mis. Dosen menjabat Supervisor di Direktorat)
@@ -1184,7 +1320,7 @@ function doesRowMatchOrgContext(row, empCtx, isDosen, opts = {}) {
     }
   }
 
-  // Prioritaskan kecocokan kode/ID unit/prodi apabila keduanya tersedia
+  // Prioritaskan kecocokan kode/ID unit apabila keduanya tersedia
   if (empCtx.orgKodeNorm && rowKodeNorm) {
     return empCtx.orgKodeNorm === rowKodeNorm;
   }
@@ -1333,19 +1469,23 @@ function resolveAtasanDosenFromRows(rows, empOrProdi) {
   }
 
   const prodiLabel = empCtx.orgName || empCtx.orgKode;
-  const kaprodiByNip = new Map();
+  const byTier = { 1: new Map(), 2: new Map(), 3: new Map() };
 
   for (const row of (Array.isArray(rows) ? rows : [])) {
-    if (!doesRowMatchOrgContext(row, empCtx, true)) continue;
+    const matchTier = getDosenRowProdiMatchTier(row, empCtx);
+    if (!matchTier) continue;
     const nip = cleanNipKey(row.nip);
     if (!nip) continue;
     // Aturan wajib Dosen: HANYA KETUA_PRODI; Supervisor & Manajer secara eksplisit ditolak
     const roleLevel = classifyDosenAtasanRole(row.jabatan, row.detail_tutam, row.jabatan_level);
     if (roleLevel !== 'KETUA_PRODI') continue;
-    if (!kaprodiByNip.has(nip)) kaprodiByNip.set(nip, row);
+    if (!byTier[matchTier].has(nip)) byTier[matchTier].set(nip, row);
   }
 
-  const kaprodiList = Array.from(kaprodiByNip.values());
+  const winningMap = byTier[1].size > 0
+    ? byTier[1]
+    : (byTier[2].size > 0 ? byTier[2] : byTier[3]);
+  const kaprodiList = Array.from(winningMap.values());
 
   if (kaprodiList.length === 1) {
     return {
@@ -1411,6 +1551,7 @@ function clearAtasanSplitCaches() {
   invalidateCachedRef('atasan_split_source_mode');
   invalidateCachedRef('atasan_tendik:');
   invalidateCachedRef('atasan_dosen:');
+  invalidateCachedRef('atasan_dosen_active_rows');
   invalidateCachedRef('atasan_langsung_all_rows');
 }
 
@@ -1483,6 +1624,7 @@ function resolveAtasanLangsungFallbackFromRows(rows, empOrCtx, opts = {}) {
   const runPass = (allowCrossHomeEs2) => {
     const tier1Col = [];
     const tier1Tutam = [];
+    const tier1DosenAlias = [];
     const tier2Col = [];
     const tier2Tutam = [];
 
@@ -1513,6 +1655,15 @@ function resolveAtasanLangsungFallbackFromRows(rows, empOrCtx, opts = {}) {
         continue;
       }
 
+      // Tier 1C (khusus Dosen): kecocokan kanonik Prodi (mis. "S1 - Hukum" <-> "Program Studi Hukum Program Sarjana" / "S1 Ilmu Hukum" / "Hukum (S1)")
+      if (isDosen && empCtx.orgNorm) {
+        const dosenProdiTier = getDosenRowProdiMatchTier(row, empCtx);
+        if (dosenProdiTier > 0) {
+          tier1DosenAlias.push({ row, role: check.role, tier: dosenProdiTier });
+          continue;
+        }
+      }
+
       // Tier 2A: cocok eksak kolom unit_es_iii / bagian / departemen (tanpa bocor ke subbagian/prodi lain)
       if (empCtx.unitEsIiiNorm) {
         const matchEs3Col = rowEs3Norm && rowEs3Norm === empCtx.unitEsIiiNorm &&
@@ -1535,6 +1686,11 @@ function resolveAtasanLangsungFallbackFromRows(rows, empOrCtx, opts = {}) {
     }
     if (tier1Tutam.length > 0) {
       return pickUnambiguousAtasanLangsungTier(tier1Tutam, empCtx, { isDosen, matchedBy: 'detail_tutam_es4', unitLabel: empCtx.orgName });
+    }
+    if (tier1DosenAlias.length > 0) {
+      const minTier = Math.min(...tier1DosenAlias.map(x => x.tier));
+      const bestAlias = tier1DosenAlias.filter(x => x.tier === minTier);
+      return pickUnambiguousAtasanLangsungTier(bestAlias, empCtx, { isDosen, matchedBy: 'prodi_canonical', unitLabel: empCtx.orgName });
     }
     if (tier2Col.length > 0) {
       return pickUnambiguousAtasanLangsungTier(tier2Col, empCtx, { isDosen, matchedBy: 'unit_es_iii', unitLabel: empCtx.unitEsIii });
@@ -1657,7 +1813,7 @@ async function queryLegacyAtasanByNormalizedUnit(db, empCtx) {
   };
 }
 
-async function fetchMasterRowsForContext(db, tableName, empCtx, isDosen) {
+async function fetchMasterRowsForContext(db, tableName, empCtx, isDosen, opts = {}) {
   const normCol = isDosen ? 'prodi_norm' : 'unit_norm';
   const kodeCol = isDosen ? 'prodi_kode' : 'unit_kode';
   const queries = [];
@@ -1688,6 +1844,29 @@ async function fetchMasterRowsForContext(db, tableName, empCtx, isDosen) {
       if (!byIdOrKey.has(k)) byIdOrKey.set(k, row);
     }
   }
+
+  // Untuk Dosen: jika exact match prodi_norm kosong, muat baris aktif tabel master (di-cache 60 dtk)
+  // agar variasi penulisan Prodi kanonik ("S1 - Hukum" vs "Program Studi Hukum Program Sarjana" / "S1 Ilmu Hukum") tetap terdeteksi
+  if (isDosen && byIdOrKey.size === 0 && empCtx.orgNorm) {
+    let allDosenRows = (!opts.skipCache) ? getCachedRef('atasan_dosen_active_rows') : null;
+    if (!allDosenRows) {
+      const { data, error } = await db.from(tableName)
+        .select('*')
+        .eq('aktif', true);
+      if (error) throw error;
+      allDosenRows = Array.isArray(data) ? data : [];
+      if (!opts.skipCache) {
+        setCachedRef('atasan_dosen_active_rows', allDosenRows, 60 * 1000);
+      }
+    }
+    for (const row of allDosenRows) {
+      if (getDosenRowProdiMatchTier(row, empCtx) > 0) {
+        const k = row.id != null ? `id:${row.id}` : `${cleanNipKey(row.nip)}|${row[normCol] || ''}|${row.jabatan_level || ''}`;
+        if (!byIdOrKey.has(k)) byIdOrKey.set(k, row);
+      }
+    }
+  }
+
   return Array.from(byIdOrKey.values());
 }
 
@@ -1780,7 +1959,7 @@ async function resolveAtasanDosen(db, empOrProdi, opts = {}) {
   let rows = [];
   if (empCtx.orgNorm || empCtx.orgKodeNorm) {
     try {
-      rows = await fetchMasterRowsForContext(db, 'atasan_langsung_dosen', empCtx, true);
+      rows = await fetchMasterRowsForContext(db, 'atasan_langsung_dosen', empCtx, true, opts);
     } catch (dbErr) {
       if (isMissingRelationError(dbErr)) {
         console.warn('[resolveAtasanDosen] Tabel atasan_langsung_dosen belum tersedia:', dbErr.message);
@@ -1853,7 +2032,7 @@ function isPejabatTutamRowAllowedForContext(row, empCtx, isDosen) {
         message: 'Supervisor/Manajer tidak diizinkan sebagai Atasan Langsung Dosen.'
       };
     }
-    if (dosenRole === 'KETUA_PRODI' && rowProdiNorm && empCtx?.orgNorm && rowProdiNorm !== empCtx.orgNorm) {
+    if (dosenRole === 'KETUA_PRODI' && rowProdiNorm && empCtx?.orgNorm && getDosenRowProdiMatchTier(row, empCtx) === 0) {
       return {
         allowed: false,
         reason: 'PRODI_MISMATCH',
@@ -22285,6 +22464,9 @@ module.exports._internals = {
   cleanNipKey,
   classifyTendikAtasanRole,
   classifyDosenAtasanRole,
+  parseCanonicalProdiInfo,
+  matchProdiCanonicalTier,
+  getDosenRowProdiMatchTier,
   extractEmployeeOrgContext,
   doesRowMatchOrgContext,
   resolveAtasanTendikFromRows,

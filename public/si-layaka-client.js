@@ -10978,30 +10978,10 @@ function bindKontrakForm() {
   const atasanSearchInput = document.getElementById('kontrakUser_atasanSearch');
   const atasanSearchList = document.getElementById('kontrakUser_atasanSearchList');
   if (atasanSearchInput && atasanSearchList) {
-    let debounceTimerAtasan = null;
-    atasanSearchInput.addEventListener('input', () => {
-      const q = atasanSearchInput.value.trim();
-      clearTimeout(debounceTimerAtasan);
-      if (q.length < 2) { atasanSearchList.style.display = 'none'; return; }
-      debounceTimerAtasan = setTimeout(async () => {
-        try {
-          let results = null;
-          try {
-            results = await rpc('searchEmployees', [SESSION.token, q]);
-          } catch (_) {}
-
-          if (!results && typeof google !== 'undefined' && google.script && google.script.run) {
-            google.script.run
-              .withSuccessHandler(res => renderUserAtasanSearchResults_(res, atasanSearchInput, atasanSearchList))
-              .searchEmployees(SESSION.token, q);
-            return;
-          }
-          renderUserAtasanSearchResults_(results, atasanSearchInput, atasanSearchList);
-        } catch (errSearch) {
-          console.warn('atasanSearch error:', errSearch);
-        }
-      }, 300);
-    });
+    // Gunakan bindAtasanLangsungSearch() sebagai satu-satunya listener input agar hasil searchAtasanLangsung tidak tertimpa searchEmployees lama
+    if (typeof bindAtasanLangsungSearch === 'function') {
+      bindAtasanLangsungSearch();
+    }
 
     document.addEventListener('click', (e) => {
       if (!atasanSearchInput.contains(e.target) && !atasanSearchList.contains(e.target)) {
@@ -15243,9 +15223,11 @@ function pilihAtasanLangsung(nip, nama, unit, jabatan) {
   const candCard = document.getElementById('kontrakUser_dosenAtasanCandidateCard');
   const candName = document.getElementById('kontrakUser_dosenAtasanCandidateName');
   const candMeta = document.getElementById('kontrakUser_dosenAtasanCandidateMeta');
+  const selDiv = document.getElementById('kontrakUser_atasanSelected');
 
   if (searchEl) searchEl.value = `${nama} (NIP/NPPU/NUPK: ${nip})`;
   if (listEl) listEl.style.display = 'none';
+  if (selDiv) selDiv.style.display = 'none';
   if (candName) candName.textContent = nama || nip;
   if (candMeta) {
     const parts = [`NIP/NPPU/NUPK: ${nip}`];
