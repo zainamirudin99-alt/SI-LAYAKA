@@ -3345,12 +3345,54 @@ function extractUsulanAtasanFromRow(u) {
 
 function classifyKontrakJenisPegawai(u, empMeta) {
   const fd = parseJsonObjectSafe(u && u.form_data);
+  const matchesDosen = (val) => {
+    const s = String(val || '').trim();
+    if (!s || /non[\s-]*dosen/i.test(s)) return false;
+    return /\bdosen\b/i.test(s);
+  };
   const isDosen =
-    /dosen/i.test(String((u && u.layanan) || '')) ||
-    /dosen/i.test(String(fd.jenis_pegawai || fd.jenis_peg || '')) ||
-    /dosen/i.test(String((u && u.status_kepegawaian) || '')) ||
-    /dosen/i.test(String((empMeta && (empMeta.jenis_peg || empMeta.jenis_pegawai)) || ''));
+    matchesDosen(u && u.layanan) ||
+    matchesDosen(u && u.jenis_pegawai) ||
+    matchesDosen(fd.jenis_pegawai || fd.jenis_peg) ||
+    matchesDosen(u && u.status_kepegawaian) ||
+    matchesDosen(empMeta && (empMeta.jenis_peg || empMeta.jenis_pegawai));
   return isDosen ? 'Dosen' : 'Tenaga Kependidikan';
+}
+
+function formatKontrakAtasanReviewItem(u, empMeta, globalBatasWaktu) {
+  const fd = parseJsonObjectSafe(u && u.form_data);
+  const ed = parseJsonObjectSafe(u && u.evaluasi_data);
+  const isUnlocked = !!(u.kunci_evaluasi_dibuka || ed.kunci_dibuka || fd.kunci_evaluasi_dibuka);
+  const resolvedJenisPegawai = classifyKontrakJenisPegawai(u, empMeta);
+  const resolvedLayanan = String(u.layanan || (resolvedJenisPegawai === 'Dosen' ? 'Kontrak Dosen' : 'Kontrak Tendik')).trim();
+  const resolvedSubMenu = String(u.sub_menu || fd.status_kepegawaian || (empMeta && empMeta.status_kepegawaian) || '').trim();
+
+  return {
+    id: u.id,
+    nip: u.nip,
+    nama: u.nama,
+    unit: u.unit,
+    email: u.email,
+    tahun: u.tahun,
+    status: u.status,
+    layanan: resolvedLayanan,
+    sub_menu: resolvedSubMenu,
+    status_kepegawaian: fd.status_kepegawaian || u.sub_menu || (empMeta && empMeta.status_kepegawaian) || '',
+    jenis_pegawai: resolvedJenisPegawai,
+    tanggal_diajukan: formatTanggalIndonesia(u.tanggal_diajukan),
+    evaluasi_skor: u.evaluasi_skor,
+    evaluasi_rekomendasi: u.evaluasi_rekomendasi,
+    evaluasi_doc_url: u.evaluasi_doc_url,
+    evaluasi_data: ed,
+    kunci_evaluasi_dibuka: isUnlocked,
+    batas_waktu_evaluasi: u.batas_waktu_evaluasi || fd.batas_waktu_evaluasi || globalBatasWaktu || '',
+    skp_dibuat: !!u.skp_dibuat,
+    skp_data: u.skp_data || {},
+    skp_file_url: u.skp_file_url || '',
+    atasan_nip: u.atasan_nip,
+    atasan_nama: u.atasan_nama,
+    form_data: fd
+  };
 }
 
 function isAdminDirectBuatKontrakRow(u) {
@@ -16726,49 +16768,19 @@ const methods = {
       query = query.not('atasan_nip', 'is', null).neq('atasan_nip', '');
     }
 
-    const { data, error } = await query.order('tanggal_diajukan', { ascending: false });
+    const [{ data, error }, globalBatasWaktu] = await Promise.all([
+      query.order('tanggal_diajukan', { ascending: false }),
+      getSystemSetting('BATAS_WAKTU_EVALUASI_ATASAN', '')
+    ]);
     if (error) throw error;
 
-    const globalBatasWaktu = await getSystemSetting('BATAS_WAKTU_EVALUASI_ATASAN', '');
+    const validRows = (data || []).filter(u => !isAdminDirectBuatKontrakRow(u));
+    const empMetaMap = await fetchEmployeeReviewMetaMapByNips(db, validRows.map(u => u.nip));
 
-    const list = (data || [])
-      .filter(u => !isAdminDirectBuatKontrakRow(u))
-      .map(u => {
-        let fd = u.form_data || {};
-        if (typeof fd === 'string') {
-          try { fd = JSON.parse(fd); } catch (_) {}
-        }
-        let ed = u.evaluasi_data || {};
-        if (typeof ed === 'string') {
-          try { ed = JSON.parse(ed); } catch (_) {}
-        }
-        const isUnlocked = !!(u.kunci_evaluasi_dibuka || ed.kunci_dibuka || fd.kunci_evaluasi_dibuka);
-
-        return {
-          id: u.id,
-          nip: u.nip,
-          nama: u.nama,
-          unit: u.unit,
-          email: u.email,
-          tahun: u.tahun,
-          status: u.status,
-          status_kepegawaian: fd.status_kepegawaian || u.sub_menu || '',
-          jenis_pegawai: fd.jenis_pegawai || 'Tenaga Kependidikan',
-          tanggal_diajukan: formatTanggalIndonesia(u.tanggal_diajukan),
-          evaluasi_skor: u.evaluasi_skor,
-          evaluasi_rekomendasi: u.evaluasi_rekomendasi,
-          evaluasi_doc_url: u.evaluasi_doc_url,
-          evaluasi_data: ed,
-          kunci_evaluasi_dibuka: isUnlocked,
-          batas_waktu_evaluasi: u.batas_waktu_evaluasi || fd.batas_waktu_evaluasi || globalBatasWaktu || '',
-          skp_dibuat: !!u.skp_dibuat,
-          skp_data: u.skp_data || {},
-          skp_file_url: u.skp_file_url || '',
-          atasan_nip: u.atasan_nip,
-          atasan_nama: u.atasan_nama,
-          form_data: fd
-        };
-      });
+    const list = validRows.map(u => {
+      const empMeta = resolveEmployeeReviewMetaFromMap(empMetaMap, u.nip);
+      return formatKontrakAtasanReviewItem(u, empMeta, globalBatasWaktu);
+    });
 
     return { success: true, list, daftar: list, batas_waktu: globalBatasWaktu };
   },
@@ -22313,6 +22325,7 @@ module.exports._internals = {
   resolveTanggalLahirFromMap,
   extractUsulanAtasanFromRow,
   classifyKontrakJenisPegawai,
+  formatKontrakAtasanReviewItem,
   isAdminDirectBuatKontrakRow,
   isLegacySelfProposalExcludedRow,
   isKontrakReviewUsulanForTahun,

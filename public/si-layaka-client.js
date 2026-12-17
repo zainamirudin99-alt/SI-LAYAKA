@@ -17288,6 +17288,23 @@ async function simpanBatasWaktuAtasanByAdmin() {
   renderBatasWaktuBannerAtasan(finalVal);
 }
 
+function resolveKontrakAtasanJenisPegawai_(u) {
+  if (!u || typeof u !== 'object') return 'Tenaga Kependidikan';
+  const fd = (u.form_data && typeof u.form_data === 'object') ? u.form_data : {};
+  const candidates = [
+    u.jenis_pegawai,
+    u.layanan,
+    fd.jenis_pegawai,
+    fd.jenis_peg,
+    u.status_kepegawaian
+  ];
+  const isDosen = candidates.some(val => {
+    const s = String(val || '').trim();
+    return Boolean(s && !/non[\s-]*dosen/i.test(s) && /\bdosen\b/i.test(s));
+  });
+  return isDosen ? 'Dosen' : 'Tenaga Kependidikan';
+}
+
 function renderKontrakAtasanReviewList(daftar, renderOpts = {}) {
   const el = document.getElementById('kontrakAtasanReviewList');
   if (!el) return;
@@ -17383,13 +17400,17 @@ function renderKontrakAtasanReviewList(daftar, renderOpts = {}) {
     const deadlineInfo = (u.batas_waktu_evaluasi && (u.status === 'submitted_to_atasan' || u.status === 'under_atasan_review' || u.status === 'Diajukan'))
       ? `<span style="display:inline-block; margin-left:8px; color:#d97706; font-weight:600; font-size:11.5px; background:#fef3c7; padding:1px 6px; border-radius:4px;">📅 Batas: ${escapeHtml(u.batas_waktu_evaluasi)}</span>`
       : '';
+    const jenisPegawaiLabel = resolveKontrakAtasanJenisPegawai_(u);
+    const jenisPegawaiCls = jenisPegawaiLabel === 'Dosen'
+      ? 'kontrak-atasan-jenis-pill is-dosen'
+      : 'kontrak-atasan-jenis-pill is-tendik';
 
     return `
       <div class="ce-dashboard-list-item" style="cursor:default; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px;">
         <div style="flex:1; min-width:260px;">
           <div class="cdli-name" style="font-size:15px; font-weight:700;">${escapeHtml(u.nama || '-')}</div>
           <div class="cdli-meta" style="font-size:12.5px; color:#666; margin-top:3px;">
-            NIP/NPPU/NUPK: <strong>${escapeHtml(u.nip || '-')}</strong> &bull; Unit: ${escapeHtml(u.unit || '-')} &bull; Kategori: ${escapeHtml(u.sub_menu || u.layanan || 'Tendik')}
+            NIP/NPPU/NUPK: <strong>${escapeHtml(u.nip || '-')}</strong> &bull; Unit: ${escapeHtml(u.unit || '-')} &bull; Jenis Pegawai: <span class="${jenisPegawaiCls}">${escapeHtml(jenisPegawaiLabel)}</span>
           </div>
           <div style="font-size:12px; color:#888; margin-top:4px;">
             Diajukan: ${escapeHtml(u.tanggal_diajukan || '-')} &bull; Status: ${badgeHtml} ${deadlineInfo}
