@@ -1912,9 +1912,270 @@
     border-color: #1d4ed8;
   }
   .btn-nota-dinas:focus-visible,
+  .btn-review-excel:focus-visible,
+  .btn-review-sheet:focus-visible,
   .btn-eval-kolektif:focus-visible {
     outline: 2.5px solid var(--primary, #1d4ed8);
     outline-offset: 2px;
+  }
+  .btn-review-excel,
+  .btn-review-sheet {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 13px;
+    min-height: 36px;
+    font-size: 13px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .btn-review-excel {
+    background: #ecfdf5;
+    border: 1px solid #059669;
+    color: #047857;
+    box-shadow: 0 1px 2px rgba(5, 150, 105, 0.12);
+  }
+  .btn-review-excel:hover:not(:disabled) {
+    background: #d1fae5;
+    border-color: #047857;
+    color: #065f46;
+  }
+  body.theme-dark .btn-review-excel {
+    background: rgba(16, 185, 129, 0.16);
+    border-color: rgba(52, 211, 153, 0.5);
+    color: #6ee7b7;
+  }
+  body.theme-dark .btn-review-excel:hover:not(:disabled) {
+    background: rgba(16, 185, 129, 0.28);
+    color: #d1fae5;
+  }
+  .btn-review-sheet {
+    background: #f0f9ff;
+    border: 1px solid #0284c7;
+    color: #0369a1;
+    box-shadow: 0 1px 2px rgba(2, 132, 199, 0.12);
+  }
+  .btn-review-sheet:hover:not(:disabled) {
+    background: #e0f2fe;
+    border-color: #0369a1;
+    color: #075985;
+  }
+  body.theme-dark .btn-review-sheet {
+    background: rgba(14, 165, 233, 0.16);
+    border-color: rgba(56, 189, 248, 0.5);
+    color: #7dd3fc;
+  }
+  body.theme-dark .btn-review-sheet:hover:not(:disabled) {
+    background: rgba(14, 165, 233, 0.28);
+    color: #e0f2fe;
+  }
+
+  /* Filter & Sort Admin pada Review Bawahan */
+  .kontrak-atasan-admin-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 12px;
+    padding: 12px 14px;
+    margin-bottom: 14px;
+    border-radius: 10px;
+    background: var(--surface-alt, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+  }
+  body.theme-dark .kontrak-atasan-admin-filter-bar {
+    background: rgba(15, 23, 42, 0.55);
+    border-color: rgba(148, 163, 184, 0.22);
+  }
+  .kontrak-atasan-search-wrap {
+    position: relative;
+    flex: 1 1 230px;
+    min-width: 200px;
+  }
+  .kontrak-atasan-search-icon {
+    position: absolute;
+    left: 11px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-muted, #64748b);
+    pointer-events: none;
+  }
+  .kontrak-atasan-search-input {
+    width: 100%;
+    padding: 7px 12px 7px 34px !important;
+    font-size: 13px !important;
+    min-height: 36px;
+    box-sizing: border-box;
+  }
+  .kontrak-atasan-filter-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+  .kontrak-atasan-filter-field label {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-muted, #475569);
+    white-space: nowrap;
+    margin: 0;
+  }
+  .kontrak-atasan-select {
+    width: auto !important;
+    min-width: 190px;
+    max-width: 100%;
+    padding: 6px 12px !important;
+    font-size: 13px !important;
+    min-height: 36px;
+  }
+  .kontrak-atasan-filter-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+  }
+  .kontrak-atasan-count-pill {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-muted, #475569);
+    background: var(--surface, #ffffff);
+    border: 1px solid var(--border, #cbd5e1);
+    padding: 4px 10px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  body.theme-dark .kontrak-atasan-count-pill {
+    background: rgba(30, 41, 59, 0.85);
+    border-color: rgba(148, 163, 184, 0.25);
+    color: #cbd5e1;
+  }
+
+  /* Modal Hasil Link Spreadsheet Review Usulan Unit */
+  .kontrak-sheet-modal-wrap {
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .kontrak-sheet-modal-head {
+    text-align: center;
+  }
+  .kontrak-sheet-modal-badge {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    background: rgba(2, 132, 199, 0.12);
+    color: #0369a1;
+    margin-bottom: 6px;
+  }
+  body.theme-dark .kontrak-sheet-modal-badge {
+    background: rgba(56, 189, 248, 0.2);
+    color: #7dd3fc;
+  }
+  .kontrak-sheet-modal-name {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text, #0f172a);
+    word-break: break-word;
+  }
+  .kontrak-sheet-modal-sub {
+    font-size: 12.5px;
+    color: var(--text-muted, #64748b);
+    margin-top: 3px;
+  }
+  .kontrak-sheet-stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 10px;
+  }
+  .kontrak-sheet-stat-tile {
+    background: var(--surface-alt, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 10px;
+    padding: 10px 12px;
+    text-align: center;
+  }
+  .kontrak-sheet-stat-tile.is-done {
+    border-color: rgba(16, 185, 129, 0.35);
+  }
+  .kontrak-sheet-stat-tile.is-wait {
+    border-color: rgba(245, 158, 11, 0.35);
+  }
+  .kontrak-sheet-stat-label {
+    display: block;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted, #64748b);
+    text-transform: uppercase;
+  }
+  .kontrak-sheet-stat-val {
+    display: block;
+    font-size: 20px;
+    font-weight: 800;
+    margin-top: 2px;
+    color: var(--text, #0f172a);
+  }
+  .kontrak-sheet-link-box {
+    background: var(--surface-alt, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 10px;
+    padding: 12px 14px;
+  }
+  .kontrak-sheet-link-label {
+    display: block;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-muted, #475569);
+    margin-bottom: 6px;
+  }
+  .kontrak-sheet-link-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+  .kontrak-sheet-link-input {
+    flex: 1 1 220px;
+    font-size: 12.5px !important;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    min-height: 36px;
+  }
+  .kontrak-sheet-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+  }
+  .kontrak-sheet-open-btn {
+    text-decoration: none;
+    padding: 9px 18px;
+    font-size: 13px;
+    font-weight: 700;
+    border-radius: 8px;
+    background: #0284c7;
+    border-color: #0284c7;
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .kontrak-sheet-open-btn:hover {
+    background: #0369a1;
+    border-color: #0369a1;
+  }
+  @media (max-width: 640px) {
+    .kontrak-atasan-filter-field,
+    .kontrak-atasan-select {
+      width: 100% !important;
+    }
+    .kontrak-atasan-filter-meta {
+      margin-left: 0;
+      width: 100%;
+      justify-content: space-between;
+    }
   }
   .kontrak-modal-summary-card {
     background: linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%);

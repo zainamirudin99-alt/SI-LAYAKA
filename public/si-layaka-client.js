@@ -16940,13 +16940,25 @@ async function loadKontrakAtasanReviewList() {
     const res = await rpc('getUsulanKontrakAtasanLangsung', [SESSION.token]);
     if (res && res.success) {
       const daftar = res.daftar || res.list || [];
+      window._kontrakAtasanRawList = daftar;
       const batasWaktu = res.batas_waktu || window.BATAS_WAKTU_ATASAN || localStorage.getItem('LAYAKA_BATAS_WAKTU_ATASAN') || '';
       if (batasWaktu && batasWaktu !== 'diinformasikan kemudian') {
         window.BATAS_WAKTU_ATASAN = batasWaktu;
         try { localStorage.setItem('LAYAKA_BATAS_WAKTU_ATASAN', batasWaktu); } catch (_) {}
       }
       renderBatasWaktuBannerAtasan(batasWaktu);
-      renderKontrakAtasanReviewList(daftar);
+
+      const isAdmin = (SESSION.user?.role === 'admin' || SESSION.user?.role === 'super_admin');
+      const filterBar = document.getElementById('kontrakAtasanAdminFilterBar');
+      if (isAdmin) {
+        populateKontrakAtasanUnitFilterOptions_(daftar);
+        if (filterBar) filterBar.style.display = 'flex';
+        applyKontrakAtasanAdminFilters();
+      } else {
+        if (filterBar) filterBar.style.display = 'none';
+        renderKontrakAtasanReviewList(daftar);
+      }
+
       const badge = document.getElementById('kontrakAtasanBadge');
       if (badge) {
         const pendingCount = daftar.filter(u => u.status === 'submitted_to_atasan' || u.status === 'under_atasan_review').length;
@@ -16965,6 +16977,109 @@ async function loadKontrakAtasanReviewList() {
   }
 }
 
+function filterAndSortKontrakAtasanList_(daftar, opts = {}) {
+  const list = Array.isArray(daftar) ? daftar.slice() : [];
+  const unitFilter = String(opts.unit || 'Semua').trim();
+  const query = String(opts.query || '').trim().toLowerCase();
+  const sortMode = String(opts.sortMode || 'unit_asc').trim();
+
+  let out = list;
+  if (unitFilter && unitFilter !== 'Semua') {
+    const unitLower = unitFilter.toLowerCase();
+    out = out.filter(u => String(u.unit || '').trim().toLowerCase() === unitLower);
+  }
+  if (query) {
+    out = out.filter(u => {
+      const nama = String(u.nama || '').toLowerCase();
+      const nip = String(u.nip || '').toLowerCase();
+      return nama.includes(query) || nip.includes(query);
+    });
+  }
+
+  if (sortMode === 'unit_asc') {
+    out.sort((a, b) => {
+      const unitDiff = String(a.unit || '').localeCompare(String(b.unit || ''), 'id');
+      if (unitDiff !== 0) return unitDiff;
+      return String(a.nama || '').localeCompare(String(b.nama || ''), 'id');
+    });
+  } else if (sortMode === 'unit_desc') {
+    out.sort((a, b) => {
+      const unitDiff = String(b.unit || '').localeCompare(String(a.unit || ''), 'id');
+      if (unitDiff !== 0) return unitDiff;
+      return String(a.nama || '').localeCompare(String(b.nama || ''), 'id');
+    });
+  } else if (sortMode === 'nama_asc') {
+    out.sort((a, b) => String(a.nama || '').localeCompare(String(b.nama || ''), 'id'));
+  }
+
+  return out;
+}
+
+function populateKontrakAtasanUnitFilterOptions_(daftar) {
+  const sel = document.getElementById('kontrakAtasanFilterUnit');
+  if (!sel) return;
+  const prevVal = sel.value || 'Semua';
+  const units = Array.from(
+    new Set(
+      (Array.isArray(daftar) ? daftar : [])
+        .map(u => String(u.unit || '').trim())
+        .filter(Boolean)
+    )
+  ).sort((a, b) => a.localeCompare(b, 'id'));
+
+  sel.innerHTML = '<option value="Semua">Semua Unit Kerja Es. II</option>' +
+    units.map(unit => `<option value="${escapeHtml(unit)}">${escapeHtml(unit)}</option>`).join('');
+
+  if (prevVal !== 'Semua' && units.includes(prevVal)) {
+    sel.value = prevVal;
+  } else {
+    sel.value = 'Semua';
+  }
+}
+
+function applyKontrakAtasanAdminFilters() {
+  const isAdmin = (SESSION.user?.role === 'admin' || SESSION.user?.role === 'super_admin');
+  const rawList = Array.isArray(window._kontrakAtasanRawList) ? window._kontrakAtasanRawList : [];
+  if (!isAdmin) {
+    renderKontrakAtasanReviewList(rawList);
+    return;
+  }
+
+  const searchEl = document.getElementById('kontrakAtasanSearchNama');
+  const unitEl = document.getElementById('kontrakAtasanFilterUnit');
+  const sortEl = document.getElementById('kontrakAtasanSortMode');
+  const countEl = document.getElementById('kontrakAtasanFilterCount');
+  const resetBtn = document.getElementById('btnResetKontrakAtasanFilter');
+
+  const query = searchEl ? searchEl.value.trim() : '';
+  const unit = unitEl ? unitEl.value : 'Semua';
+  const sortMode = sortEl ? sortEl.value : 'unit_asc';
+
+  const filtered = filterAndSortKontrakAtasanList_(rawList, { query, unit, sortMode });
+  const isFiltered = Boolean(query || (unit && unit !== 'Semua'));
+
+  if (countEl) {
+    countEl.textContent = rawList.length
+      ? `${filtered.length} / ${rawList.length} usulan`
+      : '0 usulan';
+  }
+  if (resetBtn) {
+    resetBtn.style.display = isFiltered ? 'inline-flex' : 'none';
+  }
+
+  renderKontrakAtasanReviewList(filtered, { isFilteredEmpty: isFiltered && rawList.length > 0 });
+}
+
+function resetKontrakAtasanAdminFilters() {
+  const searchEl = document.getElementById('kontrakAtasanSearchNama');
+  const unitEl = document.getElementById('kontrakAtasanFilterUnit');
+  const sortEl = document.getElementById('kontrakAtasanSortMode');
+  if (searchEl) searchEl.value = '';
+  if (unitEl) unitEl.value = 'Semua';
+  if (sortEl) sortEl.value = 'unit_asc';
+  applyKontrakAtasanAdminFilters();
+}
+
 function renderBatasWaktuBannerAtasan(batasWaktu) {
   let banner = document.getElementById('atasanBatasWaktuBanner');
   const bw = (batasWaktu || window.BATAS_WAKTU_ATASAN || localStorage.getItem('LAYAKA_BATAS_WAKTU_ATASAN') || '').trim();
@@ -16979,9 +17094,9 @@ function renderBatasWaktuBannerAtasan(batasWaktu) {
     banner = document.createElement('div');
     banner.id = 'atasanBatasWaktuBanner';
     banner.style.cssText = 'background:linear-gradient(135deg, #eff6ff 0%, #f0fdf4 100%); border:1px solid #bfdbfe; border-left:4px solid #2563eb; border-radius:10px; padding:12px 18px; margin-bottom:16px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; box-shadow:0 2px 6px rgba(37,99,235,0.06);';
-    const listEl = document.getElementById('kontrakAtasanReviewList');
-    if (listEl && listEl.parentNode) {
-      listEl.parentNode.insertBefore(banner, listEl);
+    const anchorEl = document.getElementById('kontrakAtasanAdminFilterBar') || document.getElementById('kontrakAtasanReviewList');
+    if (anchorEl && anchorEl.parentNode) {
+      anchorEl.parentNode.insertBefore(banner, anchorEl);
     }
   }
 
@@ -17134,11 +17249,15 @@ async function simpanBatasWaktuAtasanByAdmin() {
   renderBatasWaktuBannerAtasan(finalVal);
 }
 
-function renderKontrakAtasanReviewList(daftar) {
+function renderKontrakAtasanReviewList(daftar, renderOpts = {}) {
   const el = document.getElementById('kontrakAtasanReviewList');
   if (!el) return;
   if (!daftar.length) {
-    el.innerHTML = '<div class="ce-dashboard-card cdc-empty">Belum ada usulan perpanjangan kontrak dari pegawai/bawahan yang memerlukan penilaian Anda.</div>';
+    if (renderOpts && renderOpts.isFilteredEmpty) {
+      el.innerHTML = '<div class="ce-dashboard-card cdc-empty">Tidak ada usulan bawahan yang cocok dengan filter Unit Es. II atau pencarian nama. <button type="button" class="btn btn-outline kp-small-btn" style="margin-left:8px;" onclick="resetKontrakAtasanAdminFilters()">Reset Filter</button></div>';
+    } else {
+      el.innerHTML = '<div class="ce-dashboard-card cdc-empty">Belum ada usulan perpanjangan kontrak dari pegawai/bawahan yang memerlukan penilaian Anda.</div>';
+    }
     return;
   }
 
@@ -19828,6 +19947,191 @@ function unduhLastBulkEvalDocx() {
     return;
   }
   showToast('warning', 'Berkas .DOCX tidak tersedia untuk diunduh.');
+}
+
+// ================================================================
+// EKSPOR EXCEL & SPREADSHEET REVIEW USULAN UNIT (ADMIN / SUPER ADMIN)
+// ================================================================
+let _kontrakReviewExportInFlight = false;
+
+async function eksporReviewUsulanKontrak(format) {
+  const role = SESSION.user?.role || '';
+  if (role !== 'admin' && role !== 'super_admin') {
+    showToast('error', 'Fitur ekspor Review Usulan Unit hanya untuk Admin dan Super Admin.');
+    return;
+  }
+  if (_kontrakReviewExportInFlight) return;
+
+  const targetFormat = format === 'spreadsheet' ? 'spreadsheet' : 'excel';
+  const btnId = targetFormat === 'spreadsheet' ? 'btnEksporSpreadsheetReviewKontrak' : 'btnEksporExcelReviewKontrak';
+  const btn = document.getElementById(btnId);
+  const originalHtml = btn ? btn.innerHTML : '';
+
+  const filters = {
+    jenisPegawai: document.getElementById('kontrakReviewFilterJenisPegawai')?.value || 'Semua',
+    statusKepegawaian: document.getElementById('kontrakReviewFilterStatusKepegawaian')?.value || 'Semua',
+    tahun: document.getElementById('kontrakReviewFilterTahun')?.value || 'Semua',
+    filterUmur: document.getElementById('kontrakReviewFilterUmur')?.value || 'Semua'
+  };
+
+  _kontrakReviewExportInFlight = true;
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = targetFormat === 'spreadsheet' ? '⏳ Menyiapkan Link...' : '⏳ Menyiapkan Excel...';
+  }
+
+  try {
+    showToast('info', targetFormat === 'spreadsheet'
+      ? 'Menyiapkan tautan Spreadsheet Review Usulan Unit...'
+      : 'Menyiapkan file Excel Review Usulan Unit...');
+
+    const res = await rpc('exportReviewUsulanKontrak', [SESSION.token, targetFormat, filters]);
+    if (!res || !res.success) {
+      showToast('error', res?.message || 'Gagal mengekspor data Review Usulan Unit.');
+      return;
+    }
+
+    window._lastKontrakReviewExport = res;
+
+    if (targetFormat === 'excel') {
+      if (!res.base64) {
+        showToast('error', 'Berkas Excel tidak tersedia untuk diunduh.');
+        return;
+      }
+      downloadBase64File_(
+        res.base64,
+        res.fileName || 'kontrak_review_usulan_unit.xlsx',
+        res.mimeType || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      showToast('success', res.message || `Berhasil mengunduh ${res.fileName}`);
+      return;
+    }
+
+    openKontrakReviewSpreadsheetModal_(res);
+    showToast('success', res.message || 'Tautan Spreadsheet berhasil disiapkan!');
+  } catch (err) {
+    console.error('[eksporReviewUsulanKontrak] Error:', err);
+    showToast('error', 'Gagal mengekspor data: ' + (err.message || err));
+  } finally {
+    _kontrakReviewExportInFlight = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = originalHtml;
+    }
+  }
+}
+
+function openKontrakReviewSpreadsheetModal_(res) {
+  const modalOverlay = document.getElementById('modalOverlay');
+  const modalTitle = document.getElementById('modalTitle');
+  const modalBody = document.getElementById('modalBody');
+  if (!modalOverlay || !modalTitle || !modalBody) return;
+
+  const linkUrl = String(res.url || res.viewUrl || '').trim();
+  const baseName = String(res.baseName || res.fileName || 'kontrak_review_usulan_unit').replace(/\.xlsx$/i, '');
+  const summary = res.summary || { total: res.total || 0, sudahDinilai: 0, belumDinilai: 0 };
+  const filterInfo = String(res.filterInfo || 'Semua Data Review Usulan Unit');
+
+  modalTitle.textContent = '📊 Link Spreadsheet Review Usulan Unit';
+  modalBody.innerHTML = `
+    <div class="kontrak-sheet-modal-wrap">
+      <div class="kontrak-sheet-modal-head">
+        <div class="kontrak-sheet-modal-badge">Spreadsheet Siap</div>
+        <div class="kontrak-sheet-modal-name">${escapeHtml(baseName)}</div>
+        <div class="kontrak-sheet-modal-sub">${escapeHtml(filterInfo)}</div>
+      </div>
+
+      <div class="kontrak-sheet-stats-grid">
+        <div class="kontrak-sheet-stat-tile">
+          <span class="kontrak-sheet-stat-label">Total Usulan</span>
+          <strong class="kontrak-sheet-stat-val">${Number(summary.total) || 0}</strong>
+        </div>
+        <div class="kontrak-sheet-stat-tile is-done">
+          <span class="kontrak-sheet-stat-label">Sudah Dinilai</span>
+          <strong class="kontrak-sheet-stat-val">${Number(summary.sudahDinilai) || 0}</strong>
+        </div>
+        <div class="kontrak-sheet-stat-tile is-wait">
+          <span class="kontrak-sheet-stat-label">Belum Dinilai</span>
+          <strong class="kontrak-sheet-stat-val">${Number(summary.belumDinilai) || 0}</strong>
+        </div>
+      </div>
+
+      <div class="kontrak-sheet-link-box">
+        <label for="kontrakReviewSheetLinkInput" class="kontrak-sheet-link-label">Tautan Spreadsheet:</label>
+        <div class="kontrak-sheet-link-row">
+          <input type="text" id="kontrakReviewSheetLinkInput" class="field-input kontrak-sheet-link-input" readonly value="${escapeHtml(linkUrl)}" onclick="this.select()" />
+          <button type="button" class="btn btn-outline kp-small-btn" onclick="salinLinkKontrakReviewSpreadsheet()">Salin Link</button>
+        </div>
+      </div>
+
+      <div class="kontrak-sheet-actions">
+        <a href="${escapeHtml(linkUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary kontrak-sheet-open-btn">
+          Buka Spreadsheet &nearr;
+        </a>
+        ${res.base64 ? `
+          <button type="button" class="btn btn-outline kp-small-btn" onclick="unduhCadanganKontrakReviewExcel()">
+            Unduh Cadangan (.xlsx)
+          </button>
+        ` : ''}
+        ${res.tsvText ? `
+          <button type="button" class="btn btn-outline kp-small-btn" onclick="salinTsvKontrakReviewSpreadsheet()">
+            Salin Tabel
+          </button>
+        ` : ''}
+      </div>
+    </div>
+  `;
+  modalOverlay.style.display = 'flex';
+}
+
+function salinLinkKontrakReviewSpreadsheet() {
+  const input = document.getElementById('kontrakReviewSheetLinkInput');
+  const val = input ? String(input.value || '').trim() : '';
+  if (!val) {
+    showToast('warning', 'Tautan Spreadsheet tidak tersedia.');
+    return;
+  }
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    navigator.clipboard.writeText(val)
+      .then(() => showToast('success', 'Tautan Spreadsheet berhasil disalin!'))
+      .catch(() => {
+        if (input) { input.select(); document.execCommand('copy'); }
+        showToast('success', 'Tautan Spreadsheet berhasil disalin!');
+      });
+  } else if (input) {
+    input.select();
+    document.execCommand('copy');
+    showToast('success', 'Tautan Spreadsheet berhasil disalin!');
+  }
+}
+
+function unduhCadanganKontrakReviewExcel() {
+  const last = window._lastKontrakReviewExport;
+  if (!last || !last.base64) {
+    showToast('warning', 'File cadangan Excel belum tersedia.');
+    return;
+  }
+  downloadBase64File_(
+    last.base64,
+    last.fileName || 'kontrak_review_usulan_unit.xlsx',
+    last.mimeType || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  );
+  showToast('success', `Mengunduh ${last.fileName || 'kontrak_review_usulan_unit.xlsx'}...`);
+}
+
+function salinTsvKontrakReviewSpreadsheet() {
+  const last = window._lastKontrakReviewExport;
+  if (!last || !last.tsvText) {
+    showToast('warning', 'Data tabel belum tersedia.');
+    return;
+  }
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    navigator.clipboard.writeText(last.tsvText)
+      .then(() => showToast('success', 'Data tabel disalin! Tempel (Ctrl+V) langsung di Google Spreadsheet.'))
+      .catch(() => showToast('error', 'Browser tidak mengizinkan penyalinan otomatis.'));
+  } else {
+    showToast('warning', 'Clipboard tidak tersedia di browser ini.');
+  }
 }
 
 // ================================================================
