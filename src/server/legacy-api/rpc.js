@@ -3353,12 +3353,86 @@ function classifyKontrakJenisPegawai(u, empMeta) {
   return isDosen ? 'Dosen' : 'Tenaga Kependidikan';
 }
 
-function isKontrakReviewUsulanForTahun(u, targetTahun) {
+function isAdminDirectBuatKontrakRow(u) {
   if (!u || typeof u !== 'object') return false;
+  const tahunStr = String(u.tahun || '').trim();
+  if (tahunStr.includes('_arsip_')) return true;
   const diajukanNip = String(u.diajukan_oleh_nip || '').trim();
   const pegawaiNip = String(u.nip || '').trim();
   const diprosesNip = String(u.diproses_oleh_nip || '').trim();
-  if (diajukanNip && pegawaiNip && diajukanNip !== pegawaiNip && (diajukanNip === diprosesNip || u.status === 'Selesai' || !u.nama_pengaju)) {
+  return Boolean(
+    diajukanNip &&
+    pegawaiNip &&
+    diajukanNip !== pegawaiNip &&
+    (diajukanNip === diprosesNip || u.status === 'Selesai' || !u.nama_pengaju)
+  );
+}
+
+function hasAnyLampiranUrlOnUsulan(u) {
+  if (!u || typeof u !== 'object') return false;
+  const normalized = typeof u.form_data === 'string'
+    ? Object.assign({}, u, { form_data: parseJsonObjectSafe(u.form_data) })
+    : u;
+  const bk = parseJsonObjectSafe(u.berkas_kelengkapan);
+  const keys = ['ktp', 'kk', 'pas_foto', 'ijazah_transkrip', 'surat_pengantar', 'surat_lamaran', 'sim_ab', 'str_aktif', 'keterangan_sehat', 'hasil_kerja'];
+  return keys.some(k => {
+    if (getLampiranUrl(normalized, k)) return true;
+    const item = bk && bk[k];
+    if (typeof item === 'string' && item.trim()) return true;
+    if (item && typeof item === 'object' && String(item.url || '').trim()) return true;
+    return false;
+  });
+}
+
+function isLegacySelfProposalExcludedRow(u, jenisUsulanCfg, opts = {}) {
+  if (!u || typeof u !== 'object') return true;
+  if (isAdminDirectBuatKontrakRow(u)) return true;
+
+  const statusRaw = String(u.status || '').trim();
+  const isCompletedStatus = ['Selesai', 'contract_generated'].includes(statusRaw) || Boolean(u.perjanjian_dibuat);
+  if (!isCompletedStatus) return false;
+
+  const jenisKey = normalizeKontrakJenisUsulanKey(u.jenis_usulan);
+
+  // 1. Baris historis/buatan Admin/impor lama yang sudah Selesai tanpa lampiran apa pun dan tanpa evaluasi/SKP
+  //    (Usulan mandiri pegawai selalu menyertakan minimal lampiran persyaratan / bukti hasil kerja)
+  if (!hasAnyLampiranUrlOnUsulan(u) && !hasUsulanAtasanEvaluasiOrSkp(u)) {
+    return true;
+  }
+
+  // 2. Jika Admin hanya mengaktifkan Pembaruan Kontrak (Usulan Baru nonaktif),
+  //    baris lama bertipe 'Baru' yang sudah Selesai tidak boleh memblokir form pengajuan Pembaruan baru.
+  if (
+    jenisKey === 'baru' &&
+    jenisUsulanCfg &&
+    jenisUsulanCfg.pembaruan_aktif === true &&
+    jenisUsulanCfg.usulan_baru_aktif === false
+  ) {
+    return true;
+  }
+
+  // 3. Baris Selesai dari tahun sebelumnya (tahun < tahun berjalan) tidak boleh menahan pengajuan perpanjangan tahun baru
+  const nowYear = Number(opts.nowYear) || new Date().getFullYear();
+  const fd = parseJsonObjectSafe(u.form_data);
+  const rawTahun = String(
+    u.tahun ||
+    u.tahun_evaluasi ||
+    fd.tahun ||
+    fd.tahun_evaluasi ||
+    (u.tanggal_diajukan ? new Date(u.tanggal_diajukan).getFullYear() : '') ||
+    ''
+  ).trim();
+  const parsedYear = /^\d{4}$/.test(rawTahun) ? parseInt(rawTahun, 10) : 0;
+  if (parsedYear > 0 && parsedYear < nowYear) {
+    return true;
+  }
+
+  return false;
+}
+
+function isKontrakReviewUsulanForTahun(u, targetTahun) {
+  if (!u || typeof u !== 'object') return false;
+  if (isAdminDirectBuatKontrakRow(u)) {
     return false;
   }
   const fd = parseJsonObjectSafe(u.form_data);
@@ -3856,10 +3930,7 @@ function buildKontrakReviewExportRows(rows, empMetaMap, atasanByIndexMap, filter
   for (let idx = 0; idx < (rows || []).length; idx++) {
     const u = rows[idx];
     if (!u || typeof u !== 'object') continue;
-    const diajukanNip = String(u.diajukan_oleh_nip || '').trim();
-    const pegawaiNip = String(u.nip || '').trim();
-    const diprosesNip = String(u.diproses_oleh_nip || '').trim();
-    if (diajukanNip && pegawaiNip && diajukanNip !== pegawaiNip && (diajukanNip === diprosesNip || u.status === 'Selesai' || !u.nama_pengaju)) {
+    if (isAdminDirectBuatKontrakRow(u)) {
       continue;
     }
 
@@ -15142,16 +15213,22 @@ const methods = {
     }
 
     // Cek idempotensi: jika usulan aktif sudah ada, kembalikan data yang ada
+    // Namun bila baris bentrok hanya berupa data historis/buatan Admin yang telah Selesai, arsipkan tahunnya secara non-destruktif agar pengajuan baru tidak terblokir
     try {
-      const { data: existing } = await db.from('usulan_kontrak')
-        .select('id, status, tahun')
+      const { data: existingList } = await db.from('usulan_kontrak')
+        .select('*')
         .eq('nip', targetNip)
         .eq('tahun', targetTahun)
         .eq('layanan', targetLayanan)
-        .not('status', 'in', '("Ditolak","closed_not_renewed")')
-        .maybeSingle();
+        .not('status', 'in', '("Ditolak","closed_not_renewed")');
 
-      if (existing) {
+      for (const existing of (existingList || [])) {
+        if (isLegacySelfProposalExcludedRow(existing, jenisUsulanCfg)) {
+          const archivedTahun = `${targetTahun}_arsip_${String(existing.id || Date.now()).slice(0, 8)}`;
+          const { error: archErr } = await db.from('usulan_kontrak').update({ tahun: archivedTahun }).eq('id', existing.id);
+          if (archErr) console.warn('[rpc] ajukanUsulanKontrak archive legacy warning:', archErr.message);
+          continue;
+        }
         return {
           success: true,
           message: `Usulan Kontrak aktif sudah terdaftar untuk tahun ${targetTahun}.`,
@@ -15291,16 +15368,19 @@ const methods = {
     const db = getDb();
     const cleanNip = String(decoded.nip || '').trim();
     try {
-      const [usulanQueryRes, emp] = await Promise.all([
+      const [usulanQueryRes, emp, jenisUsulanCfg] = await Promise.all([
         db.from('usulan_kontrak')
           .select('*')
           .eq('nip', cleanNip)
           .order('tanggal_diajukan', { ascending: false })
-          .limit(1)
-          .maybeSingle(),
-        findEmployeeByNip(cleanNip).catch(() => null)
+          .limit(20),
+        findEmployeeByNip(cleanNip).catch(() => null),
+        getKontrakJenisUsulanSettings(db).catch(() => ({ pembaruan_aktif: true, usulan_baru_aktif: true }))
       ]);
-      const data = usulanQueryRes ? usulanQueryRes.data : null;
+      const rawRows = Array.isArray(usulanQueryRes?.data)
+        ? usulanQueryRes.data
+        : (usulanQueryRes?.data ? [usulanQueryRes.data] : []);
+      const data = rawRows.find(r => !isLegacySelfProposalExcludedRow(r, jenisUsulanCfg)) || null;
       const error = usulanQueryRes ? usulanQueryRes.error : null;
       if (error) {
         console.warn('[rpc] getUsulanKontrakSaya db warning:', error.message);
@@ -15310,8 +15390,7 @@ const methods = {
         const jenisPegStr = String(emp?.jenis_peg || emp?.jenis_pegawai || emp?.jabatan || '').toLowerCase();
         const isDosenEmp = jenisPegStr.includes('dosen');
 
-        const [jenisUsulanCfg, valAlurDosen, contohHasilKerjaUrl, rawChangeReq, atasanTendik, atasanDosen] = await Promise.all([
-          getKontrakJenisUsulanSettings(db).catch(() => ({ pembaruan_aktif: true, usulan_baru_aktif: true })),
+        const [valAlurDosen, contohHasilKerjaUrl, rawChangeReq, atasanTendik, atasanDosen] = await Promise.all([
           getSystemSetting('ALUR_DOSEN_SEPERTI_TENDIK', 'false').catch(() => 'false'),
           getSystemSetting(KONTRAK_CONTOH_HASIL_KERJA_SETTING_KEY, '').catch(() => ''),
           getAtasanChangeRequestByNip(db, cleanNip).catch(() => null),
@@ -15506,16 +15585,7 @@ const methods = {
         console.warn('[rpc] getUsulanKontrakNotifikasiSummary error:', error.message);
       }
     }
-    const validRows = (data || []).filter(u => {
-      // Abaikan usulan yang diproses/dibuat langsung oleh admin di sub menu "Buat Kontrak" (bukan diusulkan oleh akun pengusul secara langsung)
-      const diajukanNip = String(u.diajukan_oleh_nip || '').trim();
-      const pegawaiNip = String(u.nip || '').trim();
-      const diprosesNip = String(u.diproses_oleh_nip || '').trim();
-      if (diajukanNip && pegawaiNip && diajukanNip !== pegawaiNip && (diajukanNip === diprosesNip || u.status === 'Selesai' || !u.nama_pengaju)) {
-        return false;
-      }
-      return true;
-    });
+    const validRows = (data || []).filter(u => !isAdminDirectBuatKontrakRow(u));
 
     const empMetaMap = await fetchEmployeeReviewMetaMapByNips(db, validRows.map(u => u.nip));
 
@@ -15648,16 +15718,7 @@ const methods = {
     const { data, error } = await query;
     if (error) throw error;
     
-    let filtered = (data || []).filter(u => {
-      // Abaikan usulan yang diproses/dibuat langsung oleh admin di sub menu "Buat Kontrak" (bukan diusulkan oleh akun pengusul secara langsung)
-      const diajukanNip = String(u.diajukan_oleh_nip || '').trim();
-      const pegawaiNip = String(u.nip || '').trim();
-      const diprosesNip = String(u.diproses_oleh_nip || '').trim();
-      if (diajukanNip && pegawaiNip && diajukanNip !== pegawaiNip && (diajukanNip === diprosesNip || u.status === 'Selesai' || !u.nama_pengaju)) {
-        return false;
-      }
-      return true;
-    });
+    let filtered = (data || []).filter(u => !isAdminDirectBuatKontrakRow(u));
 
     if (tahun && tahun !== 'Semua') {
       filtered = filtered.filter(u => {
@@ -16427,16 +16488,22 @@ const methods = {
     }
 
     // Cek Idempotensi: jika sudah ada usulan aktif untuk NIP + tahun + layanan, kembalikan record yang ada
+    // Namun bila baris bentrok hanya berupa data historis/buatan Admin yang telah Selesai, arsipkan tahunnya secara non-destruktif agar pengajuan baru tidak terblokir
     try {
-      const { data: existing } = await db.from('usulan_kontrak')
-        .select('id, status, tahun, atasan_nama')
+      const { data: existingList } = await db.from('usulan_kontrak')
+        .select('*')
         .eq('nip', targetNip)
         .eq('tahun', targetTahun)
         .eq('layanan', targetLayanan)
-        .not('status', 'in', '("Ditolak","closed_not_renewed")')
-        .maybeSingle();
+        .not('status', 'in', '("Ditolak","closed_not_renewed")');
 
-      if (existing) {
+      for (const existing of (existingList || [])) {
+        if (isLegacySelfProposalExcludedRow(existing, jenisUsulanCfg)) {
+          const archivedTahun = `${targetTahun}_arsip_${String(existing.id || Date.now()).slice(0, 8)}`;
+          const { error: archErr } = await db.from('usulan_kontrak').update({ tahun: archivedTahun }).eq('id', existing.id);
+          if (archErr) console.warn('[rpc] ajukanUsulanKontrakTendik archive legacy warning:', archErr.message);
+          continue;
+        }
         return {
           success: true,
           message: `Usulan Pembaruan Kontrak ${labelPegawai} aktif sudah terdaftar untuk tahun ${targetTahun} (${existing.atasan_nama || 'Atasan'}).`,
@@ -16665,7 +16732,7 @@ const methods = {
     const globalBatasWaktu = await getSystemSetting('BATAS_WAKTU_EVALUASI_ATASAN', '');
 
     const list = (data || [])
-      .filter(u => !(u.diajukan_oleh_nip && u.nip && u.diajukan_oleh_nip !== u.nip && u.diajukan_oleh_nip === u.diproses_oleh_nip && u.status === 'Selesai'))
+      .filter(u => !isAdminDirectBuatKontrakRow(u))
       .map(u => {
         let fd = u.form_data || {};
         if (typeof fd === 'string') {
@@ -22246,6 +22313,8 @@ module.exports._internals = {
   resolveTanggalLahirFromMap,
   extractUsulanAtasanFromRow,
   classifyKontrakJenisPegawai,
+  isAdminDirectBuatKontrakRow,
+  isLegacySelfProposalExcludedRow,
   isKontrakReviewUsulanForTahun,
   isTendikReviewUsulanForTahun,
   extractEvaluasiKriteriaScores,

@@ -14214,10 +14214,45 @@ function applyJenisUsulanKontrakConfig_(cfg) {
   toggleEvaluasiKinerjaUser();
 }
 
+function resetKontrakUserFormInputs_() {
+  const fileIds = [
+    'kontrakUser_file_surat_lamaran',
+    'kontrakUser_file_hasil_kerja',
+    'kontrakUser_file_ktp',
+    'kontrakUser_file_kk',
+    'kontrakUser_file_pas_foto',
+    'kontrakUser_file_ijazah',
+    'kontrakUser_file_surat_pengantar',
+    'kontrakUser_file_ket_sehat',
+    'kontrakUser_file_sim',
+    'kontrakUser_file_str'
+  ];
+  fileIds.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+
+  const searchEl = document.getElementById('kontrakUser_search');
+  if (searchEl) searchEl.value = '';
+  const searchList = document.getElementById('kontrakUser_searchList');
+  if (searchList) searchList.style.display = 'none';
+
+  const tahunEl = document.getElementById('kontrakUser_tahun');
+  if (tahunEl) tahunEl.value = '';
+
+  const evalEl = document.getElementById('kontrakUser_evaluasiKinerja');
+  if (evalEl) evalEl.value = 'Baik';
+
+  if (typeof clearKontrakUserTtdPad === 'function') {
+    clearKontrakUserTtdPad();
+  }
+}
+
 async function openKontrakUserNewForm() {
   // Batalkan respons loadUsulanKontrakSaya() sebelumnya yang masih berjalan agar tidak menimpa form
   window._usulanKontrakSayaReqSeq = (window._usulanKontrakSayaReqSeq || 0) + 1;
   window._usulanKontrakSayaInflight = null;
+  resetKontrakUserFormInputs_();
   const statusState = document.getElementById('kontrakUserStatusState');
   const formState = document.getElementById('kontrakUserFormState');
   const btnBack = document.getElementById('btnBackToKontrakStatus');
@@ -15884,10 +15919,13 @@ async function submitUsulanKontrak(e) {
         window._dosenAtasanChangeBlocksSubmit = true;
         applyDosenAtasanChangeState_(null);
       }
+      resetKontrakUserFormInputs_();
       showToast('success', res.message || 'Usulan berhasil diajukan.');
       const tabStatus = document.getElementById('tabBtnKontrakUserStatus');
-      if (tabStatus) tabStatus.click();
-      else loadUsulanKontrakSaya();
+      if (tabStatus && !tabStatus.classList.contains('active')) {
+        tabStatus.click();
+      }
+      loadUsulanKontrakSaya({ force: true });
     } else {
       showToast('error', res?.message || 'Gagal mengajukan usulan kontrak.');
     }
@@ -16351,6 +16389,7 @@ function handleUsulanKontrakSayaResult(res) {
   
   if (!res.usulan) {
     window.currentUsulanSaya = null;
+    resetKontrakUserFormInputs_();
     statusState.style.display = 'none';
     if (card) card.innerHTML = '';
     if (btnBack) btnBack.style.display = 'none';
