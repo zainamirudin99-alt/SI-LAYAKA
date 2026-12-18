@@ -4486,6 +4486,626 @@ function buildKontrakReviewTsvText(exportRows) {
   return lines.join('\n');
 }
 
+function normalizeNativeGoogleSpreadsheetUrl(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  if (/docs\.google\.com\/viewer/i.test(s)) return '';
+  const m = s.match(/^https?:\/\/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9_-]{15,})/i);
+  if (!m || !m[1]) return '';
+  return `https://docs.google.com/spreadsheets/d/${m[1]}/edit`;
+}
+
+function base64UrlEncode(input) {
+  const buf = Buffer.isBuffer(input) ? input : Buffer.from(String(input), 'utf8');
+  return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+async function getGoogleServiceAccountAccessToken(fetchImpl = fetch) {
+  let clientEmail = String(process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL || '').trim();
+  let privateKey = String(process.env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY || '').replace(/\\n/g, '\n').trim();
+  const rawJson = String(process.env.GOOGLE_SERVICE_ACCOUNT_JSON || '').trim();
+
+  if ((!clientEmail || !privateKey) && rawJson) {
+    try {
+      const jsonStr = rawJson.startsWith('{')
+        ? rawJson
+        : Buffer.from(rawJson, 'base64').toString('utf8');
+      const parsed = JSON.parse(jsonStr);
+      clientEmail = clientEmail || String(parsed.client_email || '').trim();
+      privateKey = privateKey || String(parsed.private_key || '').replace(/\\n/g, '\n').trim();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  if (!clientEmail || !privateKey) return null;
+
+  try {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const header = base64UrlEncode(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+    const claim = base64UrlEncode(JSON.stringify({
+      iss: clientEmail,
+      scope: 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file',
+      aud: 'https://oauth2.googleapis.com/token',
+      iat: nowSec,
+      exp: nowSec + 3600
+    }));
+    const signingInput = `${header}.${claim}`;
+    const signer = crypto.createSign('RSA-SHA256');
+    signer.update(signingInput);
+    signer.end();
+    const signature = base64UrlEncode(signer.sign(privateKey));
+    const assertion = `${signingInput}.${signature}`;
+
+    const resp = await fetchImpl('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        assertion
+      }).toString()
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok && data && data.access_token) {
+      return { accessToken: data.access_token, email: clientEmail };
+    }
+  } catch (err) {
+    console.warn('[getGoogleServiceAccountAccessToken] notice:', err.message);
+  }
+  return null;
+}
+
+async function grantGoogleDriveAnyoneViewPermission(fileId, accessToken, fetchImpl = fetch) {
+  if (!fileId || !accessToken) return false;
+  try {
+    const res = await fetchImpl(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/permissions?supportsAllDrives=true`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ type: 'anyone', role: 'reader' })
+    });
+    return !!res.ok;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function createNativeGoogleSpreadsheetViaApi(accessToken, payload, fetchImpl = fetch) {
+  if (!accessToken) return { success: false, message: 'Access token Google tidak tersedia.' };
+  const fileName = String((payload && payload.fileName) || buildKontrakReviewExportFilename('')).trim();
+  const headers = Array.isArray(payload && payload.headers) && payload.headers.length
+    ? payload.headers
+    : KONTRAK_REVIEW_EXPORT_HEADERS;
+  const rows = Array.isArray(payload && payload.rows) ? payload.rows : [];
+  const summaryRows = Array.isArray(payload && payload.summaryRows) ? payload.summaryRows : [];
+  const xlsxBuffer = payload && payload.xlsxBuffer;
+
+  const authHeaders = {
+    Authorization: `Bearer ${accessToken}`,
+    'Content-Type': 'application/json'
+  };
+
+  let sheetsApiErr = '';
+  // Jalur A: Google Sheets API v4 (membuat Google Spreadsheet asli + format rapi + 2 tab)
+  try {
+    const createRes = await fetchImpl('https://sheets.googleapis.com/v4/spreadsheets', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        properties: {
+          title: fileName,
+          locale: 'id_ID',
+          timeZone: 'Asia/Jakarta'
+        },
+        sheets: [
+          {
+            properties: {
+              sheetId: 0,
+              title: 'Review Usulan Unit',
+              gridProperties: {
+                frozenRowCount: 1,
+                rowCount: Math.max(rows.length + 10, 50),
+                columnCount: Math.max(headers.length, 9)
+              }
+            }
+          },
+          {
+            properties: {
+              sheetId: 1,
+              title: 'Ringkasan',
+              gridProperties: {
+                rowCount: Math.max(summaryRows.length + 5, 20),
+                columnCount: 4
+              }
+            }
+          }
+        ]
+      })
+    });
+    const created = await createRes.json().catch(() => ({}));
+    if (createRes.ok && created && created.spreadsheetId) {
+      const spreadsheetId = created.spreadsheetId;
+      const dataValues = [
+        headers,
+        ...rows.map((r, idx) => {
+          if (Array.isArray(r)) return r.map((v, cIdx) => (cIdx === 2 ? String(v ?? '-') : v));
+          return [
+            Number(r.no || idx + 1),
+            String(r.nama_lengkap || '-'),
+            String(r.nip || '-'),
+            String(r.unit_es_ii || '-'),
+            String(r.jenis_pegawai || '-'),
+            String(r.status_kepegawaian || '-'),
+            String(r.umur || '-'),
+            String(r.nama_atasan_langsung || '-'),
+            String(r.status_penilaian || 'Belum Dinilai')
+          ];
+        })
+      ];
+
+      const valueRanges = [
+        { range: `'Review Usulan Unit'!A1`, values: dataValues }
+      ];
+      if (summaryRows.length) {
+        valueRanges.push({ range: `'Ringkasan'!A1`, values: summaryRows });
+      }
+
+      const valRes = await fetchImpl(
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`,
+        {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({
+            valueInputOption: 'RAW',
+            data: valueRanges
+          })
+        }
+      );
+      if (!valRes.ok) {
+        const valErrJson = await valRes.json().catch(() => ({}));
+        throw new Error((valErrJson && valErrJson.error && valErrJson.error.message) || `HTTP ${valRes.status}`);
+      }
+
+      // Format header, kolom NIP sebagai teks (@), AutoFilter, dan AutoResize kolom (best-effort)
+      const totalRows = Math.max(1, dataValues.length);
+      const colCount = headers.length;
+      const formatRequests = [
+        {
+          repeatCell: {
+            range: { sheetId: 0, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 0, endColumnIndex: colCount },
+            cell: {
+              userEnteredFormat: {
+                backgroundColor: { red: 0.118, green: 0.227, blue: 0.541 },
+                horizontalAlignment: 'CENTER',
+                verticalAlignment: 'MIDDLE',
+                wrapStrategy: 'WRAP',
+                textFormat: { foregroundColor: { red: 1, green: 1, blue: 1 }, bold: true, fontSize: 10 }
+              }
+            },
+            fields: 'userEnteredFormat(backgroundColor,textFormat,horizontalAlignment,verticalAlignment,wrapStrategy)'
+          }
+        },
+        {
+          updateDimensionProperties: {
+            range: { sheetId: 0, dimension: 'ROWS', startIndex: 0, endIndex: 1 },
+            properties: { pixelSize: 34 },
+            fields: 'pixelSize'
+          }
+        },
+        {
+          repeatCell: {
+            range: { sheetId: 0, startRowIndex: 1, endRowIndex: totalRows, startColumnIndex: 2, endColumnIndex: 3 },
+            cell: { userEnteredFormat: { numberFormat: { type: 'TEXT', pattern: '@' } } },
+            fields: 'userEnteredFormat.numberFormat'
+          }
+        },
+        {
+          setBasicFilter: {
+            filter: {
+              range: { sheetId: 0, startRowIndex: 0, endRowIndex: totalRows, startColumnIndex: 0, endColumnIndex: colCount }
+            }
+          }
+        },
+        {
+          autoResizeDimensions: {
+            dimensions: { sheetId: 0, dimension: 'COLUMNS', startIndex: 0, endIndex: colCount }
+          }
+        },
+        {
+          repeatCell: {
+            range: { sheetId: 1, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 0, endColumnIndex: 2 },
+            cell: {
+              userEnteredFormat: {
+                backgroundColor: { red: 0.118, green: 0.227, blue: 0.541 },
+                textFormat: { foregroundColor: { red: 1, green: 1, blue: 1 }, bold: true, fontSize: 11 }
+              }
+            },
+            fields: 'userEnteredFormat(backgroundColor,textFormat)'
+          }
+        },
+        {
+          autoResizeDimensions: {
+            dimensions: { sheetId: 1, dimension: 'COLUMNS', startIndex: 0, endIndex: 2 }
+          }
+        }
+      ];
+
+      await fetchImpl(
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`,
+        {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({ requests: formatRequests })
+        }
+      ).catch(() => {});
+
+      await grantGoogleDriveAnyoneViewPermission(spreadsheetId, accessToken, fetchImpl);
+
+      return {
+        success: true,
+        spreadsheetId,
+        url: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+        provider: 'google_sheets_api'
+      };
+    }
+    sheetsApiErr = (created && created.error && created.error.message) || `Google Sheets API HTTP ${createRes.status}`;
+  } catch (err) {
+    sheetsApiErr = err.message || String(err);
+  }
+
+  // Jalur B: Google Drive API v3 konversi native ke application/vnd.google-apps.spreadsheet (bukan file .xlsx mentah)
+  if (xlsxBuffer && Buffer.isBuffer(xlsxBuffer)) {
+    try {
+      const boundary = `silayaka_sheet_${Date.now()}`;
+      const metadataPart = JSON.stringify({
+        name: fileName,
+        mimeType: 'application/vnd.google-apps.spreadsheet'
+      });
+      const multipartBody = Buffer.concat([
+        Buffer.from(
+          `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadataPart}\r\n` +
+          `--${boundary}\r\nContent-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n`
+        ),
+        xlsxBuffer,
+        Buffer.from(`\r\n--${boundary}--`)
+      ]);
+
+      const driveRes = await fetchImpl(
+        'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,mimeType,webViewLink',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': `multipart/related; boundary=${boundary}`,
+            'Content-Length': String(multipartBody.length)
+          },
+          body: multipartBody
+        }
+      );
+      const driveData = await driveRes.json().catch(() => ({}));
+      if (
+        driveRes.ok &&
+        driveData &&
+        driveData.id &&
+        driveData.mimeType === 'application/vnd.google-apps.spreadsheet'
+      ) {
+        await grantGoogleDriveAnyoneViewPermission(driveData.id, accessToken, fetchImpl);
+        return {
+          success: true,
+          spreadsheetId: driveData.id,
+          url: `https://docs.google.com/spreadsheets/d/${driveData.id}/edit`,
+          provider: 'google_drive_convert'
+        };
+      }
+      const driveErr = (driveData && driveData.error && driveData.error.message) || `Google Drive HTTP ${driveRes.status}`;
+      return { success: false, message: `Sheets API (${sheetsApiErr}); Drive Convert (${driveErr})` };
+    } catch (driveCatchErr) {
+      return { success: false, message: `Sheets API (${sheetsApiErr}); Drive Convert (${driveCatchErr.message})` };
+    }
+  }
+
+  return { success: false, message: sheetsApiErr || 'Gagal membuat Google Spreadsheet.' };
+}
+
+function normalizeKontrakInfoJenisPegawaiFilter(rawValue) {
+  const s = String(rawValue || 'Semua').trim();
+  if (!s || /^semua$/i.test(s)) return 'Semua';
+  if (/dosen/i.test(s)) return 'Dosen';
+  if (/tendik|kependidikan/i.test(s)) return 'Tenaga Kependidikan';
+  return s;
+}
+
+function extractUsulanEvaluasiDataLightweight(u) {
+  if (!u || typeof u !== 'object') return {};
+  if (u.evaluasi_data && typeof u.evaluasi_data === 'object') return u.evaluasi_data;
+  if (typeof u.evaluasi_data === 'string' && u.evaluasi_data.trim()) {
+    return parseJsonObjectSafe(u.evaluasi_data);
+  }
+  const synthetic = {};
+  if (u.eval_total_skor !== undefined && u.eval_total_skor !== null && u.eval_total_skor !== '') {
+    synthetic.total_skor = Number(u.eval_total_skor) || 0;
+  }
+  if (u.eval_kriteria !== undefined && u.eval_kriteria !== null) {
+    synthetic.kriteria = u.eval_kriteria;
+  }
+  for (let i = 1; i <= 7; i++) {
+    const k = `eval_k${i}`;
+    if (u[k] !== undefined && u[k] !== null && u[k] !== '') {
+      synthetic[`skor_${i}`] = u[k];
+    }
+  }
+  return synthetic;
+}
+
+function computeKontrakReviewInfoMetrics(data, filters = {}) {
+  const jenisFilter = normalizeKontrakInfoJenisPegawaiFilter(filters.jenisPegawai);
+  const statusFilter = normalizeFilterStatusKepegawaianKontrak(filters.statusKepegawaian);
+  const tahunFilter = String(filters.tahun || 'Semua').trim() || 'Semua';
+
+  const pegBuckets = Array.isArray(data && data.pegawaiKontrakBuckets) ? data.pegawaiKontrakBuckets : [];
+  const usulanBuckets = Array.isArray(data && data.usulanBuckets) ? data.usulanBuckets : [];
+
+  const canonicalStatuses = Array.isArray(DASHBOARD_KONTRAK_CATEGORIES)
+    ? DASHBOARD_KONTRAK_CATEGORIES.slice()
+    : ['Kontrak Penuh Waktu', 'Kontrak Paruh Waktu', 'Tenaga Profesional', 'Tenaga Kontrak Penghargaan'];
+
+  let jumlahSemuaPegawaiKontrak = 0;
+  let jumlahUsulanMasuk = 0;
+  let usulanSudahDinilai = 0;
+  let usulanBelumDinilai = 0;
+
+  const breakdownMap = new Map();
+  const ensureBreakdownRow = (jenisPeg, statusKep) => {
+    const key = `${jenisPeg}|||${statusKep}`;
+    if (!breakdownMap.has(key)) {
+      breakdownMap.set(key, {
+        jenis_pegawai: jenisPeg,
+        status_kepegawaian: statusKep,
+        pegawai_kontrak: 0,
+        usulan_masuk: 0,
+        belum_dinilai: 0,
+        sudah_dinilai: 0
+      });
+    }
+    return breakdownMap.get(key);
+  };
+
+  for (const b of pegBuckets) {
+    if (!b) continue;
+    const jp = normalizeKontrakInfoJenisPegawaiFilter(b.jenis_pegawai);
+    const sk = String(b.status_kepegawaian || '').trim();
+    const count = Number(b.count) || 0;
+    if (jenisFilter !== 'Semua' && jp !== jenisFilter) continue;
+    if (statusFilter !== 'Semua' && sk.toLowerCase() !== statusFilter.toLowerCase()) continue;
+    jumlahSemuaPegawaiKontrak += count;
+    if (count > 0 || canonicalStatuses.includes(sk)) {
+      ensureBreakdownRow(jp, sk).pegawai_kontrak += count;
+    }
+  }
+
+  for (const b of usulanBuckets) {
+    if (!b) continue;
+    const jp = normalizeKontrakInfoJenisPegawaiFilter(b.jenis_pegawai);
+    const sk = String(b.status_kepegawaian || '').trim() || 'Lainnya';
+    const th = String(b.tahun || '').trim();
+    if (jenisFilter !== 'Semua' && jp !== jenisFilter) continue;
+    if (statusFilter !== 'Semua' && sk.toLowerCase() !== statusFilter.toLowerCase()) continue;
+    if (tahunFilter !== 'Semua' && th !== tahunFilter) continue;
+
+    const tot = Number(b.total) || 0;
+    const done = Number(b.sudah_dinilai) || 0;
+    const wait = Number(b.belum_dinilai) || 0;
+    jumlahUsulanMasuk += tot;
+    usulanSudahDinilai += done;
+    usulanBelumDinilai += wait;
+
+    const row = ensureBreakdownRow(jp, sk);
+    row.usulan_masuk += tot;
+    row.sudah_dinilai += done;
+    row.belum_dinilai += wait;
+  }
+
+  const unclassifiedObj = (data && data.pegawaiKontrakUnclassified) || {};
+  let unclassifiedCount = 0;
+  if (statusFilter === 'Semua') {
+    if (jenisFilter === 'Dosen') unclassifiedCount = Number(unclassifiedObj.Dosen) || 0;
+    else if (jenisFilter === 'Tenaga Kependidikan') unclassifiedCount = Number(unclassifiedObj['Tenaga Kependidikan']) || 0;
+    else unclassifiedCount = Number(unclassifiedObj.total) || 0;
+  }
+
+  const jenisOrder = { Dosen: 0, 'Tenaga Kependidikan': 1 };
+  const breakdownRows = Array.from(breakdownMap.values())
+    .filter(r => r.pegawai_kontrak > 0 || r.usulan_masuk > 0)
+    .sort((a, b) => {
+      const jd = (jenisOrder[a.jenis_pegawai] ?? 9) - (jenisOrder[b.jenis_pegawai] ?? 9);
+      if (jd !== 0) return jd;
+      const ai = canonicalStatuses.indexOf(a.status_kepegawaian);
+      const bi = canonicalStatuses.indexOf(b.status_kepegawaian);
+      if (ai !== -1 || bi !== -1) {
+        return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+      }
+      return a.status_kepegawaian.localeCompare(b.status_kepegawaian, 'id');
+    });
+
+  const persenDinilai = jumlahUsulanMasuk > 0
+    ? Math.round((usulanSudahDinilai / jumlahUsulanMasuk) * 100)
+    : 0;
+  const persenBelumDinilai = jumlahUsulanMasuk > 0
+    ? Math.max(0, 100 - persenDinilai)
+    : 0;
+  const persenPengusulan = jumlahSemuaPegawaiKontrak > 0
+    ? Math.round((jumlahUsulanMasuk / jumlahSemuaPegawaiKontrak) * 100)
+    : 0;
+
+  return {
+    filters: {
+      jenisPegawai: jenisFilter,
+      statusKepegawaian: statusFilter,
+      tahun: tahunFilter
+    },
+    jumlahUsulanMasuk,
+    jumlahSemuaPegawaiKontrak,
+    usulanBelumDinilai,
+    usulanSudahDinilai,
+    unclassifiedPegawaiKontrak: unclassifiedCount,
+    persenDinilai,
+    persenBelumDinilai,
+    persenPengusulan,
+    barPersenPengusulan: Math.min(100, persenPengusulan),
+    breakdownRows
+  };
+}
+
+function buildKontrakReviewInfoDashboardData(emps, usulanRows, nowDate = new Date()) {
+  const empList = Array.isArray(emps) ? emps : [];
+  const rawUsulanList = Array.isArray(usulanRows) ? usulanRows : [];
+
+  // 1. Peta metadata pegawai dari data_utama (1x pass, nol query ganda)
+  const empMetaMap = new Map();
+  for (const e of empList) {
+    if (!e || !e.nip) continue;
+    const rawKey = String(e.nip).trim();
+    const cleanKey = cleanNipKey(rawKey);
+    const meta = {
+      nama_lengkap: String(e.nama_lengkap || e.nama || '').trim(),
+      status_kepegawaian: String(e.status_kepegawaian || '').trim(),
+      jenis_peg: String(e.jenis_peg || '').trim(),
+      jabatan: String(e.jabatan || '').trim(),
+      unit_es_ii: String(e.unit_es_ii || '').trim(),
+      tgl_lhr: e.tgl_lhr || null
+    };
+    if (rawKey && !empMetaMap.has(rawKey)) empMetaMap.set(rawKey, meta);
+    if (cleanKey && !empMetaMap.has(cleanKey)) empMetaMap.set(cleanKey, meta);
+  }
+
+  // 2. Referensi sub_menu usulan terbaru per NIP (identik dengan getDashboardUtamaStats)
+  const sortedNewestUsulan = rawUsulanList.slice().sort((a, b) => {
+    const ta = new Date(a && (a.created_at || a.tanggal_diajukan) || 0).getTime() || 0;
+    const tb = new Date(b && (b.created_at || b.tanggal_diajukan) || 0).getTime() || 0;
+    return tb - ta;
+  });
+  const latestUsulanSubMenuMap = {};
+  for (const r of sortedNewestUsulan) {
+    const nk = cleanNipKey(r && r.nip);
+    if (!nk || latestUsulanSubMenuMap[nk]) continue;
+    const sub = classifyKontrakSubtypeFromText((r && (r.sub_menu || r.fd_sub_menu)) || '');
+    if (sub) latestUsulanSubMenuMap[nk] = sub;
+  }
+
+  // 3. Hitung komposisi pegawai kontrak dari data_utama (re-use helper Dashboard Utama agar bebas hitung ganda & 100% sinkron)
+  const computedDash = computeDashboardStatusAndKontrakStats(empList, latestUsulanSubMenuMap);
+  const kd = (computedDash && computedDash.statusKepStats && computedDash.statusKepStats.kontrakDetail) || {};
+  const canonicalStatuses = Array.isArray(DASHBOARD_KONTRAK_CATEGORIES)
+    ? DASHBOARD_KONTRAK_CATEGORIES.slice()
+    : ['Kontrak Penuh Waktu', 'Kontrak Paruh Waktu', 'Tenaga Profesional', 'Tenaga Kontrak Penghargaan'];
+
+  const pegawaiKontrakBuckets = [];
+  const matrix = kd.matrix || {};
+  for (const [dashKey, displayJenis] of [['Dosen', 'Dosen'], ['Tendik', 'Tenaga Kependidikan']]) {
+    const row = matrix[dashKey] || {};
+    for (const st of canonicalStatuses) {
+      pegawaiKontrakBuckets.push({
+        jenis_pegawai: displayJenis,
+        status_kepegawaian: st,
+        count: Number(row[st]) || 0
+      });
+    }
+  }
+
+  const unclassByJenis = kd.unclassifiedByJenis || {};
+  const pegawaiKontrakUnclassified = {
+    Dosen: Number(unclassByJenis.Dosen) || 0,
+    'Tenaga Kependidikan': Number(unclassByJenis.Tendik) || 0,
+    total: (Number(unclassByJenis.Dosen) || 0) + (Number(unclassByJenis.Tendik) || 0)
+  };
+
+  // 4. Agregasi usulan_kontrak valid (identik dengan Review Usulan Unit: exclude Ditolak & direct admin Buat Kontrak)
+  const usulanBucketMap = new Map();
+  const observedYears = new Set();
+  const observedStatuses = new Set();
+  const fallbackYear = String(nowDate.getFullYear());
+
+  for (const u of rawUsulanList) {
+    if (!u || typeof u !== 'object') continue;
+    if (String(u.status || '').trim().toLowerCase() === 'ditolak') continue;
+    if (isAdminDirectBuatKontrakRow(u)) continue;
+
+    const fd = parseJsonObjectSafe(u.form_data);
+    const tahun = String(
+      u.tahun ||
+      u.tahun_evaluasi ||
+      u.fd_tahun ||
+      u.fd_tahun_evaluasi ||
+      fd.tahun ||
+      fd.tahun_evaluasi ||
+      (u.tanggal_diajukan ? new Date(u.tanggal_diajukan).getFullYear() : '') ||
+      fallbackYear
+    ).trim();
+    if (tahun) observedYears.add(tahun);
+
+    const empMeta = resolveEmployeeReviewMetaFromMap(empMetaMap, u.nip);
+    const uForClassify = Object.assign({}, u, {
+      form_data: Object.assign({}, fd, {
+        jenis_pegawai: fd.jenis_pegawai || u.fd_jenis_pegawai || '',
+        status_kepegawaian: fd.status_kepegawaian || u.fd_status_kepegawaian || '',
+        sub_menu: fd.sub_menu || u.fd_sub_menu || ''
+      })
+    });
+    const jenisPeg = classifyKontrakJenisPegawai(uForClassify, empMeta);
+    const statusKep = resolveUsulanStatusKepegawaian(uForClassify, empMeta) || 'Lainnya';
+    if (statusKep && statusKep !== 'Lainnya') observedStatuses.add(statusKep);
+
+    const evalObj = extractUsulanEvaluasiDataLightweight(u);
+    const sudahDinilai = hasUsulanEvaluasiSelesai(u, evalObj);
+
+    const key = `${tahun}|||${jenisPeg}|||${statusKep}`;
+    let bucket = usulanBucketMap.get(key);
+    if (!bucket) {
+      bucket = {
+        tahun,
+        jenis_pegawai: jenisPeg,
+        status_kepegawaian: statusKep,
+        total: 0,
+        sudah_dinilai: 0,
+        belum_dinilai: 0
+      };
+      usulanBucketMap.set(key, bucket);
+    }
+    bucket.total += 1;
+    if (sudahDinilai) bucket.sudah_dinilai += 1;
+    else bucket.belum_dinilai += 1;
+  }
+
+  const extraStatuses = Array.from(observedStatuses)
+    .filter(s => !canonicalStatuses.includes(s))
+    .sort((a, b) => a.localeCompare(b, 'id'));
+  const tahunList = Array.from(observedYears).sort((a, b) => b.localeCompare(a));
+
+  const payload = {
+    success: true,
+    generatedAt: nowDate.toISOString(),
+    generatedAtLabel: formatTanggalIndonesia(nowDate),
+    filters: {
+      jenisPegawai: ['Semua', 'Dosen', 'Tenaga Kependidikan'],
+      statusKepegawaian: ['Semua', ...canonicalStatuses, ...extraStatuses],
+      tahunUsulan: ['Semua', ...tahunList]
+    },
+    pegawaiKontrakBuckets,
+    pegawaiKontrakUnclassified,
+    usulanBuckets: Array.from(usulanBucketMap.values())
+  };
+
+  payload.summaryAll = computeKontrakReviewInfoMetrics(payload, {
+    jenisPegawai: 'Semua',
+    statusKepegawaian: 'Semua',
+    tahun: 'Semua'
+  });
+
+  return payload;
+}
+
 // ================================================================
 // AUTH HELPERS
 // ================================================================
@@ -17903,14 +18523,112 @@ const methods = {
       };
     }
 
-    // Format Spreadsheet: coba Google Apps Script native Google Sheets terlebih dahulu,
-    // lalu fallback ke tautan Google Viewer dari file .xlsx tersimpan di Supabase Storage agar selalu berfungsi.
-    let sheetUrl = '';
-    let downloadUrl = '';
-    let isNativeGoogleSheet = false;
-    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    // Format Spreadsheet: buat Google Spreadsheet ASLI (native application/vnd.google-apps.spreadsheet),
+    // BUKAN file .xlsx mentah di Google Viewer. Prioritas:
+    // 1) Google OAuth akun Admin/Super Admin (jas_google_tokens -> Sheets API v4 / Drive native convert)
+    // 2) Google Service Account opsional di env
+    // 3) Google Apps Script (exportKontrakReviewToGoogleSpreadsheet_GAS -> SpreadsheetApp.create)
+    const exportedAtLabel = formatTanggalIndonesia(now);
+    const exportedBy = `${decoded.nama || decoded.nip} (${decoded.nip})`;
+    const jumlahDosen = exportRows.filter(r => r.jenis_pegawai === 'Dosen').length;
+    const jumlahTendik = exportRows.length - jumlahDosen;
+    const summaryRows = [
+      ['Ringkasan Ekspor Review Usulan Unit Kontrak', ''],
+      ['Nama File', baseName],
+      ['Tanggal Ekspor (WIB)', exportedAtLabel],
+      ['Filter Aktif', filterInfo],
+      ['Diekspor Oleh', exportedBy],
+      ['', ''],
+      ['Metrik', 'Jumlah'],
+      ['Total Usulan', exportRows.length],
+      ['Sudah Dinilai Atasan', sudahDinilai],
+      ['Belum Dinilai Atasan', exportRows.length - sudahDinilai],
+      ['Dosen', jumlahDosen],
+      ['Tenaga Kependidikan', jumlahTendik]
+    ];
 
-    if (gasUrl) {
+    const sheetPayloadRows = exportRows.map(r => [
+      r.no,
+      r.nama_lengkap,
+      String(r.nip || '-'),
+      r.unit_es_ii,
+      r.jenis_pegawai,
+      r.status_kepegawaian,
+      r.umur,
+      r.nama_atasan_langsung,
+      r.status_penilaian
+    ]);
+
+    let sheetUrl = '';
+    let isNativeGoogleSheet = false;
+    let provider = null;
+    const diagnosticReasons = [];
+
+    // 1. Google OAuth (jas_google_tokens milik admin yang sedang login)
+    let hasGoogleOAuthCredentials = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+    try {
+      const { data: tokRow } = await db
+        .from('jas_google_tokens')
+        .select('tokens')
+        .eq('owner_id', decoded.nip)
+        .maybeSingle();
+      if (tokRow && tokRow.tokens && tokRow.tokens.client_id && tokRow.tokens.client_secret) {
+        hasGoogleOAuthCredentials = true;
+      }
+      if (tokRow && tokRow.tokens && (tokRow.tokens.access_token || tokRow.tokens.refresh_token)) {
+        const oauthAccessToken = await jasCore.getValidGoogleAccessToken(decoded.nip, db);
+        if (oauthAccessToken) {
+          const oauthRes = await createNativeGoogleSpreadsheetViaApi(oauthAccessToken, {
+            fileName: baseName,
+            headers: KONTRAK_REVIEW_EXPORT_HEADERS,
+            rows: sheetPayloadRows,
+            summaryRows,
+            xlsxBuffer
+          });
+          const canonicalUrl = normalizeNativeGoogleSpreadsheetUrl(oauthRes && oauthRes.url);
+          if (oauthRes && oauthRes.success && canonicalUrl) {
+            sheetUrl = canonicalUrl;
+            isNativeGoogleSheet = true;
+            provider = oauthRes.provider || 'google_oauth';
+          } else if (oauthRes && oauthRes.message) {
+            diagnosticReasons.push(`Google OAuth: ${oauthRes.message}`);
+          }
+        }
+      }
+    } catch (oauthErr) {
+      diagnosticReasons.push(`Google OAuth: ${oauthErr.message}`);
+      console.warn('[exportReviewUsulanKontrak] Google OAuth notice:', oauthErr.message);
+    }
+
+    // 2. Google Service Account (opsional via env)
+    if (!isNativeGoogleSheet) {
+      try {
+        const sa = await getGoogleServiceAccountAccessToken();
+        if (sa && sa.accessToken) {
+          const saRes = await createNativeGoogleSpreadsheetViaApi(sa.accessToken, {
+            fileName: baseName,
+            headers: KONTRAK_REVIEW_EXPORT_HEADERS,
+            rows: sheetPayloadRows,
+            summaryRows,
+            xlsxBuffer
+          });
+          const canonicalUrl = normalizeNativeGoogleSpreadsheetUrl(saRes && saRes.url);
+          if (saRes && saRes.success && canonicalUrl) {
+            sheetUrl = canonicalUrl;
+            isNativeGoogleSheet = true;
+            provider = 'google_service_account';
+          } else if (saRes && saRes.message) {
+            diagnosticReasons.push(`Service Account: ${saRes.message}`);
+          }
+        }
+      } catch (saErr) {
+        diagnosticReasons.push(`Service Account: ${saErr.message}`);
+      }
+    }
+
+    // 3. Google Apps Script native SpreadsheetApp.create (exportKontrakReviewToGoogleSpreadsheet_GAS)
+    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    if (!isNativeGoogleSheet && gasUrl) {
       let timeoutId;
       try {
         const shortId = uuidv4();
@@ -17924,18 +18642,12 @@ const methods = {
             params: [shortId, {
               fileName: baseName,
               headers: KONTRAK_REVIEW_EXPORT_HEADERS,
-              rows: exportRows.map(r => [
-                r.no,
-                r.nama_lengkap,
-                r.nip,
-                r.unit_es_ii,
-                r.jenis_pegawai,
-                r.status_kepegawaian,
-                r.umur,
-                r.nama_atasan_langsung,
-                r.status_penilaian
-              ]),
-              filterInfo
+              rows: sheetPayloadRows,
+              summaryRows,
+              summary,
+              filterInfo,
+              exportedAtLabel,
+              exportedBy
             }],
             remoteSession: { id: shortId, data: { nip: decoded.nip, nama: decoded.nama, role: decoded.role || 'admin' } }
           }),
@@ -17943,52 +18655,26 @@ const methods = {
         });
         clearTimeout(timeoutId);
         const gasJson = await parseGasResponse(gasResp, 'exportKontrakReviewToGoogleSpreadsheet_GAS');
-        const resolvedUrl = String((gasJson && (gasJson.url || gasJson.viewUrl || gasJson.sheetUrl)) || '').trim();
+        const resolvedUrl = normalizeNativeGoogleSpreadsheetUrl(gasJson && (gasJson.url || gasJson.viewUrl || gasJson.sheetUrl));
         if (gasJson && gasJson.success && resolvedUrl) {
           sheetUrl = resolvedUrl;
-          isNativeGoogleSheet = resolvedUrl.includes('docs.google.com/spreadsheets');
+          isNativeGoogleSheet = true;
+          provider = 'google_apps_script';
+        } else {
+          diagnosticReasons.push(`Apps Script: ${(gasJson && gasJson.message) || 'Fungsi exportKontrakReviewToGoogleSpreadsheet_GAS belum tersedia atau gagal.'}`);
         }
       } catch (err) {
         clearTimeout(timeoutId);
+        diagnosticReasons.push(`Apps Script: ${err.message}`);
         console.warn('[exportReviewUsulanKontrak] GAS spreadsheet notice:', err.message);
       }
     }
 
-    if (!sheetUrl) {
-      try {
-        const dataUrl = `data:${mimeType};base64,${base64}`;
-        const pubUrl = await uploadLampiran(dataUrl, fileName, 'export-kontrak-review');
-        if (pubUrl && /^https?:\/\//i.test(pubUrl)) {
-          downloadUrl = pubUrl;
-          sheetUrl = `https://docs.google.com/viewer?url=${encodeURIComponent(pubUrl)}`;
-        }
-      } catch (upErr) {
-        console.warn('[exportReviewUsulanKontrak] Storage upload notice:', upErr.message);
-      }
-    }
-
-    if (!sheetUrl) {
-      try {
-        const storagePath = `exports/kontrak-review/${formatKontrakExportDateWib(now)}/${fileName}`;
-        const up = await db.storage.from('kp4-dokumen').upload(storagePath, xlsxBuffer, {
-          contentType: mimeType,
-          upsert: true
-        });
-        if (!up.error) {
-          const signed = await db.storage.from('kp4-dokumen').createSignedUrl(storagePath, 3600);
-          if (!signed.error && signed.data?.signedUrl) {
-            downloadUrl = signed.data.signedUrl;
-            sheetUrl = `https://docs.google.com/viewer?url=${encodeURIComponent(signed.data.signedUrl)}`;
-          }
-        }
-      } catch (signedErr) {
-        console.warn('[exportReviewUsulanKontrak] Signed storage fallback notice:', signedErr.message);
-      }
-    }
-
-    if (!sheetUrl) {
-      sheetUrl = 'https://docs.google.com/spreadsheets/create';
-    }
+    const fallbackReason = isNativeGoogleSheet
+      ? ''
+      : (diagnosticReasons.length
+        ? diagnosticReasons.join(' | ')
+        : 'Akun Google Drive belum terhubung pada sesi Admin ini dan layanan Apps Script Spreadsheet belum aktif.');
 
     return {
       success: true,
@@ -17996,17 +18682,83 @@ const methods = {
       baseName,
       fileName,
       mimeType,
-      url: sheetUrl,
-      viewUrl: sheetUrl,
-      downloadUrl: downloadUrl || null,
+      url: isNativeGoogleSheet ? sheetUrl : '',
+      viewUrl: isNativeGoogleSheet ? sheetUrl : '',
+      downloadUrl: null,
       isNativeGoogleSheet,
+      needsGoogleConnection: !isNativeGoogleSheet,
+      hasGoogleOAuthCredentials,
+      provider,
+      fallbackReason,
       base64,
       tsvText: buildKontrakReviewTsvText(exportRows),
       total: exportRows.length,
       summary,
       filterInfo,
-      message: `Tautan Spreadsheet ${baseName} berhasil disiapkan (${exportRows.length} data).`
+      message: isNativeGoogleSheet
+        ? `Google Spreadsheet asli ${baseName} berhasil dibuat (${exportRows.length} data).`
+        : 'Hubungkan akun Google terlebih dahulu (atau perbarui skrip GAS) untuk membuat tautan Google Spreadsheet asli secara otomatis.'
     };
+  },
+
+  async getKontrakReviewInfoDashboard(args) {
+    const [token] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+
+    const fetchAllEmployees = async () => {
+      let page = 0;
+      const all = [];
+      while (true) {
+        const { data, error } = await db
+          .from('data_utama')
+          .select('nip,nama_lengkap,nama,jenis_peg,jabatan,status_kepegawaian,unit_es_ii,tgl_lhr')
+          .range(page * 1000, (page + 1) * 1000 - 1);
+        if (error) throw error;
+        if (!data || !data.length) break;
+        all.push(...data);
+        if (data.length < 1000) break;
+        page++;
+      }
+      return all;
+    };
+
+    const fetchAllActiveUsulanKontrak = async () => {
+      const lightSelect = [
+        'id,nip,unit,tahun,layanan,sub_menu,status,diajukan_oleh_nip,diproses_oleh_nip,nama_pengaju,tanggal_diajukan,created_at,perjanjian_dibuat,evaluasi_doc_url',
+        'eval_total_skor:evaluasi_data->>total_skor',
+        'eval_kriteria:evaluasi_data->kriteria',
+        'eval_k1:evaluasi_data->>skor_1',
+        'eval_k2:evaluasi_data->>skor_2',
+        'eval_k3:evaluasi_data->>skor_3',
+        'eval_k4:evaluasi_data->>skor_4',
+        'eval_k5:evaluasi_data->>skor_5',
+        'eval_k6:evaluasi_data->>skor_6',
+        'eval_k7:evaluasi_data->>skor_7',
+        'fd_tahun:form_data->>tahun',
+        'fd_tahun_evaluasi:form_data->>tahun_evaluasi',
+        'fd_jenis_pegawai:form_data->>jenis_pegawai',
+        'fd_status_kepegawaian:form_data->>status_kepegawaian',
+        'fd_sub_menu:form_data->>sub_menu'
+      ].join(',');
+
+      let res = await db.from('usulan_kontrak').select(lightSelect).neq('status', 'Ditolak');
+      if (res && res.error) {
+        res = await db
+          .from('usulan_kontrak')
+          .select('id,nip,unit,tahun,layanan,sub_menu,status,diajukan_oleh_nip,diproses_oleh_nip,nama_pengaju,tanggal_diajukan,created_at,perjanjian_dibuat,evaluasi_doc_url,evaluasi_data,form_data')
+          .neq('status', 'Ditolak');
+      }
+      if (res && res.error) throw res.error;
+      return (res && res.data) || [];
+    };
+
+    const [emps, usulanRows] = await Promise.all([
+      fetchAllEmployees(),
+      fetchAllActiveUsulanKontrak()
+    ]);
+
+    return buildKontrakReviewInfoDashboardData(emps, usulanRows, new Date());
   },
 
   async adminSetKunciPenilaianAtasan(args) {
@@ -22700,6 +23452,10 @@ module.exports._internals = {
   buildKontrakReviewExcelBuffer,
   buildKontrakReviewTsvText,
   KONTRAK_REVIEW_EXPORT_HEADERS,
+  normalizeNativeGoogleSpreadsheetUrl,
+  createNativeGoogleSpreadsheetViaApi,
+  buildKontrakReviewInfoDashboardData,
+  computeKontrakReviewInfoMetrics,
   docxRenderTemplate,
   generateEvaluasiKolektifDocxBuffer,
   getFirstWeekdayStartDayOfMonth,

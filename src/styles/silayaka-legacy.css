@@ -1914,12 +1914,14 @@
   .btn-nota-dinas:focus-visible,
   .btn-review-excel:focus-visible,
   .btn-review-sheet:focus-visible,
+  .btn-review-info:focus-visible,
   .btn-eval-kolektif:focus-visible {
     outline: 2.5px solid var(--primary, #1d4ed8);
     outline-offset: 2px;
   }
   .btn-review-excel,
-  .btn-review-sheet {
+  .btn-review-sheet,
+  .btn-review-info {
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -1968,6 +1970,26 @@
   body.theme-dark .btn-review-sheet:hover:not(:disabled) {
     background: rgba(14, 165, 233, 0.28);
     color: #e0f2fe;
+  }
+  .btn-review-info {
+    background: #eef2ff;
+    border: 1px solid #4f46e5;
+    color: #3730a3;
+    box-shadow: 0 1px 2px rgba(79, 70, 229, 0.12);
+  }
+  .btn-review-info:hover:not(:disabled) {
+    background: #e0e7ff;
+    border-color: #3730a3;
+    color: #312e81;
+  }
+  body.theme-dark .btn-review-info {
+    background: rgba(99, 102, 241, 0.18);
+    border-color: rgba(129, 140, 248, 0.5);
+    color: #c7d2fe;
+  }
+  body.theme-dark .btn-review-info:hover:not(:disabled) {
+    background: rgba(99, 102, 241, 0.3);
+    color: #eef2ff;
   }
 
   /* Filter & Sort Admin pada Review Bawahan */
@@ -2195,6 +2217,366 @@
   .kontrak-sheet-open-btn:hover {
     background: #0369a1;
     border-color: #0369a1;
+  }
+  .kontrak-sheet-modal-badge.is-native {
+    background: rgba(16, 185, 129, 0.14);
+    color: #047857;
+  }
+  body.theme-dark .kontrak-sheet-modal-badge.is-native {
+    background: rgba(16, 185, 129, 0.22);
+    color: #6ee7b7;
+  }
+  .kontrak-sheet-modal-badge.is-warning {
+    background: rgba(245, 158, 11, 0.16);
+    color: #b45309;
+  }
+  body.theme-dark .kontrak-sheet-modal-badge.is-warning {
+    background: rgba(245, 158, 11, 0.24);
+    color: #fcd34d;
+  }
+  .kontrak-sheet-notice-box {
+    background: #fffbeb;
+    border: 1px solid #fcd34d;
+    border-left: 4px solid #d97706;
+    border-radius: 10px;
+    padding: 12px 14px;
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: #78350f;
+  }
+  .kontrak-sheet-notice-box strong {
+    display: block;
+    font-size: 13px;
+    margin-bottom: 4px;
+    color: #92400e;
+  }
+  .kontrak-sheet-notice-meta {
+    margin-top: 6px;
+    font-size: 11.5px;
+    opacity: 0.85;
+    word-break: break-word;
+  }
+  body.theme-dark .kontrak-sheet-notice-box {
+    background: rgba(217, 119, 6, 0.14);
+    border-color: rgba(251, 191, 36, 0.35);
+    border-left-color: #f59e0b;
+    color: #fde68a;
+  }
+  body.theme-dark .kontrak-sheet-notice-box strong {
+    color: #fef3c7;
+  }
+
+  /* Modal Info Dashboard Ringkasan Kontrak (Review Usulan Unit) */
+  .kontrak-info-modal-box {
+    max-width: 880px;
+    width: min(94vw, 880px);
+    max-height: 90vh;
+    display: flex;
+    flex-direction: column;
+    padding: 22px 24px;
+    border-radius: 14px;
+    box-shadow: 0 20px 50px rgba(15, 23, 42, 0.24);
+    overflow: hidden;
+  }
+  .kontrak-info-modal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border, #e2e8f0);
+  }
+  .kontrak-info-header-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .kontrak-info-header-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    background: #eef2ff;
+    color: #3730a3;
+    border: 1px solid #c7d2fe;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  body.theme-dark .kontrak-info-header-icon {
+    background: rgba(99, 102, 241, 0.2);
+    border-color: rgba(129, 140, 248, 0.4);
+    color: #c7d2fe;
+  }
+  .kontrak-info-modal-title {
+    margin: 0;
+    font-size: 16.5px;
+    font-weight: 800;
+    color: var(--text, #0f172a);
+    line-height: 1.25;
+  }
+  .kontrak-info-modal-sub {
+    margin-top: 3px;
+    font-size: 12px;
+    color: var(--text-muted, #64748b);
+  }
+  .kontrak-info-header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .kontrak-info-filter-bar {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+    gap: 10px 12px;
+    align-items: end;
+    margin-top: 14px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: var(--surface-alt, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+  }
+  body.theme-dark .kontrak-info-filter-bar {
+    background: rgba(15, 23, 42, 0.55);
+    border-color: rgba(148, 163, 184, 0.22);
+  }
+  .kontrak-info-filter-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+  }
+  .kontrak-info-filter-field label {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--text-muted, #475569);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    margin: 0;
+  }
+  .kontrak-info-select {
+    width: 100%;
+    min-height: 36px;
+    padding: 6px 10px !important;
+    font-size: 13px !important;
+  }
+  .kontrak-info-filter-actions {
+    display: flex;
+    align-items: center;
+  }
+  .kontrak-info-modal-body {
+    margin-top: 16px;
+    overflow-y: auto;
+    padding-right: 2px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .kontrak-info-loading,
+  .kontrak-info-error {
+    padding: 28px 18px;
+    text-align: center;
+    border-radius: 10px;
+    border: 1px dashed var(--border, #cbd5e1);
+    color: var(--text-muted, #64748b);
+    font-size: 13.5px;
+  }
+  .kontrak-info-error {
+    border-color: rgba(239, 68, 68, 0.45);
+    color: #b91c1c;
+    background: rgba(239, 68, 68, 0.05);
+  }
+  body.theme-dark .kontrak-info-error {
+    color: #fca5a5;
+    background: rgba(239, 68, 68, 0.12);
+  }
+  .kontrak-info-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .kontrak-info-kpi-card {
+    background: var(--surface, #ffffff);
+    border: 1px solid var(--border, #e2e8f0);
+    border-top: 3px solid #2563eb;
+    border-radius: 11px;
+    padding: 14px 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  body.theme-dark .kontrak-info-kpi-card {
+    background: rgba(30, 41, 59, 0.72);
+    border-color: rgba(148, 163, 184, 0.2);
+  }
+  .kontrak-info-kpi-card.is-masuk { border-top-color: #2563eb; }
+  .kontrak-info-kpi-card.is-total { border-top-color: #4f46e5; }
+  .kontrak-info-kpi-card.is-belum { border-top-color: #d97706; }
+  .kontrak-info-kpi-card.is-sudah { border-top-color: #059669; }
+  .kontrak-info-kpi-label {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--text-muted, #64748b);
+    line-height: 1.3;
+  }
+  .kontrak-info-kpi-value {
+    font-size: 28px;
+    font-weight: 800;
+    line-height: 1.15;
+    color: var(--text, #0f172a);
+    font-variant-numeric: tabular-nums;
+    margin-top: 2px;
+  }
+  .kontrak-info-kpi-card.is-masuk .kontrak-info-kpi-value { color: #1d4ed8; }
+  .kontrak-info-kpi-card.is-total .kontrak-info-kpi-value { color: #3730a3; }
+  .kontrak-info-kpi-card.is-belum .kontrak-info-kpi-value { color: #b45309; }
+  .kontrak-info-kpi-card.is-sudah .kontrak-info-kpi-value { color: #047857; }
+  body.theme-dark .kontrak-info-kpi-card.is-masuk .kontrak-info-kpi-value { color: #93c5fd; }
+  body.theme-dark .kontrak-info-kpi-card.is-total .kontrak-info-kpi-value { color: #c7d2fe; }
+  body.theme-dark .kontrak-info-kpi-card.is-belum .kontrak-info-kpi-value { color: #fcd34d; }
+  body.theme-dark .kontrak-info-kpi-card.is-sudah .kontrak-info-kpi-value { color: #6ee7b7; }
+  .kontrak-info-kpi-sub {
+    font-size: 11.5px;
+    color: var(--text-muted, #64748b);
+    line-height: 1.35;
+  }
+  .kontrak-info-progress-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .kontrak-info-progress-card {
+    background: var(--surface-alt, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 10px;
+    padding: 12px 14px;
+  }
+  body.theme-dark .kontrak-info-progress-card {
+    background: rgba(15, 23, 42, 0.55);
+    border-color: rgba(148, 163, 184, 0.2);
+  }
+  .kontrak-info-progress-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text, #0f172a);
+    margin-bottom: 8px;
+  }
+  .kontrak-info-progress-pct {
+    font-variant-numeric: tabular-nums;
+    color: var(--primary, #2563eb);
+  }
+  .kontrak-info-progress-track {
+    width: 100%;
+    height: 8px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.24);
+    overflow: hidden;
+  }
+  .kontrak-info-progress-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: #2563eb;
+    transition: width 0.25s ease;
+  }
+  .kontrak-info-progress-fill.is-done {
+    background: #059669;
+  }
+  .kontrak-info-progress-meta {
+    margin-top: 6px;
+    font-size: 11.5px;
+    color: var(--text-muted, #64748b);
+    font-variant-numeric: tabular-nums;
+  }
+  .kontrak-info-table-section {
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .kontrak-info-table-title {
+    padding: 10px 14px;
+    font-size: 12.5px;
+    font-weight: 800;
+    color: var(--text, #0f172a);
+    background: var(--surface-alt, #f8fafc);
+    border-bottom: 1px solid var(--border, #e2e8f0);
+  }
+  body.theme-dark .kontrak-info-table-title {
+    background: rgba(15, 23, 42, 0.65);
+    border-bottom-color: rgba(148, 163, 184, 0.2);
+  }
+  .kontrak-info-table-scroll {
+    overflow-x: auto;
+  }
+  .kontrak-info-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+  .kontrak-info-table th,
+  .kontrak-info-table td {
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border, #e2e8f0);
+    text-align: left;
+    white-space: nowrap;
+  }
+  .kontrak-info-table th {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--text-muted, #475569);
+    background: var(--surface, #ffffff);
+  }
+  body.theme-dark .kontrak-info-table th {
+    background: rgba(30, 41, 59, 0.85);
+    color: #94a3b8;
+  }
+  .kontrak-info-table th.num-col,
+  .kontrak-info-table td.num-col {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .kontrak-info-table tfoot td {
+    font-weight: 800;
+    background: var(--surface-alt, #f8fafc);
+    border-bottom: none;
+  }
+  body.theme-dark .kontrak-info-table tfoot td {
+    background: rgba(15, 23, 42, 0.72);
+  }
+  .kontrak-info-footnote {
+    font-size: 11.5px;
+    color: var(--text-muted, #64748b);
+    line-height: 1.45;
+  }
+  @media (max-width: 820px) {
+    .kontrak-info-kpi-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .kontrak-info-filter-bar {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .kontrak-info-progress-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (max-width: 560px) {
+    .kontrak-info-modal-box {
+      padding: 16px;
+      width: 96vw;
+    }
+    .kontrak-info-filter-bar,
+    .kontrak-info-kpi-grid {
+      grid-template-columns: 1fr;
+    }
   }
   @media (max-width: 640px) {
     .kontrak-atasan-filter-field,

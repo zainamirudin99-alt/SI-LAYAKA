@@ -20050,7 +20050,10 @@ async function eksporReviewUsulanKontrak(format) {
     }
 
     openKontrakReviewSpreadsheetModal_(res);
-    showToast('success', res.message || 'Tautan Spreadsheet berhasil disiapkan!');
+    showToast(
+      res.isNativeGoogleSheet ? 'success' : 'warning',
+      res.message || (res.isNativeGoogleSheet ? 'Tautan Google Spreadsheet asli berhasil disiapkan!' : 'Koneksi Google diperlukan untuk membuat Google Spreadsheet otomatis.')
+    );
   } catch (err) {
     console.error('[eksporReviewUsulanKontrak] Error:', err);
     showToast('error', 'Gagal mengekspor data: ' + (err.message || err));
@@ -20063,6 +20066,12 @@ async function eksporReviewUsulanKontrak(format) {
   }
 }
 
+function isNativeGoogleSpreadsheetUrlClient_(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s || /docs\.google\.com\/viewer/i.test(s)) return false;
+  return /^https:\/\/docs\.google\.com\/spreadsheets\/d\/[a-zA-Z0-9_-]{15,}/i.test(s);
+}
+
 function openKontrakReviewSpreadsheetModal_(res) {
   const modalOverlay = document.getElementById('modalOverlay');
   const modalTitle = document.getElementById('modalTitle');
@@ -20070,15 +20079,74 @@ function openKontrakReviewSpreadsheetModal_(res) {
   if (!modalOverlay || !modalTitle || !modalBody) return;
 
   const linkUrl = String(res.url || res.viewUrl || '').trim();
+  const isNativeSheet = Boolean(res.isNativeGoogleSheet) && isNativeGoogleSpreadsheetUrlClient_(linkUrl);
   const baseName = String(res.baseName || res.fileName || 'kontrak_review_usulan_unit').replace(/\.xlsx$/i, '');
   const summary = res.summary || { total: res.total || 0, sudahDinilai: 0, belumDinilai: 0 };
   const filterInfo = String(res.filterInfo || 'Semua Data Review Usulan Unit');
+  const fallbackReason = String(res.fallbackReason || '').trim();
 
-  modalTitle.textContent = '📊 Link Spreadsheet Review Usulan Unit';
+  modalTitle.textContent = isNativeSheet
+    ? '📊 Google Spreadsheet Review Usulan Unit'
+    : '📊 Ekspor Google Spreadsheet Review Usulan Unit';
+
+  const linkSectionHtml = isNativeSheet
+    ? `
+      <div class="kontrak-sheet-link-box">
+        <label for="kontrakReviewSheetLinkInput" class="kontrak-sheet-link-label">Tautan Google Spreadsheet Asli:</label>
+        <div class="kontrak-sheet-link-row">
+          <input type="text" id="kontrakReviewSheetLinkInput" class="field-input kontrak-sheet-link-input" readonly value="${escapeHtml(linkUrl)}" onclick="this.select()" />
+          <button type="button" id="btnSalinLinkKontrakSheet" class="btn btn-outline kp-small-btn" onclick="salinLinkKontrakReviewSpreadsheet()">Salin Link</button>
+        </div>
+      </div>
+
+      <div class="kontrak-sheet-actions">
+        <a href="${escapeHtml(linkUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary kontrak-sheet-open-btn">
+          Buka Google Spreadsheet &nearr;
+        </a>
+        ${res.base64 ? `
+          <button type="button" class="btn btn-outline kp-small-btn" onclick="unduhCadanganKontrakReviewExcel()">
+            Unduh Cadangan (.xlsx)
+          </button>
+        ` : ''}
+        ${res.tsvText ? `
+          <button type="button" class="btn btn-outline kp-small-btn" onclick="salinTsvKontrakReviewSpreadsheet()">
+            Salin Tabel
+          </button>
+        ` : ''}
+      </div>
+    `
+    : `
+      <div class="kontrak-sheet-notice-box" role="status">
+        <strong>Google Spreadsheet Otomatis Memerlukan Koneksi Akun Google</strong>
+        <div>Sistem tidak lagi menggunakan tampilan pratinjau Excel. Hubungkan akun Google Drive Anda (1x login) agar tombol Spreadsheet langsung menghasilkan tautan Google Spreadsheet asli (<code>docs.google.com/spreadsheets/d/...</code>), atau gunakan tombol salin tabel di bawah untuk langsung menempel ke Google Sheet baru.</div>
+        ${fallbackReason ? `<div class="kontrak-sheet-notice-meta">Detail: ${escapeHtml(fallbackReason)}</div>` : ''}
+      </div>
+
+      <div class="kontrak-sheet-actions">
+        ${res.hasGoogleOAuthCredentials ? `
+          <button type="button" class="btn btn-primary kontrak-sheet-open-btn" onclick="connectGoogleForKontrakSpreadsheet()">
+            Hubungkan Akun Google &amp; Buat Spreadsheet
+          </button>
+        ` : ''}
+        ${res.tsvText ? `
+          <button type="button" class="btn btn-outline kp-small-btn" onclick="salinDanBukaGoogleSheetBaruKontrak()">
+            Salin Tabel &amp; Buka Sheet Baru &nearr;
+          </button>
+        ` : ''}
+        ${res.base64 ? `
+          <button type="button" class="btn btn-outline kp-small-btn" onclick="unduhCadanganKontrakReviewExcel()">
+            Unduh Cadangan (.xlsx)
+          </button>
+        ` : ''}
+      </div>
+    `;
+
   modalBody.innerHTML = `
     <div class="kontrak-sheet-modal-wrap">
       <div class="kontrak-sheet-modal-head">
-        <div class="kontrak-sheet-modal-badge">Spreadsheet Siap</div>
+        <div class="kontrak-sheet-modal-badge ${isNativeSheet ? 'is-native' : 'is-warning'}">
+          ${isNativeSheet ? 'Google Spreadsheet Asli' : 'Perlu Koneksi Google'}
+        </div>
         <div class="kontrak-sheet-modal-name">${escapeHtml(baseName)}</div>
         <div class="kontrak-sheet-modal-sub">${escapeHtml(filterInfo)}</div>
       </div>
@@ -20098,52 +20166,87 @@ function openKontrakReviewSpreadsheetModal_(res) {
         </div>
       </div>
 
-      <div class="kontrak-sheet-link-box">
-        <label for="kontrakReviewSheetLinkInput" class="kontrak-sheet-link-label">Tautan Spreadsheet:</label>
-        <div class="kontrak-sheet-link-row">
-          <input type="text" id="kontrakReviewSheetLinkInput" class="field-input kontrak-sheet-link-input" readonly value="${escapeHtml(linkUrl)}" onclick="this.select()" />
-          <button type="button" class="btn btn-outline kp-small-btn" onclick="salinLinkKontrakReviewSpreadsheet()">Salin Link</button>
-        </div>
-      </div>
-
-      <div class="kontrak-sheet-actions">
-        <a href="${escapeHtml(linkUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary kontrak-sheet-open-btn">
-          Buka Spreadsheet &nearr;
-        </a>
-        ${res.base64 ? `
-          <button type="button" class="btn btn-outline kp-small-btn" onclick="unduhCadanganKontrakReviewExcel()">
-            Unduh Cadangan (.xlsx)
-          </button>
-        ` : ''}
-        ${res.tsvText ? `
-          <button type="button" class="btn btn-outline kp-small-btn" onclick="salinTsvKontrakReviewSpreadsheet()">
-            Salin Tabel
-          </button>
-        ` : ''}
-      </div>
+      ${linkSectionHtml}
     </div>
   `;
   modalOverlay.style.display = 'flex';
 }
 
-function salinLinkKontrakReviewSpreadsheet() {
-  const input = document.getElementById('kontrakReviewSheetLinkInput');
-  const val = input ? String(input.value || '').trim() : '';
-  if (!val) {
-    showToast('warning', 'Tautan Spreadsheet tidak tersedia.');
+function connectGoogleForKontrakSpreadsheet() {
+  if (!SESSION || !SESSION.token) {
+    showToast('error', 'Sesi login tidak ditemukan.');
     return;
   }
+  const authUrl = `/api/jas-google-auth?token=${encodeURIComponent(SESSION.token)}`;
+  const popup = window.open(authUrl, 'silayaka_google_auth_sheet', 'width=560,height=680,scrollbars=yes');
+  if (!popup) {
+    showToast('warning', 'Popup diblokir browser. Izinkan popup untuk menghubungkan akun Google.');
+    return;
+  }
+  showToast('info', 'Selesaikan login Google di jendela popup untuk membuat Google Spreadsheet otomatis...');
+  const onConnected = (event) => {
+    if (event.origin !== window.location.origin) return;
+    if (event.data && event.data.type === 'JAS_GOOGLE_CONNECTED') {
+      window.removeEventListener('message', onConnected);
+      showToast('success', 'Akun Google berhasil terhubung! Membuat Google Spreadsheet asli...');
+      closeModal();
+      setTimeout(() => { eksporReviewUsulanKontrak('spreadsheet'); }, 350);
+    }
+  };
+  window.addEventListener('message', onConnected);
+}
+
+function salinDanBukaGoogleSheetBaruKontrak() {
+  const last = window._lastKontrakReviewExport;
+  if (!last || !last.tsvText) {
+    showToast('warning', 'Data tabel belum tersedia.');
+    return;
+  }
+  const openBlank = () => {
+    window.open('https://docs.google.com/spreadsheets/create', '_blank', 'noopener,noreferrer');
+  };
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    navigator.clipboard.writeText(last.tsvText)
+      .then(() => {
+        showToast('success', 'Data tabel disalin! Tempel (Ctrl+V) di sel A1 pada tab Google Spreadsheet baru.');
+        openBlank();
+      })
+      .catch(() => {
+        showToast('info', 'Membuka Google Spreadsheet baru. Gunakan tombol Salin Tabel atau unggah file .xlsx jika clipboard diblokir.');
+        openBlank();
+      });
+  } else {
+    openBlank();
+  }
+}
+
+function salinLinkKontrakReviewSpreadsheet() {
+  const input = document.getElementById('kontrakReviewSheetLinkInput');
+  const btn = document.getElementById('btnSalinLinkKontrakSheet');
+  const val = input ? String(input.value || '').trim() : '';
+  if (!val) {
+    showToast('warning', 'Tautan Google Spreadsheet tidak tersedia.');
+    return;
+  }
+  const markCopied = () => {
+    showToast('success', 'Tautan Google Spreadsheet berhasil disalin!');
+    if (btn) {
+      const prev = btn.textContent;
+      btn.textContent = 'Tersalin ✓';
+      setTimeout(() => { if (btn) btn.textContent = prev || 'Salin Link'; }, 1800);
+    }
+  };
   if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
     navigator.clipboard.writeText(val)
-      .then(() => showToast('success', 'Tautan Spreadsheet berhasil disalin!'))
+      .then(markCopied)
       .catch(() => {
         if (input) { input.select(); document.execCommand('copy'); }
-        showToast('success', 'Tautan Spreadsheet berhasil disalin!');
+        markCopied();
       });
   } else if (input) {
     input.select();
     document.execCommand('copy');
-    showToast('success', 'Tautan Spreadsheet berhasil disalin!');
+    markCopied();
   }
 }
 
@@ -20174,6 +20277,374 @@ function salinTsvKontrakReviewSpreadsheet() {
   } else {
     showToast('warning', 'Clipboard tidak tersedia di browser ini.');
   }
+}
+
+// ================================================================
+// POP-UP INFO DASHBOARD REVIEW USULAN KONTRAK (ADMIN / SUPER ADMIN)
+// ================================================================
+window._kontrakReviewInfoData = null;
+window._kontrakReviewInfoLoading = false;
+
+function computeKontrakReviewInfoMetricsClient_(data, filters) {
+  const f = filters || {};
+  const jenisRaw = String(f.jenisPegawai || 'Semua').trim();
+  const jenisFilter = (!jenisRaw || /^semua$/i.test(jenisRaw))
+    ? 'Semua'
+    : (/dosen/i.test(jenisRaw) ? 'Dosen' : (/tendik|kependidikan/i.test(jenisRaw) ? 'Tenaga Kependidikan' : jenisRaw));
+  const statusRaw = String(f.statusKepegawaian || 'Semua').trim();
+  const statusFilter = (!statusRaw || /^semua$/i.test(statusRaw)) ? 'Semua' : statusRaw;
+  const tahunRaw = String(f.tahun || 'Semua').trim();
+  const tahunFilter = (!tahunRaw || /^semua$/i.test(tahunRaw)) ? 'Semua' : tahunRaw;
+
+  const pegBuckets = Array.isArray(data && data.pegawaiKontrakBuckets) ? data.pegawaiKontrakBuckets : [];
+  const usulanBuckets = Array.isArray(data && data.usulanBuckets) ? data.usulanBuckets : [];
+  const canonicalStatuses = ['Kontrak Penuh Waktu', 'Kontrak Paruh Waktu', 'Tenaga Profesional', 'Tenaga Kontrak Penghargaan'];
+
+  let jumlahSemuaPegawaiKontrak = 0;
+  let jumlahUsulanMasuk = 0;
+  let usulanSudahDinilai = 0;
+  let usulanBelumDinilai = 0;
+
+  const breakdownMap = new Map();
+  const ensureRow = (jp, sk) => {
+    const key = `${jp}|||${sk}`;
+    if (!breakdownMap.has(key)) {
+      breakdownMap.set(key, {
+        jenis_pegawai: jp,
+        status_kepegawaian: sk,
+        pegawai_kontrak: 0,
+        usulan_masuk: 0,
+        belum_dinilai: 0,
+        sudah_dinilai: 0
+      });
+    }
+    return breakdownMap.get(key);
+  };
+
+  for (let i = 0; i < pegBuckets.length; i++) {
+    const b = pegBuckets[i];
+    if (!b) continue;
+    const jp = /dosen/i.test(b.jenis_pegawai) ? 'Dosen' : 'Tenaga Kependidikan';
+    const sk = String(b.status_kepegawaian || '').trim();
+    const count = Number(b.count) || 0;
+    if (jenisFilter !== 'Semua' && jp !== jenisFilter) continue;
+    if (statusFilter !== 'Semua' && sk.toLowerCase() !== statusFilter.toLowerCase()) continue;
+    jumlahSemuaPegawaiKontrak += count;
+    if (count > 0 || canonicalStatuses.includes(sk)) {
+      ensureRow(jp, sk).pegawai_kontrak += count;
+    }
+  }
+
+  for (let i = 0; i < usulanBuckets.length; i++) {
+    const b = usulanBuckets[i];
+    if (!b) continue;
+    const jp = /dosen/i.test(b.jenis_pegawai) ? 'Dosen' : 'Tenaga Kependidikan';
+    const sk = String(b.status_kepegawaian || '').trim() || 'Lainnya';
+    const th = String(b.tahun || '').trim();
+    if (jenisFilter !== 'Semua' && jp !== jenisFilter) continue;
+    if (statusFilter !== 'Semua' && sk.toLowerCase() !== statusFilter.toLowerCase()) continue;
+    if (tahunFilter !== 'Semua' && th !== tahunFilter) continue;
+
+    const tot = Number(b.total) || 0;
+    const done = Number(b.sudah_dinilai) || 0;
+    const wait = Number(b.belum_dinilai) || 0;
+    jumlahUsulanMasuk += tot;
+    usulanSudahDinilai += done;
+    usulanBelumDinilai += wait;
+
+    const row = ensureRow(jp, sk);
+    row.usulan_masuk += tot;
+    row.sudah_dinilai += done;
+    row.belum_dinilai += wait;
+  }
+
+  const unclassObj = (data && data.pegawaiKontrakUnclassified) || {};
+  let unclassifiedPegawaiKontrak = 0;
+  if (statusFilter === 'Semua') {
+    if (jenisFilter === 'Dosen') unclassifiedPegawaiKontrak = Number(unclassObj.Dosen) || 0;
+    else if (jenisFilter === 'Tenaga Kependidikan') unclassifiedPegawaiKontrak = Number(unclassObj['Tenaga Kependidikan']) || 0;
+    else unclassifiedPegawaiKontrak = Number(unclassObj.total) || 0;
+  }
+
+  const jenisOrder = { Dosen: 0, 'Tenaga Kependidikan': 1 };
+  const breakdownRows = Array.from(breakdownMap.values())
+    .filter(r => r.pegawai_kontrak > 0 || r.usulan_masuk > 0)
+    .sort((a, b) => {
+      const jd = (jenisOrder[a.jenis_pegawai] ?? 9) - (jenisOrder[b.jenis_pegawai] ?? 9);
+      if (jd !== 0) return jd;
+      const ai = canonicalStatuses.indexOf(a.status_kepegawaian);
+      const bi = canonicalStatuses.indexOf(b.status_kepegawaian);
+      if (ai !== -1 || bi !== -1) return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+      return a.status_kepegawaian.localeCompare(b.status_kepegawaian, 'id');
+    });
+
+  const persenDinilai = jumlahUsulanMasuk > 0 ? Math.round((usulanSudahDinilai / jumlahUsulanMasuk) * 100) : 0;
+  const persenBelumDinilai = jumlahUsulanMasuk > 0 ? Math.max(0, 100 - persenDinilai) : 0;
+  const persenPengusulan = jumlahSemuaPegawaiKontrak > 0 ? Math.round((jumlahUsulanMasuk / jumlahSemuaPegawaiKontrak) * 100) : 0;
+
+  return {
+    filters: { jenisPegawai: jenisFilter, statusKepegawaian: statusFilter, tahun: tahunFilter },
+    jumlahUsulanMasuk,
+    jumlahSemuaPegawaiKontrak,
+    usulanBelumDinilai,
+    usulanSudahDinilai,
+    unclassifiedPegawaiKontrak,
+    persenDinilai,
+    persenBelumDinilai,
+    persenPengusulan,
+    barPersenPengusulan: Math.min(100, persenPengusulan),
+    breakdownRows
+  };
+}
+
+function onKontrakInfoModalKeydown_(e) {
+  if (e && e.key === 'Escape') {
+    closeKontrakReviewInfoModal();
+  }
+}
+
+function openKontrakReviewInfoModal() {
+  const role = SESSION.user?.role || '';
+  if (role !== 'admin' && role !== 'super_admin') {
+    showToast('error', 'Info Dashboard Kontrak hanya dapat diakses oleh Admin dan Super Admin.');
+    return;
+  }
+  const modal = document.getElementById('kontrakReviewInfoModal');
+  if (!modal) return;
+
+  // Sinkronkan filter awal modal dengan filter aktif di halaman Review Usulan Unit
+  const jpMain = document.getElementById('kontrakReviewFilterJenisPegawai')?.value || 'Semua';
+  const skMain = document.getElementById('kontrakReviewFilterStatusKepegawaian')?.value || 'Semua';
+  const thMain = document.getElementById('kontrakReviewFilterTahun')?.value || 'Semua';
+
+  const jpEl = document.getElementById('kontrakInfoFilterJenisPegawai');
+  const skEl = document.getElementById('kontrakInfoFilterStatusKepegawaian');
+  const thEl = document.getElementById('kontrakInfoFilterTahun');
+  if (jpEl) jpEl.value = jpMain;
+  if (skEl) {
+    if (Array.from(skEl.options).some(o => o.value === skMain)) skEl.value = skMain;
+    else skEl.value = 'Semua';
+  }
+  if (thEl) {
+    if (Array.from(thEl.options).some(o => o.value === thMain)) thEl.value = thMain;
+    else thEl.dataset.pendingValue = thMain;
+  }
+
+  modal.style.display = 'flex';
+  document.addEventListener('keydown', onKontrakInfoModalKeydown_);
+  loadKontrakReviewInfoDashboard(true);
+}
+
+function closeKontrakReviewInfoModal() {
+  const modal = document.getElementById('kontrakReviewInfoModal');
+  if (modal) modal.style.display = 'none';
+  document.removeEventListener('keydown', onKontrakInfoModalKeydown_);
+  const triggerBtn = document.getElementById('btnInfoDashboardReviewKontrak');
+  if (triggerBtn && typeof triggerBtn.focus === 'function') {
+    triggerBtn.focus();
+  }
+}
+
+function populateKontrakInfoFilterOptions_(data) {
+  const filters = (data && data.filters) || {};
+
+  const skEl = document.getElementById('kontrakInfoFilterStatusKepegawaian');
+  if (skEl && Array.isArray(filters.statusKepegawaian)) {
+    const prevSk = skEl.value || 'Semua';
+    skEl.innerHTML = filters.statusKepegawaian.map(val => {
+      const label = val === 'Semua' ? 'Semua Status Kepegawaian' : val;
+      return `<option value="${escapeHtml(val)}">${escapeHtml(label)}</option>`;
+    }).join('');
+    if (filters.statusKepegawaian.includes(prevSk)) skEl.value = prevSk;
+    else skEl.value = 'Semua';
+  }
+
+  const thEl = document.getElementById('kontrakInfoFilterTahun');
+  if (thEl && Array.isArray(filters.tahunUsulan)) {
+    const desiredTahun = thEl.dataset.pendingValue || thEl.value || 'Semua';
+    delete thEl.dataset.pendingValue;
+    thEl.innerHTML = filters.tahunUsulan.map(val => {
+      const label = val === 'Semua' ? 'Semua Tahun Usulan' : `Tahun ${val}`;
+      return `<option value="${escapeHtml(val)}">${escapeHtml(label)}</option>`;
+    }).join('');
+    if (filters.tahunUsulan.includes(desiredTahun)) thEl.value = desiredTahun;
+    else thEl.value = 'Semua';
+  }
+}
+
+async function loadKontrakReviewInfoDashboard(forceRefresh) {
+  if (window._kontrakReviewInfoLoading) return;
+  if (!forceRefresh && window._kontrakReviewInfoData) {
+    populateKontrakInfoFilterOptions_(window._kontrakReviewInfoData);
+    renderKontrakReviewInfoDashboard();
+    return;
+  }
+
+  const bodyEl = document.getElementById('kontrakReviewInfoBody');
+  const refreshBtn = document.getElementById('btnRefreshKontrakInfoModal');
+  const subEl = document.getElementById('kontrakInfoModalSubtitle');
+  window._kontrakReviewInfoLoading = true;
+  if (refreshBtn) refreshBtn.disabled = true;
+  if (bodyEl) {
+    bodyEl.innerHTML = '<div class="kontrak-info-loading">⏳ Memuat data ringkasan usulan &amp; pegawai kontrak dari database...</div>';
+  }
+
+  try {
+    const res = await rpc('getKontrakReviewInfoDashboard', [SESSION.token]);
+    if (!res || !res.success) {
+      throw new Error((res && res.message) || 'Gagal memuat data info dashboard kontrak.');
+    }
+    window._kontrakReviewInfoData = res;
+    if (subEl) {
+      const stamp = res.generatedAtLabel ? `Diperbarui ${res.generatedAtLabel}` : 'Data aktual database';
+      subEl.textContent = `${stamp} • Review Usulan Unit`;
+    }
+    populateKontrakInfoFilterOptions_(res);
+    renderKontrakReviewInfoDashboard();
+  } catch (err) {
+    console.error('[loadKontrakReviewInfoDashboard] Error:', err);
+    if (bodyEl) {
+      bodyEl.innerHTML = `
+        <div class="kontrak-info-error">
+          <div style="font-weight:700; margin-bottom:6px;">Gagal Memuat Dashboard Kontrak</div>
+          <div style="margin-bottom:12px;">${escapeHtml(err.message || String(err))}</div>
+          <button type="button" class="btn btn-outline kp-small-btn" onclick="loadKontrakReviewInfoDashboard(true)">Coba Lagi</button>
+        </div>
+      `;
+    }
+  } finally {
+    window._kontrakReviewInfoLoading = false;
+    if (refreshBtn) refreshBtn.disabled = false;
+  }
+}
+
+function resetKontrakReviewInfoFilters() {
+  const jpEl = document.getElementById('kontrakInfoFilterJenisPegawai');
+  const skEl = document.getElementById('kontrakInfoFilterStatusKepegawaian');
+  const thEl = document.getElementById('kontrakInfoFilterTahun');
+  if (jpEl) jpEl.value = 'Semua';
+  if (skEl) skEl.value = 'Semua';
+  if (thEl) thEl.value = 'Semua';
+  renderKontrakReviewInfoDashboard();
+}
+
+function renderKontrakReviewInfoDashboard() {
+  const bodyEl = document.getElementById('kontrakReviewInfoBody');
+  if (!bodyEl || !window._kontrakReviewInfoData) return;
+
+  const filters = {
+    jenisPegawai: document.getElementById('kontrakInfoFilterJenisPegawai')?.value || 'Semua',
+    statusKepegawaian: document.getElementById('kontrakInfoFilterStatusKepegawaian')?.value || 'Semua',
+    tahun: document.getElementById('kontrakInfoFilterTahun')?.value || 'Semua'
+  };
+
+  const m = computeKontrakReviewInfoMetricsClient_(window._kontrakReviewInfoData, filters);
+  const fmt = (n) => (Number(n) || 0).toLocaleString('id-ID');
+  const tahunCaption = m.filters.tahun === 'Semua' ? 'Semua tahun usulan' : `Khusus Tahun Usulan ${m.filters.tahun}`;
+
+  const tableRowsHtml = m.breakdownRows.length
+    ? m.breakdownRows.map(r => `
+        <tr>
+          <td><span class="kontrak-atasan-jenis-pill ${r.jenis_pegawai === 'Dosen' ? 'is-dosen' : 'is-tendik'}">${escapeHtml(r.jenis_pegawai)}</span></td>
+          <td>${escapeHtml(r.status_kepegawaian)}</td>
+          <td class="num-col">${fmt(r.pegawai_kontrak)}</td>
+          <td class="num-col"><strong>${fmt(r.usulan_masuk)}</strong></td>
+          <td class="num-col">${fmt(r.belum_dinilai)}</td>
+          <td class="num-col">${fmt(r.sudah_dinilai)}</td>
+        </tr>
+      `).join('')
+    : `
+        <tr>
+          <td colspan="6" style="text-align:center; padding:18px; color:var(--text-muted);">
+            Tidak ada data pegawai kontrak atau usulan masuk untuk kombinasi filter ini.
+          </td>
+        </tr>
+      `;
+
+  const unclassNoteHtml = m.unclassifiedPegawaiKontrak > 0
+    ? `<div class="kontrak-info-footnote">Catatan: Terdapat ${fmt(m.unclassifiedPegawaiKontrak)} pegawai berlabel generik &ldquo;Kontrak&rdquo; di Data Utama tanpa rincian sub-jenis kontrak.</div>`
+    : '';
+
+  bodyEl.innerHTML = `
+    <div class="kontrak-info-kpi-grid">
+      <div class="kontrak-info-kpi-card is-masuk">
+        <span class="kontrak-info-kpi-label">Jumlah Usulan Masuk</span>
+        <strong class="kontrak-info-kpi-value" id="kontrakInfoKpiUsulanMasuk">${fmt(m.jumlahUsulanMasuk)}</strong>
+        <span class="kontrak-info-kpi-sub">${escapeHtml(tahunCaption)}</span>
+      </div>
+      <div class="kontrak-info-kpi-card is-total">
+        <span class="kontrak-info-kpi-label">Jumlah Semua Pegawai Kontrak</span>
+        <strong class="kontrak-info-kpi-value" id="kontrakInfoKpiPegawaiKontrak">${fmt(m.jumlahSemuaPegawaiKontrak)}</strong>
+        <span class="kontrak-info-kpi-sub">Total aktif di Data Utama</span>
+      </div>
+      <div class="kontrak-info-kpi-card is-belum">
+        <span class="kontrak-info-kpi-label">Belum Dinilai Atasan Langsung</span>
+        <strong class="kontrak-info-kpi-value" id="kontrakInfoKpiBelumDinilai">${fmt(m.usulanBelumDinilai)}</strong>
+        <span class="kontrak-info-kpi-sub">${m.persenBelumDinilai}% dari usulan masuk</span>
+      </div>
+      <div class="kontrak-info-kpi-card is-sudah">
+        <span class="kontrak-info-kpi-label">Sudah Dinilai Atasan Langsung</span>
+        <strong class="kontrak-info-kpi-value" id="kontrakInfoKpiSudahDinilai">${fmt(m.usulanSudahDinilai)}</strong>
+        <span class="kontrak-info-kpi-sub">${m.persenDinilai}% dari usulan masuk</span>
+      </div>
+    </div>
+
+    <div class="kontrak-info-progress-grid">
+      <div class="kontrak-info-progress-card">
+        <div class="kontrak-info-progress-head">
+          <span>Progres Penilaian Atasan Langsung</span>
+          <span class="kontrak-info-progress-pct">${m.persenDinilai}%</span>
+        </div>
+        <div class="kontrak-info-progress-track">
+          <div class="kontrak-info-progress-fill is-done" style="width:${m.persenDinilai}%;"></div>
+        </div>
+        <div class="kontrak-info-progress-meta">${fmt(m.usulanSudahDinilai)} sudah dinilai &bull; ${fmt(m.usulanBelumDinilai)} belum dinilai dari ${fmt(m.jumlahUsulanMasuk)} usulan masuk</div>
+      </div>
+
+      <div class="kontrak-info-progress-card">
+        <div class="kontrak-info-progress-head">
+          <span>Rasio Usulan vs Pegawai Kontrak</span>
+          <span class="kontrak-info-progress-pct">${m.persenPengusulan}%</span>
+        </div>
+        <div class="kontrak-info-progress-track">
+          <div class="kontrak-info-progress-fill" style="width:${m.barPersenPengusulan}%;"></div>
+        </div>
+        <div class="kontrak-info-progress-meta">${fmt(m.jumlahUsulanMasuk)} usulan masuk dibandingkan ${fmt(m.jumlahSemuaPegawaiKontrak)} pegawai kontrak</div>
+      </div>
+    </div>
+
+    <div class="kontrak-info-table-section">
+      <div class="kontrak-info-table-title">Rincian per Jenis Pegawai &amp; Status Kepegawaian</div>
+      <div class="kontrak-info-table-scroll">
+        <table class="kontrak-info-table">
+          <thead>
+            <tr>
+              <th>Jenis Pegawai</th>
+              <th>Status Kepegawaian</th>
+              <th class="num-col">Pegawai Kontrak</th>
+              <th class="num-col">Usulan Masuk</th>
+              <th class="num-col">Belum Dinilai</th>
+              <th class="num-col">Sudah Dinilai</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${tableRowsHtml}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td colspan="2">Total</td>
+              <td class="num-col">${fmt(m.jumlahSemuaPegawaiKontrak)}</td>
+              <td class="num-col">${fmt(m.jumlahUsulanMasuk)}</td>
+              <td class="num-col">${fmt(m.usulanBelumDinilai)}</td>
+              <td class="num-col">${fmt(m.usulanSudahDinilai)}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+
+    ${unclassNoteHtml}
+  `;
 }
 
 // ================================================================

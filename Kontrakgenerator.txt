@@ -369,3 +369,112 @@ function generateKontrakDocument(sessionToken, payload) {
     return { success: false, message: 'Gagal generate dokumen Kontrak: ' + err.message };
   }
 }
+
+/**
+ * Ekspor Review Usulan Unit Kontrak ke Google Spreadsheet ASLI (native Google Sheets) di Google Drive.
+ * Dipanggil oleh Vercel RPC exportReviewUsulanKontrak (format='spreadsheet').
+ */
+function exportKontrakReviewToGoogleSpreadsheet_GAS(sessionToken, payload) {
+  requireRole_(sessionToken, ['admin', 'super_admin']);
+  try {
+    payload = payload || {};
+    const headers = Array.isArray(payload.headers) && payload.headers.length
+      ? payload.headers
+      : [
+        'No.',
+        'Nama Lengkap',
+        'NIP/NPPU/NUPK',
+        'Unit Kerja Es. II',
+        'Jenis Pegawai',
+        'Status Kepegawaian',
+        'Umur',
+        'Nama Atasan Langsung',
+        'Status Penilaian'
+      ];
+    const rows = Array.isArray(payload.rows) ? payload.rows : [];
+    const summaryRows = Array.isArray(payload.summaryRows) ? payload.summaryRows : [];
+    const dateStamp = Utilities.formatDate(new Date(), 'GMT+7', 'yyyy-MM-dd');
+    const ssName = String(payload.fileName || ('kontrak_review_usulan_unit_' + dateStamp)).trim();
+
+    const ss = SpreadsheetApp.create(ssName);
+    const sheet = ss.getActiveSheet();
+    sheet.setName('Review Usulan Unit');
+
+    const allRows = [headers].concat(rows.map(function (r, idx) {
+      if (Array.isArray(r)) {
+        return r.map(function (v, cIdx) {
+          return cIdx === 2 ? String(v === null || v === undefined ? '-' : v) : (v === null || v === undefined ? '-' : v);
+        });
+      }
+      return [
+        idx + 1,
+        String(r.nama_lengkap || '-'),
+        String(r.nip || '-'),
+        String(r.unit_es_ii || '-'),
+        String(r.jenis_pegawai || '-'),
+        String(r.status_kepegawaian || '-'),
+        String(r.umur || '-'),
+        String(r.nama_atasan_langsung || '-'),
+        String(r.status_penilaian || 'Belum Dinilai')
+      ];
+    }));
+
+    const numRows = allRows.length;
+    const numCols = headers.length;
+    if (numRows > 1 && numCols >= 3) {
+      // Set kolom NIP/NPPU/NUPK sebagai teks sebelum setValues agar 18 digit NIP tidak berubah menjadi notasi ilmiah
+      sheet.getRange(2, 3, numRows - 1, 1).setNumberFormat('@');
+    }
+
+    const fullRange = sheet.getRange(1, 1, numRows, numCols);
+    fullRange.setValues(allRows);
+    fullRange.setVerticalAlignment('middle');
+
+    const headerRange = sheet.getRange(1, 1, 1, numCols);
+    headerRange
+      .setBackground('#1e3a8a')
+      .setFontColor('#ffffff')
+      .setFontWeight('bold')
+      .setHorizontalAlignment('center')
+      .setWrap(true);
+    sheet.setRowHeight(1, 34);
+    sheet.setFrozenRows(1);
+    try { fullRange.createFilter(); } catch (_) {}
+    sheet.autoResizeColumns(1, numCols);
+
+    if (summaryRows.length > 0) {
+      const summarySheet = ss.insertSheet('Ringkasan');
+      const normSummary = summaryRows.map(function (r) {
+        return Array.isArray(r) ? [r[0] || '', r[1] === undefined ? '' : r[1]] : [String(r || ''), ''];
+      });
+      summarySheet.getRange(1, 1, normSummary.length, 2).setValues(normSummary);
+      summarySheet.getRange(1, 1, 1, 2).setBackground('#1e3a8a').setFontColor('#ffffff').setFontWeight('bold');
+      summarySheet.autoResizeColumns(1, 2);
+    }
+
+    const file = DriveApp.getFileById(ss.getId());
+    if (CONFIG && CONFIG.FOLDER_KONTRAK_ROOT) {
+      try {
+        const tahun = Utilities.formatDate(new Date(), 'GMT+7', 'yyyy');
+        const rootKontrak = DriveApp.getFolderById(CONFIG.FOLDER_KONTRAK_ROOT);
+        const existing = rootKontrak.getFoldersByName(tahun);
+        const outputFolder = existing.hasNext() ? existing.next() : rootKontrak.createFolder(tahun);
+        pindahFileKeFolder_(file, outputFolder);
+      } catch (_) {}
+    }
+    try {
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (shareErr) {
+      Logger.log('Share err kontrak spreadsheet: ' + shareErr.message);
+    }
+
+    return {
+      success: true,
+      spreadsheetId: ss.getId(),
+      url: 'https://docs.google.com/spreadsheets/d/' + ss.getId() + '/edit',
+      name: ssName
+    };
+  } catch (err) {
+    return { success: false, message: 'Gagal membuat Google Spreadsheet: ' + err.message };
+  }
+}
