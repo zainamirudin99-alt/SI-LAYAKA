@@ -284,6 +284,16 @@ describe("Kontrak Review Native Google Spreadsheet & Info Dashboard Popup", () =
     assert.equal(comboM.persenDinilai, 100);
   });
 
+  it("getKontrakReviewInfoDashboard tidak memilih kolom created_at pada usulan_kontrak dan memiliki fallback select('*')", () => {
+    const rpcSrc = fs.readFileSync(path.join(REPO_ROOT, "src", "server", "legacy-api", "rpc.js"), "utf8");
+    const infoStart = rpcSrc.indexOf("async getKontrakReviewInfoDashboard(");
+    const infoEnd = rpcSrc.indexOf("async adminSetKunciPenilaianAtasan(", infoStart);
+    assert.ok(infoStart > 0 && infoEnd > infoStart);
+    const infoSlice = rpcSrc.slice(infoStart, infoEnd);
+    assert.doesNotMatch(infoSlice, /\bcreated_at\b/);
+    assert.match(infoSlice, /paginateQuery\('\*'\)/);
+  });
+
   it("RPC getKontrakReviewInfoDashboard menolak akun normal dan user (khusus admin & super_admin)", async () => {
     const { signToken } = rpcHandler._internals;
     const normalToken = signToken({ nip: "199501012020011001", nama: "Pegawai" }, "normal", null);

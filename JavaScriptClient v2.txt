@@ -20280,7 +20280,10 @@ function openKontrakReviewInfoModal() {
   const jpEl = document.getElementById('kontrakInfoFilterJenisPegawai');
   const skEl = document.getElementById('kontrakInfoFilterStatusKepegawaian');
   const thEl = document.getElementById('kontrakInfoFilterTahun');
-  if (jpEl) jpEl.value = jpMain;
+  if (jpEl) {
+    if (Array.from(jpEl.options).some(o => o.value === jpMain)) jpEl.value = jpMain;
+    else jpEl.value = 'Semua';
+  }
   if (skEl) {
     if (Array.from(skEl.options).some(o => o.value === skMain)) skEl.value = skMain;
     else skEl.value = 'Semua';

@@ -3973,6 +3973,15 @@
                         <p style="font-size:11px; color:var(--text-muted); margin:0 0 10px 0;">Unggah berkas spreadsheet dari komputer Anda.</p>
                         <div style="display:flex; gap:8px; align-items:center;">
                           <input type="file" id="cptu_batchFileInput" accept=".xlsx,.xls,.csv" style="display:none;" onchange="cptuHandleBatchFileUpload(event)" />
+                          <button type="button" class="btn btn-secondary btn-sm" style="font-size:12px; display:flex; align-items:center; gap:6px;" onclick="document.getElementById('cptu_batchFileInput').click()">
+                            <span>📂 Pilih File Excel</span>
+                          </button>
+                          <span id="cptu_batchFileName" style="font-size:12px; color:var(--text-muted); font-style:italic;">Belum ada file dipilih</span>
+                        </div>
+                      </div>
+
+                      <!-- Opsi 2: Link Google Spreadsheet -->
+                      <div style="background:var(--surface,#ffffff); border:1px solid var(--border,#cbd5e1); border-radius:10px; padding:14px;">
                         <label style="font-weight:700; font-size:13px; margin-bottom:6px; display:block; color:var(--text-main);">🔗 Opsi 2: Link Google Spreadsheet</label>
                         <p style="font-size:11px; color:var(--text-muted); margin:0 0 10px 0;">Pastikan link sheet memiliki akses "Anyone with link" atau organisasi.</p>
                         <div style="display:flex; gap:8px;">

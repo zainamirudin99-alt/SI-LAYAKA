@@ -18725,7 +18725,7 @@ const methods = {
 
     const fetchAllActiveUsulanKontrak = async () => {
       const lightSelect = [
-        'id,nip,unit,tahun,layanan,sub_menu,status,diajukan_oleh_nip,diproses_oleh_nip,nama_pengaju,tanggal_diajukan,created_at,perjanjian_dibuat,evaluasi_doc_url',
+        'id,nip,unit,tahun,layanan,sub_menu,status,diajukan_oleh_nip,diproses_oleh_nip,nama_pengaju,tanggal_diajukan,perjanjian_dibuat,evaluasi_doc_url',
         'eval_total_skor:evaluasi_data->>total_skor',
         'eval_kriteria:evaluasi_data->kriteria',
         'eval_k1:evaluasi_data->>skor_1',
@@ -18742,15 +18742,31 @@ const methods = {
         'fd_sub_menu:form_data->>sub_menu'
       ].join(',');
 
-      let res = await db.from('usulan_kontrak').select(lightSelect).neq('status', 'Ditolak');
-      if (res && res.error) {
-        res = await db
-          .from('usulan_kontrak')
-          .select('id,nip,unit,tahun,layanan,sub_menu,status,diajukan_oleh_nip,diproses_oleh_nip,nama_pengaju,tanggal_diajukan,created_at,perjanjian_dibuat,evaluasi_doc_url,evaluasi_data,form_data')
-          .neq('status', 'Ditolak');
+      const paginateQuery = async (selectExpr) => {
+        let page = 0;
+        const all = [];
+        while (true) {
+          const { data, error } = await db
+            .from('usulan_kontrak')
+            .select(selectExpr)
+            .neq('status', 'Ditolak')
+            .range(page * 1000, (page + 1) * 1000 - 1);
+          if (error) return { data: null, error };
+          if (!data || !data.length) break;
+          all.push(...data);
+          if (data.length < 1000) break;
+          page++;
+        }
+        return { data: all, error: null };
+      };
+
+      let res = await paginateQuery(lightSelect);
+      if (res.error) {
+        // Fallback aman memakai select('*') identik dengan exportReviewUsulanKontrak jika kolom opsional / arrow JSONB berbeda
+        res = await paginateQuery('*');
       }
-      if (res && res.error) throw res.error;
-      return (res && res.data) || [];
+      if (res.error) throw res.error;
+      return res.data || [];
     };
 
     const [emps, usulanRows] = await Promise.all([
