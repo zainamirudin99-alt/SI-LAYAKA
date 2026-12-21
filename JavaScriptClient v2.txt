@@ -19783,7 +19783,7 @@ async function eksekusiBulkGenerateEvaluasi(format) {
       const totSkp = Number(res.total_skp) || 0;
       resultText.innerHTML = `
         Berhasil menyusun <strong>Evaluasi Kinerja &amp; SKP Kolektif</strong> untuk <strong>${totPeg} pegawai</strong> (${totDosen} Dosen, ${totTendik} Tenaga Kependidikan &bull; ${totSkp} SKP terisi) pada Tahun <strong>${escapeHtml(bulkEvalSelectedTahun)}</strong>.
-        <br><span style="font-size:12px; color:#15803d;">🛡️ Halaman 1 berisi rekapitulasi (dengan tautan file Evaluasi Kinerja &amp; SKP di kolom Rekomendasi), dilanjutkan 2 lampiran per pegawai, urutan Dosen dahulu lalu Tenaga Kependidikan. File perorangan tetap aman.</span>
+        <br><span style="font-size:12px; color:#15803d;">🛡️ Halaman 1 berisi rekapitulasi (dengan tautan file Evaluasi Kinerja &amp; SKP di kolom Rekomendasi), dilanjutkan 2 lampiran per pegawai, urutan Unit Kerja Es. II lalu Dosen dahulu kemudian Tenaga Kependidikan. File perorangan tetap aman.</span>
         ${fallbackBanner}`;
 
       let actionsHtml = '';

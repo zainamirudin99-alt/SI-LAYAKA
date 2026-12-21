@@ -651,4 +651,39 @@ describe("Nota Dinas & Generate Evaluasi Kinerja Kolektif (Dosen + Tenaga Kepend
     assert.match(clientJs, /function salinLinkBulkEvalGDocs\(/);
     assert.match(clientJs, /function connectGoogleForBulkEvaluasi\(/);
   });
+
+  it("sortEvaluasiKolektifItems mengurutkan Unit Kerja Es. II (A-Z, kosong/'-' di akhir), lalu Dosen sebelum Tendik, dan generateEvaluasiKolektif memprioritaskan nama_lengkap dari data_utama", () => {
+    const { sortEvaluasiKolektifItems } = rpcHandler._internals;
+    const sample = [
+      { nama: "Bambang Tendik, S.H.", jenis_peg: "Tenaga Kependidikan", unit: "Fakultas Hukum" },
+      { nama: "Tanpa Unit Dosen", jenis_peg: "Dosen", unit: "-" },
+      { nama: "Dr. Rina, S.H., M.H.", jenis_peg: "Dosen", unit: "Fakultas Hukum" },
+      { nama: "Agus Staf, S.E.", jenis_peg: "Tenaga Kependidikan", unit: "DOSDM" },
+      { nama: "Dr. Ahmad, M.T.", jenis_peg: "Dosen", unit: "Fakultas Teknik" },
+      { nama: "Citra Tendik, S.T.", jenis_peg: "Tenaga Kependidikan", unit: "Fakultas Teknik" },
+      { nama: "Tanpa Unit Tendik", jenis_peg: "Tenaga Kependidikan", unit: "" }
+    ];
+
+    sortEvaluasiKolektifItems(sample);
+    assert.deepStrictEqual(
+      sample.map(it => [it.unit || "", it.jenis_peg, it.nama]),
+      [
+        ["DOSDM", "Tenaga Kependidikan", "Agus Staf, S.E."],
+        ["Fakultas Hukum", "Dosen", "Dr. Rina, S.H., M.H."],
+        ["Fakultas Hukum", "Tenaga Kependidikan", "Bambang Tendik, S.H."],
+        ["Fakultas Teknik", "Dosen", "Dr. Ahmad, M.T."],
+        ["Fakultas Teknik", "Tenaga Kependidikan", "Citra Tendik, S.T."],
+        ["-", "Dosen", "Tanpa Unit Dosen"],
+        ["", "Tenaga Kependidikan", "Tanpa Unit Tendik"]
+      ]
+    );
+
+    const rpcSrc = fs.readFileSync(path.join(REPO_ROOT, "src", "server", "legacy-api", "rpc.js"), "utf8");
+    const evalStart = rpcSrc.indexOf("async generateEvaluasiKolektif(args)");
+    const notaStart = rpcSrc.indexOf("async generateNotaDinasReviewKontrak(args)", evalStart);
+    const evalSrc = rpcSrc.slice(evalStart, notaStart);
+    assert.match(evalSrc, /const pegNama = empData\.nama_lengkap \|\|/);
+    assert.match(evalSrc, /const pegUnit = empData\.unit_es_ii \|\|/);
+    assert.match(evalSrc, /sortEvaluasiKolektifItems\(items\)/);
+  });
 });

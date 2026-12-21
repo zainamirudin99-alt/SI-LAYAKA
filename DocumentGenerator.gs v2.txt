@@ -1280,14 +1280,15 @@ function mergeEvaluasiKolektifGDocs(title, items) {
         cells[c].setPaddingTop(3).setPaddingBottom(3).setPaddingLeft(3.5).setPaddingRight(3.5);
       }
 
-      cells[0].getChild(0).asParagraph().setAlignment(DocumentApp.HorizontalAlignment.CENTER);
-      cells[0].getChild(0).asParagraph().editAsText().setFontFamily('Times New Roman').setFontSize(9);
+      const pNo = cells[0].getChild(0).asParagraph();
+      pNo.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+      pNo.editAsText().setFontFamily('Times New Roman').setFontSize(9).setBold(false).setForegroundColor('#0F172A');
 
       const pNama = cells[1].getChild(0).asParagraph();
       pNama.setSpacingBefore(1).setSpacingAfter(1);
       const namaStr = String(it.nama || '-');
       const tNama = pNama.editAsText();
-      tNama.setFontFamily('Times New Roman').setFontSize(8.5).setForegroundColor('#555555');
+      tNama.setFontFamily('Times New Roman').setFontSize(8.5).setBold(false).setForegroundColor('#555555');
       if (namaStr.length > 0) {
         tNama.setBold(0, namaStr.length - 1, true).setFontSize(0, namaStr.length - 1, 9.5).setForegroundColor(0, namaStr.length - 1, '#0F172A');
       }
@@ -1296,7 +1297,8 @@ function mergeEvaluasiKolektifGDocs(title, items) {
       pJp.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
       pJp.editAsText().setFontFamily('Times New Roman').setFontSize(9).setBold(true).setForegroundColor(isDosen ? '#4338CA' : '#0F766E');
 
-      cells[3].getChild(0).asParagraph().editAsText().setFontFamily('Times New Roman').setFontSize(9);
+      const pUnit = cells[3].getChild(0).asParagraph();
+      pUnit.editAsText().setFontFamily('Times New Roman').setFontSize(9).setBold(false).setForegroundColor('#0F172A');
 
       const pSkor = cells[4].getChild(0).asParagraph();
       pSkor.setAlignment(DocumentApp.HorizontalAlignment.CENTER);

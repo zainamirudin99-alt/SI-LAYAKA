@@ -6998,6 +6998,27 @@ function generateEvaluasiTkkDocxFallback(dataCtx) {
   return zip.generate({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 
+function sortEvaluasiKolektifItems(items) {
+  const normUnit = (val) => {
+    const s = String(val || '').trim();
+    return (!s || s === '-') ? '' : s;
+  };
+  return (Array.isArray(items) ? items : []).sort((a, b) => {
+    const uA = normUnit(a.unit);
+    const uB = normUnit(b.unit);
+    const uEmptyDiff = (uA ? 0 : 1) - (uB ? 0 : 1);
+    if (uEmptyDiff !== 0) return uEmptyDiff;
+    if (uA && uB) {
+      const unitDiff = uA.localeCompare(uB, 'id', { sensitivity: 'base' });
+      if (unitDiff !== 0) return unitDiff;
+    }
+    const jpA = /^dosen$/i.test(String(a.jenis_peg || a.jenis_pegawai || '')) ? 0 : 1;
+    const jpB = /^dosen$/i.test(String(b.jenis_peg || b.jenis_pegawai || '')) ? 0 : 1;
+    if (jpA !== jpB) return jpA - jpB;
+    return String(a.nama || '').localeCompare(String(b.nama || ''), 'id', { sensitivity: 'base' });
+  });
+}
+
 function generateEvaluasiKolektifDocxBuffer(items, tahun, unitLabel) {
   const PizZip = require('pizzip');
   const zip = new PizZip();
@@ -18139,8 +18160,8 @@ const methods = {
         rekomendasi = 'Tidak Direkomendasikan';
       }
 
-      const pegNama = u.nama || empData.nama_lengkap || empData.nama || fd.nama_lengkap || '-';
-      const pegUnit = u.unit || empData.unit_es_ii || '-';
+      const pegNama = empData.nama_lengkap || u.nama || u.nama_lengkap || fd.nama_lengkap || empData.nama || '-';
+      const pegUnit = empData.unit_es_ii || u.unit || fd.unit_es_ii || fd.unit || '-';
       const pegJabatan = u.jabatan || empData.jabatan || fd.jabatan || (isDosen ? 'Dosen Kontrak' : 'Tenaga Kependidikan Kontrak');
       const hasSkp = hasUsulanSkpData(u, sd);
       const skpThn = getDefaultSkpTahunPenilaian(sd.tahun_penilaian);
@@ -18151,12 +18172,12 @@ const methods = {
         hari_akhir_penilaian: String(sd.hari_akhir_penilaian || '31').trim(),
         tahun_penilaian: String(skpThn),
         tgl_buat: sd.tgl_buat || ed.tanggal_penilaian || todayStr,
-        nama_lengkap: sd.nama_lengkap || pegNama,
+        nama_lengkap: empData.nama_lengkap || sd.nama_lengkap || pegNama,
         nip: sd.nip || u.nip || '-',
         pangkat: sd.pangkat || empData.pangkat || 'Tanpa Golongan',
         golongan: sd.golongan || empData.golongan || 'Tanpa Golongan',
         jabatan: sd.jabatan || pegJabatan,
-        unit_es_ii: sd.unit_es_ii || pegUnit,
+        unit_es_ii: empData.unit_es_ii || sd.unit_es_ii || pegUnit,
         nama_lengkap_atasan_langsung: sd.nama_lengkap_atasan_langsung || atasanNama || 'Atasan Langsung',
         nip_atasan_langsung: sd.nip_atasan_langsung || atasanNip || '-',
         pangkat_atasan_langsung: sd.pangkat_atasan_langsung || atMeta.pangkat || '',
@@ -18220,16 +18241,9 @@ const methods = {
       };
     });
 
-    // Urutkan wajib: Dosen terlebih dahulu, lalu Tenaga Kependidikan, kemudian unit dan nama pegawai
-    items.sort((a, b) => {
-      const jpA = /^dosen$/i.test(String(a.jenis_peg || '')) ? 0 : 1;
-      const jpB = /^dosen$/i.test(String(b.jenis_peg || '')) ? 0 : 1;
-      if (jpA !== jpB) return jpA - jpB;
-      return (
-        String(a.unit || '').localeCompare(String(b.unit || ''), 'id') ||
-        String(a.nama || '').localeCompare(String(b.nama || ''), 'id')
-      );
-    });
+    // Urutkan wajib: Unit Kerja Es. II (A-Z, kosong/'-' di akhir), lalu Dosen terlebih dahulu,
+    // kemudian Tenaga Kependidikan, dan terakhir abjad Nama Lengkap (dari data_utama)
+    sortEvaluasiKolektifItems(items);
 
     const totalDosen = items.filter(it => /^dosen$/i.test(String(it.jenis_peg || ''))).length;
     const totalTendik = items.length - totalDosen;
@@ -23912,6 +23926,7 @@ module.exports._internals = {
   buildKontrakReviewInfoDashboardData,
   computeKontrakReviewInfoMetrics,
   docxRenderTemplate,
+  sortEvaluasiKolektifItems,
   generateEvaluasiKolektifDocxBuffer,
   getFirstWeekdayStartDayOfMonth,
   formatTmtKontrakIndonesia,
