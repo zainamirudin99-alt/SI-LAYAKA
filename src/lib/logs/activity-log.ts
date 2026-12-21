@@ -452,6 +452,27 @@ export const TRACKED_RPC_METHODS: Readonly<Record<string, TrackedRpcDescriptor>>
     resourceType: "Usulan PMK & PG",
     summary: "Menghapus data usulan PMK & PG",
   },
+  createPmkDashboardManual: {
+    actionType: "create",
+    menuKey: "pmk",
+    menuLabel: "Usul PMK & PG · Dashboard Usulan",
+    resourceType: "Dashboard Usulan PMK & PG",
+    summary: "Menambahkan usulan PMK / PG manual di Dashboard Usulan",
+  },
+  updatePmkDashboardStatus: {
+    actionType: "update",
+    menuKey: "pmk",
+    menuLabel: "Usul PMK & PG · Dashboard Usulan",
+    resourceType: "Status Usulan PMK & PG",
+    summary: "Memperbarui status progres usulan PMK / PG di Dashboard Usulan",
+  },
+  deletePmkDashboardManual: {
+    actionType: "delete",
+    menuKey: "pmk",
+    menuLabel: "Usul PMK & PG · Dashboard Usulan",
+    resourceType: "Dashboard Usulan PMK & PG",
+    summary: "Menghapus entri usulan PMK / PG dari Dashboard Usulan",
+  },
   ajukanUsulanSk: {
     actionType: "create",
     menuKey: "buat-sk",

@@ -984,6 +984,11 @@ function navigateToSilayakaRoute_(pathname, opts) {
       } else if (view === 'kp4') {
         const kp4Tab = route.subKey || (targetSub && targetSub.getAttribute('data-kp4-tab')) || null;
         window.dispatchEvent(new CustomEvent('silayaka:kp4-navigate', { detail: { subKey: kp4Tab } }));
+      } else if (view === 'pmk') {
+        const pmkRole = (SESSION.user && SESSION.user.role) || 'normal';
+        let pmkTab = route.subKey || (targetSub && targetSub.getAttribute('data-pmk-tab')) || (pmkRole === 'normal' ? 'dashboard' : 'pengajuan');
+        if (pmkRole === 'normal') pmkTab = 'dashboard';
+        switchPmkTab(pmkTab, { syncRoute: false });
       } else if (view === 'buat-sk') {
         const preferredTab = route.subKey || (targetSub && targetSub.getAttribute('data-buatsk-tab')) || null;
         onEnterBuatSkView(preferredTab);
@@ -1001,7 +1006,7 @@ function navigateToSilayakaRoute_(pathname, opts) {
       else if (view === 'template') { loadGlosariumTag(); loadTemplateLayananOptions(); loadTemplateList(); }
       else if (view === 'check-kgb') loadCheckKgbData();
       else if (view === 'peran-akun') loadPeranAkunList();
-      else if (view === 'pmk') loadPmkUsulanList();
+      else if (view === 'pmk') switchPmkTab((SESSION.user && SESSION.user.role === 'normal') ? 'dashboard' : 'pengajuan', { syncRoute: false });
       else if (view === 'activity-log') {
         const logTab = route.subKey || 'aktivitas';
         window.dispatchEvent(new CustomEvent('silayaka:activity-log-navigate', { detail: { subKey: logTab } }));
@@ -1043,12 +1048,13 @@ function terapkanBatasanPeran_() {
   const navGroupPensiun = document.getElementById('navGroupPensiun');
   const navGroupKontrak = document.getElementById('navGroupKontrak');
   const navGroupKp4 = document.getElementById('navGroupKp4');
+  const navGroupPmk = document.getElementById('navGroupPmk');
   const navGroupBuatSk = document.getElementById('navGroupBuatSk');
   const navGroupJas = document.getElementById('navGroupJas');
   const navGroupLog = document.getElementById('navGroupLog');
 
   // Sembunyikan semua dulu (deny-by-default), baru tampilkan sesuai peran.
-  [navProfil, navDashboard, navJas, navKP, navKgb, navPensiun, navKontrak, navKp4, navPmk, navBuatSk, navTemplate, navPeranAkun, navLainnya, navActivityLog, navGroupKp, navGroupPensiun, navGroupKontrak, navGroupKp4, navGroupBuatSk, navGroupJas, navGroupLog].forEach(el => { if (el) el.style.display = 'none'; });
+  [navProfil, navDashboard, navJas, navKP, navKgb, navPensiun, navKontrak, navKp4, navPmk, navBuatSk, navTemplate, navPeranAkun, navLainnya, navActivityLog, navGroupKp, navGroupPensiun, navGroupKontrak, navGroupKp4, navGroupPmk, navGroupBuatSk, navGroupJas, navGroupLog].forEach(el => { if (el) el.style.display = 'none'; });
 
   // Menu Profil Saya sekarang ditampilkan di urutan paling atas untuk SEMUA peran
   if (navProfil) navProfil.style.display = 'flex';
@@ -1061,6 +1067,9 @@ function terapkanBatasanPeran_() {
     if (navDashboard) navDashboard.style.display = 'none';
     if (navJas) navJas.style.display = 'none';
     if (navGroupJas) navGroupJas.style.display = 'none';
+    // Role normal hanya dapat mengakses submenu Dashboard Usulan pada Usul PMK & PG (status usulan sendiri)
+    if (navPmk) navPmk.style.display = 'flex';
+    if (navGroupPmk) navGroupPmk.style.display = 'block';
     
     fetchKontrakMenuAkses_()
       .then(res => {
@@ -1110,7 +1119,10 @@ function terapkanBatasanPeran_() {
       navKontrak.style.display = 'flex';
       if (navGroupKontrak) navGroupKontrak.style.display = 'block';
     }
-    if (['user', 'admin', 'super_admin'].includes(role) && navPmk) navPmk.style.display = 'flex';
+    if (['user', 'admin', 'super_admin'].includes(role) && navPmk) {
+      navPmk.style.display = 'flex';
+      if (navGroupPmk) navGroupPmk.style.display = 'block';
+    }
     if (['user', 'admin', 'super_admin'].includes(role) && navBuatSk) {
       navBuatSk.style.display = 'flex';
       if (navGroupBuatSk) navGroupBuatSk.style.display = 'block';
@@ -1229,6 +1241,17 @@ function terapkanBatasanPeran_() {
   if (tabBtnSkPensiunNonAsn) tabBtnSkPensiunNonAsn.style.display = (role === 'admin' || role === 'super_admin') ? '' : 'none';
   if (tabBtnUploadSkPensiun) tabBtnUploadSkPensiun.style.display = (role === 'admin' || role === 'super_admin') ? '' : 'none';
   if (role === 'admin' || role === 'super_admin') loadUsulanMasukPensiunBadge();
+
+  // Submenu Usul PMK & PG di sidebar & tab internal
+  const navSubPmkPengajuan = document.getElementById('navSubPmkPengajuan');
+  const navSubPmkDashboard = document.getElementById('navSubPmkDashboard');
+  const pmkTabBtnPengajuan = document.getElementById('pmkTabBtnPengajuan');
+  const pmkTabBtnDashboard = document.getElementById('pmkTabBtnDashboard');
+  const canSeePmkPengajuan = ['user', 'admin', 'super_admin'].includes(role);
+  if (navSubPmkPengajuan) navSubPmkPengajuan.style.display = canSeePmkPengajuan ? 'flex' : 'none';
+  if (navSubPmkDashboard) navSubPmkDashboard.style.display = 'flex';
+  if (pmkTabBtnPengajuan) pmkTabBtnPengajuan.style.display = canSeePmkPengajuan ? 'inline-flex' : 'none';
+  if (pmkTabBtnDashboard) pmkTabBtnDashboard.style.display = 'inline-flex';
 
   // Submenu Buat SK di sidebar
   const navSubBuatSkUsul = document.getElementById('navSubBuatSkUsul');
@@ -3064,6 +3087,11 @@ function bindSidebarNav() {
                 const kp4Tab = targetSub.getAttribute('data-kp4-tab');
                 resolvedSubKey = kp4Tab;
                 window.dispatchEvent(new CustomEvent('silayaka:kp4-navigate', { detail: { subKey: kp4Tab } }));
+              } else if (view === 'pmk') {
+                const pmkRole = (SESSION.user && SESSION.user.role) || 'normal';
+                const pmkTab = pmkRole === 'normal' ? 'dashboard' : (targetSub.getAttribute('data-pmk-tab') || 'pengajuan');
+                resolvedSubKey = pmkTab;
+                switchPmkTab(pmkTab, { syncRoute: false });
               } else if (view === 'buat-sk') {
                 const action = targetSub.getAttribute('data-buatsk-tab');
                 resolvedSubKey = action;
@@ -3103,6 +3131,14 @@ function bindSidebarNav() {
           const activeKp4Sub = document.querySelector('#navSubmenuKp4 .nav-subitem.active');
           resolvedSubKey = (activeKp4Sub && activeKp4Sub.getAttribute('data-kp4-tab')) || resolvedSubKey;
         }
+        if (view === 'pmk' && isCurrentlyExpanded) {
+          const pmkRole = (SESSION.user && SESSION.user.role) || 'normal';
+          const activePmkSub = document.querySelector('#navSubmenuPmk .nav-subitem.active');
+          resolvedSubKey = pmkRole === 'normal'
+            ? 'dashboard'
+            : ((activePmkSub && activePmkSub.getAttribute('data-pmk-tab')) || resolvedSubKey || 'pengajuan');
+          switchPmkTab(resolvedSubKey, { syncRoute: false });
+        }
         if (view === 'buat-sk' && isCurrentlyExpanded) onEnterBuatSkView();
         if (view === 'activity-log' && isCurrentlyExpanded) {
           const activeLogSub = document.querySelector('#navSubmenuLog .nav-subitem.active');
@@ -3135,7 +3171,7 @@ function bindSidebarNav() {
         if (view === 'template') { loadGlosariumTag(); loadTemplateLayananOptions(); loadTemplateList(); }
         if (view === 'check-kgb') loadCheckKgbData();
         if (view === 'peran-akun') loadPeranAkunList();
-        if (view === 'pmk') loadPmkUsulanList();
+        if (view === 'pmk') switchPmkTab((SESSION.user && SESSION.user.role === 'normal') ? 'dashboard' : 'pengajuan', { syncRoute: false });
         if (view === 'activity-log') {
           window.dispatchEvent(new CustomEvent('silayaka:activity-log-navigate'));
         }
@@ -3209,6 +3245,9 @@ function bindSidebarNav() {
         const tab = subitem.getAttribute('data-kp4-tab');
         syncRouteUrlByView_('kp4', tab);
         window.dispatchEvent(new CustomEvent('silayaka:kp4-navigate', { detail: { subKey: tab } }));
+      } else if (subitem.hasAttribute('data-pmk-tab')) {
+        const tab = subitem.getAttribute('data-pmk-tab') || 'dashboard';
+        switchPmkTab(tab, { syncRoute: true });
       } else if (subitem.hasAttribute('data-buatsk-tab')) {
         const tab = subitem.getAttribute('data-buatsk-tab');
         buatSkSwitchTab(tab);
@@ -22108,29 +22147,71 @@ function bukaModalSyaratKp() {
 }
 
 /* =====================================================================
- * MODUL USULAN & VERIFIKASI PENINJAUAN MASA KERJA (PMK)
+ * MODUL USULAN & VERIFIKASI PENINJAUAN MASA KERJA (PMK) & PG
+ * + SUBMENU DASHBOARD USULAN (TRACKING STATUS SIASN & INPUT MANUAL ADMIN)
  * ===================================================================== */
 
 let pmkSelectedEmployee = null;
+let pmkUsulanListCache = [];
+let pmkActiveSubTab = 'pengajuan';
+
+const PMK_DASH_STATUSES = [
+  'Diterima DOSDM',
+  'Diajukan SIASN',
+  'Pertek',
+  'Perbaikan',
+  'Berhasil'
+];
+
+const PMK_DASH_BULAN_LIST = [
+  { value: 1, label: 'Januari' },
+  { value: 2, label: 'Februari' },
+  { value: 3, label: 'Maret' },
+  { value: 4, label: 'April' },
+  { value: 5, label: 'Mei' },
+  { value: 6, label: 'Juni' },
+  { value: 7, label: 'Juli' },
+  { value: 8, label: 'Agustus' },
+  { value: 9, label: 'September' },
+  { value: 10, label: 'Oktober' },
+  { value: 11, label: 'November' },
+  { value: 12, label: 'Desember' }
+];
+
+function _pmkSafeHref(url) {
+  const raw = String(url || '').trim();
+  if (!/^https?:\/\/\S+$/i.test(raw)) return '';
+  return escapeHtml(raw);
+}
+
+function _pmkEvaluateClientEligibility(statusKepegawaian, jenisPegawai) {
+  const st = String(statusKepegawaian || '').trim().toLowerCase();
+  const jp = String(jenisPegawai || '').trim().toLowerCase();
+  const combined = `${st} ${jp}`.trim();
+  const isKontrak = ['tenaga profesional', 'kontrak penuh waktu', 'kontrak paruh waktu', 'tenaga kontrak penghargaan', 'kdrp']
+    .some(k => st === k || jp === k || combined.includes(k)) || combined.includes('kontrak');
+  const isNonAsn = combined.includes('non asn') || combined.includes('non-asn') || st.includes('pegawai tetap undip');
+  return { isKontrak, isNonAsn };
+}
 
 /** Tampilkan modal syarat-syarat PMK & PG */
 function bukaModalSyaratPmk() {
   document.getElementById('modalTitle').textContent = 'Syarat-Syarat Usulan PMK & PG PNS';
   document.getElementById('modalBody').innerHTML = `
-    <div style="padding:22px; max-height:80vh; overflow-y:auto; line-height:1.6; font-size:13.5px; color:#1e293b;">
-      <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:14px 18px; margin-bottom:18px;">
-        <h4 style="margin:0 0 4px 0; color:#1e40af; font-family:'Sora',sans-serif; font-size:15px; font-weight:700;">
+    <div style="padding:20px; max-height:80vh; overflow-y:auto; line-height:1.6; font-size:13.5px; color:var(--text);">
+      <div class="pmk-accent-box" style="margin-bottom:16px;">
+        <h4 style="margin:0 0 4px 0; color:var(--primary); font-family:var(--font-display); font-size:15px; font-weight:700;">
           DAFTAR SYARAT USULAN PMK (PENINJAUAN MASA KERJA) &amp; PG (PENCANTUMAN GELAR) PNS
         </h4>
-        <div style="font-size:12px; color:#3b82f6;">(Ketentuan &amp; kelengkapan berkas pengajuan PMK dan Pencantuman Gelar)</div>
+        <div style="font-size:12px; color:var(--text-muted);">(Ketentuan &amp; kelengkapan berkas pengajuan PMK dan Pencantuman Gelar)</div>
       </div>
 
-      <h5 style="margin:16px 0 8px 0; color:#0f172a; font-size:14px; font-weight:700; border-bottom:2px solid #e2e8f0; padding-bottom:4px;">
+      <h5 style="margin:14px 0 8px 0; color:var(--text); font-size:14px; font-weight:700; border-bottom:1px solid var(--border); padding-bottom:6px;">
         I. SYARAT PENINJAUAN MASA KERJA (PMK)
       </h5>
 
-      <div style="font-weight:700; color:#1e293b; margin-top:8px; margin-bottom:4px;">A. DOKUMEN WAJIB UNGGAH (Sesuai Sistem Aplikasi)</div>
-      <ol style="margin:0 0 14px 20px; padding:0; display:flex; flex-direction:column; gap:6px;">
+      <div style="font-weight:700; color:var(--text); margin-top:8px; margin-bottom:4px;">A. DOKUMEN WAJIB UNGGAH (Sesuai Sistem Aplikasi)</div>
+      <ol style="margin:0 0 14px 20px; padding:0; display:flex; flex-direction:column; gap:6px; color:var(--text);">
         <li><strong>Dok SK KP</strong> (Salinan sah SK Kenaikan Pangkat terakhir).</li>
         <li><strong>Dok Surat Keterangan Kerja</strong> (Surat referensi/keterangan dari instansi atau perusahaan lama yang menerangkan riwayat pekerjaan, kinerja, dan relevansinya).</li>
         <li><strong>Dok SK PNS</strong> (Salinan sah SK pengangkatan PNS).</li>
@@ -22140,8 +22221,8 @@ function bukaModalSyaratPmk() {
         <li><strong>Ijazah Saat Melamar CPNS</strong> (Salinan sah ijazah beserta transkrip nilai saat melamar CPNS).</li>
       </ol>
 
-      <div style="font-weight:700; color:#1e293b; margin-top:12px; margin-bottom:4px;">B. DOKUMEN PENDUKUNG PMK (Fisik/Sesuai Permintaan Instansi)</div>
-      <ol style="margin:0 0 16px 20px; padding:0; display:flex; flex-direction:column; gap:4px; color:#334155;">
+      <div style="font-weight:700; color:var(--text); margin-top:12px; margin-bottom:4px;">B. DOKUMEN PENDUKUNG PMK (Fisik/Sesuai Permintaan Instansi)</div>
+      <ol style="margin:0 0 16px 20px; padding:0; display:flex; flex-direction:column; gap:4px; color:var(--text-muted);">
         <li>Surat Pengantar usulan PMK dari Pejabat Pembina Kepegawaian (PPK) / BKD.</li>
         <li>Salinan sah SK CPNS.</li>
         <li>Fotokopi SKP 1-2 tahun terakhir (nilai minimal "Baik").</li>
@@ -22149,13 +22230,13 @@ function bukaModalSyaratPmk() {
         <li>Surat Keterangan Tidak Pernah Dijatuhi Hukuman Disiplin.</li>
       </ol>
 
-      <h5 style="margin:20px 0 8px 0; color:#0f172a; font-size:14px; font-weight:700; border-bottom:2px solid #e2e8f0; padding-bottom:4px;">
+      <h5 style="margin:18px 0 8px 0; color:var(--text); font-size:14px; font-weight:700; border-bottom:1px solid var(--border); padding-bottom:6px;">
         II. SYARAT PENCANTUMAN GELAR (PG)
       </h5>
-      <p style="margin:0 0 8px 0; color:#475569; font-weight:600;">
+      <p style="margin:0 0 8px 0; color:var(--text-muted); font-weight:600;">
         Dokumen untuk mengusulkan gelar akademik baru:
       </p>
-      <ol style="margin:0 0 16px 20px; padding:0; display:flex; flex-direction:column; gap:6px;">
+      <ol style="margin:0 0 16px 20px; padding:0; display:flex; flex-direction:column; gap:6px; color:var(--text);">
         <li><strong>Ijazah terbaru</strong></li>
         <li><strong>Transkrip terbaru</strong></li>
         <li><strong>Penyetaraan Ijazah</strong> (bagi lulusan Luar Negeri)</li>
@@ -22163,9 +22244,9 @@ function bukaModalSyaratPmk() {
         <li><strong>SK Pengaktifan Kembali</strong> (jika ada)</li>
       </ol>
 
-      <div style="background:#fffbebf8; border:1px solid #fde68a; border-radius:8px; padding:12px 16px; margin-top:16px;">
-        <div style="font-weight:700; color:#b45309; margin-bottom:2px;">Catatan Penting:</div>
-        <div style="color:#92400e; font-size:12.5px;">
+      <div class="pmk-alert-warn" style="margin-top:14px;">
+        <div style="font-weight:700; margin-bottom:2px;">Catatan Penting:</div>
+        <div style="font-size:12.5px; color:var(--text-muted);">
           Seluruh dokumen wajib dipindai (scan) dari berkas Asli atau Fotokopi Legalisir stempel basah secara jelas dalam format PDF untuk diunggah ke sistem SIASN BKN oleh pengelola kepegawaian Anda.
         </div>
       </div>
@@ -22179,37 +22260,37 @@ function bukaModalAjukanPmk() {
   pmkSelectedEmployee = null;
   document.getElementById('modalTitle').textContent = 'Ajukan Usulan PMK / PG (Pencantuman Gelar)';
   document.getElementById('modalBody').innerHTML = `
-    <div style="padding:20px; max-height:85vh; overflow-y:auto;">
+    <div style="padding:20px; max-height:85vh; overflow-y:auto; color:var(--text);">
       <!-- STEP 1: Cari Pegawai -->
       <div id="pmkStepCari">
-        <h4 style="margin:0 0 12px 0; font-size:15px; font-weight:700; color:#1e293b;">1. Cari Nama / NIP/NPPU/NUPK Pegawai yang Diusulkan</h4>
+        <h4 style="margin:0 0 12px 0; font-size:15px; font-weight:700; color:var(--text);">1. Cari Nama / NIP/NPPU/NUPK Pegawai yang Diusulkan</h4>
         <div class="stack-field" style="margin-bottom:12px;">
           <input type="text" id="pmkSearchInput" class="field-input" placeholder="Ketik Nama atau NIP/NPPU/NUPK pegawai..." oninput="handlePmkSearchInput(this.value)" />
         </div>
-        <div id="pmkSearchResults" style="display:flex; flex-direction:column; gap:8px; max-height:220px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:6px; padding:8px;">
-          <div style="color:#94a3b8; font-size:13px; text-align:center; padding:12px;">Ketik Nama atau NIP/NPPU/NUPK untuk mencari data...</div>
+        <div id="pmkSearchResults" style="display:flex; flex-direction:column; gap:8px; max-height:220px; overflow-y:auto; border:1px solid var(--border); border-radius:8px; padding:8px; background:var(--surface);">
+          <div style="color:var(--text-muted); font-size:13px; text-align:center; padding:12px;">Ketik Nama atau NIP/NPPU/NUPK untuk mencari data...</div>
         </div>
       </div>
 
       <!-- STEP 2: Form Unggah Berkas -->
-      <div id="pmkStepForm" style="display:none; margin-top:16px; border-top:1px solid #e2e8f0; padding-top:16px;">
-        <div style="background:#eff6ff; padding:10px 14px; border-radius:6px; border:1px solid #bfdbfe; margin-bottom:16px; display:flex; justify-content:space-between; align-items:center;">
+      <div id="pmkStepForm" style="display:none; margin-top:16px; border-top:1px solid var(--border); padding-top:16px;">
+        <div class="pmk-accent-box" style="margin-bottom:16px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
           <div>
-            <div style="font-weight:700; color:#1e40af;" id="pmkSelectedNama">-</div>
-            <div style="font-size:12px; color:#3b82f6;" id="pmkSelectedNip">-</div>
+            <div style="font-weight:700; color:var(--primary);" id="pmkSelectedNama">-</div>
+            <div style="font-size:12px; color:var(--text-muted);" id="pmkSelectedNip">-</div>
           </div>
           <button type="button" class="btn btn-secondary" onclick="resetPmkSelectedEmployee()" style="padding:4px 10px; font-size:12px;">Ganti Pegawai</button>
         </div>
 
         <!-- PILIHAN OPSI USULAN: PMK VS PG -->
-        <div style="background:#f8fafc; padding:12px 14px; border-radius:8px; border:1px solid #e2e8f0; margin-bottom:16px;">
-          <label style="font-weight:700; font-size:13.5px; color:#1e293b; display:block; margin-bottom:6px;">Pilih Opsi Jenis Usulan <span style="color:#ef4444;">*</span></label>
-          <div style="display:flex; gap:20px;">
-            <label style="display:flex; align-items:center; gap:8px; font-weight:600; cursor:pointer; font-size:13.5px; color:#1e293b;">
-              <input type="radio" name="pmk_jenis_usulan" value="PMK" checked onchange="toggleFormJenisUsulanPmkPg(this.value)"> PMK (Peninjauan Masa Kerja)
+        <div class="pmk-soft-box" style="margin-bottom:16px;">
+          <label style="font-weight:700; font-size:13.5px; color:var(--text); display:block; margin-bottom:6px;">Pilih Opsi Jenis Usulan <span style="color:var(--danger);">*</span></label>
+          <div style="display:flex; gap:20px; flex-wrap:wrap;">
+            <label style="display:flex; align-items:center; gap:8px; font-weight:600; cursor:pointer; font-size:13.5px; color:var(--text);">
+              <input type="radio" id="radio_usulan_pmk" name="pmk_jenis_usulan" value="PMK" checked onchange="toggleFormJenisUsulanPmkPg(this.value)"> PMK (Peninjauan Masa Kerja)
             </label>
-            <label style="display:flex; align-items:center; gap:8px; font-weight:600; cursor:pointer; font-size:13.5px; color:#1e293b;">
-              <input type="radio" name="pmk_jenis_usulan" value="PG" onchange="toggleFormJenisUsulanPmkPg(this.value)"> PG (Pencantuman Gelar)
+            <label style="display:flex; align-items:center; gap:8px; font-weight:600; cursor:pointer; font-size:13.5px; color:var(--text);">
+              <input type="radio" id="radio_usulan_pg" name="pmk_jenis_usulan" value="PG" onchange="toggleFormJenisUsulanPmkPg(this.value)"> PG (Pencantuman Gelar)
             </label>
           </div>
         </div>
@@ -22219,53 +22300,53 @@ function bukaModalAjukanPmk() {
           <!-- FORM BLOCK: PMK -->
           <div id="pmkFieldsBlock" style="display:flex; flex-direction:column; gap:14px;">
             <div class="stack-field">
-              <label style="font-weight:600; font-size:13px;">Nomor Surat Usul PMK <span style="color:#ef4444;">*</span></label>
+              <label style="font-weight:600; font-size:13px;">Nomor Surat Usul PMK <span style="color:var(--danger);">*</span></label>
               <input type="text" id="pmk_nomor_surat_usul" class="field-input" placeholder="Contoh: 456/UN7.F/KP/2026" />
             </div>
 
-            <div style="background:#f8fafc; padding:14px; border-radius:8px; border:1px solid #e2e8f0; display:flex; flex-direction:column; gap:12px;">
-              <div style="font-weight:700; font-size:13.5px; color:#1e293b; border-bottom:1px solid #cbd5e1; padding-bottom:6px;">
+            <div class="pmk-soft-box" style="display:flex; flex-direction:column; gap:12px;">
+              <div style="font-weight:700; font-size:13.5px; color:var(--text); border-bottom:1px solid var(--border); padding-bottom:6px;">
                 Dokumen Wajib Unggah PMK (PDF Scan Legalisir/Asli)
               </div>
 
               <div class="stack-field">
-                <label style="font-weight:600; font-size:12.5px;">1. File Surat Usul PMK <span style="color:#ef4444;">* (Minimal 1 MB)</span></label>
+                <label style="font-weight:600; font-size:12.5px;">1. File Surat Usul PMK <span style="color:var(--danger);">* (Minimal 1 MB)</span></label>
                 <input type="file" id="pmk_file_surat_usul" accept=".pdf" class="field-input" />
-                <div class="helper-text" style="font-size:11.5px; color:#64748b;">Pastikan ukuran berkas minimal 1 MB.</div>
+                <div class="helper-text" style="font-size:11.5px; color:var(--text-muted);">Pastikan ukuran berkas minimal 1 MB.</div>
               </div>
 
               <div class="stack-field">
-                <label style="font-weight:600; font-size:12.5px;">2. File KP Terakhir <span style="color:#ef4444;">*</span></label>
+                <label style="font-weight:600; font-size:12.5px;">2. File KP Terakhir <span style="color:var(--danger);">*</span></label>
                 <input type="file" id="pmk_file_kp_terakhir" accept=".pdf" class="field-input" />
               </div>
 
               <div class="stack-field">
-                <label style="font-weight:600; font-size:12.5px;">3. File Dokumen Surat Keterangan Kerja <span style="color:#ef4444;">*</span></label>
+                <label style="font-weight:600; font-size:12.5px;">3. File Dokumen Surat Keterangan Kerja <span style="color:var(--danger);">*</span></label>
                 <input type="file" id="pmk_file_sk_kerja" accept=".pdf" class="field-input" />
               </div>
 
               <div class="stack-field">
-                <label style="font-weight:600; font-size:12.5px;">4. File SK PNS <span style="color:#ef4444;">*</span></label>
+                <label style="font-weight:600; font-size:12.5px;">4. File SK PNS <span style="color:var(--danger);">*</span></label>
                 <input type="file" id="pmk_file_sk_pns" accept=".pdf" class="field-input" />
               </div>
 
               <div class="stack-field">
-                <label style="font-weight:600; font-size:12.5px;">5. File Dokumen Pemutusan Hubungan Kerja (PHK) <span style="color:#ef4444;">*</span></label>
+                <label style="font-weight:600; font-size:12.5px;">5. File Dokumen Pemutusan Hubungan Kerja (PHK) <span style="color:var(--danger);">*</span></label>
                 <input type="file" id="pmk_file_phk" accept=".pdf" class="field-input" />
               </div>
 
               <div class="stack-field">
-                <label style="font-weight:600; font-size:12.5px;">6. File Dokumen Daftar Gaji Sebelum CPNS <span style="color:#ef4444;">*</span></label>
+                <label style="font-weight:600; font-size:12.5px;">6. File Dokumen Daftar Gaji Sebelum CPNS <span style="color:var(--danger);">*</span></label>
                 <input type="file" id="pmk_file_gaji" accept=".pdf" class="field-input" />
               </div>
 
               <div class="stack-field">
-                <label style="font-weight:600; font-size:12.5px;">7. File Dokumen Surat Kontrak Kerja <span style="color:#ef4444;">*</span></label>
+                <label style="font-weight:600; font-size:12.5px;">7. File Dokumen Surat Kontrak Kerja <span style="color:var(--danger);">*</span></label>
                 <input type="file" id="pmk_file_kontrak" accept=".pdf" class="field-input" />
               </div>
 
               <div class="stack-field">
-                <label style="font-weight:600; font-size:12.5px;">8. File Saat Melamar CPNS (Ijazah &amp; Transkrip) <span style="color:#ef4444;">*</span></label>
+                <label style="font-weight:600; font-size:12.5px;">8. File Saat Melamar CPNS (Ijazah &amp; Transkrip) <span style="color:var(--danger);">*</span></label>
                 <input type="file" id="pmk_file_melamar_cpns" accept=".pdf" class="field-input" />
               </div>
             </div>
@@ -22274,12 +22355,12 @@ function bukaModalAjukanPmk() {
           <!-- FORM BLOCK: PG (PENCANTUMAN GELAR) -->
           <div id="pgFieldsBlock" style="display:none; flex-direction:column; gap:14px;">
             <div class="stack-field">
-              <label style="font-weight:600; font-size:13px;">Nomor Surat Pengantar PG <span style="color:#ef4444;">*</span></label>
+              <label style="font-weight:600; font-size:13px;">Nomor Surat Pengantar PG <span style="color:var(--danger);">*</span></label>
               <input type="text" id="pg_nomor_surat_usul" class="field-input" placeholder="Contoh: 789/UN7.F/PG/2026" />
             </div>
 
             <div class="stack-field">
-              <label style="font-weight:600; font-size:13px;">Jenjang Pendidikan Terbaru <span style="color:#ef4444;">*</span></label>
+              <label style="font-weight:600; font-size:13px;">Jenjang Pendidikan Terbaru <span style="color:var(--danger);">*</span></label>
               <select id="pg_jenjang_pendidikan" class="field-input">
                 <option value="">Pilih Jenjang Pendidikan...</option>
                 <option value="SD">SD</option>
@@ -22296,46 +22377,46 @@ function bukaModalAjukanPmk() {
               </select>
             </div>
 
-            <div style="background:#f8fafc; padding:14px; border-radius:8px; border:1px solid #e2e8f0; display:flex; flex-direction:column; gap:12px;">
-              <div style="font-weight:700; font-size:13.5px; color:#1e293b; border-bottom:1px solid #cbd5e1; padding-bottom:6px;">
+            <div class="pmk-soft-box" style="display:flex; flex-direction:column; gap:12px;">
+              <div style="font-weight:700; font-size:13.5px; color:var(--text); border-bottom:1px solid var(--border); padding-bottom:6px;">
                 Dokumen Kelengkapan PG (PDF Scan Legalisir/Asli)
               </div>
 
               <div class="stack-field">
-                <label style="font-weight:600; font-size:12.5px;">1. File Surat Pengantar PG <span style="color:#ef4444;">* (Minimal 1 MB)</span></label>
+                <label style="font-weight:600; font-size:12.5px;">1. File Surat Pengantar PG <span style="color:var(--danger);">* (Minimal 1 MB)</span></label>
                 <input type="file" id="pg_file_surat_usul" accept=".pdf" class="field-input" />
-                <div class="helper-text" style="font-size:11.5px; color:#64748b;">Pastikan ukuran berkas minimal 1 MB.</div>
+                <div class="helper-text" style="font-size:11.5px; color:var(--text-muted);">Pastikan ukuran berkas minimal 1 MB.</div>
               </div>
 
               <div class="stack-field">
-                <label style="font-weight:600; font-size:12.5px;">2. File Ijazah Terbaru <span style="color:#ef4444;">*</span></label>
+                <label style="font-weight:600; font-size:12.5px;">2. File Ijazah Terbaru <span style="color:var(--danger);">*</span></label>
                 <input type="file" id="pg_file_ijazah_terbaru" accept=".pdf" class="field-input" />
               </div>
 
               <div class="stack-field">
-                <label style="font-weight:600; font-size:12.5px;">3. File Transkrip Ijazah Terbaru <span style="color:#ef4444;">*</span></label>
+                <label style="font-weight:600; font-size:12.5px;">3. File Transkrip Ijazah Terbaru <span style="color:var(--danger);">*</span></label>
                 <input type="file" id="pg_file_transkrip_terbaru" accept=".pdf" class="field-input" />
               </div>
 
               <div class="stack-field">
-                <label style="font-weight:600; font-size:12.5px;">4. File SK Ijin Belajar / Tugas Belajar <span style="color:#64748b; font-weight:normal;">(opsional/jika ada)</span></label>
+                <label style="font-weight:600; font-size:12.5px;">4. File SK Ijin Belajar / Tugas Belajar <span style="color:var(--text-muted); font-weight:normal;">(opsional/jika ada)</span></label>
                 <input type="file" id="pg_file_sk_ijin_belajar" accept=".pdf" class="field-input" />
               </div>
 
               <div class="stack-field">
-                <label style="font-weight:600; font-size:12.5px;">5. File SK Pengaktifan Kembali <span style="color:#64748b; font-weight:normal;">(opsional/jika ada)</span></label>
+                <label style="font-weight:600; font-size:12.5px;">5. File SK Pengaktifan Kembali <span style="color:var(--text-muted); font-weight:normal;">(opsional/jika ada)</span></label>
                 <input type="file" id="pg_file_sk_pengaktifan" accept=".pdf" class="field-input" />
               </div>
 
               <div class="stack-field">
-                <label style="font-weight:600; font-size:12.5px;">6. File Penyetaraan Ijazah <span style="color:#64748b; font-weight:normal;">(opsional/bagi lulusan LN)</span></label>
+                <label style="font-weight:600; font-size:12.5px;">6. File Penyetaraan Ijazah <span style="color:var(--text-muted); font-weight:normal;">(opsional/bagi lulusan LN)</span></label>
                 <input type="file" id="pg_file_penyetaraan_ijazah" accept=".pdf" class="field-input" />
               </div>
             </div>
           </div>
 
           <button type="submit" class="btn btn-primary" id="btnSubmitPmk" style="width:100%; margin-top:8px; font-weight:600;">
-            🚀 Kirim Usulan PMK
+            Kirim Usulan PMK
           </button>
         </form>
       </div>
@@ -22354,57 +22435,73 @@ function toggleFormJenisUsulanPmkPg(jenis) {
   if (pgBlock) pgBlock.style.display = isPg ? 'flex' : 'none';
 
   if (submitBtn) {
-    submitBtn.innerHTML = isPg ? '🚀 Kirim Usulan PG (Pencantuman Gelar)' : '🚀 Kirim Usulan PMK';
+    submitBtn.textContent = isPg ? 'Kirim Usulan PG (Pencantuman Gelar)' : 'Kirim Usulan PMK';
   }
 }
 
 let pmkSearchTimer = null;
+let _pmkSearchResultsCache = [];
 function handlePmkSearchInput(query) {
   clearTimeout(pmkSearchTimer);
   const resultsEl = document.getElementById('pmkSearchResults');
   if (!query || query.trim().length < 2) {
-    resultsEl.innerHTML = '<div style="color:#94a3b8; font-size:13px; text-align:center; padding:12px;">Ketik minimal 2 karakter Nama atau NIP/NPPU/NUPK...</div>';
+    resultsEl.innerHTML = '<div style="color:var(--text-muted); font-size:13px; text-align:center; padding:12px;">Ketik minimal 2 karakter Nama atau NIP/NPPU/NUPK...</div>';
     return;
   }
-  resultsEl.innerHTML = '<div style="color:#64748b; font-size:13px; text-align:center; padding:12px;">Mencari pegawai...</div>';
+  resultsEl.innerHTML = '<div style="color:var(--text-muted); font-size:13px; text-align:center; padding:12px;">Mencari pegawai...</div>';
   pmkSearchTimer = setTimeout(() => {
     google.script.run
       .withSuccessHandler(list => {
-        if (!list || list.length === 0) {
-          resultsEl.innerHTML = '<div style="color:#ef4444; font-size:13px; text-align:center; padding:12px;">Pegawai tidak ditemukan.</div>';
+        _pmkSearchResultsCache = Array.isArray(list) ? list : [];
+        if (_pmkSearchResultsCache.length === 0) {
+          resultsEl.innerHTML = '<div style="color:var(--danger); font-size:13px; text-align:center; padding:12px;">Pegawai tidak ditemukan.</div>';
           return;
         }
-        resultsEl.innerHTML = list.map(item => `
-          <div onclick="pilihPegawaiPmk('${escapeHtml(item.nip)}', '${escapeHtml(item.nama).replace(/'/g, "\\'")}', '${escapeHtml(item.jenis_pegawai||'').replace(/'/g, "\\'")}')"
-               style="padding:10px 14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; cursor:pointer; display:flex; justify-content:space-between; align-items:center;"
-               onmouseover="this.style.background='#eff6ff'" onmouseout="this.style.background='#f8fafc'">
-            <div>
-              <div style="font-weight:600; color:#1e293b;">${escapeHtml(item.nama)}</div>
-              <div style="font-size:12px; color:#64748b;">NIP/NPPU/NUPK: ${escapeHtml(item.nip)}${item.jenis_pegawai ? ' &middot; ' + escapeHtml(item.jenis_pegawai) : ''}</div>
+        resultsEl.innerHTML = _pmkSearchResultsCache.map((item, idx) => {
+          const metaParts = [
+            'NIP/NPPU/NUPK: ' + escapeHtml(item.nip),
+            item.status_kepegawaian ? escapeHtml(item.status_kepegawaian) : '',
+            item.jenis_pegawai ? escapeHtml(item.jenis_pegawai) : '',
+            item.unitEsIi ? escapeHtml(item.unitEsIi) : ''
+          ].filter(Boolean);
+          return `
+            <div onclick="pilihPegawaiPmkByIndex(${idx})" class="pmk-search-hit">
+              <div>
+                <div style="font-weight:600; color:var(--text);">${escapeHtml(item.nama)}</div>
+                <div style="font-size:12px; color:var(--text-muted);">${metaParts.join(' &middot; ')}</div>
+              </div>
+              <span style="font-size:12px; color:var(--primary); font-weight:700; white-space:nowrap;">Pilih &rarr;</span>
             </div>
-            <span style="font-size:12px; color:#2563eb; font-weight:600;">Pilih &rarr;</span>
-          </div>
-        `).join('');
+          `;
+        }).join('');
       })
       .withFailureHandler(err => {
-        resultsEl.innerHTML = `<div style="color:#ef4444; font-size:13px; text-align:center; padding:12px;">Error: ${escapeHtml(err.message||err)}</div>`;
+        resultsEl.innerHTML = `<div style="color:var(--danger); font-size:13px; text-align:center; padding:12px;">Error: ${escapeHtml(err.message||err)}</div>`;
       })
       .searchEmployees(SESSION.token, query);
   }, 300);
 }
 
-function pilihPegawaiPmk(nip, nama, jenisPegawai) {
-  pmkSelectedEmployee = { nip, nama, jenis_pegawai: jenisPegawai };
+function pilihPegawaiPmkByIndex(idx) {
+  const item = _pmkSearchResultsCache[idx];
+  if (!item) return;
+  pilihPegawaiPmk(item.nip, item.nama, item.jenis_pegawai || '', item.status_kepegawaian || '');
+}
+
+function pilihPegawaiPmk(nip, nama, jenisPegawai, statusKepegawaian) {
+  pmkSelectedEmployee = {
+    nip,
+    nama,
+    jenis_pegawai: jenisPegawai || '',
+    status_kepegawaian: statusKepegawaian || ''
+  };
   document.getElementById('pmkSelectedNama').textContent = nama;
-  const jpText = jenisPegawai ? ` (${jenisPegawai})` : '';
-  document.getElementById('pmkSelectedNip').textContent = 'NIP/NPPU/NUPK: ' + nip + jpText;
+  const metaBadge = [statusKepegawaian, jenisPegawai].filter(Boolean).join(' · ');
+  document.getElementById('pmkSelectedNip').textContent = 'NIP/NPPU/NUPK: ' + nip + (metaBadge ? ` (${metaBadge})` : '');
   document.getElementById('pmkStepCari').style.display = 'none';
   document.getElementById('pmkStepForm').style.display = 'block';
 
-  const jpStr = String(jenisPegawai || '').toLowerCase();
-  const isKontrak = ['tenaga profesional', 'kontrak penuh waktu', 'kontrak paruh waktu', 'tenaga kontrak penghargaan', 'kdrp'].some(k => k === jpStr) || jpStr.includes('kontrak');
-  const isNonAsn = jpStr.includes('non asn') || jpStr.includes('non-asn');
-
+  const { isKontrak, isNonAsn } = _pmkEvaluateClientEligibility(statusKepegawaian, jenisPegawai);
   const pmkRadio = document.getElementById('radio_usulan_pmk');
   const pgRadio = document.getElementById('radio_usulan_pg');
   const submitBtn = document.getElementById('btnSubmitPmk');
@@ -22425,6 +22522,7 @@ function pilihPegawaiPmk(nip, nama, jenisPegawai) {
     if (pgRadio) pgRadio.disabled = false;
     if (submitBtn) submitBtn.disabled = false;
     if (pmkRadio && !pgRadio.checked) pmkRadio.checked = true;
+    toggleFormJenisUsulanPmkPg(pgRadio && pgRadio.checked ? 'PG' : 'PMK');
   }
 }
 
@@ -22478,10 +22576,10 @@ async function submitFormUsulanPmk(e) {
   const jenisUsulan = document.querySelector('input[name="pmk_jenis_usulan"]:checked')?.value || 'PMK';
   const isPg = (jenisUsulan === 'PG');
 
-  const jenisPegawai = pmkSelectedEmployee.jenis_pegawai || '';
-  const jpStr = jenisPegawai.toLowerCase();
-  const isKontrak = ['tenaga profesional', 'kontrak penuh waktu', 'kontrak paruh waktu', 'tenaga kontrak penghargaan', 'kdrp'].some(k => k === jpStr) || jpStr.includes('kontrak');
-  const isNonAsn = jpStr.includes('non asn') || jpStr.includes('non-asn');
+  const { isKontrak, isNonAsn } = _pmkEvaluateClientEligibility(
+    pmkSelectedEmployee.status_kepegawaian,
+    pmkSelectedEmployee.jenis_pegawai
+  );
 
   if (isKontrak) {
     showToast('error', 'Pegawai berstatus Kontrak tidak dapat diusulkan Peninjauan Masa Kerja (PMK) maupun Pencantuman Gelar (PG).');
@@ -22642,10 +22740,15 @@ async function submitFormUsulanPmk(e) {
   }
 }
 
-/** Load Daftar Usulan PMK & PG */
+/** Load Daftar Usulan PMK & PG (Pengajuan & Verifikasi) */
 function loadPmkUsulanList() {
   const container = document.getElementById('pmkUsulanListContainer');
   if (!container) return;
+  const role = (SESSION.user && SESSION.user.role) || 'normal';
+  if (role === 'normal') {
+    switchPmkTab('dashboard', { syncRoute: true });
+    return;
+  }
   const filterStatus = val('pmkFilterStatus') || 'ALL';
 
   container.innerHTML = renderLoadingStateHtml('Memuat daftar usulan PMK & PG...', { rows: 4 });
@@ -22658,69 +22761,8 @@ function loadPmkUsulanList() {
         container.innerHTML = renderErrorStateHtml(msg, 'loadPmkUsulanList()', { title: 'Gagal Memuat Daftar PMK & PG' });
         return;
       }
-      const daftar = res.daftar || [];
-      if (daftar.length === 0) {
-        container.innerHTML = '<div class="ce-dashboard-card cdc-empty">Belum ada usulan PMK / PG terdaftar.</div>';
-        return;
-      }
-
-      const isAdmin = (SESSION.user && (SESSION.user.role === 'admin' || SESSION.user.role === 'super_admin'));
-      const btnLabel = isAdmin ? '🔍 Verifikasi &amp; Detail &rarr;' : '👁️ Lihat Status &amp; Detail &rarr;';
-
-      container.innerHTML = `
-        <div class="ce-dashboard-list" style="gap:12px;">
-          ${daftar.map(item => {
-            const isCompletedStatus = (
-              item.status === 'Siap diajukan ke SIASN dan update E-duk' ||
-              item.status === 'Siap update E-duk' ||
-              item.status === 'siap diajukan di SIASN' ||
-              item.status === 'Siap diajukan ke E-duk'
-            );
-            const isRejected = (item.status === 'Ditolak');
-            const badgeBg = isRejected ? '#ef4444' : (isCompletedStatus ? '#10b981' : '#f59e0b');
-            const statusLabel = item.status || 'Diajukan';
-            const tgl = item.tanggal_diajukan ? formatTanggalIndonesia(item.tanggal_diajukan) : '-';
-            const isPg = (item.jenis_usulan === 'PG');
-            const typeBadge = isPg ? '<span style="background:#8b5cf6; color:#fff; font-size:11px; padding:3px 8px; border-radius:12px; font-weight:700;">PG</span>' : '<span style="background:#3b82f6; color:#fff; font-size:11px; padding:3px 8px; border-radius:12px; font-weight:700;">PMK</span>';
-
-            return `
-              <div class="ce-dashboard-list-item" style="cursor:pointer; flex-wrap:wrap; justify-content:space-between; align-items:center; padding:16px; border-left:4px solid ${badgeBg};" onclick="viewPmkUsulanDetail('${item.id}')">
-                <div style="flex:1; min-width:240px;">
-                  <div style="display:flex; align-items:center; gap:8px;">
-                    ${typeBadge}
-                    <span class="cdli-name">${escapeHtml(item.nama)}</span>
-                    <span style="background:${badgeBg}; color:#fff; font-size:11px; padding:3px 10px; border-radius:12px; font-weight:700; text-transform:uppercase;">
-                      ${escapeHtml(statusLabel)}
-                    </span>
-                  </div>
-                  <div class="cdli-meta" style="margin-top:4px;">NIP/NPPU/NUPK ${escapeHtml(item.nip)} &middot; ${escapeHtml(item.unit || '-')}${isPg ? ' &middot; Jenjang: <strong>' + escapeHtml(item.jenjang_pendidikan_terbaru || '-') + '</strong>' : ''}</div>
-                  <div class="cdli-meta" style="margin-top:2px; font-size:12px; color:#64748b;">
-                    No. Surat: <strong>${escapeHtml(item.nomor_surat_usul_pmk || '-')}</strong> &middot; Diajukan oleh: ${escapeHtml(item.nama_pengaju || '-')} (${tgl})
-                  </div>
-                  ${isRejected && item.alasan_penolakan ? `
-                    <div style="margin-top:4px; font-size:12px; color:#dc2626;">
-                      ⚠️ Alasan: <em>${escapeHtml(item.alasan_penolakan)}</em>
-                    </div>
-                  ` : ''}
-                </div>
-                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                  <button type="button" class="btn btn-primary kp-small-btn" onclick="event.stopPropagation(); viewPmkUsulanDetail('${item.id}')">
-                    ${btnLabel}
-                  </button>
-                  ${isAdmin ? `
-                    <button type="button" class="btn btn-outline kp-small-btn" style="color:#dc2626; border-color:#fca5a5; font-size:12px; padding:4px 10px;" onclick="event.stopPropagation(); adminRejectUsulanPmk('${item.id}')" title="Tolak Usulan">
-                      🚫 Tolak
-                    </button>
-                    <button type="button" class="btn btn-outline kp-small-btn" style="color:#b91c1c; border-color:#f87171; background:#fef2f2; font-size:12px; padding:4px 10px;" onclick="event.stopPropagation(); adminDeleteUsulanPmk('${item.id}')" title="Hapus Usulan">
-                      🗑️ Hapus
-                    </button>
-                  ` : ''}
-                </div>
-              </div>
-            `;
-          }).join('')}
-        </div>
-      `;
+      pmkUsulanListCache = Array.isArray(res.daftar) ? res.daftar : [];
+      renderFilteredPmkUsulanList();
     })
     .withFailureHandler(err => {
       const msg = (err && err.message) || String(err);
@@ -22728,6 +22770,89 @@ function loadPmkUsulanList() {
       container.innerHTML = renderErrorStateHtml(msg, 'loadPmkUsulanList()', { title: 'Gagal Memuat Daftar PMK & PG' });
     })
     .getUsulanPmkList(SESSION.token, filterStatus);
+}
+
+function renderFilteredPmkUsulanList() {
+  const container = document.getElementById('pmkUsulanListContainer');
+  if (!container) return;
+  const q = String(val('pmkSearchListInput') || '').trim().toLowerCase();
+  const fJenis = String(val('pmkFilterJenis') || 'ALL').trim().toUpperCase();
+
+  const daftar = (pmkUsulanListCache || []).filter(item => {
+    const jenis = item.jenis_usulan === 'PG' ? 'PG' : 'PMK';
+    if (fJenis !== 'ALL' && jenis !== fJenis) return false;
+    if (q) {
+      const hay = `${item.nama || ''} ${item.nip || ''} ${item.unit || ''} ${item.nomor_surat_usul_pmk || ''} ${item.nama_pengaju || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (daftar.length === 0) {
+    container.innerHTML = '<div class="ce-dashboard-card cdc-empty">Belum ada usulan PMK / PG sesuai filter saat ini.</div>';
+    return;
+  }
+
+  const isAdmin = (SESSION.user && (SESSION.user.role === 'admin' || SESSION.user.role === 'super_admin'));
+  const btnLabel = isAdmin ? 'Verifikasi &amp; Detail &rarr;' : 'Lihat Status &amp; Detail &rarr;';
+
+  container.innerHTML = `
+    <div class="ce-dashboard-list" style="gap:12px;">
+      ${daftar.map(item => {
+        const safeId = escapeHtml(item.id);
+        const isCompletedStatus = (
+          item.status === 'Siap diajukan ke SIASN dan update E-duk' ||
+          item.status === 'Siap update E-duk' ||
+          item.status === 'siap diajukan di SIASN' ||
+          item.status === 'Siap diajukan ke E-duk'
+        );
+        const isRejected = (item.status === 'Ditolak');
+        const badgeBg = isRejected ? '#dc2626' : (isCompletedStatus ? '#16a34a' : '#d97706');
+        const statusLabel = item.status || 'Diajukan';
+        const tgl = item.tanggal_diajukan ? formatTanggalIndonesia(item.tanggal_diajukan) : '-';
+        const isPg = (item.jenis_usulan === 'PG');
+        const typeBadge = isPg
+          ? '<span class="pmk-type-badge pmk-type--pg">PG</span>'
+          : '<span class="pmk-type-badge pmk-type--pmk">PMK</span>';
+
+        return `
+          <div class="ce-dashboard-list-item" style="cursor:pointer; flex-wrap:wrap; justify-content:space-between; align-items:center; padding:16px; border-left:4px solid ${badgeBg};" onclick="viewPmkUsulanDetail('${safeId}')">
+            <div style="flex:1; min-width:240px;">
+              <div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px;">
+                ${typeBadge}
+                <span class="cdli-name">${escapeHtml(item.nama)}</span>
+                <span style="background:${badgeBg}; color:#fff; font-size:11px; padding:3px 10px; border-radius:999px; font-weight:700; text-transform:uppercase;">
+                  ${escapeHtml(statusLabel)}
+                </span>
+              </div>
+              <div class="cdli-meta" style="margin-top:4px;">NIP/NPPU/NUPK ${escapeHtml(item.nip)} &middot; ${escapeHtml(item.unit || '-')}${item.status_kepegawaian ? ' &middot; ' + escapeHtml(item.status_kepegawaian) : ''}${isPg ? ' &middot; Jenjang: <strong>' + escapeHtml(item.jenjang_pendidikan_terbaru || '-') + '</strong>' : ''}</div>
+              <div class="cdli-meta" style="margin-top:2px; font-size:12px;">
+                No. Surat: <strong>${escapeHtml(item.nomor_surat_usul_pmk || '-')}</strong> &middot; Diajukan oleh: ${escapeHtml(item.nama_pengaju || '-')} (${tgl})
+              </div>
+              ${isRejected && item.alasan_penolakan ? `
+                <div style="margin-top:4px; font-size:12px; color:var(--danger);">
+                  Alasan penolakan: <em>${escapeHtml(item.alasan_penolakan)}</em>
+                </div>
+              ` : ''}
+            </div>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary kp-small-btn" onclick="event.stopPropagation(); viewPmkUsulanDetail('${safeId}')">
+                ${btnLabel}
+              </button>
+              ${isAdmin ? `
+                <button type="button" class="btn btn-outline kp-small-btn" style="color:var(--danger); border-color:color-mix(in srgb, var(--danger) 45%, transparent); font-size:12px; padding:4px 10px;" onclick="event.stopPropagation(); adminRejectUsulanPmk('${safeId}')" title="Tolak Usulan">
+                  Tolak
+                </button>
+                <button type="button" class="btn btn-outline kp-small-btn" style="color:var(--danger); border-color:color-mix(in srgb, var(--danger) 55%, transparent); font-size:12px; padding:4px 10px;" onclick="event.stopPropagation(); adminDeleteUsulanPmk('${safeId}')" title="Hapus Usulan">
+                  Hapus
+                </button>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
 }
 
 function backToPmkList() {
@@ -22753,6 +22878,7 @@ function viewPmkUsulanDetail(usulanId) {
         return;
       }
       const u = res.usulan;
+      const safeId = escapeHtml(u.id);
       const isCompletedStatus = (
         u.status === 'Siap diajukan ke SIASN dan update E-duk' ||
         u.status === 'Siap update E-duk' ||
@@ -22760,7 +22886,7 @@ function viewPmkUsulanDetail(usulanId) {
         u.status === 'Siap diajukan ke E-duk'
       );
       const isRejected = (u.status === 'Ditolak');
-      const badgeBg = isRejected ? '#ef4444' : (isCompletedStatus ? '#10b981' : '#f59e0b');
+      const badgeBg = isRejected ? '#dc2626' : (isCompletedStatus ? '#16a34a' : '#d97706');
       const statusLabel = u.status || 'Diajukan';
       const tgl = u.tanggal_diajukan ? formatTanggalIndonesia(u.tanggal_diajukan) : '-';
       const isPg = (u.jenis_usulan === 'PG');
@@ -22787,22 +22913,23 @@ function viewPmkUsulanDetail(usulanId) {
       ];
 
       container.innerHTML = `
-        <div style="background:#fff; border:1px solid #e2e8f0; border-radius:10px; padding:20px; box-shadow:0 2px 4px rgba(0,0,0,0.02);">
-          <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:14px; border-bottom:1px solid #f1f5f9; padding-bottom:16px; margin-bottom:16px;">
+        <div class="pmk-surface-card">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:14px; border-bottom:1px solid var(--border); padding-bottom:16px; margin-bottom:16px;">
             <div>
-              <div style="display:flex; align-items:center; gap:8px; margin-bottom:4px;">
-                <span style="background:${isPg ? '#8b5cf6' : '#3b82f6'}; color:#fff; font-size:12px; padding:3px 10px; border-radius:12px; font-weight:700;">
+              <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px; flex-wrap:wrap;">
+                <span class="pmk-type-badge ${isPg ? 'pmk-type--pg' : 'pmk-type--pmk'}">
                   USULAN ${isPg ? 'PG (PENCANTUMAN GELAR)' : 'PMK (PENINJAUAN MASA KERJA)'}
                 </span>
+                ${u.status_kepegawaian ? `<span class="pmk-scope-pill">${escapeHtml(u.status_kepegawaian)}</span>` : ''}
               </div>
-              <h3 style="margin:0 0 4px 0; color:#0f172a; font-family:'Sora',sans-serif; font-size:18px; font-weight:700;">${escapeHtml(u.nama)}</h3>
-              <div style="color:#64748b; font-size:13px;">NIP/NPPU/NUPK ${escapeHtml(u.nip)} &middot; ${escapeHtml(u.unit || '-')}${isPg ? ' &middot; Jenjang Pendidikan: <strong>' + escapeHtml(u.jenjang_pendidikan_terbaru || '-') + '</strong>' : ''}</div>
-              <div style="margin-top:6px; font-size:12.5px; color:#475569;">
-                No. Surat Usul: <strong>${escapeHtml(u.nomor_surat_usul_pmk || '-')}</strong> &middot; Diajukan: ${tgl} oleh ${escapeHtml(u.nama_pengaju || '-')}
+              <h3 style="margin:0 0 4px 0; color:var(--text); font-family:var(--font-display); font-size:18px; font-weight:700;">${escapeHtml(u.nama)}</h3>
+              <div style="color:var(--text-muted); font-size:13px;">NIP/NPPU/NUPK ${escapeHtml(u.nip)} &middot; ${escapeHtml(u.unit || '-')}${isPg ? ' &middot; Jenjang Pendidikan: <strong>' + escapeHtml(u.jenjang_pendidikan_terbaru || '-') + '</strong>' : ''}</div>
+              <div style="margin-top:6px; font-size:12.5px; color:var(--text-muted);">
+                No. Surat Usul: <strong style="color:var(--text);">${escapeHtml(u.nomor_surat_usul_pmk || '-')}</strong> &middot; Diajukan: ${tgl} oleh ${escapeHtml(u.nama_pengaju || '-')}
               </div>
             </div>
             <div style="text-align:right;">
-              <div style="font-size:11px; color:#64748b; margin-bottom:4px; font-weight:600;">STATUS HAK AKSES &amp; VERIFIKASI</div>
+              <div style="font-size:11px; color:var(--text-muted); margin-bottom:4px; font-weight:700; text-transform:uppercase;">Status Verifikasi Berkas</div>
               <span id="pmkDetailStatusBadge" style="background:${badgeBg}; color:#fff; font-size:12.5px; padding:6px 14px; border-radius:20px; font-weight:700; display:inline-block;">
                 ${escapeHtml(statusLabel)}
               </span>
@@ -22810,68 +22937,67 @@ function viewPmkUsulanDetail(usulanId) {
           </div>
 
           ${isRejected ? `
-            <div style="margin-bottom:16px; background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:12px 16px; display:flex; align-items:flex-start; gap:10px;">
-              <span style="font-size:18px; line-height:1;">⚠️</span>
-              <div style="flex:1;">
-                <div style="color:#991b1b; font-weight:700; font-size:13.5px;">Usulan Ditolak oleh Tim Kepegawaian</div>
-                <div style="color:#b91c1c; font-size:13px; margin-top:3px;">
-                  ${u.alasan_penolakan ? '<strong>Alasan:</strong> ' + escapeHtml(u.alasan_penolakan) : 'Tidak ada catatan alasan penolakan.'}
-                </div>
+            <div class="pmk-alert-danger" style="margin-bottom:16px;">
+              <div style="color:var(--danger); font-weight:700; font-size:13.5px;">Usulan Ditolak oleh Tim Kepegawaian</div>
+              <div style="font-size:13px; margin-top:3px; color:var(--text);">
+                ${u.alasan_penolakan ? '<strong>Alasan:</strong> ' + escapeHtml(u.alasan_penolakan) : 'Tidak ada catatan alasan penolakan.'}
               </div>
             </div>
           ` : ''}
 
-          <div style="margin-bottom:16px; background:#f8fafc; padding:14px; border-radius:8px; border:1px solid #e2e8f0;">
-            <h4 style="margin:0 0 10px 0; font-size:14px; font-weight:700; color:#1e293b;">
-              📋 ${isAdmin ? 'Verifikasi Kelengkapan Berkas Lampiran' : 'Status Verifikasi Berkas Lampiran'} ${isPg ? 'PG' : 'PMK'}
+          <div class="pmk-soft-box" style="margin-bottom:16px;">
+            <h4 style="margin:0 0 8px 0; font-size:14px; font-weight:700; color:var(--text);">
+              ${isAdmin ? 'Verifikasi Kelengkapan Berkas Lampiran' : 'Status Verifikasi Berkas Lampiran'} ${isPg ? 'PG' : 'PMK'}
             </h4>
-            <p style="margin:0 0 14px 0; color:#64748b; font-size:12.5px;">
+            <p style="margin:0 0 14px 0; color:var(--text-muted); font-size:12.5px;">
               ${isAdmin
-                ? 'Periksa lampiran file satu per satu dan berikan centang (checkbox) untuk validasi. Setelah <strong>semua dokumen wajib dicentang</strong>, status usulan akan otomatis berubah menjadi <strong>"' + targetStatusLabel + '"</strong>.'
+                ? 'Periksa lampiran file satu per satu dan berikan centang (checkbox) untuk validasi. Setelah <strong>semua dokumen wajib dicentang</strong>, status usulan akan otomatis berubah menjadi <strong>"' + escapeHtml(targetStatusLabel) + '"</strong>.'
                 : 'Berikut adalah rincian berkas lampiran usulan yang diajukan beserta status verifikasi oleh Tim Kepegawaian.'
               }
             </p>
 
             <div style="display:flex; flex-direction:column; gap:10px;">
-              ${docs.map(doc => `
-                <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; padding:10px 14px; background:#fff; border:1px solid #e2e8f0; border-radius:6px;">
-                  <div style="display:flex; align-items:center; gap:12px; flex:1; min-width:250px;">
-                    ${isAdmin ? `
-                      <input type="checkbox" id="chk_pmk_${doc.key}" ${doc.app ? 'checked' : ''}
-                             onchange="togglePmkDocApproval('${u.id}', '${doc.key}', this.checked)"
-                             style="width:20px; height:20px; cursor:pointer; accent-color:#10b981;" />
-                      <label for="chk_pmk_${doc.key}" style="font-weight:600; font-size:13.5px; cursor:pointer; color:#1e293b;">
-                        ${escapeHtml(doc.label)}
-                      </label>
-                    ` : `
-                      <span style="font-size:16px;">${doc.app ? '✅' : '⏳'}</span>
-                      <span style="font-weight:600; font-size:13.5px; color:#1e293b;">
-                        ${escapeHtml(doc.label)}
-                      </span>
-                      <span style="margin-left:8px; font-size:11.5px; padding:2px 8px; border-radius:10px; font-weight:700; background:${doc.app ? '#dcfce7' : '#fef3c7'}; color:${doc.app ? '#15803d' : '#b45309'}; display:inline-block;">
-                        ${doc.app ? 'Terverifikasi' : 'Belum Diverifikasi'}
-                      </span>
-                    `}
+              ${docs.map(doc => {
+                const safeHref = _pmkSafeHref(doc.url);
+                return `
+                  <div class="pmk-doc-row">
+                    <div style="display:flex; align-items:center; gap:12px; flex:1; min-width:240px;">
+                      ${isAdmin ? `
+                        <input type="checkbox" id="chk_pmk_${doc.key}" ${doc.app ? 'checked' : ''}
+                               onchange="togglePmkDocApproval('${safeId}', '${doc.key}', this.checked)"
+                               style="width:20px; height:20px; cursor:pointer; accent-color:var(--success);" />
+                        <label for="chk_pmk_${doc.key}" style="font-weight:600; font-size:13.5px; cursor:pointer; color:var(--text);">
+                          ${escapeHtml(doc.label)}
+                        </label>
+                      ` : `
+                        <span class="pmk-status-pill ${doc.app ? 'pmk-st--berhasil' : 'pmk-st--perbaikan'}">
+                          <span class="pmk-status-dot"></span>${doc.app ? 'Terverifikasi' : 'Belum Diverifikasi'}
+                        </span>
+                        <span style="font-weight:600; font-size:13.5px; color:var(--text);">
+                          ${escapeHtml(doc.label)}
+                        </span>
+                      `}
+                    </div>
+                    <div>
+                      ${safeHref ? `<a href="${safeHref}" target="_blank" rel="noopener noreferrer" class="btn btn-outline kp-small-btn">Lihat File PDF</a>` : '<span style="color:var(--text-muted); font-size:12px; font-style:italic;">Tidak ada file (opsional)</span>'}
+                    </div>
                   </div>
-                  <div>
-                    ${doc.url ? `<a href="${doc.url}" target="_blank" rel="noopener" class="btn btn-outline kp-small-btn" style="color:#2563eb; border-color:#93c5fd;">📄 Lihat File PDF</a>` : '<span style="color:#94a3b8; font-size:12px; font-style:italic;">Tidak ada file (opsional)</span>'}
-                  </div>
-                </div>
-              `).join('')}
+                `;
+              }).join('')}
             </div>
           </div>
 
           ${isAdmin ? `
-            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-top:20px; border-top:1px solid #e2e8f0; padding-top:16px;">
-              <div style="font-size:12.5px; color:#64748b;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-top:20px; border-top:1px solid var(--border); padding-top:16px;">
+              <div style="font-size:12.5px; color:var(--text-muted);">
                 Tindakan Admin: Tolak usulan jika berkas tidak memenuhi syarat, atau hapus usulan jika diajukan ganda/salah.
               </div>
               <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-                <button type="button" class="btn btn-outline" style="color:#dc2626; border-color:#dc2626; font-weight:600; font-size:13px; padding:8px 16px; border-radius:6px; cursor:pointer;" onclick="adminRejectUsulanPmk('${u.id}')">
-                  🚫 Tolak Usulan
+                <button type="button" class="btn btn-outline" style="color:var(--danger); border-color:var(--danger); font-weight:600; font-size:13px; padding:8px 16px;" onclick="adminRejectUsulanPmk('${safeId}')">
+                  Tolak Usulan
                 </button>
-                <button type="button" class="btn btn-outline" style="color:#991b1b; border-color:#ef4444; background:#fee2e2; font-weight:700; font-size:13px; padding:8px 16px; border-radius:6px; cursor:pointer;" onclick="adminDeleteUsulanPmk('${u.id}')">
-                  🗑️ Hapus Usulan
+                <button type="button" class="btn btn-outline" style="color:var(--danger); border-color:var(--danger); font-weight:700; font-size:13px; padding:8px 16px;" onclick="adminDeleteUsulanPmk('${safeId}')">
+                  Hapus Usulan
                 </button>
               </div>
             </div>
@@ -22904,88 +23030,836 @@ function togglePmkDocApproval(usulanId, docKey, disetujui) {
     .approveUsulanPmkAttachment(SESSION.token, usulanId, docKey, disetujui);
 }
 
-/** Admin Reject Usulan PMK / PG */
-async function adminRejectUsulanPmk(usulanId) {
+/** Admin Reject Usulan PMK / PG (Custom Modal, Non-Native) */
+function adminRejectUsulanPmk(usulanId) {
   const isAdmin = (SESSION.user && (SESSION.user.role === 'admin' || SESSION.user.role === 'super_admin'));
   if (!isAdmin) {
     showToast('error', 'Hanya Admin atau Super Admin yang berhak menolak usulan.');
     return;
   }
-  const alasan = prompt('Masukkan alasan penolakan usulan PMK/PG (opsional):');
-  if (alasan === null) return;
+  const safeId = escapeHtml(usulanId);
+  document.getElementById('modalTitle').textContent = 'Tolak Usulan PMK / PG';
+  document.getElementById('modalBody').innerHTML = `
+    <form onsubmit="submitRejectUsulanPmkModal(event, '${safeId}')" style="padding:20px; display:flex; flex-direction:column; gap:14px; color:var(--text);">
+      <div class="pmk-alert-danger" style="font-size:13px;">
+        Status usulan akan diubah menjadi <strong>Ditolak</strong>. Berikan alasan yang jelas agar pengusul mengetahui perbaikan yang dibutuhkan.
+      </div>
+      <div class="stack-field">
+        <label for="pmkRejectReasonInput" style="font-weight:600; font-size:13px;">Alasan Penolakan (Opsional)</label>
+        <textarea id="pmkRejectReasonInput" class="field-input" rows="3" placeholder="Contoh: Scan SK PNS kurang jelas / berkas belum lengkap..." style="resize:vertical;"></textarea>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:10px;">
+        <button type="button" class="btn btn-secondary" onclick="closeModal()">Batal</button>
+        <button type="submit" class="btn btn-primary" id="btnConfirmRejectPmk" style="background:var(--danger); border-color:var(--danger);">Tolak Usulan</button>
+      </div>
+    </form>
+  `;
+  document.getElementById('modalOverlay').style.display = 'flex';
+}
 
-  showToast('info', 'Memproses penolakan...');
+async function submitRejectUsulanPmkModal(e, usulanId) {
+  e.preventDefault();
+  const alasan = String(val('pmkRejectReasonInput') || '').trim();
+  const btn = document.getElementById('btnConfirmRejectPmk');
+  setBtnLoading(btn, true, 'Memproses...');
   try {
     const res = await rpc('rejectUsulanPmk', [SESSION.token, usulanId, alasan]);
-    if (res && res.success) {
-      showToast('success', res.message || 'Usulan berhasil ditolak.');
-      const detailState = document.getElementById('pmkUsulanDetailState');
-      if (detailState && detailState.style.display !== 'none') {
-        viewPmkUsulanDetail(usulanId);
-      } else {
-        loadPmkUsulanList();
-      }
+    closeModal();
+    showToast('success', res.message || 'Usulan berhasil ditolak.');
+    const detailState = document.getElementById('pmkUsulanDetailState');
+    if (detailState && detailState.style.display !== 'none') {
+      viewPmkUsulanDetail(usulanId);
     } else {
-      showToast('error', res?.message || 'Gagal menolak usulan.');
+      loadPmkUsulanList();
     }
   } catch (err) {
-    if (typeof google !== 'undefined' && google.script && google.script.run) {
-      google.script.run
-        .withSuccessHandler(res => {
-          if (res.success) {
-            showToast('success', res.message);
-            const detailState = document.getElementById('pmkUsulanDetailState');
-            if (detailState && detailState.style.display !== 'none') {
-              viewPmkUsulanDetail(usulanId);
-            } else {
-              loadPmkUsulanList();
-            }
-          } else {
-            showToast('error', res.message);
-          }
-        })
-        .withFailureHandler(e => showToast('error', 'Gagal menolak usulan: ' + (e.message || e)))
-        .rejectUsulanPmk(SESSION.token, usulanId, alasan);
-    } else {
-      showToast('error', 'Gagal menolak usulan: ' + (err.message || err));
-    }
+    setBtnLoading(btn, false, 'Tolak Usulan');
+    showToast('error', 'Gagal menolak usulan: ' + (err.message || err));
   }
 }
 
-/** Admin Delete Usulan PMK / PG */
-async function adminDeleteUsulanPmk(usulanId) {
+/** Admin Delete Usulan PMK / PG (Custom Modal, Non-Native) */
+function adminDeleteUsulanPmk(usulanId) {
   const isAdmin = (SESSION.user && (SESSION.user.role === 'admin' || SESSION.user.role === 'super_admin'));
   if (!isAdmin) {
     showToast('error', 'Hanya Admin atau Super Admin yang berhak menghapus usulan.');
     return;
   }
-  if (!confirm('Apakah Anda yakin ingin menghapus usulan PMK/PG ini secara permanen? Data yang dihapus tidak dapat dikembalikan.')) return;
+  const safeId = escapeHtml(usulanId);
+  document.getElementById('modalTitle').textContent = 'Konfirmasi Hapus Usulan PMK / PG';
+  document.getElementById('modalBody').innerHTML = `
+    <div style="padding:20px; display:flex; flex-direction:column; gap:14px; color:var(--text);">
+      <div class="pmk-alert-danger" style="font-size:13px;">
+        Usulan PMK/PG ini akan dihapus <strong>secara permanen</strong> dan tidak dapat dikembalikan. Lanjutkan?
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:10px;">
+        <button type="button" class="btn btn-secondary" onclick="closeModal()">Batal</button>
+        <button type="button" class="btn btn-primary" id="btnConfirmDeletePmk" style="background:var(--danger); border-color:var(--danger);" onclick="eksekusiDeleteUsulanPmkModal('${safeId}')">Hapus Permanen</button>
+      </div>
+    </div>
+  `;
+  document.getElementById('modalOverlay').style.display = 'flex';
+}
 
-  showToast('info', 'Menghapus usulan...');
+async function eksekusiDeleteUsulanPmkModal(usulanId) {
+  const btn = document.getElementById('btnConfirmDeletePmk');
+  setBtnLoading(btn, true, 'Menghapus...');
   try {
     const res = await rpc('deleteUsulanPmk', [SESSION.token, usulanId]);
-    if (res && res.success) {
-      showToast('success', res.message || 'Usulan berhasil dihapus.');
-      backToPmkList();
-    } else {
-      showToast('error', res?.message || 'Gagal menghapus usulan.');
-    }
+    closeModal();
+    showToast('success', res.message || 'Usulan berhasil dihapus.');
+    backToPmkList();
   } catch (err) {
-    if (typeof google !== 'undefined' && google.script && google.script.run) {
-      google.script.run
-        .withSuccessHandler(res => {
-          if (res.success) {
-            showToast('success', res.message);
-            backToPmkList();
-          } else {
-            showToast('error', res.message);
+    setBtnLoading(btn, false, 'Hapus Permanen');
+    showToast('error', 'Gagal menghapus usulan: ' + (err.message || err));
+  }
+}
+
+/* =====================================================================
+ * SUBMENU DASHBOARD USULAN PMK & PG (4-ROLE RBAC + 5 STATUS PROGRES)
+ * ===================================================================== */
+let _pmkDashData = null;
+let _pmkDashSearchTimer = null;
+let _pmkDashSelectedEmp = null;
+let _pmkDashModalSearchTimer = null;
+let _pmkDashModalSearchCache = [];
+
+function _pmkDashStatusClass(status) {
+  const s = String(status || '').trim().toLowerCase();
+  if (s === 'diajukan siasn') return 'pmk-st--siasn';
+  if (s === 'pertek') return 'pmk-st--pertek';
+  if (s === 'perbaikan') return 'pmk-st--perbaikan';
+  if (s === 'berhasil') return 'pmk-st--berhasil';
+  return 'pmk-st--dosdm';
+}
+
+function switchPmkTab(tabName, opts) {
+  const options = opts || {};
+  const role = String((SESSION.user && SESSION.user.role) || 'normal').toLowerCase();
+  const canSeePengajuan = ['user', 'admin', 'super_admin'].includes(role);
+  let target = String(tabName || '').trim().toLowerCase();
+  if (!canSeePengajuan || target !== 'pengajuan') {
+    target = (target === 'pengajuan' && canSeePengajuan) ? 'pengajuan' : 'dashboard';
+  }
+  if (!canSeePengajuan) target = 'dashboard';
+  pmkActiveSubTab = target;
+
+  const panelPengajuan = document.getElementById('pmkPanelPengajuan');
+  const panelDashboard = document.getElementById('pmkPanelDashboard');
+  const tabBtnPengajuan = document.getElementById('pmkTabBtnPengajuan');
+  const tabBtnDashboard = document.getElementById('pmkTabBtnDashboard');
+  const navSubPengajuan = document.getElementById('navSubPmkPengajuan');
+  const navSubDashboard = document.getElementById('navSubPmkDashboard');
+
+  if (tabBtnPengajuan) {
+    tabBtnPengajuan.style.display = canSeePengajuan ? 'inline-flex' : 'none';
+    tabBtnPengajuan.classList.toggle('active', target === 'pengajuan');
+    tabBtnPengajuan.setAttribute('aria-selected', target === 'pengajuan' ? 'true' : 'false');
+  }
+  if (tabBtnDashboard) {
+    tabBtnDashboard.style.display = 'inline-flex';
+    tabBtnDashboard.classList.toggle('active', target === 'dashboard');
+    tabBtnDashboard.setAttribute('aria-selected', target === 'dashboard' ? 'true' : 'false');
+  }
+  if (navSubPengajuan) navSubPengajuan.classList.toggle('active', target === 'pengajuan');
+  if (navSubDashboard) navSubDashboard.classList.toggle('active', target === 'dashboard');
+
+  if (panelPengajuan) panelPengajuan.style.display = (target === 'pengajuan') ? 'block' : 'none';
+  if (panelDashboard) panelDashboard.style.display = (target === 'dashboard') ? 'block' : 'none';
+
+  if (options.syncRoute !== false) {
+    syncRouteUrlByView_('pmk', target);
+  }
+
+  if (target === 'pengajuan') {
+    loadPmkUsulanList();
+  } else {
+    loadPmkDashboard(true);
+  }
+}
+
+function getPmkDashFilterPayload_() {
+  return {
+    search: String(val('pmkDashSearch') || '').trim(),
+    jenis_usulan: val('pmkDashFilterJenis') || 'ALL',
+    status_dashboard: val('pmkDashFilterStatus') || 'ALL',
+    bulan_usul: val('pmkDashFilterBulan') || 'ALL',
+    tahun_usul: val('pmkDashFilterTahun') || 'ALL',
+    unit: val('pmkDashFilterUnit') || 'ALL',
+    sortBy: val('pmkDashSortBy') || 'terbaru'
+  };
+}
+
+function handlePmkDashFilterChange() {
+  clearTimeout(_pmkDashSearchTimer);
+  _pmkDashSearchTimer = setTimeout(() => {
+    loadPmkDashboard(false);
+  }, 180);
+}
+
+function handlePmkDashKpiFilter(statusVal) {
+  const sel = document.getElementById('pmkDashFilterStatus');
+  if (!sel) return;
+  const current = sel.value || 'ALL';
+  sel.value = (statusVal === 'ALL' || current === statusVal) ? 'ALL' : statusVal;
+  loadPmkDashboard(false);
+}
+
+function resetPmkDashboardFilters() {
+  const ids = [
+    ['pmkDashSearch', ''],
+    ['pmkDashFilterJenis', 'ALL'],
+    ['pmkDashFilterStatus', 'ALL'],
+    ['pmkDashFilterBulan', 'ALL'],
+    ['pmkDashFilterTahun', 'ALL'],
+    ['pmkDashFilterUnit', 'ALL'],
+    ['pmkDashSortBy', 'terbaru']
+  ];
+  ids.forEach(([id, v]) => {
+    const el = document.getElementById(id);
+    if (el) el.value = v;
+  });
+  loadPmkDashboard(false);
+}
+
+async function loadPmkDashboard(showSkeleton) {
+  const container = document.getElementById('pmkDashListContainer');
+  if (!container || !SESSION || !SESSION.token) return;
+
+  const role = String((SESSION.user && SESSION.user.role) || 'normal').toLowerCase();
+  const isAdmin = role === 'admin' || role === 'super_admin';
+  const btnTambah = document.getElementById('btnPmkDashTambah');
+  const unitWrap = document.getElementById('pmkDashFilterUnitWrap');
+  const searchWrap = document.getElementById('pmkDashSearchWrap');
+  const sortEl = document.getElementById('pmkDashSortBy');
+
+  if (btnTambah) btnTambah.style.display = isAdmin ? 'inline-flex' : 'none';
+  if (unitWrap) unitWrap.style.display = isAdmin ? 'flex' : 'none';
+  if (searchWrap) searchWrap.style.display = role === 'normal' ? 'none' : 'flex';
+  if (sortEl) {
+    const unitOpt = sortEl.querySelector('option[value="unit_asc"]');
+    if (unitOpt) unitOpt.style.display = isAdmin ? '' : 'none';
+    const namaAscOpt = sortEl.querySelector('option[value="nama_asc"]');
+    const namaDescOpt = sortEl.querySelector('option[value="nama_desc"]');
+    if (namaAscOpt) namaAscOpt.style.display = role === 'normal' ? 'none' : '';
+    if (namaDescOpt) namaDescOpt.style.display = role === 'normal' ? 'none' : '';
+  }
+
+  if (showSkeleton || !_pmkDashData) {
+    container.innerHTML = renderLoadingStateHtml('Memuat Dashboard Usulan PMK & PG...', { rows: 4 });
+  }
+
+  try {
+    const filters = getPmkDashFilterPayload_();
+    const res = await rpc('getPmkDashboardList', [SESSION.token, filters]);
+    _pmkDashData = res;
+    syncPmkDashboardRoleChrome_(res);
+    syncPmkDashboardDynamicOptions_(res);
+    renderPmkDashboardKpi_(res.summary, filters.status_dashboard);
+    renderPmkDashboardBody_(res);
+  } catch (err) {
+    const msg = (err && err.message) || String(err);
+    showToast('error', 'Gagal memuat Dashboard Usulan: ' + msg);
+    container.innerHTML = renderErrorStateHtml(msg, 'loadPmkDashboard(true)', { title: 'Gagal Memuat Dashboard Usulan PMK & PG' });
+  }
+}
+
+function syncPmkDashboardRoleChrome_(res) {
+  const scopeBadge = document.getElementById('pmkDashScopeBadge');
+  const subtitle = document.getElementById('pmkDashSubtitle');
+  const role = String(res.scopeRole || (SESSION.user && SESSION.user.role) || 'normal').toLowerCase();
+
+  if (role === 'admin' || role === 'super_admin') {
+    if (scopeBadge) scopeBadge.textContent = role === 'super_admin' ? 'Super Admin · Semua Unit Kerja' : 'Admin · Semua Unit Kerja';
+    if (subtitle) subtitle.textContent = 'Kelola progres seluruh usulan PMK & PG (Diterima DOSDM s.d. Berhasil) serta tambahkan entri usulan baru secara langsung.';
+  } else if (role === 'user') {
+    const unitName = res.scopeUnit || (SESSION.user && SESSION.user.unit_es_ii) || 'Unit Kerja Anda';
+    if (scopeBadge) scopeBadge.textContent = 'Unit Kerja: ' + unitName;
+    if (subtitle) subtitle.textContent = 'Monitoring status usulan PMK & PG pegawai di lingkungan unit kerja Anda (hanya baca).';
+  } else {
+    if (scopeBadge) scopeBadge.textContent = 'Status Usulan Saya';
+    if (subtitle) subtitle.textContent = 'Pantau perkembangan status usulan PMK & PG milik Anda secara real-time.';
+  }
+}
+
+function syncPmkDashboardDynamicOptions_(res) {
+  const tahunSel = document.getElementById('pmkDashFilterTahun');
+  if (tahunSel) {
+    const prev = tahunSel.value || 'ALL';
+    const years = Array.isArray(res.tahunOptions) ? res.tahunOptions : [];
+    const curYear = new Date().getFullYear();
+    const mergedYears = [...new Set([...years, curYear])].sort((a, b) => b - a);
+    tahunSel.innerHTML = '<option value="ALL">Semua Tahun</option>' +
+      mergedYears.map(y => `<option value="${y}">${y}</option>`).join('');
+    tahunSel.value = mergedYears.map(String).includes(String(prev)) ? prev : 'ALL';
+  }
+
+  const unitSel = document.getElementById('pmkDashFilterUnit');
+  if (unitSel && (res.scopeRole === 'admin' || res.scopeRole === 'super_admin')) {
+    const prevU = unitSel.value || 'ALL';
+    const units = Array.isArray(res.unitOptions) ? res.unitOptions : [];
+    unitSel.innerHTML = '<option value="ALL">Semua Unit Kerja</option>' +
+      units.map(u => `<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`).join('');
+    unitSel.value = units.includes(prevU) ? prevU : 'ALL';
+  }
+}
+
+function renderPmkDashboardKpi_(summary, activeStatus) {
+  const grid = document.getElementById('pmkDashKpiGrid');
+  if (!grid) return;
+  const sum = summary || { total: 0, pmk: 0, pg: 0, byStatus: {} };
+  const bySt = sum.byStatus || {};
+
+  const cards = [
+    { key: 'ALL', cls: 'pmk-kpi--total', label: 'Total Usulan', val: sum.total || 0, meta: `PMK: ${sum.pmk || 0} · PG: ${sum.pg || 0}` },
+    { key: 'Diterima DOSDM', cls: 'pmk-kpi--dosdm', label: 'Diterima DOSDM', val: bySt['Diterima DOSDM'] || 0, meta: 'Tahap 1 · Masuk DOSDM' },
+    { key: 'Diajukan SIASN', cls: 'pmk-kpi--siasn', label: 'Diajukan SIASN', val: bySt['Diajukan SIASN'] || 0, meta: 'Tahap 2 · Proses BKN' },
+    { key: 'Pertek', cls: 'pmk-kpi--pertek', label: 'Pertek', val: bySt['Pertek'] || 0, meta: 'Tahap 3 · Pertimbangan Teknis' },
+    { key: 'Perbaikan', cls: 'pmk-kpi--perbaikan', label: 'Perbaikan', val: bySt['Perbaikan'] || 0, meta: 'Perlu tindak lanjut' },
+    { key: 'Berhasil', cls: 'pmk-kpi--berhasil', label: 'Berhasil', val: bySt['Berhasil'] || 0, meta: 'Tahap akhir · Selesai' }
+  ];
+
+  grid.innerHTML = cards.map(c => {
+    const isActive = (c.key === 'ALL' && (!activeStatus || activeStatus === 'ALL')) || activeStatus === c.key;
+    return `
+      <button type="button" class="pmk-kpi-card ${c.cls}${isActive ? ' active' : ''}" onclick="handlePmkDashKpiFilter('${escapeHtml(c.key)}')" title="Filter berdasarkan ${escapeHtml(c.label)}">
+        <span class="pmk-kpi-label">${escapeHtml(c.label)}</span>
+        <span class="pmk-kpi-value">${Number(c.val) || 0}</span>
+        <span class="pmk-kpi-meta">${escapeHtml(c.meta)}</span>
+      </button>
+    `;
+  }).join('');
+}
+
+function renderPmkDashboardBody_(res) {
+  const container = document.getElementById('pmkDashListContainer');
+  const metaStrip = document.getElementById('pmkDashMetaStrip');
+  if (!container) return;
+
+  const items = Array.isArray(res.items) ? res.items : [];
+  const totalScoped = Number(res.totalScoped) || 0;
+  const role = String(res.scopeRole || (SESSION.user && SESSION.user.role) || 'normal').toLowerCase();
+  const isAdmin = role === 'admin' || role === 'super_admin';
+
+  if (metaStrip) {
+    metaStrip.style.display = 'flex';
+    metaStrip.innerHTML = `
+      <span>Menampilkan <strong style="color:var(--text);">${items.length}</strong> dari <strong style="color:var(--text);">${totalScoped}</strong> usulan</span>
+      <span>Urutan aktif: <strong style="color:var(--text);">${escapeHtml(document.getElementById('pmkDashSortBy')?.selectedOptions?.[0]?.textContent || 'Terbaru Diperbarui')}</strong></span>
+    `;
+  }
+
+  if (items.length === 0) {
+    const emptyMsg = role === 'normal'
+      ? 'Anda belum memiliki riwayat usulan PMK maupun PG yang tercatat pada Dashboard Usulan.'
+      : (totalScoped === 0
+          ? (isAdmin ? 'Belum ada data usulan PMK / PG. Klik "+ Tambah Usulan" untuk mulai mencatat usulan.' : 'Belum ada data usulan PMK / PG pada unit kerja Anda.')
+          : 'Tidak ada usulan yang cocok dengan kombinasi filter saat ini.');
+    container.innerHTML = `<div class="ce-dashboard-card cdc-empty">${escapeHtml(emptyMsg)}</div>`;
+    return;
+  }
+
+  if (role === 'normal') {
+    renderPmkDashboardPersonalTracker_(container, items);
+    return;
+  }
+
+  renderPmkDashboardTable_(container, items, isAdmin);
+}
+
+function renderPmkDashboardPersonalTracker_(container, items) {
+  const flowSteps = ['Diterima DOSDM', 'Diajukan SIASN', 'Pertek', 'Berhasil'];
+
+  container.innerHTML = `
+    <div class="pmk-personal-list">
+      ${items.map(it => {
+        const isPg = it.jenis_usulan === 'PG';
+        const st = it.status_dashboard || 'Diterima DOSDM';
+        const isPerbaikan = st === 'Perbaikan';
+        const activeIdx = flowSteps.indexOf(st);
+        const updatedLabel = it.status_dashboard_updated_at ? formatTanggalIndonesia(it.status_dashboard_updated_at) : '-';
+
+        const stepsHtml = flowSteps.map((stepName, idx) => {
+          let cls = '';
+          let tag = 'Menunggu';
+          if (isPerbaikan) {
+            if (idx === 0) { cls = 'is-done'; tag = 'Selesai'; }
+            else if (idx === 1) { cls = 'is-warn'; tag = 'Perbaikan'; }
+          } else if (st === 'Berhasil') {
+            cls = 'is-done';
+            tag = 'Selesai';
+          } else if (idx < activeIdx) {
+            cls = 'is-done';
+            tag = 'Selesai';
+          } else if (idx === activeIdx) {
+            cls = 'is-current';
+            tag = 'Tahap Saat Ini';
           }
-        })
-        .withFailureHandler(e => showToast('error', 'Gagal menghapus: ' + (e.message || e)))
-        .deleteUsulanPmk(SESSION.token, usulanId);
-    } else {
-      showToast('error', 'Gagal menghapus usulan: ' + (err.message || err));
-    }
+          return `
+            <div class="pmk-step ${cls}">
+              <span class="pmk-step-num">Tahap ${idx + 1} · ${tag}</span>
+              <span class="pmk-step-label">${escapeHtml(stepName)}</span>
+            </div>
+          `;
+        }).join('');
+
+        return `
+          <article class="pmk-personal-card">
+            <div class="pmk-personal-top">
+              <div>
+                <div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
+                  <span class="pmk-type-badge ${isPg ? 'pmk-type--pg' : 'pmk-type--pmk'}">
+                    ${isPg ? 'PG · Pencantuman Gelar' : 'PMK · Peninjauan Masa Kerja'}
+                  </span>
+                  <span class="pmk-scope-pill">Periode Usul: ${escapeHtml(it.periode_label)}</span>
+                </div>
+                <div class="pmk-emp-name" style="font-size:15.5px;">${escapeHtml(it.nama)}</div>
+                <div class="pmk-emp-sub">NIP/NPPU/NUPK ${escapeHtml(it.nip)} &middot; ${escapeHtml(it.unit || '-')}</div>
+              </div>
+              <div style="text-align:right;">
+                <div style="font-size:11px; color:var(--text-muted); font-weight:700; text-transform:uppercase; margin-bottom:4px;">Status Saat Ini</div>
+                <span class="pmk-status-pill ${_pmkDashStatusClass(st)}">
+                  <span class="pmk-status-dot"></span>${escapeHtml(st)}
+                </span>
+                <div style="font-size:11.5px; color:var(--text-muted); margin-top:5px;">Diperbarui: ${escapeHtml(updatedLabel)}</div>
+              </div>
+            </div>
+
+            <div class="pmk-stepper" aria-label="Progres tahapan usulan">
+              ${stepsHtml}
+            </div>
+
+            ${isPerbaikan ? `
+              <div class="pmk-alert-warn" style="font-size:12.5px;">
+                <strong>Perhatian — Status Perbaikan:</strong> ${escapeHtml(it.catatan_dashboard || 'Usulan memerlukan perbaikan berkas/data. Silakan koordinasi dengan pengelola kepegawaian unit kerja atau DOSDM.')}
+              </div>
+            ` : (it.catatan_dashboard ? `
+              <div class="pmk-soft-box" style="font-size:12.5px; padding:10px 14px;">
+                <strong>Catatan DOSDM:</strong> ${escapeHtml(it.catatan_dashboard)}
+              </div>
+            ` : '')}
+          </article>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+function renderPmkDashboardTable_(container, items, isAdmin) {
+  container.innerHTML = `
+    <div class="pmk-table-wrap">
+      <table class="pmk-table">
+        <thead>
+          <tr>
+            <th style="width:48px; text-align:center;">No</th>
+            <th>Pegawai &amp; NIP/NPPU/NUPK</th>
+            ${isAdmin ? '<th>Unit Kerja Es. II</th>' : ''}
+            <th style="width:92px;">Jenis</th>
+            <th style="width:140px;">Periode Usul</th>
+            <th>Status Usulan</th>
+            <th style="width:130px;">Diperbarui</th>
+            ${isAdmin ? '<th style="width:150px;">Aksi</th>' : ''}
+          </tr>
+        </thead>
+        <tbody>
+          ${items.map((it, idx) => {
+            const safeId = escapeHtml(it.id);
+            const isPg = it.jenis_usulan === 'PG';
+            const st = it.status_dashboard || 'Diterima DOSDM';
+            const isPerbaikan = st === 'Perbaikan';
+            const updatedLabel = it.status_dashboard_updated_at ? formatTanggalIndonesia(it.status_dashboard_updated_at) : '-';
+            const sourceBadge = it.sumber_input === 'manual_dashboard' ? 'Input Admin' : 'Pengajuan Unit';
+
+            const statusCell = isAdmin ? `
+              <div style="display:flex; flex-direction:column; gap:6px; align-items:flex-start;">
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <span class="pmk-status-pill ${_pmkDashStatusClass(st)}"><span class="pmk-status-dot"></span>${escapeHtml(st)}</span>
+                  <select class="pmk-status-select" aria-label="Ubah status usulan ${escapeHtml(it.nama)}" onchange="handlePmkDashInlineStatusChange('${safeId}', this.value, this)">
+                    ${PMK_DASH_STATUSES.map(opt => `<option value="${escapeHtml(opt)}"${opt === st ? ' selected' : ''}>${escapeHtml(opt)}</option>`).join('')}
+                  </select>
+                </div>
+                ${it.catatan_dashboard ? `<div class="pmk-note-box${isPerbaikan ? ' pmk-note-box--warn' : ''}">${escapeHtml(it.catatan_dashboard)}</div>` : ''}
+              </div>
+            ` : `
+              <div style="display:flex; flex-direction:column; gap:5px; align-items:flex-start;">
+                <span class="pmk-status-pill ${_pmkDashStatusClass(st)}"><span class="pmk-status-dot"></span>${escapeHtml(st)}</span>
+                ${it.catatan_dashboard ? `<div class="pmk-note-box${isPerbaikan ? ' pmk-note-box--warn' : ''}">${escapeHtml(it.catatan_dashboard)}</div>` : ''}
+              </div>
+            `;
+
+            return `
+              <tr>
+                <td style="text-align:center; font-variant-numeric:tabular-nums; color:var(--text-muted);">${idx + 1}</td>
+                <td>
+                  <div class="pmk-emp-name">${escapeHtml(it.nama)}</div>
+                  <div class="pmk-emp-nip">${escapeHtml(it.nip)}</div>
+                  ${it.status_kepegawaian ? `<div class="pmk-emp-sub">${escapeHtml(it.status_kepegawaian)}${it.jenis_peg ? ' · ' + escapeHtml(it.jenis_peg) : ''}</div>` : ''}
+                </td>
+                ${isAdmin ? `<td>${escapeHtml(it.unit || '-')}</td>` : ''}
+                <td>
+                  <span class="pmk-type-badge ${isPg ? 'pmk-type--pg' : 'pmk-type--pmk'}">${escapeHtml(it.jenis_usulan)}</span>
+                  <div class="pmk-emp-sub" style="margin-top:4px;">${sourceBadge}</div>
+                </td>
+                <td>
+                  <div style="font-weight:700; color:var(--text);">${escapeHtml(it.periode_label)}</div>
+                  ${it.nomor_surat_usul_pmk && it.nomor_surat_usul_pmk !== '-' ? `<div class="pmk-emp-sub">No: ${escapeHtml(it.nomor_surat_usul_pmk)}</div>` : ''}
+                </td>
+                <td>${statusCell}</td>
+                <td>
+                  <div style="font-size:12.5px; color:var(--text);">${escapeHtml(updatedLabel)}</div>
+                  ${it.status_dashboard_updated_by ? `<div class="pmk-emp-sub">${escapeHtml(it.status_dashboard_updated_by)}</div>` : ''}
+                </td>
+                ${isAdmin ? `
+                  <td>
+                    <div class="pmk-row-actions">
+                      <button type="button" class="btn btn-outline pmk-mini-btn" onclick="bukaModalEditStatusPmkDash('${safeId}')" title="Ubah status & catatan">Catatan</button>
+                      ${it.sumber_input === 'pengajuan' ? `<button type="button" class="btn btn-secondary pmk-mini-btn" onclick="bukaDetailBerkasDariDashboard('${safeId}')" title="Lihat berkas pengajuan">Berkas</button>` : ''}
+                      <button type="button" class="btn btn-outline pmk-mini-btn" style="color:var(--danger); border-color:color-mix(in srgb, var(--danger) 45%, transparent);" onclick="konfirmasiHapusPmkDash('${safeId}')" title="Hapus usulan">Hapus</button>
+                    </div>
+                  </td>
+                ` : ''}
+              </tr>
+            `;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function bukaDetailBerkasDariDashboard(usulanId) {
+  switchPmkTab('pengajuan', { syncRoute: true });
+  setTimeout(() => {
+    viewPmkUsulanDetail(usulanId);
+  }, 80);
+}
+
+async function handlePmkDashInlineStatusChange(usulanId, nextStatus, selectEl) {
+  const isAdmin = (SESSION.user && (SESSION.user.role === 'admin' || SESSION.user.role === 'super_admin'));
+  if (!isAdmin) {
+    showToast('error', 'Hanya Admin atau Super Admin yang berhak memperbarui status.');
+    return;
+  }
+  if (selectEl) selectEl.disabled = true;
+  try {
+    const res = await rpc('updatePmkDashboardStatus', [SESSION.token, usulanId, nextStatus]);
+    showToast('success', res.message || `Status diperbarui ke "${nextStatus}".`);
+    await loadPmkDashboard(false);
+  } catch (err) {
+    if (selectEl) selectEl.disabled = false;
+    showToast('error', 'Gagal memperbarui status: ' + (err.message || err));
+    await loadPmkDashboard(false);
+  }
+}
+
+function bukaModalEditStatusPmkDash(usulanId) {
+  const isAdmin = (SESSION.user && (SESSION.user.role === 'admin' || SESSION.user.role === 'super_admin'));
+  if (!isAdmin) return;
+  const item = (_pmkDashData && Array.isArray(_pmkDashData.items))
+    ? _pmkDashData.items.find(x => String(x.id) === String(usulanId))
+    : null;
+  if (!item) return;
+
+  const safeId = escapeHtml(item.id);
+  document.getElementById('modalTitle').textContent = 'Perbarui Status & Catatan Usulan';
+  document.getElementById('modalBody').innerHTML = `
+    <form onsubmit="submitEditStatusPmkDash(event, '${safeId}')" style="padding:20px; display:flex; flex-direction:column; gap:14px; color:var(--text);">
+      <div class="pmk-accent-box">
+        <div style="font-weight:700; color:var(--primary);">${escapeHtml(item.nama)}</div>
+        <div style="font-size:12px; color:var(--text-muted);">NIP/NPPU/NUPK: ${escapeHtml(item.nip)} &middot; ${escapeHtml(item.jenis_usulan)} &middot; ${escapeHtml(item.periode_label)}</div>
+      </div>
+      <div class="stack-field">
+        <label for="pmkDashEditStatusSel" style="font-weight:600; font-size:13px;">Status Progres Usulan <span style="color:var(--danger);">*</span></label>
+        <select id="pmkDashEditStatusSel" class="field-input">
+          ${PMK_DASH_STATUSES.map(st => `<option value="${escapeHtml(st)}"${st === item.status_dashboard ? ' selected' : ''}>${escapeHtml(st)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="stack-field">
+        <label for="pmkDashEditCatatan" style="font-weight:600; font-size:13px;">Catatan / Keterangan (Opsional)</label>
+        <textarea id="pmkDashEditCatatan" class="field-input" rows="3" maxlength="500" placeholder="Contoh: Berkas sedang verifikasi BKN / perlu perbaikan scan ijazah...">${escapeHtml(item.catatan_dashboard || '')}</textarea>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:10px;">
+        <button type="button" class="btn btn-secondary" onclick="closeModal()">Batal</button>
+        <button type="submit" class="btn btn-primary" id="btnSubmitEditStatusPmkDash">Simpan Perubahan</button>
+      </div>
+    </form>
+  `;
+  document.getElementById('modalOverlay').style.display = 'flex';
+}
+
+async function submitEditStatusPmkDash(e, usulanId) {
+  e.preventDefault();
+  const nextStatus = val('pmkDashEditStatusSel');
+  const catatan = String(val('pmkDashEditCatatan') || '').trim();
+  const btn = document.getElementById('btnSubmitEditStatusPmkDash');
+  setBtnLoading(btn, true, 'Menyimpan...');
+  try {
+    const res = await rpc('updatePmkDashboardStatus', [SESSION.token, usulanId, nextStatus, catatan]);
+    closeModal();
+    showToast('success', res.message || 'Status dan catatan berhasil diperbarui.');
+    await loadPmkDashboard(false);
+  } catch (err) {
+    setBtnLoading(btn, false, 'Simpan Perubahan');
+    showToast('error', 'Gagal menyimpan perubahan: ' + (err.message || err));
+  }
+}
+
+function bukaModalTambahPmkDashboard() {
+  const isAdmin = (SESSION.user && (SESSION.user.role === 'admin' || SESSION.user.role === 'super_admin'));
+  if (!isAdmin) {
+    showToast('error', 'Hanya Admin atau Super Admin yang dapat menambahkan usulan pada Dashboard Usulan.');
+    return;
+  }
+  _pmkDashSelectedEmp = null;
+  _pmkDashModalSearchCache = [];
+  const now = new Date();
+  const curMonth = now.getMonth() + 1;
+  const curYear = now.getFullYear();
+  const yearOptions = [];
+  for (let y = curYear + 1; y >= curYear - 5; y--) yearOptions.push(y);
+
+  document.getElementById('modalTitle').textContent = 'Tambah Usulan PMK / PG (Dashboard Usulan)';
+  document.getElementById('modalBody').innerHTML = `
+    <div style="padding:20px; max-height:85vh; overflow-y:auto; color:var(--text);">
+      <!-- STEP 1: Cari Pegawai -->
+      <div id="pmkDashStepCari">
+        <label for="pmkDashModalSearchInput" style="font-weight:700; font-size:14px; display:block; margin-bottom:8px;">1. Cari Nama atau NIP/NPPU/NUPK Pegawai</label>
+        <input type="text" id="pmkDashModalSearchInput" class="field-input" placeholder="Ketik minimal 2 karakter Nama atau NIP/NPPU/NUPK..." oninput="handlePmkDashModalSearch(this.value)" />
+        <div id="pmkDashModalSearchResults" style="display:flex; flex-direction:column; gap:8px; max-height:220px; overflow-y:auto; border:1px solid var(--border); border-radius:8px; padding:8px; margin-top:10px; background:var(--surface);">
+          <div style="color:var(--text-muted); font-size:13px; text-align:center; padding:12px;">Ketik Nama atau NIP/NPPU/NUPK pegawai untuk memilih...</div>
+        </div>
+      </div>
+
+      <!-- STEP 2: Lengkapi Data Usulan -->
+      <div id="pmkDashStepForm" style="display:none;">
+        <div class="pmk-accent-box" style="margin-bottom:16px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+          <div>
+            <div style="font-weight:700; color:var(--primary);" id="pmkDashSelNama">-</div>
+            <div style="font-size:12px; color:var(--text-muted);" id="pmkDashSelMeta">-</div>
+          </div>
+          <button type="button" class="btn btn-secondary" style="padding:5px 10px; font-size:12px;" onclick="resetPmkDashSelectedEmployee()">Ganti Pegawai</button>
+        </div>
+
+        <form onsubmit="submitPmkDashboardManual(event)" style="display:flex; flex-direction:column; gap:14px;">
+          <div class="pmk-soft-box">
+            <label style="font-weight:700; font-size:13px; display:block; margin-bottom:8px;">Jenis Usulan <span style="color:var(--danger);">*</span></label>
+            <div style="display:flex; gap:18px; flex-wrap:wrap;">
+              <label style="display:flex; align-items:center; gap:8px; font-weight:600; cursor:pointer; font-size:13.5px;">
+                <input type="radio" id="pmkDashRadioPmk" name="pmk_dash_jenis" value="PMK" checked /> PMK (Peninjauan Masa Kerja)
+              </label>
+              <label style="display:flex; align-items:center; gap:8px; font-weight:600; cursor:pointer; font-size:13.5px;">
+                <input type="radio" id="pmkDashRadioPg" name="pmk_dash_jenis" value="PG" /> PG (Pencantuman Gelar)
+              </label>
+            </div>
+          </div>
+
+          <div class="pmk-form-grid">
+            <div class="stack-field">
+              <label for="pmkDashBulanUsul" style="font-weight:600; font-size:13px;">Bulan Usul <span style="color:var(--danger);">*</span></label>
+              <select id="pmkDashBulanUsul" class="field-input" required>
+                ${PMK_DASH_BULAN_LIST.map(b => `<option value="${b.value}"${b.value === curMonth ? ' selected' : ''}>${b.label}</option>`).join('')}
+              </select>
+            </div>
+            <div class="stack-field">
+              <label for="pmkDashTahunUsul" style="font-weight:600; font-size:13px;">Tahun Usul <span style="color:var(--danger);">*</span></label>
+              <select id="pmkDashTahunUsul" class="field-input" required>
+                ${yearOptions.map(y => `<option value="${y}"${y === curYear ? ' selected' : ''}>${y}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+
+          <div class="pmk-form-grid">
+            <div class="stack-field">
+              <label for="pmkDashStatusAwal" style="font-weight:600; font-size:13px;">Status Progres <span style="color:var(--danger);">*</span></label>
+              <select id="pmkDashStatusAwal" class="field-input" required>
+                ${PMK_DASH_STATUSES.map(st => `<option value="${escapeHtml(st)}">${escapeHtml(st)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="stack-field">
+              <label for="pmkDashNomorSurat" style="font-weight:600; font-size:13px;">Nomor Surat (Opsional)</label>
+              <input type="text" id="pmkDashNomorSurat" class="field-input" placeholder="Contoh: 123/UN7.F/KP/${curYear}" />
+            </div>
+          </div>
+
+          <div class="stack-field">
+            <label for="pmkDashCatatanInput" style="font-weight:600; font-size:13px;">Catatan Tambahan (Opsional)</label>
+            <textarea id="pmkDashCatatanInput" class="field-input" rows="2" maxlength="500" placeholder="Keterangan progres atau catatan khusus..."></textarea>
+          </div>
+
+          <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:4px;">
+            <button type="button" class="btn btn-secondary" onclick="closeModal()">Batal</button>
+            <button type="submit" class="btn btn-primary" id="btnSubmitPmkDashManual" style="font-weight:700;">Simpan Usulan</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+  document.getElementById('modalOverlay').style.display = 'flex';
+  setTimeout(() => { document.getElementById('pmkDashModalSearchInput')?.focus(); }, 60);
+}
+
+function handlePmkDashModalSearch(query) {
+  clearTimeout(_pmkDashModalSearchTimer);
+  const resultsEl = document.getElementById('pmkDashModalSearchResults');
+  if (!resultsEl) return;
+  if (!query || query.trim().length < 2) {
+    resultsEl.innerHTML = '<div style="color:var(--text-muted); font-size:13px; text-align:center; padding:12px;">Ketik minimal 2 karakter Nama atau NIP/NPPU/NUPK...</div>';
+    return;
+  }
+  resultsEl.innerHTML = '<div style="color:var(--text-muted); font-size:13px; text-align:center; padding:12px;">Mencari pegawai...</div>';
+  _pmkDashModalSearchTimer = setTimeout(() => {
+    google.script.run
+      .withSuccessHandler(list => {
+        _pmkDashModalSearchCache = Array.isArray(list) ? list : [];
+        if (_pmkDashModalSearchCache.length === 0) {
+          resultsEl.innerHTML = '<div style="color:var(--danger); font-size:13px; text-align:center; padding:12px;">Pegawai tidak ditemukan.</div>';
+          return;
+        }
+        resultsEl.innerHTML = _pmkDashModalSearchCache.map((item, idx) => {
+          const meta = [
+            'NIP/NPPU/NUPK: ' + escapeHtml(item.nip),
+            item.unitEsIi ? escapeHtml(item.unitEsIi) : '',
+            item.status_kepegawaian ? escapeHtml(item.status_kepegawaian) : ''
+          ].filter(Boolean).join(' &middot; ');
+          return `
+            <div class="pmk-search-hit" onclick="pilihPegawaiPmkDash(${idx})">
+              <div>
+                <div style="font-weight:600; color:var(--text);">${escapeHtml(item.nama)}</div>
+                <div style="font-size:12px; color:var(--text-muted);">${meta}</div>
+              </div>
+              <span style="font-size:12px; color:var(--primary); font-weight:700; white-space:nowrap;">Pilih &rarr;</span>
+            </div>
+          `;
+        }).join('');
+      })
+      .withFailureHandler(err => {
+        resultsEl.innerHTML = `<div style="color:var(--danger); font-size:13px; text-align:center; padding:12px;">Error: ${escapeHtml(err.message || err)}</div>`;
+      })
+      .searchEmployees(SESSION.token, query);
+  }, 260);
+}
+
+function pilihPegawaiPmkDash(idx) {
+  const emp = _pmkDashModalSearchCache[idx];
+  if (!emp) return;
+  _pmkDashSelectedEmp = emp;
+  const stepCari = document.getElementById('pmkDashStepCari');
+  const stepForm = document.getElementById('pmkDashStepForm');
+  if (stepCari) stepCari.style.display = 'none';
+  if (stepForm) stepForm.style.display = 'block';
+
+  const selNama = document.getElementById('pmkDashSelNama');
+  const selMeta = document.getElementById('pmkDashSelMeta');
+  if (selNama) selNama.textContent = emp.nama || emp.nip;
+  if (selMeta) {
+    const parts = [
+      'NIP/NPPU/NUPK: ' + emp.nip,
+      emp.unitEsIi || '',
+      emp.status_kepegawaian || ''
+    ].filter(Boolean);
+    selMeta.textContent = parts.join(' · ');
+  }
+
+  const { isKontrak, isNonAsn } = _pmkEvaluateClientEligibility(emp.status_kepegawaian, emp.jenis_pegawai);
+  const rPmk = document.getElementById('pmkDashRadioPmk');
+  const rPg = document.getElementById('pmkDashRadioPg');
+  const btn = document.getElementById('btnSubmitPmkDashManual');
+  if (isKontrak) {
+    if (rPmk) { rPmk.disabled = true; rPmk.checked = false; }
+    if (rPg) { rPg.disabled = true; rPg.checked = false; }
+    if (btn) btn.disabled = true;
+    showToast('error', 'Pegawai berstatus Kontrak tidak dapat diusulkan PMK maupun PG.');
+  } else if (isNonAsn) {
+    if (rPmk) { rPmk.disabled = true; rPmk.checked = false; }
+    if (rPg) { rPg.disabled = false; rPg.checked = true; }
+    if (btn) btn.disabled = false;
+    showToast('warning', 'Pegawai Non ASN hanya dapat diusulkan Pencantuman Gelar (PG).');
+  } else {
+    if (rPmk) rPmk.disabled = false;
+    if (rPg) rPg.disabled = false;
+    if (btn) btn.disabled = false;
+    if (rPmk && rPg && !rPg.checked) rPmk.checked = true;
+  }
+}
+
+function resetPmkDashSelectedEmployee() {
+  _pmkDashSelectedEmp = null;
+  const stepCari = document.getElementById('pmkDashStepCari');
+  const stepForm = document.getElementById('pmkDashStepForm');
+  if (stepCari) stepCari.style.display = 'block';
+  if (stepForm) stepForm.style.display = 'none';
+  const rPmk = document.getElementById('pmkDashRadioPmk');
+  const rPg = document.getElementById('pmkDashRadioPg');
+  const btn = document.getElementById('btnSubmitPmkDashManual');
+  if (rPmk) rPmk.disabled = false;
+  if (rPg) rPg.disabled = false;
+  if (btn) btn.disabled = false;
+}
+
+async function submitPmkDashboardManual(e) {
+  e.preventDefault();
+  if (!_pmkDashSelectedEmp) {
+    showToast('error', 'Pilih pegawai terlebih dahulu.');
+    return;
+  }
+  const jenis = document.querySelector('input[name="pmk_dash_jenis"]:checked')?.value || '';
+  if (!jenis) {
+    showToast('error', 'Pilih jenis usulan (PMK atau PG).');
+    return;
+  }
+  const payload = {
+    nip: _pmkDashSelectedEmp.nip,
+    jenis_usulan: jenis,
+    bulan_usul: Number(val('pmkDashBulanUsul')),
+    tahun_usul: Number(val('pmkDashTahunUsul')),
+    status_dashboard: val('pmkDashStatusAwal') || 'Diterima DOSDM',
+    nomor_surat: String(val('pmkDashNomorSurat') || '').trim(),
+    catatan_dashboard: String(val('pmkDashCatatanInput') || '').trim()
+  };
+
+  const btn = document.getElementById('btnSubmitPmkDashManual');
+  setBtnLoading(btn, true, 'Menyimpan...');
+  try {
+    const res = await rpc('createPmkDashboardManual', [SESSION.token, payload]);
+    closeModal();
+    showToast('success', res.message || 'Usulan berhasil ditambahkan ke Dashboard Usulan.');
+    await loadPmkDashboard(true);
+  } catch (err) {
+    setBtnLoading(btn, false, 'Simpan Usulan');
+    showToast('error', 'Gagal menambahkan usulan: ' + (err.message || err));
+  }
+}
+
+function konfirmasiHapusPmkDash(usulanId) {
+  const isAdmin = (SESSION.user && (SESSION.user.role === 'admin' || SESSION.user.role === 'super_admin'));
+  if (!isAdmin) return;
+  const safeId = escapeHtml(usulanId);
+  document.getElementById('modalTitle').textContent = 'Hapus Data Usulan PMK / PG';
+  document.getElementById('modalBody').innerHTML = `
+    <div style="padding:20px; display:flex; flex-direction:column; gap:14px; color:var(--text);">
+      <div class="pmk-alert-danger" style="font-size:13px;">
+        Data usulan PMK/PG ini akan dihapus secara permanen dari Dashboard Usulan. Lanjutkan?
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:10px;">
+        <button type="button" class="btn btn-secondary" onclick="closeModal()">Batal</button>
+        <button type="button" class="btn btn-primary" id="btnConfirmHapusPmkDash" style="background:var(--danger); border-color:var(--danger);" onclick="eksekusiHapusPmkDash('${safeId}')">Hapus Permanen</button>
+      </div>
+    </div>
+  `;
+  document.getElementById('modalOverlay').style.display = 'flex';
+}
+
+async function eksekusiHapusPmkDash(usulanId) {
+  const btn = document.getElementById('btnConfirmHapusPmkDash');
+  setBtnLoading(btn, true, 'Menghapus...');
+  try {
+    const res = await rpc('deletePmkDashboardManual', [SESSION.token, usulanId]);
+    closeModal();
+    showToast('success', res.message || 'Usulan berhasil dihapus.');
+    await loadPmkDashboard(false);
+  } catch (err) {
+    setBtnLoading(btn, false, 'Hapus Permanen');
+    showToast('error', 'Gagal menghapus usulan: ' + (err.message || err));
   }
 }
 

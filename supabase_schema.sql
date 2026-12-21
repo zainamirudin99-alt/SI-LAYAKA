@@ -341,6 +341,7 @@ CREATE TABLE IF NOT EXISTS usulan_pmk (
   file_kontrak_url                  TEXT,
   file_kontrak_approved             BOOLEAN DEFAULT FALSE,
   file_melamar_cpns_url             TEXT,
+  file_melamar_cpns_approved        BOOLEAN DEFAULT FALSE,
   jenis_usulan                      TEXT DEFAULT 'PMK',
   jenjang_pendidikan_terbaru        TEXT,
   file_ijazah_terbaru_url           TEXT,
@@ -385,7 +386,18 @@ ALTER TABLE usulan_pmk ADD COLUMN IF NOT EXISTS file_sk_pengaktifan_url         
 ALTER TABLE usulan_pmk ADD COLUMN IF NOT EXISTS file_sk_pengaktifan_approved      BOOLEAN DEFAULT FALSE;
 ALTER TABLE usulan_pmk ADD COLUMN IF NOT EXISTS file_penyetaraan_ijazah_url       TEXT;
 ALTER TABLE usulan_pmk ADD COLUMN IF NOT EXISTS file_penyetaraan_ijazah_approved  BOOLEAN DEFAULT FALSE;
+ALTER TABLE usulan_pmk ADD COLUMN IF NOT EXISTS file_melamar_cpns_approved        BOOLEAN DEFAULT FALSE;
 ALTER TABLE usulan_pmk ADD COLUMN IF NOT EXISTS alasan_penolakan                  TEXT;
+ALTER TABLE usulan_pmk ADD COLUMN IF NOT EXISTS status_dashboard                  TEXT DEFAULT 'Diterima DOSDM';
+ALTER TABLE usulan_pmk ADD COLUMN IF NOT EXISTS bulan_usul                        INTEGER;
+ALTER TABLE usulan_pmk ADD COLUMN IF NOT EXISTS tahun_usul                        INTEGER;
+ALTER TABLE usulan_pmk ADD COLUMN IF NOT EXISTS sumber_input                      TEXT DEFAULT 'pengajuan';
+ALTER TABLE usulan_pmk ADD COLUMN IF NOT EXISTS catatan_dashboard                 TEXT;
+ALTER TABLE usulan_pmk ADD COLUMN IF NOT EXISTS status_dashboard_updated_at       TIMESTAMPTZ;
+ALTER TABLE usulan_pmk ADD COLUMN IF NOT EXISTS status_dashboard_updated_by       TEXT;
+CREATE INDEX IF NOT EXISTS idx_usulan_pmk_status_dashboard ON usulan_pmk(status_dashboard);
+CREATE INDEX IF NOT EXISTS idx_usulan_pmk_jenis_usulan     ON usulan_pmk(jenis_usulan);
+CREATE INDEX IF NOT EXISTS idx_usulan_pmk_periode_usul     ON usulan_pmk(tahun_usul DESC, bulan_usul DESC);
 
 -- Migrasi aman untuk database usulan_kontrak yang sudah ada
 ALTER TABLE usulan_kontrak ADD COLUMN IF NOT EXISTS form_data                   JSONB DEFAULT '{}';

@@ -550,19 +550,54 @@ export const SidebarNav = React.memo(
               </div>
             </div>
 
-            <a
-              href="/pmk"
-              className={`nav-item${activeView === "pmk" ? " active" : ""}`}
-              data-view="pmk"
-              data-route="/pmk"
-              data-title="Usul PMK & PG"
-              id="navPmk"
-              aria-current={activeNavId === "navPmk" ? "page" : undefined}
-              style={{ display: "none" }}
-            >
-              <Award size={17} strokeWidth={2} className="nav-svg-icon" aria-hidden="true" />
-              <span>Usul PMK &amp; PG</span>
-            </a>
+            {/* USUL PMK & PG */}
+            <div className="nav-group" id="navGroupPmk" style={{ display: "none" }}>
+              <button
+                type="button"
+                className={`nav-item nav-parent${activeView === "pmk" ? " active expanded" : ""}`}
+                data-view="pmk"
+                data-route="/pmk"
+                data-title="Usul PMK & PG"
+                id="navPmk"
+                aria-expanded={activeView === "pmk"}
+                aria-controls="navSubmenuPmk"
+                style={{ display: "none" }}
+              >
+                <span className="nav-parent-label">
+                  <Award size={17} strokeWidth={2} className="nav-svg-icon" aria-hidden="true" />
+                  <span>Usul PMK &amp; PG</span>
+                </span>
+                <ChevronDown size={15} strokeWidth={2.2} className="nav-chevron" aria-hidden="true" />
+              </button>
+              <div className="nav-submenu" id="navSubmenuPmk" style={{ display: "none" }}>
+                <a
+                  href="/pmk/pengajuan"
+                  className={`nav-subitem${activeNavId === "navSubPmkPengajuan" || activeNavId === "navPmk" ? " active" : ""}`}
+                  data-parent-view="pmk"
+                  data-route="/pmk/pengajuan"
+                  data-pmk-tab="pengajuan"
+                  id="navSubPmkPengajuan"
+                  aria-current={activeNavId === "navSubPmkPengajuan" ? "page" : undefined}
+                  style={{ display: "none" }}
+                >
+                  <span className="nav-subitem-bullet" aria-hidden="true">•</span>
+                  <span className="nav-subitem-text">Pengajuan &amp; Verifikasi</span>
+                </a>
+                <a
+                  href="/pmk/dashboard"
+                  className={`nav-subitem${activeNavId === "navSubPmkDashboard" ? " active" : ""}`}
+                  data-parent-view="pmk"
+                  data-route="/pmk/dashboard"
+                  data-pmk-tab="dashboard"
+                  id="navSubPmkDashboard"
+                  aria-current={activeNavId === "navSubPmkDashboard" ? "page" : undefined}
+                  style={{ display: "none" }}
+                >
+                  <span className="nav-subitem-bullet" aria-hidden="true">•</span>
+                  <span className="nav-subitem-text">Dashboard Usulan</span>
+                </a>
+              </div>
+            </div>
 
             {/* BUAT SK DAN SURAT */}
             <div className="nav-group" id="navGroupBuatSk" style={{ display: "none" }}>

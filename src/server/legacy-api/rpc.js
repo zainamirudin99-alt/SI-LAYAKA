@@ -10184,7 +10184,7 @@ const methods = {
 
     // Split words for multi-word search (e.g. "ari kri")
     const words = rawQ.split(/\s+/).filter(Boolean);
-    let req = db.from('data_utama').select('nip,nama_lengkap,nama,unit_es_ii,jenis_peg');
+    let req = db.from('data_utama').select('nip,nama_lengkap,nama,unit_es_ii,jenis_peg,status_kepegawaian');
 
     if (words.length > 1) {
       words.forEach(w => {
@@ -10211,20 +10211,34 @@ const methods = {
     const { data, error } = await req.limit(25);
     if (error) {
       console.warn('[searchEmployees] Supabase query error, beralih ke fallback local filter:', error);
-      const { data: fbData } = await db.from('data_utama').select('nip,nama_lengkap,nama,unit_es_ii,jenis_peg').limit(200);
+      const { data: fbData } = await db.from('data_utama').select('nip,nama_lengkap,nama,unit_es_ii,jenis_peg,status_kepegawaian').limit(200);
       const filtered = (fbData || []).filter(e => {
         const fullText = (String(e.nama_lengkap || '') + ' ' + String(e.nama || '') + ' ' + String(e.nip || '')).toLowerCase();
         return words.every(w => fullText.includes(w.toLowerCase()));
       });
       return filtered.slice(0, 25).map(e => {
         const namaFull = String(e.nama_lengkap || e.nama || e.nip || '');
-        return { nip: e.nip, nama: namaFull, nama_lengkap: namaFull, unitEsIi: e.unit_es_ii, jenis_pegawai: e.jenis_peg || '' };
+        return {
+          nip: e.nip,
+          nama: namaFull,
+          nama_lengkap: namaFull,
+          unitEsIi: e.unit_es_ii,
+          jenis_pegawai: e.jenis_peg || '',
+          status_kepegawaian: e.status_kepegawaian || ''
+        };
       });
     }
 
     const results = (data || []).map(e => {
       const namaFull = String(e.nama_lengkap || e.nama || e.nip || '');
-      return { nip: e.nip, nama: namaFull, nama_lengkap: namaFull, unitEsIi: e.unit_es_ii, jenis_pegawai: e.jenis_peg || '' };
+      return {
+        nip: e.nip,
+        nama: namaFull,
+        nama_lengkap: namaFull,
+        unitEsIi: e.unit_es_ii,
+        jenis_pegawai: e.jenis_peg || '',
+        status_kepegawaian: e.status_kepegawaian || ''
+      };
     });
 
     // Tambahan: Cari juga dari usulan_kontrak_baru (hasil generate NIP CPTU baru yang belum ada di data_utama)
@@ -10250,7 +10264,8 @@ const methods = {
               nama: uNama,
               nama_lengkap: uNama,
               unitEsIi: u.unit_es_ii || 'Calon Pegawai Tetap',
-              jenis_pegawai: 'Calon Pegawai Undip Non ASN'
+              jenis_pegawai: 'Calon Pegawai Undip Non ASN',
+              status_kepegawaian: 'Calon Pegawai Tetap Undip NON ASN'
             });
           }
         });
@@ -22493,12 +22508,12 @@ const methods = {
    */
   async getPmkUploadUrl(args) {
     const [token, filename, folder] = extractArgs(args);
-    verifyToken(token);
+    requireRole(token, ['user', 'admin', 'super_admin']);
     const db = getDb();
 
-    const safeFolder = folder || 'pmk';
-    const safeName = String(filename || 'document.pdf').replace(/[^a-zA-Z0-9._-]/g, '-');
-    const path = `${safeFolder}/${Date.now()}-${uuidv4().substring(0,8)}-${safeName}`;
+    const safeFolder = sanitizePmkUploadFolder(folder);
+    const safeName = String(filename || 'document.pdf').replace(/[^a-zA-Z0-9._-]/g, '-').replace(/^\.+/, '');
+    const path = `${safeFolder}/${Date.now()}-${uuidv4().substring(0,8)}-${safeName || 'document.pdf'}`;
 
     const { data, error } = await db.storage
       .from('lampiran-usulan')
@@ -22610,19 +22625,13 @@ const methods = {
     }
 
     const tipeUsulan = jenis_usulan === 'PG' ? 'PG' : 'PMK';
-    const jpStr = String(emp.jenis_peg || emp.jenis_pegawai || '').toLowerCase();
-    const isKontrak = ['tenaga profesional', 'kontrak penuh waktu', 'kontrak paruh waktu', 'tenaga kontrak penghargaan', 'kdrp'].some(k => k === jpStr) || jpStr.includes('kontrak');
-    const isNonAsn = jpStr.includes('non asn') || jpStr.includes('non-asn');
-
-    if (isKontrak) {
-      return { success: false, message: 'Pegawai berstatus Kontrak tidak dapat diusulkan Peninjauan Masa Kerja (PMK) maupun Pencantuman Gelar (PG).' };
-    }
-
-    if (isNonAsn && tipeUsulan === 'PMK') {
-      return { success: false, message: 'Pegawai Undip Non ASN tidak dapat diusulkan Peninjauan Masa Kerja (PMK). PMK hanya berlaku untuk PNS/CPNS.' };
+    const eligibility = evaluatePmkEligibilityByEmployee(emp, tipeUsulan);
+    if (!eligibility.allowed) {
+      return { success: false, message: eligibility.message };
     }
 
     const fileSuratUsulUrl = in_surat_url || (file_surat_usul_pmk_b64 ? await uploadLampiran(file_surat_usul_pmk_b64, file_surat_usul_pmk_name || 'surat_pengantar.pdf', 'pmk') : '');
+    const nowWib = getCurrentWibYearMonth();
 
     const insertData = {
       nip: emp.nip,
@@ -22633,7 +22642,11 @@ const methods = {
       file_surat_usul_pmk_url: fileSuratUsulUrl,
       diajukan_oleh_nip: decoded.nip,
       nama_pengaju: decoded.nama || decoded.nip,
-      status: 'Diajukan'
+      status: 'Diajukan',
+      status_dashboard: 'Diterima DOSDM',
+      bulan_usul: nowWib.bulan,
+      tahun_usul: nowWib.tahun,
+      sumber_input: 'pengajuan'
     };
 
     if (tipeUsulan === 'PG') {
@@ -22668,7 +22681,17 @@ const methods = {
       insertData.file_melamar_cpns_url = fileMelamarUrl;
     }
 
-    const { data, error } = await db.from('usulan_pmk').insert(insertData).select().single();
+    let { data, error } = await db.from('usulan_pmk').insert(insertData).select().single();
+    if (error && isMissingPmkDashboardColumnError(error)) {
+      const legacyInsert = Object.assign({}, insertData);
+      delete legacyInsert.status_dashboard;
+      delete legacyInsert.bulan_usul;
+      delete legacyInsert.tahun_usul;
+      delete legacyInsert.sumber_input;
+      const retry = await db.from('usulan_pmk').insert(legacyInsert).select().single();
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
 
     return { success: true, message: `Usulan ${tipeUsulan} untuk ${emp.nama_lengkap || emp.nama} berhasil diajukan.`, id: data.id };
@@ -22682,9 +22705,10 @@ const methods = {
 
     if (decoded.role === 'user') {
       const callerUnit = await getCallerUnit(decoded, db);
-      if (callerUnit) {
-        query = query.eq('unit', callerUnit);
+      if (!callerUnit) {
+        return { success: true, daftar: [] };
       }
+      query = query.eq('unit', callerUnit);
     }
 
     if (filterStatus && filterStatus !== 'ALL') {
@@ -22694,31 +22718,49 @@ const methods = {
     const { data, error } = await query;
     if (error) throw error;
 
-    if (data && data.length > 0) {
-      const nips = [...new Set(data.map(d => d.nip).filter(Boolean))];
+    // Pastikan antrean verifikasi berkas tidak tercampur dengan input manual Dashboard Usulan
+    const daftar = (data || []).filter(item => String(item.sumber_input || 'pengajuan').toLowerCase() !== 'manual_dashboard');
+
+    if (daftar.length > 0) {
+      const nips = [...new Set(daftar.map(d => d.nip).filter(Boolean))];
       if (nips.length > 0) {
-        const { data: emps } = await db.from('pegawai').select('nip, status_kepegawaian').in('nip', nips);
-        const empMap = new Map((emps || []).map(e => [e.nip, e.status_kepegawaian]));
-        data.forEach(item => {
-          item.status_kepegawaian = empMap.get(item.nip) || '';
+        const { data: emps } = await db.from('data_utama').select('nip, status_kepegawaian, jenis_peg, nama_lengkap').in('nip', nips);
+        const empMap = new Map((emps || []).map(e => [e.nip, e]));
+        daftar.forEach(item => {
+          const emp = empMap.get(item.nip);
+          item.status_kepegawaian = (emp && emp.status_kepegawaian) || '';
+          item.jenis_peg = (emp && emp.jenis_peg) || '';
+          if (emp && emp.nama_lengkap) item.nama = emp.nama_lengkap;
         });
       }
     }
 
-    return { success: true, daftar: data || [] };
+    return { success: true, daftar };
   },
 
   async getUsulanPmkById(args) {
     const [token, id] = extractArgs(args);
-    requireRole(token, ['user', 'admin', 'super_admin']);
+    const decoded = requireRole(token, ['user', 'admin', 'super_admin']);
     const db = getDb();
     const { data, error } = await db.from('usulan_pmk').select('*').eq('id', id).maybeSingle();
     if (error) throw error;
     if (!data) return { success: false, message: 'Usulan PMK / PG tidak ditemukan.' };
 
+    // Audit Fix #5 (IDOR Guard): Operator unit (role user) hanya boleh mengakses usulan di unit kerjanya sendiri
+    if (decoded.role === 'user') {
+      const callerUnit = await getCallerUnit(decoded, db);
+      if (!callerUnit || String(data.unit || '').trim() !== String(callerUnit).trim()) {
+        return { success: false, message: 'Anda tidak memiliki izin untuk melihat detail usulan unit kerja lain.' };
+      }
+    }
+
     if (data.nip) {
-      const { data: empData } = await db.from('pegawai').select('status_kepegawaian').eq('nip', data.nip).maybeSingle();
-      if (empData) data.status_kepegawaian = empData.status_kepegawaian || '';
+      const { data: empData } = await db.from('data_utama').select('status_kepegawaian, jenis_peg, nama_lengkap').eq('nip', data.nip).maybeSingle();
+      if (empData) {
+        data.status_kepegawaian = empData.status_kepegawaian || '';
+        data.jenis_peg = empData.jenis_peg || '';
+        if (empData.nama_lengkap) data.nama = empData.nama_lengkap;
+      }
     }
 
     return { success: true, usulan: data };
@@ -22791,7 +22833,7 @@ const methods = {
 
     let statusKepegawaian = '';
     if (updatedDoc.nip) {
-      const { data: empData } = await db.from('pegawai').select('status_kepegawaian').eq('nip', updatedDoc.nip).maybeSingle();
+      const { data: empData } = await db.from('data_utama').select('status_kepegawaian').eq('nip', updatedDoc.nip).maybeSingle();
       if (empData) statusKepegawaian = empData.status_kepegawaian || '';
     }
 
@@ -22855,8 +22897,464 @@ const methods = {
     const { error } = await db.from('usulan_pmk').delete().eq('id', id);
     if (error) return { success: false, message: 'Gagal menghapus usulan: ' + error.message };
     return { success: true, message: 'Usulan PMK / PG berhasil dihapus permanen.' };
+  },
+
+  // ---- DASHBOARD USULAN PMK & PG (TRACKING STATUS SIASN & INPUT MANUAL ADMIN) ----
+
+  async getPmkDashboardList(args) {
+    const [token, filtersRaw] = extractArgs(args);
+    const decoded = requireRole(token, ['normal', 'user', 'admin', 'super_admin']);
+    const role = String(decoded.role || 'normal').toLowerCase();
+    const filters = (filtersRaw && typeof filtersRaw === 'object') ? filtersRaw : {};
+    const db = getDb();
+
+    let scopeUnit = '';
+    let query = db.from('usulan_pmk').select('*').order('tanggal_diajukan', { ascending: false });
+
+    if (role === 'normal') {
+      const myNip = String(decoded.nip || '').trim();
+      const myNipCompact = myNip.replace(/\s+/g, '');
+      const nipCandidates = [...new Set([myNip, myNipCompact].filter(Boolean))];
+      if (nipCandidates.length === 0) {
+        return {
+          success: true,
+          items: [],
+          summary: computePmkDashboardSummary([]),
+          totalScoped: 0,
+          unitOptions: [],
+          tahunOptions: [],
+          scopeRole: role,
+          scopeUnit: '',
+          statuses: PMK_DASHBOARD_STATUSES
+        };
+      }
+      query = nipCandidates.length === 1 ? query.eq('nip', nipCandidates[0]) : query.in('nip', nipCandidates);
+    } else if (role === 'user') {
+      scopeUnit = String((await getCallerUnit(decoded, db)) || '').trim();
+      if (!scopeUnit) {
+        return {
+          success: true,
+          items: [],
+          summary: computePmkDashboardSummary([]),
+          totalScoped: 0,
+          unitOptions: [],
+          tahunOptions: [],
+          scopeRole: role,
+          scopeUnit: '',
+          statuses: PMK_DASHBOARD_STATUSES
+        };
+      }
+      query = query.eq('unit', scopeUnit);
+    }
+
+    const { data, error } = await query;
+    if (error) throw error;
+
+    const rawRows = Array.isArray(data) ? data : [];
+    const empMap = new Map();
+    const nips = [...new Set(rawRows.map(r => String(r.nip || '').trim()).filter(Boolean))];
+    if (nips.length > 0) {
+      const { data: emps } = await db
+        .from('data_utama')
+        .select('nip, nama_lengkap, nama, unit_es_ii, status_kepegawaian, jenis_peg')
+        .in('nip', nips);
+      (emps || []).forEach(e => {
+        empMap.set(String(e.nip || '').trim(), e);
+      });
+    }
+
+    const normalizedRows = rawRows.map(r => normalizePmkDashboardRow(r, empMap.get(String(r.nip || '').trim())));
+    const unitOptions = [...new Set(normalizedRows.map(r => r.unit).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'id'));
+    const tahunOptions = [...new Set(normalizedRows.map(r => r.tahun_usul).filter(Boolean))].sort((a, b) => b - a);
+    const summary = computePmkDashboardSummary(normalizedRows);
+
+    // Enforcement sisi server: abaikan filter unit lintas-unit untuk role user & normal
+    const safeFilters = Object.assign({}, filters, {
+      unit: (role === 'admin' || role === 'super_admin') ? filters.unit : 'ALL'
+    });
+    const items = filterAndSortPmkDashboardItems(normalizedRows, safeFilters);
+
+    return {
+      success: true,
+      items,
+      summary,
+      totalScoped: normalizedRows.length,
+      unitOptions,
+      tahunOptions,
+      scopeRole: role,
+      scopeUnit,
+      statuses: PMK_DASHBOARD_STATUSES
+    };
+  },
+
+  async createPmkDashboardManual(args) {
+    const [token, payload] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const body = (payload && typeof payload === 'object') ? payload : {};
+
+    const nip = String(body.nip || '').trim();
+    if (!nip) return { success: false, message: 'Pegawai wajib dipilih dari pencarian data.' };
+
+    const tipeUsulan = normalizePmkJenisUsulan(body.jenis_usulan);
+    if (!tipeUsulan) return { success: false, message: 'Jenis usulan harus dipilih (PG atau PMK).' };
+
+    const bulanUsul = normalizePmkBulanUsul(body.bulan_usul);
+    if (!bulanUsul) return { success: false, message: 'Bulan usul wajib dipilih (Januari s.d. Desember).' };
+
+    const tahunUsul = normalizePmkTahunUsul(body.tahun_usul);
+    if (!tahunUsul) return { success: false, message: 'Tahun usul tidak valid (rentang 2000–2100).' };
+
+    const statusDashboard = body.status_dashboard
+      ? normalizePmkDashboardStatus(body.status_dashboard)
+      : 'Diterima DOSDM';
+    if (!statusDashboard) {
+      return { success: false, message: 'Status usulan tidak valid. Pilih salah satu dari 5 status resmi.' };
+    }
+
+    const emp = await findEmployeeByNip(nip);
+    if (!emp) return { success: false, message: 'Data pegawai tidak ditemukan di Data Utama.' };
+
+    const eligibility = evaluatePmkEligibilityByEmployee(emp, tipeUsulan);
+    if (!eligibility.allowed) {
+      return { success: false, message: eligibility.message };
+    }
+
+    const catatan = String(body.catatan_dashboard || body.catatan || '').trim().slice(0, 500);
+    const nomorSurat = String(body.nomor_surat_usul_pmk || body.nomor_surat || '').trim().slice(0, 120);
+    const nowIso = new Date().toISOString();
+    const actorName = decoded.nama || decoded.nip;
+    const db = getDb();
+
+    const insertPayload = {
+      nip: emp.nip,
+      nama: emp.nama_lengkap || emp.nama || emp.nip,
+      unit: emp.unit_es_ii || '',
+      jenis_usulan: tipeUsulan,
+      nomor_surat_usul_pmk: nomorSurat || '-',
+      diajukan_oleh_nip: decoded.nip,
+      nama_pengaju: actorName,
+      tanggal_diajukan: nowIso,
+      status: 'Input Dashboard',
+      status_dashboard: statusDashboard,
+      bulan_usul: bulanUsul,
+      tahun_usul: tahunUsul,
+      sumber_input: 'manual_dashboard',
+      catatan_dashboard: catatan || null,
+      status_dashboard_updated_at: nowIso,
+      status_dashboard_updated_by: actorName,
+      diproses_oleh_nip: decoded.nip,
+      tanggal_diproses: nowIso
+    };
+
+    const { data, error } = await db.from('usulan_pmk').insert(insertPayload).select().single();
+    if (error) {
+      if (isMissingPmkDashboardColumnError(error)) {
+        return {
+          success: false,
+          message: 'Kolom Dashboard Usulan PMK/PG belum ada di database. Jalankan migrasi SQL 20261221000001_pmk_pg_dashboard_and_audit_fixes.sql di Supabase terlebih dahulu.'
+        };
+      }
+      throw error;
+    }
+
+    return {
+      success: true,
+      message: `Usulan ${tipeUsulan} untuk ${insertPayload.nama} (${PMK_BULAN_NAMES[bulanUsul]} ${tahunUsul}) berhasil ditambahkan ke Dashboard Usulan.`,
+      usulan: normalizePmkDashboardRow(data, emp)
+    };
+  },
+
+  async updatePmkDashboardStatus(args) {
+    const [token, id, statusRaw, catatanRaw] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    if (!id) return { success: false, message: 'ID usulan wajib diisi.' };
+
+    const nextStatus = normalizePmkDashboardStatus(statusRaw);
+    if (!nextStatus) {
+      return {
+        success: false,
+        message: 'Status tidak valid. Pilihan: Diterima DOSDM, Diajukan SIASN, Pertek, Perbaikan, Berhasil.'
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const actorName = decoded.nama || decoded.nip;
+    const updateObj = {
+      status_dashboard: nextStatus,
+      status_dashboard_updated_at: nowIso,
+      status_dashboard_updated_by: actorName,
+      diproses_oleh_nip: decoded.nip,
+      tanggal_diproses: nowIso
+    };
+    if (catatanRaw !== undefined && catatanRaw !== null) {
+      updateObj.catatan_dashboard = String(catatanRaw).trim().slice(0, 500) || null;
+    }
+
+    const db = getDb();
+    const { data, error } = await db
+      .from('usulan_pmk')
+      .update(updateObj)
+      .eq('id', id)
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      if (isMissingPmkDashboardColumnError(error)) {
+        return {
+          success: false,
+          message: 'Kolom status_dashboard belum ada di database. Jalankan migrasi SQL 20261221000001_pmk_pg_dashboard_and_audit_fixes.sql di Supabase.'
+        };
+      }
+      throw error;
+    }
+    if (!data) return { success: false, message: 'Data usulan PMK / PG tidak ditemukan.' };
+
+    return {
+      success: true,
+      message: `Status usulan diperbarui menjadi "${nextStatus}".`,
+      usulan: normalizePmkDashboardRow(data, null)
+    };
+  },
+
+  async deletePmkDashboardManual(args) {
+    const [token, id] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    if (!id) return { success: false, message: 'ID usulan wajib diisi.' };
+    const db = getDb();
+    const { data: existing, error: findErr } = await db
+      .from('usulan_pmk')
+      .select('id, sumber_input')
+      .eq('id', id)
+      .maybeSingle();
+    if (findErr && !isMissingPmkDashboardColumnError(findErr)) throw findErr;
+    if (!existing) return { success: false, message: 'Usulan PMK / PG tidak ditemukan.' };
+
+    const { error } = await db.from('usulan_pmk').delete().eq('id', id);
+    if (error) return { success: false, message: 'Gagal menghapus usulan: ' + error.message };
+    return { success: true, message: 'Usulan PMK / PG berhasil dihapus.' };
   }
 };
+
+// ================================================================
+// HELPERS: USUL PMK & PG (AUDIT FIXES + DASHBOARD USULAN)
+// ================================================================
+const PMK_DASHBOARD_STATUSES = [
+  'Diterima DOSDM',
+  'Diajukan SIASN',
+  'Pertek',
+  'Perbaikan',
+  'Berhasil'
+];
+
+const PMK_BULAN_NAMES = [
+  '',
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+];
+
+function sanitizePmkUploadFolder(folder) {
+  const cleaned = String(folder || 'pmk').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  if (!cleaned || cleaned.includes('..')) return 'pmk';
+  const allowed = ['pmk', 'pg', 'pmk-pg', 'kontrak-tkk', 'kp', 'pensiun'];
+  return allowed.includes(cleaned) ? cleaned : 'pmk';
+}
+
+function normalizePmkDashboardStatus(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return '';
+  const matched = PMK_DASHBOARD_STATUSES.find(st => st.toLowerCase() === s);
+  return matched || '';
+}
+
+function normalizePmkJenisUsulan(raw) {
+  const s = String(raw || '').trim().toUpperCase();
+  if (s === 'PG' || s === 'PENCANTUMAN GELAR') return 'PG';
+  if (s === 'PMK' || s === 'PENINJAUAN MASA KERJA') return 'PMK';
+  return '';
+}
+
+function normalizePmkBulanUsul(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const num = Number(raw);
+  if (Number.isInteger(num) && num >= 1 && num <= 12) return num;
+  const s = String(raw).trim().toLowerCase();
+  const idx = PMK_BULAN_NAMES.findIndex((b, i) => i > 0 && b.toLowerCase() === s);
+  return idx >= 1 ? idx : null;
+}
+
+function normalizePmkTahunUsul(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const num = Number(raw);
+  if (Number.isInteger(num) && num >= 2000 && num <= 2100) return num;
+  return null;
+}
+
+function getCurrentWibYearMonth(dateInput = new Date()) {
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (Number.isNaN(d.getTime())) {
+    const now = new Date();
+    return { tahun: now.getFullYear(), bulan: now.getMonth() + 1 };
+  }
+  const wibMs = d.getTime() + 7 * 60 * 60 * 1000;
+  const wib = new Date(wibMs);
+  return { tahun: wib.getUTCFullYear(), bulan: wib.getUTCMonth() + 1 };
+}
+
+function isMissingPmkDashboardColumnError(err) {
+  const msg = String((err && err.message) || err || '').toLowerCase();
+  return /status_dashboard|bulan_usul|tahun_usul|sumber_input|catatan_dashboard|status_dashboard_updated_/.test(msg);
+}
+
+function evaluatePmkEligibilityByEmployee(emp, jenisUsulan) {
+  const tipeUsulan = jenisUsulan === 'PG' ? 'PG' : 'PMK';
+  const statusKepeg = String((emp && emp.status_kepegawaian) || '').trim().toLowerCase();
+  const jenisPeg = String((emp && (emp.jenis_peg || emp.jenis_pegawai)) || '').trim().toLowerCase();
+  const combined = `${statusKepeg} ${jenisPeg}`.trim();
+
+  const isKontrak = [
+    'tenaga profesional',
+    'kontrak penuh waktu',
+    'kontrak paruh waktu',
+    'tenaga kontrak penghargaan',
+    'kdrp'
+  ].some(k => statusKepeg === k || jenisPeg === k || combined.includes(k)) || combined.includes('kontrak');
+
+  if (isKontrak) {
+    return {
+      allowed: false,
+      reason: 'kontrak',
+      message: 'Pegawai berstatus Kontrak tidak dapat diusulkan Peninjauan Masa Kerja (PMK) maupun Pencantuman Gelar (PG).'
+    };
+  }
+
+  const isNonAsn = combined.includes('non asn') || combined.includes('non-asn') || statusKepeg.includes('pegawai tetap undip');
+  if (isNonAsn && tipeUsulan === 'PMK') {
+    return {
+      allowed: false,
+      reason: 'non_asn_pmk',
+      message: 'Pegawai Undip Non ASN tidak dapat diusulkan Peninjauan Masa Kerja (PMK). PMK hanya berlaku untuk PNS/CPNS.'
+    };
+  }
+
+  return { allowed: true, reason: 'ok', message: '' };
+}
+
+function normalizePmkDashboardRow(row, emp) {
+  const r = row || {};
+  const fallbackYm = getCurrentWibYearMonth(r.tanggal_diajukan || new Date());
+  const bulanUsul = normalizePmkBulanUsul(r.bulan_usul) || fallbackYm.bulan;
+  const tahunUsul = normalizePmkTahunUsul(r.tahun_usul) || fallbackYm.tahun;
+  const statusDashboard = normalizePmkDashboardStatus(r.status_dashboard) || 'Diterima DOSDM';
+  const jenisUsulan = normalizePmkJenisUsulan(r.jenis_usulan) || 'PMK';
+  const namaLengkap = String((emp && emp.nama_lengkap) || r.nama || (emp && emp.nama) || r.nip || '-').trim();
+  const unitKerja = String((emp && emp.unit_es_ii) || r.unit || '-').trim();
+  const sumberInput = String(r.sumber_input || 'pengajuan').trim().toLowerCase() === 'manual_dashboard'
+    ? 'manual_dashboard'
+    : 'pengajuan';
+
+  return {
+    id: r.id,
+    nip: String(r.nip || '').trim(),
+    nama: namaLengkap,
+    unit: unitKerja,
+    jenis_usulan: jenisUsulan,
+    bulan_usul: bulanUsul,
+    bulan_label: PMK_BULAN_NAMES[bulanUsul] || String(bulanUsul),
+    tahun_usul: tahunUsul,
+    periode_label: `${PMK_BULAN_NAMES[bulanUsul] || bulanUsul} ${tahunUsul}`,
+    status_dashboard: statusDashboard,
+    status_verifikasi: r.status || 'Diajukan',
+    sumber_input: sumberInput,
+    nomor_surat_usul_pmk: r.nomor_surat_usul_pmk || '-',
+    jenjang_pendidikan_terbaru: r.jenjang_pendidikan_terbaru || '',
+    status_kepegawaian: String((emp && emp.status_kepegawaian) || r.status_kepegawaian || '').trim(),
+    jenis_peg: String((emp && emp.jenis_peg) || r.jenis_peg || '').trim(),
+    catatan_dashboard: r.catatan_dashboard || '',
+    nama_pengaju: r.nama_pengaju || '-',
+    tanggal_diajukan: r.tanggal_diajukan || null,
+    status_dashboard_updated_at: r.status_dashboard_updated_at || r.tanggal_diproses || r.tanggal_diajukan || null,
+    status_dashboard_updated_by: r.status_dashboard_updated_by || ''
+  };
+}
+
+function computePmkDashboardSummary(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  const byStatus = {};
+  PMK_DASHBOARD_STATUSES.forEach(s => { byStatus[s] = 0; });
+  let pmk = 0;
+  let pg = 0;
+  for (const it of list) {
+    if (it.jenis_usulan === 'PG') pg++;
+    else pmk++;
+    const st = normalizePmkDashboardStatus(it.status_dashboard) || 'Diterima DOSDM';
+    byStatus[st] = (byStatus[st] || 0) + 1;
+  }
+  return {
+    total: list.length,
+    pmk,
+    pg,
+    byStatus
+  };
+}
+
+function filterAndSortPmkDashboardItems(rows, filters) {
+  const list = Array.isArray(rows) ? rows.slice() : [];
+  const f = (filters && typeof filters === 'object') ? filters : {};
+  const fJenis = String(f.jenis_usulan || 'ALL').trim().toUpperCase();
+  const fStatus = String(f.status_dashboard || 'ALL').trim();
+  const fUnit = String(f.unit || 'ALL').trim();
+  const fBulan = f.bulan_usul && f.bulan_usul !== 'ALL' ? normalizePmkBulanUsul(f.bulan_usul) : null;
+  const fTahun = f.tahun_usul && f.tahun_usul !== 'ALL' ? normalizePmkTahunUsul(f.tahun_usul) : null;
+  const q = String(f.search || '').trim().toLowerCase();
+  const sortBy = String(f.sortBy || 'terbaru').trim().toLowerCase();
+
+  const filtered = list.filter(it => {
+    if (fJenis !== 'ALL' && it.jenis_usulan !== fJenis) return false;
+    if (fStatus !== 'ALL' && it.status_dashboard !== fStatus) return false;
+    if (fUnit !== 'ALL' && it.unit !== fUnit) return false;
+    if (fBulan && it.bulan_usul !== fBulan) return false;
+    if (fTahun && it.tahun_usul !== fTahun) return false;
+    if (q) {
+      const hay = `${it.nama} ${it.nip} ${it.unit} ${it.nomor_surat_usul_pmk} ${it.catatan_dashboard} ${it.jenis_usulan} ${it.status_dashboard}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const statusOrder = new Map(PMK_DASHBOARD_STATUSES.map((s, idx) => [s, idx]));
+  const tsOf = (it) => {
+    const t = Date.parse(it.status_dashboard_updated_at || it.tanggal_diajukan || '');
+    return Number.isFinite(t) ? t : 0;
+  };
+  const periodeKey = (it) => (Number(it.tahun_usul) || 0) * 100 + (Number(it.bulan_usul) || 0);
+
+  filtered.sort((a, b) => {
+    switch (sortBy) {
+      case 'terlama':
+        return tsOf(a) - tsOf(b);
+      case 'periode_desc':
+        return (periodeKey(b) - periodeKey(a)) || a.nama.localeCompare(b.nama, 'id');
+      case 'periode_asc':
+        return (periodeKey(a) - periodeKey(b)) || a.nama.localeCompare(b.nama, 'id');
+      case 'nama_asc':
+        return a.nama.localeCompare(b.nama, 'id');
+      case 'nama_desc':
+        return b.nama.localeCompare(a.nama, 'id');
+      case 'status_asc': {
+        const sa = statusOrder.has(a.status_dashboard) ? statusOrder.get(a.status_dashboard) : 99;
+        const sb = statusOrder.has(b.status_dashboard) ? statusOrder.get(b.status_dashboard) : 99;
+        return (sa - sb) || a.nama.localeCompare(b.nama, 'id');
+      }
+      case 'unit_asc':
+        return a.unit.localeCompare(b.unit, 'id') || a.nama.localeCompare(b.nama, 'id');
+      case 'terbaru':
+      default:
+        return tsOf(b) - tsOf(a);
+    }
+  });
+
+  return filtered;
+}
 
 function kontrakGenTierUpah(pendidikan) {
   const raw = String(pendidikan || '').trim().toUpperCase();
@@ -23968,6 +24466,17 @@ module.exports._internals = {
   LOGIN_REGISTER_SETTING_KEY,
   isLoginRegisterEnabled,
   setLoginRegisterEnabledCache,
+  PMK_DASHBOARD_STATUSES,
+  PMK_BULAN_NAMES,
+  sanitizePmkUploadFolder,
+  normalizePmkDashboardStatus,
+  normalizePmkJenisUsulan,
+  normalizePmkBulanUsul,
+  normalizePmkTahunUsul,
+  evaluatePmkEligibilityByEmployee,
+  normalizePmkDashboardRow,
+  computePmkDashboardSummary,
+  filterAndSortPmkDashboardItems,
   gantiPasswordProfil: (token, oldPass, newPass) => methods.gantiPasswordProfil([token, oldPass, newPass]),
   signToken,
   verifyToken,

@@ -359,8 +359,22 @@
           </div>
         </div>
 
-        <div class="nav-item" data-view="pmk" data-title="Usul PMK &amp; PG" id="navPmk" style="display:none;">
-          📑 Usul PMK &amp; PG
+        <!-- USUL PMK & PG -->
+        <div class="nav-group" id="navGroupPmk" style="display:none;">
+          <div class="nav-item nav-parent" data-view="pmk" data-title="Usul PMK &amp; PG" id="navPmk" style="display:none;">
+            <span class="nav-parent-label">📑 Usul PMK &amp; PG</span>
+            <span class="nav-chevron">▾</span>
+          </div>
+          <div class="nav-submenu" id="navSubmenuPmk" style="display:none;">
+            <div class="nav-subitem" data-parent-view="pmk" data-pmk-tab="pengajuan" id="navSubPmkPengajuan" style="display:none;">
+              <span class="nav-subitem-bullet">•</span>
+              <span class="nav-subitem-text">Pengajuan &amp; Verifikasi</span>
+            </div>
+            <div class="nav-subitem" data-parent-view="pmk" data-pmk-tab="dashboard" id="navSubPmkDashboard" style="display:none;">
+              <span class="nav-subitem-bullet">•</span>
+              <span class="nav-subitem-text">Dashboard Usulan</span>
+            </div>
+          </div>
         </div>
 
         <!-- BUAT SK DAN SURAT -->
@@ -3716,48 +3730,180 @@
           </div>
         </div>
 
-        <!-- ============ VIEW: PMK (PENINJAUAN MASA KERJA) ============ -->
+        <!-- ============ VIEW: PMK & PG (PENGAJUAN + DASHBOARD USULAN) ============ -->
         <div class="view-panel" id="view-pmk" style="display:none;">
-          <div class="card kp-panel">
-            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:20px; border-bottom:1px solid var(--border); padding-bottom:16px;">
-              <div>
-                <h3 style="margin:0; font-size:17px; font-weight:700;">Pengajuan &amp; Verifikasi Usulan PMK &amp; PG</h3>
-                <p style="margin:4px 0 0 0; color:var(--text-muted); font-size:13px;">Kelola usulan Peninjauan Masa Kerja (PMK) dan Pencantuman Gelar (PG) PNS serta lakukan verifikasi berkas secara berkala.</p>
+          <div class="card kp-panel pmk-shell">
+            <!-- Submenu Segmented Navigation -->
+            <div class="pmk-subtabs" id="pmkSubTabs" role="tablist" aria-label="Submenu Usul PMK &amp; PG">
+              <button type="button" role="tab" class="pmk-subtab-btn active" id="pmkTabBtnPengajuan" data-pmk-tab="pengajuan" onclick="switchPmkTab('pengajuan')" style="display:none;">
+                Pengajuan &amp; Verifikasi
+              </button>
+              <button type="button" role="tab" class="pmk-subtab-btn" id="pmkTabBtnDashboard" data-pmk-tab="dashboard" onclick="switchPmkTab('dashboard')">
+                Dashboard Usulan
+              </button>
+            </div>
+
+            <!-- SUBMENU 1: PENGAJUAN & VERIFIKASI (ALUR LAMA UTUH) -->
+            <div id="pmkPanelPengajuan" style="display:none;">
+              <div class="pmk-header-bar">
+                <div>
+                  <h3 class="pmk-title">Pengajuan &amp; Verifikasi Usulan PMK &amp; PG</h3>
+                  <p class="pmk-subtitle">Kelola usulan Peninjauan Masa Kerja (PMK) dan Pencantuman Gelar (PG) serta verifikasi kelengkapan berkas secara berkala.</p>
+                </div>
+                <div class="pmk-header-actions">
+                  <button type="button" class="btn btn-outline" id="btnSyaratPmk" onclick="bukaModalSyaratPmk()" style="font-weight:600;">
+                    Syarat-Syarat PMK &amp; PG
+                  </button>
+                  <button type="button" class="btn btn-primary" id="btnAjukanPmk" onclick="bukaModalAjukanPmk()" style="font-weight:600;">
+                    + Ajukan Usulan
+                  </button>
+                </div>
               </div>
-              <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
-                <button type="button" class="btn btn-outline" id="btnSyaratPmk" onclick="bukaModalSyaratPmk()" style="font-weight:600;">
-                  📋 Syarat-Syarat PMK &amp; PG
-                </button>
-                <button type="button" class="btn btn-primary" id="btnAjukanPmk" onclick="bukaModalAjukanPmk()" style="font-weight:600;">
-                  ➕ Ajukan Usulan
-                </button>
+
+              <!-- Filter & Pencarian Pengajuan -->
+              <div class="pmk-filter-bar">
+                <div class="pmk-filter-group pmk-filter-search">
+                  <label for="pmkSearchListInput" class="pmk-filter-label">Cari Pegawai</label>
+                  <input type="text" id="pmkSearchListInput" class="field-input pmk-control" placeholder="Nama, NIP/NPPU/NUPK, No. Surat..." oninput="renderFilteredPmkUsulanList()" />
+                </div>
+                <div class="pmk-filter-group">
+                  <label for="pmkFilterJenis" class="pmk-filter-label">Jenis Usulan</label>
+                  <select id="pmkFilterJenis" class="field-input pmk-control" onchange="renderFilteredPmkUsulanList()">
+                    <option value="ALL">Semua Jenis</option>
+                    <option value="PMK">PMK</option>
+                    <option value="PG">PG</option>
+                  </select>
+                </div>
+                <div class="pmk-filter-group pmk-filter-wide">
+                  <label for="pmkFilterStatus" class="pmk-filter-label">Status Verifikasi</label>
+                  <select id="pmkFilterStatus" class="field-input pmk-control" onchange="loadPmkUsulanList()">
+                    <option value="ALL">Semua Status</option>
+                    <option value="Diajukan">Diajukan</option>
+                    <option value="Siap diajukan ke SIASN dan update E-duk">Siap Diajukan ke SIASN &amp; Update E-duk</option>
+                    <option value="Siap update E-duk">Siap Update E-duk</option>
+                    <option value="Ditolak">Ditolak</option>
+                  </select>
+                </div>
+                <div class="pmk-filter-actions">
+                  <button type="button" class="btn btn-secondary" onclick="loadPmkUsulanList()">Refresh</button>
+                </div>
+              </div>
+
+              <!-- List State -->
+              <div id="pmkUsulanListState">
+                <div id="pmkUsulanListContainer">
+                  <div class="ce-dashboard-card cdc-empty">Memuat daftar usulan PMK &amp; PG...</div>
+                </div>
+              </div>
+
+              <!-- Detail State (Verifikasi Berkas) -->
+              <div id="pmkUsulanDetailState" style="display:none;">
+                <button type="button" class="btn btn-secondary" onclick="backToPmkList()" style="margin-bottom:16px;">&larr; Kembali ke Daftar Usulan</button>
+                <div id="pmkDetailContainer"></div>
               </div>
             </div>
 
-            <!-- Filter Status Usulan -->
-            <div style="display:flex; gap:12px; margin-bottom:18px; align-items:center; flex-wrap:wrap; background:var(--surface-alt); padding:10px 14px; border-radius:8px; border:1px solid var(--border);">
-              <div style="font-weight:600; font-size:13.5px; color:var(--text-muted);">Status Usulan:</div>
-              <select id="pmkFilterStatus" class="field-input" style="max-width:280px; padding:6px 12px; margin:0; font-size:13px;" onchange="loadPmkUsulanList()">
-                <option value="ALL">Semua Status</option>
-                <option value="Diajukan">Diajukan</option>
-                <option value="Siap diajukan ke SIASN dan update E-duk">Siap Diajukan ke SIASN &amp; Update E-duk</option>
-                <option value="Siap update E-duk">Siap Update E-duk</option>
-                <option value="Ditolak">Ditolak</option>
-              </select>
-              <button type="button" class="btn btn-secondary" onclick="loadPmkUsulanList()" style="padding:6px 14px; font-size:13px;">🔄 Refresh List</button>
-            </div>
-
-            <!-- List State -->
-            <div id="pmkUsulanListState">
-              <div id="pmkUsulanListContainer">
-                <div class="ce-dashboard-card cdc-empty">Memuat daftar usulan PMK...</div>
+            <!-- SUBMENU 2: DASHBOARD USULAN PMK & PG -->
+            <div id="pmkPanelDashboard" style="display:none;">
+              <div class="pmk-header-bar">
+                <div>
+                  <div class="pmk-title-row">
+                    <h3 class="pmk-title">Dashboard Usulan PMK &amp; PG</h3>
+                    <span class="pmk-scope-pill" id="pmkDashScopeBadge">Memuat lingkup akses...</span>
+                  </div>
+                  <p class="pmk-subtitle" id="pmkDashSubtitle">Pantau status progres usulan Peninjauan Masa Kerja (PMK) dan Pencantuman Gelar (PG) secara real-time.</p>
+                </div>
+                <div class="pmk-header-actions">
+                  <button type="button" class="btn btn-secondary" id="btnPmkDashRefresh" onclick="loadPmkDashboard(true)">Refresh</button>
+                  <button type="button" class="btn btn-primary" id="btnPmkDashTambah" onclick="bukaModalTambahPmkDashboard()" style="display:none; font-weight:700;">
+                    + Tambah Usulan
+                  </button>
+                </div>
               </div>
-            </div>
 
-            <!-- Detail State (Verifikasi Berkas) -->
-            <div id="pmkUsulanDetailState" style="display:none;">
-              <button type="button" class="btn btn-secondary" onclick="backToPmkList()" style="margin-bottom:16px;">&larr; Kembali ke Daftar Usulan</button>
-              <div id="pmkDetailContainer"></div>
+              <!-- KPI Summary Cards (Klik untuk Filter Status) -->
+              <div class="pmk-kpi-grid" id="pmkDashKpiGrid" aria-label="Ringkasan Status Usulan PMK dan PG"></div>
+
+              <!-- Filter & Sort Toolbar -->
+              <div class="pmk-filter-bar pmk-dash-toolbar" id="pmkDashToolbar">
+                <div class="pmk-filter-group pmk-filter-search" id="pmkDashSearchWrap">
+                  <label for="pmkDashSearch" class="pmk-filter-label">Cari Nama / NIP</label>
+                  <input type="text" id="pmkDashSearch" class="field-input pmk-control" placeholder="Ketik Nama, NIP, Unit, atau Catatan..." oninput="handlePmkDashFilterChange()" />
+                </div>
+                <div class="pmk-filter-group">
+                  <label for="pmkDashFilterJenis" class="pmk-filter-label">Jenis</label>
+                  <select id="pmkDashFilterJenis" class="field-input pmk-control" onchange="handlePmkDashFilterChange()">
+                    <option value="ALL">Semua</option>
+                    <option value="PMK">PMK</option>
+                    <option value="PG">PG</option>
+                  </select>
+                </div>
+                <div class="pmk-filter-group">
+                  <label for="pmkDashFilterStatus" class="pmk-filter-label">Status Progres</label>
+                  <select id="pmkDashFilterStatus" class="field-input pmk-control" onchange="handlePmkDashFilterChange()">
+                    <option value="ALL">Semua Status</option>
+                    <option value="Diterima DOSDM">Diterima DOSDM</option>
+                    <option value="Diajukan SIASN">Diajukan SIASN</option>
+                    <option value="Pertek">Pertek</option>
+                    <option value="Perbaikan">Perbaikan</option>
+                    <option value="Berhasil">Berhasil</option>
+                  </select>
+                </div>
+                <div class="pmk-filter-group">
+                  <label for="pmkDashFilterBulan" class="pmk-filter-label">Bulan Usul</label>
+                  <select id="pmkDashFilterBulan" class="field-input pmk-control" onchange="handlePmkDashFilterChange()">
+                    <option value="ALL">Semua Bulan</option>
+                    <option value="1">Januari</option>
+                    <option value="2">Februari</option>
+                    <option value="3">Maret</option>
+                    <option value="4">April</option>
+                    <option value="5">Mei</option>
+                    <option value="6">Juni</option>
+                    <option value="7">Juli</option>
+                    <option value="8">Agustus</option>
+                    <option value="9">September</option>
+                    <option value="10">Oktober</option>
+                    <option value="11">November</option>
+                    <option value="12">Desember</option>
+                  </select>
+                </div>
+                <div class="pmk-filter-group">
+                  <label for="pmkDashFilterTahun" class="pmk-filter-label">Tahun Usul</label>
+                  <select id="pmkDashFilterTahun" class="field-input pmk-control" onchange="handlePmkDashFilterChange()">
+                    <option value="ALL">Semua Tahun</option>
+                  </select>
+                </div>
+                <div class="pmk-filter-group pmk-filter-wide" id="pmkDashFilterUnitWrap" style="display:none;">
+                  <label for="pmkDashFilterUnit" class="pmk-filter-label">Unit Kerja Es. II</label>
+                  <select id="pmkDashFilterUnit" class="field-input pmk-control" onchange="handlePmkDashFilterChange()">
+                    <option value="ALL">Semua Unit Kerja</option>
+                  </select>
+                </div>
+                <div class="pmk-filter-group">
+                  <label for="pmkDashSortBy" class="pmk-filter-label">Urutkan</label>
+                  <select id="pmkDashSortBy" class="field-input pmk-control" onchange="handlePmkDashFilterChange()">
+                    <option value="terbaru">Terbaru Diperbarui</option>
+                    <option value="terlama">Terlama Diperbarui</option>
+                    <option value="periode_desc">Periode Usul (Terbaru)</option>
+                    <option value="periode_asc">Periode Usul (Terlama)</option>
+                    <option value="nama_asc">Nama Pegawai (A-Z)</option>
+                    <option value="nama_desc">Nama Pegawai (Z-A)</option>
+                    <option value="status_asc">Tahap Status</option>
+                    <option value="unit_asc">Unit Kerja Es. II (A-Z)</option>
+                  </select>
+                </div>
+                <div class="pmk-filter-actions">
+                  <button type="button" class="btn btn-outline" onclick="resetPmkDashboardFilters()">Reset</button>
+                </div>
+              </div>
+
+              <!-- Active Filter Info + Result Count -->
+              <div class="pmk-dash-meta-strip" id="pmkDashMetaStrip" style="display:none;"></div>
+
+              <!-- List / Table / Personal Tracker Container -->
+              <div id="pmkDashListContainer">
+                <div class="ce-dashboard-card cdc-empty">Memuat Dashboard Usulan PMK &amp; PG...</div>
+              </div>
             </div>
           </div>
         </div>

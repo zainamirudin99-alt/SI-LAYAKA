@@ -1,5 +1,5 @@
 export type SilayakaRole = "normal" | "user" | "admin" | "super_admin";
-export type RouteSubType = "none" | "kp" | "pensiun" | "kontrak" | "kp4" | "buatsk" | "jas" | "log";
+export type RouteSubType = "none" | "kp" | "pensiun" | "kontrak" | "kp4" | "pmk" | "buatsk" | "jas" | "log";
 
 export interface SilayakaRoute {
   path: string;
@@ -383,9 +383,36 @@ export const SILAYAKA_ROUTES: readonly SilayakaRoute[] = [
     view: "pmk",
     title: "Usul PMK & PG",
     pageTitle: "Usul PMK & PG — SI-LAYAKA",
-    subType: "none",
+    subType: "pmk",
     navId: "navPmk",
+    parentNavId: "navPmk",
+    allowedRoles: ALL_ROLES,
+  },
+  {
+    path: "/pmk/pengajuan",
+    view: "pmk",
+    title: "Usul PMK & PG",
+    subTitle: "Pengajuan & Verifikasi",
+    pageTitle: "Pengajuan & Verifikasi · Usul PMK & PG — SI-LAYAKA",
+    parentPath: "/pmk",
+    subType: "pmk",
+    subKey: "pengajuan",
+    navId: "navSubPmkPengajuan",
+    parentNavId: "navPmk",
     allowedRoles: STAFF_ROLES,
+  },
+  {
+    path: "/pmk/dashboard",
+    view: "pmk",
+    title: "Usul PMK & PG",
+    subTitle: "Dashboard Usulan",
+    pageTitle: "Dashboard Usulan · Usul PMK & PG — SI-LAYAKA",
+    parentPath: "/pmk",
+    subType: "pmk",
+    subKey: "dashboard",
+    navId: "navSubPmkDashboard",
+    parentNavId: "navPmk",
+    allowedRoles: ALL_ROLES,
   },
 
   // Buat SK dan Surat
