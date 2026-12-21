@@ -19761,10 +19761,15 @@ async function eksekusiBulkGenerateEvaluasi(format) {
     window._lastBulkEvalDocx = {
       base64: res.docxBase64 || '',
       fileName: res.fileName || `Evaluasi_Kinerja_Kolektif_${bulkEvalSelectedTahun}.docx`,
-      downloadUrl: res.downloadUrl || ''
+      downloadUrl: res.downloadUrl || '',
+      gdocsUrl: res.gdocsUrl || ''
     };
 
-    showToast('success', res.message || 'Dokumen evaluasi kolektif berhasil dibuat!');
+    const isNativeGDocs = Boolean(res.gdocsUrl) && /^https:\/\/docs\.google\.com\/document\/d\/[a-zA-Z0-9_-]{15,}/i.test(String(res.gdocsUrl));
+    showToast(
+      (format === 'gdocs' && !isNativeGDocs) ? 'warning' : 'success',
+      res.message || 'Dokumen evaluasi kolektif berhasil dibuat!'
+    );
     if (statusAlert) statusAlert.style.display = 'none';
 
     if (resultBox && resultText && resultActions) {
@@ -19778,27 +19783,39 @@ async function eksekusiBulkGenerateEvaluasi(format) {
       const totSkp = Number(res.total_skp) || 0;
       resultText.innerHTML = `
         Berhasil menyusun <strong>Evaluasi Kinerja &amp; SKP Kolektif</strong> untuk <strong>${totPeg} pegawai</strong> (${totDosen} Dosen, ${totTendik} Tenaga Kependidikan &bull; ${totSkp} SKP terisi) pada Tahun <strong>${escapeHtml(bulkEvalSelectedTahun)}</strong>.
-        <br><span style="font-size:12px; color:#15803d;">🛡️ Halaman 1 berisi rekapitulasi, dilanjutkan 2 lampiran per pegawai (Evaluasi Kinerja + SKP), urutan Dosen dahulu lalu Tenaga Kependidikan. File perorangan tetap aman.</span>
+        <br><span style="font-size:12px; color:#15803d;">🛡️ Halaman 1 berisi rekapitulasi (dengan tautan file Evaluasi Kinerja &amp; SKP di kolom Rekomendasi), dilanjutkan 2 lampiran per pegawai, urutan Dosen dahulu lalu Tenaga Kependidikan. File perorangan tetap aman.</span>
         ${fallbackBanner}`;
 
       let actionsHtml = '';
-      if (res.gdocsUrl || res.viewUrl) {
-        const targetOpenUrl = escapeHtml(res.gdocsUrl || res.viewUrl);
-        const openLabel = res.gdocsUrl ? '↗ Buka Dokumen Google Docs Baru' : '↗ Pratinjau Dokumen';
+      if (isNativeGDocs) {
+        const gdocHref = escapeHtml(res.gdocsUrl);
         actionsHtml += `
-          <a href="${targetOpenUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-primary kontrak-modal-btn-auto" style="text-decoration:none; padding:8px 18px; font-size:13px; font-weight:700; background:#2563eb; border-color:#2563eb; display:inline-flex; align-items:center; gap:6px;">
-            ${openLabel}
+          <a href="${gdocHref}" target="_blank" rel="noopener noreferrer" class="btn btn-primary kontrak-modal-btn-auto" style="text-decoration:none; padding:8px 18px; font-size:13px; font-weight:700; background:#2563eb; border-color:#2563eb; display:inline-flex; align-items:center; gap:6px;">
+            ↗ Buka Google Docs Asli
+          </a>
+          <button type="button" onclick="salinLinkBulkEvalGDocs()" class="btn btn-outline kontrak-modal-btn-auto" style="padding:8px 14px; font-size:13px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
+            📋 Salin Link GDocs
+          </button>`;
+      } else if (format === 'gdocs' && res.needsGoogleConnection && res.hasGoogleOAuthCredentials) {
+        actionsHtml += `
+          <button type="button" onclick="connectGoogleForBulkEvaluasi()" class="btn btn-primary kontrak-modal-btn-auto" style="padding:8px 18px; font-size:13px; font-weight:700; background:#0284c7; border-color:#0284c7; display:inline-flex; align-items:center; gap:6px;">
+            🔗 Hubungkan Akun Google &amp; Buat GDocs
+          </button>`;
+      } else if (res.viewUrl) {
+        actionsHtml += `
+          <a href="${escapeHtml(res.viewUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-outline kontrak-modal-btn-auto" style="text-decoration:none; padding:8px 18px; font-size:13px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
+            ↗ Pratinjau (.docx)
           </a>`;
       }
       if (res.downloadUrl) {
         actionsHtml += `
           <a href="${escapeHtml(res.downloadUrl)}" target="_blank" rel="noopener noreferrer" download="${escapeHtml(res.fileName || '')}" class="btn btn-outline kontrak-modal-btn-auto" style="text-decoration:none; padding:8px 18px; font-size:13px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
-            ⬇️ Unduh Berkas (.docx)
+            ⬇️ Unduh Cadangan (.docx)
           </a>`;
       } else if (res.docxBase64) {
         actionsHtml += `
           <button type="button" onclick="unduhLastBulkEvalDocx()" class="btn btn-outline kontrak-modal-btn-auto" style="padding:8px 18px; font-size:13px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
-            ⬇️ Unduh Berkas (.docx)
+            ⬇️ Unduh Cadangan (.docx)
           </button>`;
       }
       resultActions.innerHTML = actionsHtml;
@@ -19810,12 +19827,8 @@ async function eksekusiBulkGenerateEvaluasi(format) {
       } else if (res.docxBase64) {
         downloadBase64Docx_(res.docxBase64, res.fileName);
       }
-    } else if (res.gdocsUrl) {
+    } else if (isNativeGDocs) {
       window.open(res.gdocsUrl, '_blank', 'noopener,noreferrer');
-    } else if (res.downloadUrl) {
-      triggerDirectFileDownload_(res.downloadUrl, res.fileName);
-    } else if (res.docxBase64) {
-      downloadBase64Docx_(res.docxBase64, res.fileName);
     }
   } catch (err) {
     console.error('[eksekusiBulkGenerateEvaluasi] Error:', err);
@@ -19836,6 +19849,45 @@ async function eksekusiBulkGenerateEvaluasi(format) {
     if (btnGDocs) btnGDocs.disabled = false;
     if (btnDocx) btnDocx.disabled = false;
   }
+}
+
+function salinLinkBulkEvalGDocs() {
+  const cached = window._lastBulkEvalDocx || {};
+  const url = String(cached.gdocsUrl || '').trim();
+  if (!url) {
+    showToast('warning', 'Tautan Google Docs belum tersedia.');
+    return;
+  }
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    navigator.clipboard.writeText(url)
+      .then(() => showToast('success', 'Tautan Google Docs berhasil disalin!'))
+      .catch(() => showToast('error', 'Browser tidak mengizinkan penyalinan otomatis.'));
+  } else {
+    showToast('warning', 'Clipboard tidak tersedia di browser ini.');
+  }
+}
+
+function connectGoogleForBulkEvaluasi() {
+  if (!SESSION || !SESSION.token) {
+    showToast('error', 'Sesi login tidak ditemukan.');
+    return;
+  }
+  const authUrl = `/api/jas-google-auth?token=${encodeURIComponent(SESSION.token)}`;
+  const popup = window.open(authUrl, 'silayaka_google_auth_bulkeval', 'width=560,height=680,scrollbars=yes');
+  if (!popup) {
+    showToast('warning', 'Popup diblokir browser. Izinkan popup untuk menghubungkan akun Google.');
+    return;
+  }
+  showToast('info', 'Selesaikan login Google di jendela popup untuk membuat Google Docs kolektif...');
+  const onConnected = (event) => {
+    if (event.origin !== window.location.origin) return;
+    if (event.data && event.data.type === 'JAS_GOOGLE_CONNECTED') {
+      window.removeEventListener('message', onConnected);
+      showToast('success', 'Akun Google berhasil terhubung! Membuat Google Docs kolektif...');
+      setTimeout(() => { eksekusiBulkGenerateEvaluasi('gdocs'); }, 350);
+    }
+  };
+  window.addEventListener('message', onConnected);
 }
 
 function unduhLastBulkEvalDocx() {

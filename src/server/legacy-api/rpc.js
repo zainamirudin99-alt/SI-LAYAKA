@@ -7016,10 +7016,6 @@ function generateEvaluasiKolektifDocxBuffer(items, tahun, unitLabel) {
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
 </Relationships>`;
 
-  const docRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-</Relationships>`;
-
   const esc = (s) => String(s === null || s === undefined ? '' : s)
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
     .replace(/&/g, '&amp;')
@@ -7034,6 +7030,24 @@ function generateEvaluasiKolektifDocxBuffer(items, tahun, unitLabel) {
   const skpCount = safeItems.filter(it => Boolean(it.has_skp || (it.skp && it.skp.has_skp))).length;
   const fontRun = '<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/>';
 
+  // Kumpulkan relasi hyperlink eksternal valid (http/https) agar bisa diklik langsung di Word maupun Google Docs
+  const hyperlinkRelMap = new Map();
+  const hyperlinkRels = [];
+  const registerHyperlinkRel = (rawUrl) => {
+    const clean = String(rawUrl || '').trim();
+    if (!/^https?:\/\/\S+$/i.test(clean)) return '';
+    if (hyperlinkRelMap.has(clean)) return hyperlinkRelMap.get(clean);
+    const rId = `rId${1001 + hyperlinkRels.length}`;
+    hyperlinkRelMap.set(clean, rId);
+    hyperlinkRels.push({ rId, url: clean });
+    return rId;
+  };
+  const buildHyperlinkRun = (label, rawUrl) => {
+    const rId = registerHyperlinkRel(rawUrl);
+    if (!rId) return '';
+    return `<w:hyperlink r:id="${rId}" w:history="1"><w:r><w:rPr>${fontRun}<w:sz w:val="16"/><w:color w:val="1D4ED8"/><w:u w:val="single"/></w:rPr><w:t xml:space="preserve">${esc(label)}</w:t></w:r></w:hyperlink>`;
+  };
+
   // 1. Rekapitulasi Table Rows (Halaman 1 — Dosen terlebih dahulu, lalu Tenaga Kependidikan)
   let rekapRows = '';
   safeItems.forEach((it, idx) => {
@@ -7044,13 +7058,24 @@ function generateEvaluasiKolektifDocxBuffer(items, tahun, unitLabel) {
     const isDosenItem = /^dosen$/i.test(jenisLabel);
     const hasSkpItem = Boolean(it.has_skp || (it.skp && it.skp.has_skp));
     const skorCellText = it.has_score_data === false ? 'Evaluasi Standar' : `${Number(it.total_skor) || 0} / 21`;
+    const evalFileUrl = String(it.evaluasi_doc_url || it.doc_url || '').trim();
+    const skpFileUrl = String(it.skp_file_url || (it.skp && it.skp.skp_file_url) || it.skp_url || '').trim();
+    const evalLinkXml = buildHyperlinkRun('Buka File Evaluasi', evalFileUrl);
+    const skpLinkXml = buildHyperlinkRun('Buka File SKP', skpFileUrl);
+    const evalLineXml = evalLinkXml
+      ? `<w:r><w:rPr>${fontRun}<w:sz w:val="16"/><w:color w:val="334155"/></w:rPr><w:br/><w:t xml:space="preserve">Evaluasi: </w:t></w:r>${evalLinkXml}`
+      : `<w:r><w:rPr>${fontRun}<w:sz w:val="16"/><w:color w:val="64748B"/></w:rPr><w:br/><w:t xml:space="preserve">Evaluasi: Lampiran ${idx + 1}.1</w:t></w:r>`;
+    const skpLineXml = skpLinkXml
+      ? `<w:r><w:rPr>${fontRun}<w:sz w:val="16"/><w:color w:val="334155"/></w:rPr><w:br/><w:t xml:space="preserve">SKP: </w:t></w:r>${skpLinkXml}`
+      : `<w:r><w:rPr>${fontRun}<w:sz w:val="16"/><w:color w:val="64748B"/></w:rPr><w:br/><w:t xml:space="preserve">SKP: ${hasSkpItem ? `Lampiran ${idx + 1}.2` : 'Belum ada file'}</w:t></w:r>`;
+
     rekapRows += `<w:tr><w:trPr><w:cantSplit/></w:trPr>
       <w:tc><w:tcPr><w:tcW w:w="520" w:type="dxa"/><w:tcMar><w:top w:w="60" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:left w:w="60" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="19"/></w:rPr><w:t>${idx + 1}</w:t></w:r></w:p></w:tc>
       <w:tc><w:tcPr><w:tcW w:w="2360" w:type="dxa"/><w:tcMar><w:top w:w="60" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:left w:w="80" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="19"/></w:rPr><w:t xml:space="preserve">${esc(it.nama || '-')}</w:t></w:r><w:r><w:rPr>${fontRun}<w:sz w:val="17"/><w:color w:val="555555"/></w:rPr><w:br/><w:t xml:space="preserve">NIP/NUPK: ${esc(it.nip || '-')}</w:t></w:r></w:p></w:tc>
       <w:tc><w:tcPr><w:tcW w:w="1340" w:type="dxa"/><w:tcMar><w:top w:w="60" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:left w:w="70" w:type="dxa"/><w:right w:w="70" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/><w:color w:val="${isDosenItem ? '4338CA' : '0F766E'}"/></w:rPr><w:t xml:space="preserve">${esc(jenisLabel)}</w:t></w:r></w:p></w:tc>
       <w:tc><w:tcPr><w:tcW w:w="1960" w:type="dxa"/><w:tcMar><w:top w:w="60" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:left w:w="75" w:type="dxa"/><w:right w:w="75" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${esc(it.unit || '-')}</w:t></w:r></w:p></w:tc>
       <w:tc><w:tcPr><w:tcW w:w="960" w:type="dxa"/><w:tcMar><w:top w:w="60" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:left w:w="60" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="19"/><w:color w:val="1E40AF"/></w:rPr><w:t>${esc(skorCellText)}</w:t></w:r></w:p></w:tc>
-      <w:tc><w:tcPr><w:tcW w:w="2220" w:type="dxa"/><w:tcMar><w:top w:w="60" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:left w:w="75" w:type="dxa"/><w:right w:w="75" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/><w:color w:val="${isLolos ? '15803D' : 'B91C1C'}"/></w:rPr><w:t xml:space="preserve">${esc(it.rekomendasi || '-')}</w:t></w:r><w:r><w:rPr>${fontRun}<w:sz w:val="16"/><w:color w:val="${hasSkpItem ? '1E40AF' : '64748B'}"/></w:rPr><w:br/><w:t xml:space="preserve">Lampiran: Evaluasi Kinerja + SKP (${hasSkpItem ? 'Terisi' : 'Belum Diisi'})</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="2220" w:type="dxa"/><w:tcMar><w:top w:w="60" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:left w:w="75" w:type="dxa"/><w:right w:w="75" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/><w:color w:val="${isLolos ? '15803D' : 'B91C1C'}"/></w:rPr><w:t xml:space="preserve">${esc(it.rekomendasi || '-')}</w:t></w:r><w:r><w:rPr>${fontRun}<w:sz w:val="16"/><w:color w:val="${hasSkpItem ? '1E40AF' : '64748B'}"/></w:rPr><w:br/><w:t xml:space="preserve">Lampiran: Evaluasi Kinerja + SKP (${hasSkpItem ? 'Terisi' : 'Belum Diisi'})</w:t></w:r>${evalLineXml}${skpLineXml}</w:p></w:tc>
     </w:tr>`;
   });
 
@@ -7326,8 +7351,13 @@ function generateEvaluasiKolektifDocxBuffer(items, tahun, unitLabel) {
     }
   });
 
+  const finalDocRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+${hyperlinkRels.map(r => `  <Relationship Id="${r.rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${esc(r.url)}" TargetMode="External"/>`).join('\n')}
+</Relationships>`;
+
   const docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <w:body>
     ${pagesXml}
   </w:body>
@@ -7335,7 +7365,7 @@ function generateEvaluasiKolektifDocxBuffer(items, tahun, unitLabel) {
 
   zip.file('[Content_Types].xml', contentTypesXml);
   zip.file('_rels/.rels', relsXml);
-  zip.file('word/_rels/document.xml.rels', docRelsXml);
+  zip.file('word/_rels/document.xml.rels', finalDocRelsXml);
   zip.file('word/document.xml', docXml);
 
   return zip.generate({ type: 'nodebuffer', compression: 'DEFLATE' });
@@ -18142,8 +18172,17 @@ const methods = {
         ekspektasi_loyal: sd.ekspektasi_loyal || '',
         ekspektasi_adaptif: sd.ekspektasi_adaptif || '',
         ekspektasi_kolaboratif: sd.ekspektasi_kolaboratif || '',
-        skp_file_url: u.skp_file_url || sd.skp_file_url || ''
+        skp_file_url: String(u.skp_file_url || sd.skp_file_url || sd.skp_pdf_url || sd.file_url || fd.skp_file_url || '').trim()
       };
+
+      const resolvedEvalDocUrl = String(
+        u.evaluasi_doc_url ||
+        ed.evaluasi_doc_url ||
+        ed.doc_evaluasi_url ||
+        ed.evaluasi_pdf_url ||
+        fd.evaluasi_doc_url ||
+        ''
+      ).trim();
 
       return {
         id: u.id,
@@ -18174,7 +18213,7 @@ const methods = {
         is_lolos: isLolos,
         rekomendasi: rekomendasi,
         ttd: ed.ttd || ed.ttd_base64 || '',
-        evaluasi_doc_url: u.evaluasi_doc_url || ed.evaluasi_doc_url || '',
+        evaluasi_doc_url: resolvedEvalDocUrl,
         has_skp: hasSkp,
         skp_file_url: skpObj.skp_file_url,
         skp: skpObj
@@ -18215,67 +18254,150 @@ const methods = {
       console.warn('[generateEvaluasiKolektif] Supabase upload error:', eUp.message);
     }
 
-    // 2. Jika diminta format Google Docs, panggil GAS dengan batas waktu aman (< Vercel 60s maxDuration)
-    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
-    if (reqFormat === 'gdocs') {
-      if (gasUrl) {
-        let timeoutId;
-        try {
-          const shortId = `bulk_eval_${targetTahun}_${Date.now().toString(36)}`;
-          const ctrl = new AbortController();
-          timeoutId = setTimeout(() => ctrl.abort(), 42000);
+    // 2. Jika diminta format Google Docs, buat native Google Docs asli (application/vnd.google-apps.document):
+    //    Prioritas 1: Google Drive API v3 konversi langsung buffer DOCX (lengkap dengan tautan Evaluasi & SKP + semua lampiran) via OAuth Admin atau Service Account
+    //    Prioritas 2: Google Apps Script mergeEvaluasiKolektifGDocs (dengan batas waktu 42s)
+    const docTitleGDocs = `Evaluasi Kinerja & SKP Kolektif Tahun ${targetTahun} - ${unitLabel}`;
+    let gdocsProvider = null;
+    let hasGoogleOAuthCredentials = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+    const gdocsDiagnostics = [];
 
-          const gasResp = await fetch(gasUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              method: 'mergeEvaluasiKolektifGDocs',
-              params: [
-                `Evaluasi Kinerja & SKP Kolektif Tahun ${targetTahun} - ${unitLabel}`,
-                items.map(it => ({
-                  id: it.id,
-                  nip: it.nip,
-                  nama: it.nama,
-                  jenis_peg: it.jenis_peg,
-                  unit: it.unit,
-                  total_skor: it.total_skor,
-                  rekomendasi: it.rekomendasi,
-                  doc_url: it.evaluasi_doc_url,
-                  skp_url: it.skp_file_url,
-                  has_skp: it.has_skp
-                }))
-              ],
-              remoteSession: { id: shortId, data: { nip: decoded.nip, nama: decoded.nama, role: 'admin' } }
-            }),
-            signal: ctrl.signal
-          });
-          clearTimeout(timeoutId);
-          const gasJson = await parseGasResponse(gasResp, 'generateEvaluasiKolektif-GAS');
-          if (gasJson && gasJson.success) {
-            gdocsUrl = gasJson.viewUrl || gasJson.docViewUrl || gasJson.url || '';
-          } else {
-            fallbackNote = (gasJson && gasJson.message)
-              ? `Sinkronisasi Google Docs terkendala (${gasJson.message}); dokumen arsip .DOCX (Evaluasi + SKP) tetap tersedia untuk diunduh.`
-              : 'Sinkronisasi Google Docs terkendala; dokumen arsip .DOCX (Evaluasi + SKP) tetap tersedia untuk diunduh.';
-          }
-        } catch (gErr) {
-          clearTimeout(timeoutId);
-          console.warn('[generateEvaluasiKolektif] GAS notice:', gErr.message);
-          fallbackNote = gErr.name === 'AbortError'
-            ? 'Waktu tunggu Google Docs habis; dokumen arsip .DOCX (Evaluasi + SKP) tetap berhasil dibuat dan siap diunduh.'
-            : 'Layanan Google Docs sementara tidak merespons; dokumen arsip .DOCX (Evaluasi + SKP) tetap berhasil dibuat dan siap diunduh.';
+    if (reqFormat === 'gdocs') {
+      // Prioritas 1a: Google OAuth milik Admin/Super Admin yang sedang login (jas_google_tokens)
+      try {
+        const { data: tokRow } = await db
+          .from('jas_google_tokens')
+          .select('tokens')
+          .eq('owner_id', decoded.nip)
+          .maybeSingle();
+        if (tokRow && tokRow.tokens && tokRow.tokens.client_id && tokRow.tokens.client_secret) {
+          hasGoogleOAuthCredentials = true;
         }
-      } else {
-        fallbackNote = 'Integrasi Google Docs belum aktif di server; dokumen arsip .DOCX (Evaluasi + SKP) tetap tersedia untuk diunduh.';
+        if (tokRow && tokRow.tokens && (tokRow.tokens.access_token || tokRow.tokens.refresh_token)) {
+          const oauthAccessToken = await jasCore.getValidGoogleAccessToken(decoded.nip, db);
+          if (oauthAccessToken) {
+            const gdocRes = await createNativeGoogleDocFromDocxBuffer(oauthAccessToken, {
+              fileName: docTitleGDocs,
+              docxBuffer: renderedBuffer
+            });
+            const canonicalUrl = normalizeNativeGoogleDocUrl(gdocRes && gdocRes.url);
+            if (gdocRes && gdocRes.success && canonicalUrl) {
+              gdocsUrl = canonicalUrl;
+              gdocsProvider = 'google_oauth';
+            } else if (gdocRes && gdocRes.message) {
+              gdocsDiagnostics.push(`Google OAuth: ${gdocRes.message}`);
+            }
+          }
+        }
+      } catch (oauthErr) {
+        gdocsDiagnostics.push(`Google OAuth: ${oauthErr.message}`);
+        console.warn('[generateEvaluasiKolektif] Google OAuth notice:', oauthErr.message);
+      }
+
+      // Prioritas 1b: Google Service Account (opsional via env)
+      if (!gdocsUrl) {
+        try {
+          const sa = await getGoogleServiceAccountAccessToken();
+          if (sa && sa.accessToken) {
+            const saDocRes = await createNativeGoogleDocFromDocxBuffer(sa.accessToken, {
+              fileName: docTitleGDocs,
+              docxBuffer: renderedBuffer
+            });
+            const canonicalUrl = normalizeNativeGoogleDocUrl(saDocRes && saDocRes.url);
+            if (saDocRes && saDocRes.success && canonicalUrl) {
+              gdocsUrl = canonicalUrl;
+              gdocsProvider = 'google_service_account';
+            } else if (saDocRes && saDocRes.message) {
+              gdocsDiagnostics.push(`Service Account: ${saDocRes.message}`);
+            }
+          }
+        } catch (saErr) {
+          gdocsDiagnostics.push(`Service Account: ${saErr.message}`);
+        }
+      }
+
+      // Prioritas 2: Google Apps Script mergeEvaluasiKolektifGDocs
+      const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+      if (!gdocsUrl) {
+        if (gasUrl) {
+          let timeoutId;
+          try {
+            const shortId = `bulk_eval_${targetTahun}_${Date.now().toString(36)}`;
+            const ctrl = new AbortController();
+            timeoutId = setTimeout(() => ctrl.abort(), 42000);
+
+            const gasResp = await fetch(gasUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                method: 'mergeEvaluasiKolektifGDocs',
+                params: [
+                  docTitleGDocs,
+                  items.map(it => ({
+                    id: it.id,
+                    nip: it.nip,
+                    nama: it.nama,
+                    jenis_peg: it.jenis_peg,
+                    unit: it.unit,
+                    total_skor: it.total_skor,
+                    has_score_data: it.has_score_data,
+                    is_lolos: it.is_lolos,
+                    rekomendasi: it.rekomendasi,
+                    doc_url: it.evaluasi_doc_url,
+                    skp_url: it.skp_file_url,
+                    has_skp: it.has_skp
+                  }))
+                ],
+                remoteSession: { id: shortId, data: { nip: decoded.nip, nama: decoded.nama, role: 'admin' } }
+              }),
+              signal: ctrl.signal
+            });
+            clearTimeout(timeoutId);
+            const gasJson = await parseGasResponse(gasResp, 'generateEvaluasiKolektif-GAS');
+            const normalizedGasUrl = normalizeNativeGoogleDocUrl(gasJson && (gasJson.viewUrl || gasJson.gdocsUrl || gasJson.docViewUrl || gasJson.url));
+            if (gasJson && gasJson.success && normalizedGasUrl) {
+              gdocsUrl = normalizedGasUrl;
+              gdocsProvider = 'google_apps_script';
+            } else {
+              const reason = (gasJson && gasJson.message) || 'Fungsi mergeEvaluasiKolektifGDocs belum tersedia di Apps Script.';
+              gdocsDiagnostics.push(`Apps Script: ${reason}`);
+            }
+          } catch (gErr) {
+            clearTimeout(timeoutId);
+            console.warn('[generateEvaluasiKolektif] GAS notice:', gErr.message);
+            gdocsDiagnostics.push(
+              gErr.name === 'AbortError'
+                ? 'Apps Script: Waktu tunggu habis (42s).'
+                : `Apps Script: ${gErr.message}`
+            );
+          }
+        } else {
+          gdocsDiagnostics.push('GOOGLE_SCRIPT_URL belum dikonfigurasi.');
+        }
+      }
+
+      if (!gdocsUrl) {
+        const detail = gdocsDiagnostics.length
+          ? gdocsDiagnostics.join(' | ')
+          : 'Akun Google Drive belum terhubung pada sesi Admin ini.';
+        fallbackNote = `Belum dapat membuat file Google Docs asli otomatis (${detail}). Hubungkan akun Google Drive (1x login) agar langsung tersimpan sebagai Google Docs, atau unduh arsip .DOCX di bawah.`;
       }
     }
 
-    const finalViewUrl = gdocsUrl || (downloadUrl ? `https://docs.google.com/viewer?url=${encodeURIComponent(downloadUrl)}&embedded=true` : '');
+    const isNativeGoogleDoc = Boolean(gdocsUrl);
+    const finalViewUrl = isNativeGoogleDoc
+      ? gdocsUrl
+      : (downloadUrl ? `https://docs.google.com/viewer?url=${encodeURIComponent(downloadUrl)}&embedded=true` : '');
 
     // JAMINAN KEAMANAN: Tidak ada modifikasi ke kolom evaluasi_doc_url / skp_file_url perorangan di database!
     return {
       success: true,
       format: reqFormat,
+      outputType: isNativeGoogleDoc ? 'gdocs' : 'docx',
+      isNativeGoogleDoc,
+      needsGoogleConnection: reqFormat === 'gdocs' && !isNativeGoogleDoc,
+      hasGoogleOAuthCredentials,
+      provider: gdocsProvider,
       fileName: fileNameDocx,
       total_pegawai: items.length,
       total_dosen: totalDosen,
@@ -18288,7 +18410,9 @@ const methods = {
       gdocsUrl: gdocsUrl || null,
       docxBase64: (!downloadUrl && !gdocsUrl) ? docB64 : undefined,
       fallbackNote: fallbackNote || '',
-      message: `Berhasil membuat dokumen Evaluasi Kinerja & SKP kolektif untuk ${items.length} pegawai (${totalDosen} Dosen, ${totalTendik} Tendik) pada Tahun ${targetTahun}.`
+      message: isNativeGoogleDoc
+        ? `Berhasil membuat Google Docs asli Evaluasi Kinerja & SKP kolektif untuk ${items.length} pegawai (${totalDosen} Dosen, ${totalTendik} Tendik) pada Tahun ${targetTahun}.`
+        : `Berhasil menyusun arsip .DOCX Evaluasi Kinerja & SKP kolektif untuk ${items.length} pegawai (${totalDosen} Dosen, ${totalTendik} Tendik) pada Tahun ${targetTahun}.`
     };
   },
 

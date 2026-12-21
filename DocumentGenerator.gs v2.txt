@@ -1193,3 +1193,170 @@ function polishNotaDinasGoogleDoc_(doc) {
     }
   }
 }
+
+/**
+ * Buat Google Docs asli Rekapitulasi Evaluasi Kinerja & SKP Kolektif beserta
+ * tautan aktif (clickable link) ke file hasil Evaluasi Kinerja dan file SKP di kolom Rekomendasi.
+ * Dipanggil oleh Vercel RPC generateEvaluasiKolektif (format='gdocs').
+ */
+function mergeEvaluasiKolektifGDocs(title, items) {
+  try {
+    const safeTitle = sanitizeFileName_(String(title || ('Evaluasi_Kinerja_SKP_Kolektif_' + new Date().getFullYear())));
+    const list = Array.isArray(items) ? items : [];
+    const doc = DocumentApp.create(safeTitle);
+    const body = doc.getBody();
+    body.setMarginTop(54);
+    body.setMarginBottom(54);
+    body.setMarginLeft(54);
+    body.setMarginRight(54);
+
+    const dosenCount = list.filter(function (it) { return /^dosen$/i.test(String((it && it.jenis_peg) || '')); }).length;
+    const tendikCount = list.length - dosenCount;
+    const skpCount = list.filter(function (it) { return Boolean(it && it.has_skp); }).length;
+
+    const pTitle = body.appendParagraph('REKAPITULASI EVALUASI KINERJA & SKP KOLEKTIF PEGAWAI KONTRAK');
+    pTitle.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+    pTitle.setSpacingAfter(2);
+    pTitle.editAsText().setFontFamily('Times New Roman').setFontSize(13).setBold(true);
+
+    const pSub = body.appendParagraph(String(title || 'UNIVERSITAS DIPONEGORO'));
+    pSub.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+    pSub.setSpacingAfter(3);
+    pSub.editAsText().setFontFamily('Times New Roman').setFontSize(11).setBold(true).setForegroundColor('#1D4ED8');
+
+    const pMeta = body.appendParagraph(
+      'Total: ' + list.length + ' Orang (Dosen: ' + dosenCount + ' • Tenaga Kependidikan: ' + tendikCount + ') • SKP Terisi: ' + skpCount
+    );
+    pMeta.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+    pMeta.setSpacingAfter(10);
+    pMeta.editAsText().setFontFamily('Times New Roman').setFontSize(9.5).setForegroundColor('#475569');
+
+    const headerCells = ['NO', 'NAMA & NIP/NUPK', 'JENIS PEGAWAI', 'UNIT KERJA', 'SKOR', 'REKOMENDASI & SKP'];
+    const table = body.appendTable([headerCells]);
+    table.setBorderColor('#94A3B8');
+    table.setBorderWidth(0.5);
+
+    const colWidthsPt = [26, 118, 67, 98, 48, 128];
+    for (let c = 0; c < colWidthsPt.length; c++) {
+      try { table.setColumnWidth(c, colWidthsPt[c]); } catch (_) {}
+    }
+
+    const hdrRow = table.getRow(0);
+    for (let c = 0; c < headerCells.length; c++) {
+      const cell = hdrRow.getCell(c);
+      cell.setBackgroundColor('#E2E8F0');
+      cell.setVerticalAlignment(DocumentApp.VerticalAlignment.CENTER);
+      cell.setPaddingTop(4).setPaddingBottom(4).setPaddingLeft(3.5).setPaddingRight(3.5);
+      const p = cell.getChild(0).asParagraph();
+      p.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+      p.setSpacingBefore(1).setSpacingAfter(1);
+      p.editAsText().setFontFamily('Times New Roman').setFontSize(9).setBold(true);
+    }
+
+    const isHttpUrl = function (u) { return /^https?:\/\/\S+$/i.test(String(u || '').trim()); };
+
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i] || {};
+      const row = table.appendTableRow();
+      const jenisLabel = String(it.jenis_peg || 'Tenaga Kependidikan');
+      const isDosen = /^dosen$/i.test(jenisLabel);
+      const skorText = it.has_score_data === false ? 'Evaluasi Standar' : ((Number(it.total_skor) || 0) + ' / 21');
+      const isLolos = typeof it.is_lolos === 'boolean' ? it.is_lolos : !/tidak/i.test(String(it.rekomendasi || ''));
+      const rekText = String(it.rekomendasi || '-');
+      const evalUrl = String(it.doc_url || it.evaluasi_doc_url || '').trim();
+      const skpUrl = String(it.skp_url || it.skp_file_url || '').trim();
+
+      const cells = [
+        row.appendTableCell(String(i + 1)),
+        row.appendTableCell(String(it.nama || '-') + '\nNIP/NUPK: ' + String(it.nip || '-')),
+        row.appendTableCell(jenisLabel),
+        row.appendTableCell(String(it.unit || '-')),
+        row.appendTableCell(skorText),
+        row.appendTableCell('')
+      ];
+
+      for (let c = 0; c < cells.length; c++) {
+        cells[c].setVerticalAlignment(DocumentApp.VerticalAlignment.CENTER);
+        cells[c].setPaddingTop(3).setPaddingBottom(3).setPaddingLeft(3.5).setPaddingRight(3.5);
+      }
+
+      cells[0].getChild(0).asParagraph().setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+      cells[0].getChild(0).asParagraph().editAsText().setFontFamily('Times New Roman').setFontSize(9);
+
+      const pNama = cells[1].getChild(0).asParagraph();
+      pNama.setSpacingBefore(1).setSpacingAfter(1);
+      const namaStr = String(it.nama || '-');
+      const tNama = pNama.editAsText();
+      tNama.setFontFamily('Times New Roman').setFontSize(8.5).setForegroundColor('#555555');
+      if (namaStr.length > 0) {
+        tNama.setBold(0, namaStr.length - 1, true).setFontSize(0, namaStr.length - 1, 9.5).setForegroundColor(0, namaStr.length - 1, '#0F172A');
+      }
+
+      const pJp = cells[2].getChild(0).asParagraph();
+      pJp.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+      pJp.editAsText().setFontFamily('Times New Roman').setFontSize(9).setBold(true).setForegroundColor(isDosen ? '#4338CA' : '#0F766E');
+
+      cells[3].getChild(0).asParagraph().editAsText().setFontFamily('Times New Roman').setFontSize(9);
+
+      const pSkor = cells[4].getChild(0).asParagraph();
+      pSkor.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+      pSkor.editAsText().setFontFamily('Times New Roman').setFontSize(9.5).setBold(true).setForegroundColor('#1E40AF');
+
+      // Kolom 6: Rekomendasi + Link File Evaluasi Kinerja + Link File SKP (clickable)
+      const pRek = cells[5].getChild(0).asParagraph();
+      pRek.setSpacingBefore(1).setSpacingAfter(1);
+      const tRek = pRek.editAsText();
+      tRek.setText(rekText).setFontFamily('Times New Roman').setFontSize(9).setBold(true).setForegroundColor(isLolos ? '#15803D' : '#B91C1C');
+
+      const appendLinkLine_ = function (prefix, label, url, fallbackText) {
+        const startPrefix = tRek.getText().length;
+        tRek.appendText('\n' + prefix);
+        const endPrefix = tRek.getText().length - 1;
+        tRek.setBold(startPrefix, endPrefix, false).setFontSize(startPrefix, endPrefix, 8).setForegroundColor(startPrefix, endPrefix, '#334155');
+        if (isHttpUrl(url)) {
+          const sLink = tRek.getText().length;
+          tRek.appendText(label);
+          const eLink = tRek.getText().length - 1;
+          tRek.setBold(sLink, eLink, false).setFontSize(sLink, eLink, 8).setForegroundColor(sLink, eLink, '#1D4ED8').setUnderline(sLink, eLink, true).setLinkUrl(sLink, eLink, url);
+        } else {
+          const sFb = tRek.getText().length;
+          tRek.appendText(fallbackText);
+          const eFb = tRek.getText().length - 1;
+          tRek.setBold(sFb, eFb, false).setFontSize(sFb, eFb, 8).setForegroundColor(sFb, eFb, '#64748B');
+        }
+      };
+
+      appendLinkLine_('Evaluasi: ', 'Buka File Evaluasi', evalUrl, 'Belum ada tautan');
+      appendLinkLine_('SKP: ', 'Buka File SKP', skpUrl, it.has_skp ? 'Terisi (belum ada tautan)' : 'Belum ada file');
+    }
+
+    doc.saveAndClose();
+
+    const file = DriveApp.getFileById(doc.getId());
+    if (CONFIG && CONFIG.FOLDER_KONTRAK_ROOT) {
+      try {
+        const tahunStr = Utilities.formatDate(new Date(), 'GMT+7', 'yyyy');
+        const rootKontrak = DriveApp.getFolderById(CONFIG.FOLDER_KONTRAK_ROOT);
+        const existing = rootKontrak.getFoldersByName(tahunStr);
+        const outFolder = existing.hasNext() ? existing.next() : rootKontrak.createFolder(tahunStr);
+        pindahFileKeFolder_(file, outFolder);
+      } catch (_) {}
+    }
+    try {
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (_) {}
+
+    const gdocsEditUrl = 'https://docs.google.com/document/d/' + doc.getId() + '/edit';
+    return {
+      success: true,
+      fileId: doc.getId(),
+      fileName: safeTitle,
+      url: gdocsEditUrl,
+      viewUrl: gdocsEditUrl,
+      gdocsUrl: gdocsEditUrl,
+      outputType: 'gdocs'
+    };
+  } catch (err) {
+    return { success: false, message: 'Gagal membuat Google Docs kolektif: ' + err.message };
+  }
+}

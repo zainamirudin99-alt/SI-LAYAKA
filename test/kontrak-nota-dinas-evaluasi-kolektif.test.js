@@ -578,4 +578,77 @@ describe("Nota Dinas & Generate Evaluasi Kinerja Kolektif (Dosen + Tenaga Kepend
     assert.match(modalsHtml, /id="modalNotaDinasConnectGoogleBtn"/);
     assert.match(clientJs, /function connectGoogleForNotaDinas\(/);
   });
+
+  it("generateEvaluasiKolektifDocxBuffer menyertakan hyperlink Evaluasi Kinerja & SKP di kolom Rekomendasi, menolak URL tidak aman, dan mendukung native GDocs", () => {
+    const { generateEvaluasiKolektifDocxBuffer } = rpcHandler._internals;
+
+    const evalUrl1 = "https://docs.google.com/document/d/1EvalDocExampleId12345/edit";
+    const skpUrl1 = "https://docs.google.com/document/d/1SkpDocExampleId67890/edit";
+    const buf = generateEvaluasiKolektifDocxBuffer(
+      [
+        {
+          nama: "Dr. Widya Nandini",
+          nip: "199606230126072009",
+          jenis_peg: "Dosen",
+          unit: "Fakultas Ekonomika dan Bisnis",
+          total_skor: 21,
+          is_lolos: true,
+          rekomendasi: "Direkomendasikan Pembaruan Kontrak s.d 31 Desember 2027",
+          evaluasi_doc_url: evalUrl1,
+          skp_file_url: skpUrl1,
+          has_skp: true,
+          skp: { has_skp: true, skp_file_url: skpUrl1 }
+        },
+        {
+          nama: "Budi Tanpa Link",
+          nip: "199501012024011001",
+          jenis_peg: "Tenaga Kependidikan",
+          unit: "DOSDM",
+          total_skor: 15,
+          is_lolos: true,
+          rekomendasi: "Direkomendasikan Pembaruan Kontrak s.d 31 Desember 2027",
+          evaluasi_doc_url: "javascript:alert(1)",
+          skp_file_url: "",
+          has_skp: false,
+          skp: { has_skp: false }
+        }
+      ],
+      "2026",
+      "Semua Unit Kerja"
+    );
+
+    const zip = new PizZip(buf);
+    const docXml = zip.file("word/document.xml").asText();
+    const relsXml = zip.file("word/_rels/document.xml.rels").asText();
+    assertXmlWellFormed(docXml, "EvaluasiKolektifHyperlinks:word/document.xml");
+    assertXmlWellFormed(relsXml, "EvaluasiKolektifHyperlinks:word/_rels/document.xml.rels");
+
+    assert.ok(docXml.includes('xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'));
+    assert.ok(docXml.includes('<w:hyperlink r:id="rId1001"'), "Link file Evaluasi harus memakai elemen w:hyperlink");
+    assert.ok(docXml.includes('<w:hyperlink r:id="rId1002"'), "Link file SKP harus memakai elemen w:hyperlink");
+    assert.ok(docXml.includes("Buka File Evaluasi"));
+    assert.ok(docXml.includes("Buka File SKP"));
+    assert.ok(relsXml.includes(`Target="${evalUrl1}" TargetMode="External"`));
+    assert.ok(relsXml.includes(`Target="${skpUrl1}" TargetMode="External"`));
+    assert.ok(!relsXml.includes("javascript:"), "URL non-http(s) wajib ditolak dari relasi hyperlink");
+    assert.ok(docXml.includes("Evaluasi: Lampiran 2.1"), "Fallback teks rapi saat link evaluasi belum tersedia");
+    assert.ok(docXml.includes("SKP: Belum ada file"), "Fallback teks rapi saat link SKP belum tersedia");
+
+    // Verifikasi jalur native Google Docs di rpc.js, GAS DocumentGenerator.gs v2.txt, dan client JS
+    const rpcSrc = fs.readFileSync(path.join(REPO_ROOT, "src", "server", "legacy-api", "rpc.js"), "utf8");
+    const evalStart = rpcSrc.indexOf("async generateEvaluasiKolektif(args)");
+    const notaStart = rpcSrc.indexOf("async generateNotaDinasReviewKontrak(args)", evalStart);
+    const evalSrc = rpcSrc.slice(evalStart, notaStart);
+    assert.match(evalSrc, /createNativeGoogleDocFromDocxBuffer\(/);
+    assert.match(evalSrc, /normalizeNativeGoogleDocUrl\(/);
+    assert.match(evalSrc, /needsGoogleConnection:\s*reqFormat === 'gdocs' && !isNativeGoogleDoc/);
+
+    const gasDocGen = fs.readFileSync(path.join(REPO_ROOT, "DocumentGenerator.gs v2.txt"), "utf8");
+    assert.match(gasDocGen, /function mergeEvaluasiKolektifGDocs\(/);
+    assert.match(gasDocGen, /setLinkUrl\(/);
+
+    const clientJs = fs.readFileSync(path.join(REPO_ROOT, "public", "si-layaka-client.js"), "utf8");
+    assert.match(clientJs, /function salinLinkBulkEvalGDocs\(/);
+    assert.match(clientJs, /function connectGoogleForBulkEvaluasi\(/);
+  });
 });
