@@ -4526,6 +4526,52 @@ function sanitizeExportHttpUrl(value) {
   return str;
 }
 
+function resolveKontrakExportHasilPenilaian(u, ed, isDosen, sudahDinilai) {
+  if (!sudahDinilai) return '-';
+  const evalObj = (ed && typeof ed === 'object') ? ed : {};
+  const parsedScores = extractEvaluasiKriteriaScores(evalObj, 0);
+  const parsedKriteriaSum = parsedScores.reduce((acc, v) => acc + v, 0);
+  const hasAllParsedScores = parsedScores.every(v => v >= 1 && v <= 3);
+  const totalSkor = hasAllParsedScores
+    ? parsedKriteriaSum
+    : (Number(evalObj.total_skor) > 0 ? Number(evalObj.total_skor) : parsedKriteriaSum);
+  const hasScoreData = Number(evalObj.total_skor) > 0 || parsedKriteriaSum > 0;
+  const rawKriteria = parsedScores.map(v => (v >= 1 && v <= 3 ? v : 2));
+  const hasNilai1 = rawKriteria.some(v => v === 1);
+  const isLolosSkor = !hasNilai1 && totalSkor >= 14;
+
+  const statusLower = String((u && u.status) || '').trim().toLowerCase();
+  const isExplicitlyNotRenewedStatus = [
+    'evaluated_not_renewed',
+    'evaluated_not_extend',
+    'closed_not_renewed',
+    'closed_not_extended'
+  ].includes(statusLower);
+  const isApprovedStatus = [
+    'validated_by_atasan',
+    'validated_by_admin',
+    'disetujui',
+    'selesai',
+    'contract_generated',
+    'evaluated_renewed',
+    'evaluated_extend'
+  ].includes(statusLower);
+
+  const rawRek = String(evalObj.rekomendasi || (u && u.evaluasi_kinerja) || '').trim();
+  const rekLower = rawRek.toLowerCase();
+
+  if (isExplicitlyNotRenewedStatus || (rawRek && rekLower.includes('tidak'))) {
+    return 'Tidak Direkomendasikan';
+  }
+  if (hasScoreData) {
+    return isLolosSkor ? 'Direkomendasikan' : 'Tidak Direkomendasikan';
+  }
+  if (isApprovedStatus || (isDosen && /^(sangat\s+baik|baik)$/i.test(String((u && u.evaluasi_kinerja) || '').trim()))) {
+    return 'Direkomendasikan';
+  }
+  return 'Tidak Direkomendasikan';
+}
+
 function buildKontrakReviewExportFilename(ext, dateInput) {
   const dateStamp = formatKontrakExportDateWib(dateInput);
   const baseName = `kontrak_review_usulan_unit_${dateStamp}`;
@@ -4605,6 +4651,7 @@ function buildKontrakReviewExportRows(rows, empMetaMap, atasanByIndexMap, filter
     ).trim();
 
     const sudahDinilai = hasUsulanEvaluasiSelesai(u, ed);
+    const hasilPenilaian = resolveKontrakExportHasilPenilaian(u, ed, jenisPeg === 'Dosen', sudahDinilai);
     exportRows.push({
       nama_lengkap: sanitizeExportSpreadsheetCell(u.nama || u.nama_lengkap || empMeta.nama_lengkap || fd.nama_lengkap || fd.nama || '-'),
       nip: sanitizeExportSpreadsheetCell(u.nip || '-'),
@@ -4614,6 +4661,7 @@ function buildKontrakReviewExportRows(rows, empMetaMap, atasanByIndexMap, filter
       umur: sanitizeExportSpreadsheetCell(umurInfo ? umurInfo.label : '-'),
       nama_atasan_langsung: sanitizeExportSpreadsheetCell(atasanNama || '-'),
       status_penilaian: sudahDinilai ? 'Sudah Dinilai' : 'Belum Dinilai',
+      hasil_penilaian: hasilPenilaian,
       link_evaluasi_atasan: sanitizeExportHttpUrl(rawEvalUrl),
       link_skp: sanitizeExportHttpUrl(rawSkpUrl)
     });
@@ -4638,6 +4686,7 @@ const KONTRAK_REVIEW_EXPORT_HEADERS = [
   'Umur',
   'Nama Atasan Langsung',
   'Status Penilaian',
+  'Hasil Penilaian',
   'Evaluasi Atasan Langsung',
   'Sasaran Kinerja Pegawai (SKP)'
 ];
@@ -4658,6 +4707,7 @@ function buildKontrakReviewExcelBuffer(exportRows, meta = {}) {
       r.umur || '-',
       r.nama_atasan_langsung || '-',
       r.status_penilaian || 'Belum Dinilai',
+      r.hasil_penilaian || '-',
       sanitizeExportHttpUrl(r.link_evaluasi_atasan),
       sanitizeExportHttpUrl(r.link_skp)
     ])
@@ -4665,23 +4715,23 @@ function buildKontrakReviewExcelBuffer(exportRows, meta = {}) {
 
   const ws = XLSX.utils.aoa_to_sheet(aoa);
   // Pastikan kolom NIP/NPPU/NUPK (kolom C / index 2) bertipe teks agar 18 digit NIP tidak berubah menjadi notasi ilmiah,
-  // dan aktifkan hyperlink klik langsung pada kolom J (Evaluasi Atasan Langsung) & kolom K (SKP)
+  // dan aktifkan hyperlink klik langsung pada kolom K (Evaluasi Atasan Langsung) & kolom L (SKP)
   for (let r = 1; r < aoa.length; r++) {
     const nipAddr = XLSX.utils.encode_cell({ r, c: 2 });
     if (ws[nipAddr]) {
       ws[nipAddr].t = 's';
       ws[nipAddr].z = '@';
     }
-    const evalUrl = aoa[r][9];
+    const evalUrl = aoa[r][10];
     if (evalUrl && evalUrl !== '-') {
-      const evalAddr = XLSX.utils.encode_cell({ r, c: 9 });
+      const evalAddr = XLSX.utils.encode_cell({ r, c: 10 });
       if (ws[evalAddr]) {
         ws[evalAddr].l = { Target: evalUrl, Tooltip: 'Buka File Evaluasi Atasan Langsung' };
       }
     }
-    const skpUrl = aoa[r][10];
+    const skpUrl = aoa[r][11];
     if (skpUrl && skpUrl !== '-') {
-      const skpAddr = XLSX.utils.encode_cell({ r, c: 10 });
+      const skpAddr = XLSX.utils.encode_cell({ r, c: 11 });
       if (ws[skpAddr]) {
         ws[skpAddr].l = { Target: skpUrl, Tooltip: 'Buka File Sasaran Kinerja Pegawai (SKP)' };
       }
@@ -4697,10 +4747,11 @@ function buildKontrakReviewExcelBuffer(exportRows, meta = {}) {
     { wch: 26 },
     { wch: 32 },
     { wch: 18 },
+    { wch: 24 },
     { wch: 48 },
     { wch: 48 }
   ];
-  ws['!autofilter'] = { ref: `A1:K${Math.max(1, aoa.length)}` };
+  ws['!autofilter'] = { ref: `A1:L${Math.max(1, aoa.length)}` };
   XLSX.utils.book_append_sheet(wb, ws, 'Review Usulan Unit');
 
   const total = (exportRows || []).length;
@@ -4743,6 +4794,7 @@ function buildKontrakReviewTsvText(exportRows) {
       r.umur || '-',
       r.nama_atasan_langsung || '-',
       r.status_penilaian || 'Belum Dinilai',
+      r.hasil_penilaian || '-',
       sanitizeExportHttpUrl(r.link_evaluasi_atasan),
       sanitizeExportHttpUrl(r.link_skp)
     ].map(v => String(v).replace(/[\t\r\n]+/g, ' ')).join('\t'))
@@ -4959,7 +5011,7 @@ async function createNativeGoogleSpreadsheetViaApi(accessToken, payload, fetchIm
               gridProperties: {
                 frozenRowCount: 1,
                 rowCount: Math.max(rows.length + 10, 50),
-                columnCount: Math.max(headers.length, 11)
+                columnCount: Math.max(headers.length, 12)
               }
             }
           },
@@ -4993,6 +5045,7 @@ async function createNativeGoogleSpreadsheetViaApi(accessToken, payload, fetchIm
             String(r.umur || '-'),
             String(r.nama_atasan_langsung || '-'),
             String(r.status_penilaian || 'Belum Dinilai'),
+            String(r.hasil_penilaian || '-'),
             sanitizeExportHttpUrl(r.link_evaluasi_atasan),
             sanitizeExportHttpUrl(r.link_skp)
           ];
@@ -19419,6 +19472,7 @@ const methods = {
       r.umur,
       r.nama_atasan_langsung,
       r.status_penilaian,
+      r.hasil_penilaian || '-',
       sanitizeExportHttpUrl(r.link_evaluasi_atasan),
       sanitizeExportHttpUrl(r.link_skp)
     ]);
@@ -24831,6 +24885,7 @@ module.exports._internals = {
   createNativeGoogleDocFromDocxBuffer,
   formatKontrakExportDateWib,
   buildKontrakReviewExportFilename,
+  resolveKontrakExportHasilPenilaian,
   buildKontrakReviewExportRows,
   buildKontrakReviewExcelBuffer,
   buildKontrakReviewTsvText,

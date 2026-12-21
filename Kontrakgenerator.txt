@@ -390,6 +390,7 @@ function exportKontrakReviewToGoogleSpreadsheet_GAS(sessionToken, payload) {
         'Umur',
         'Nama Atasan Langsung',
         'Status Penilaian',
+        'Hasil Penilaian',
         'Evaluasi Atasan Langsung',
         'Sasaran Kinerja Pegawai (SKP)'
       ];
@@ -418,6 +419,7 @@ function exportKontrakReviewToGoogleSpreadsheet_GAS(sessionToken, payload) {
         String(r.umur || '-'),
         String(r.nama_atasan_langsung || '-'),
         String(r.status_penilaian || 'Belum Dinilai'),
+        String(r.hasil_penilaian || '-'),
         String(r.link_evaluasi_atasan || '-'),
         String(r.link_skp || '-')
       ];

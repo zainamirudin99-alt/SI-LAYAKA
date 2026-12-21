@@ -31,7 +31,7 @@ describe("Kontrak Review Export (Excel & Spreadsheet), Filter Review Bawahan Adm
     assert.equal(buildKontrakReviewExportFilename("", sampleDate), "kontrak_review_usulan_unit_2026-12-17");
   });
 
-  it("buildKontrakReviewExportRows & buildKontrakReviewExcelBuffer menyusun 10 kolom utama + No. (termasuk link Evaluasi Atasan & SKP), status Sudah/Belum Dinilai, dan NIP bertipe teks", () => {
+  it("buildKontrakReviewExportRows & buildKontrakReviewExcelBuffer menyusun 11 kolom utama + No. (termasuk Hasil Penilaian & link Evaluasi/SKP), status Sudah/Belum Dinilai, dan NIP bertipe teks", () => {
     const {
       buildKontrakReviewExportRows,
       buildKontrakReviewExcelBuffer,
@@ -49,6 +49,7 @@ describe("Kontrak Review Export (Excel & Spreadsheet), Filter Review Bawahan Adm
       "Umur",
       "Nama Atasan Langsung",
       "Status Penilaian",
+      "Hasil Penilaian",
       "Evaluasi Atasan Langsung",
       "Sasaran Kinerja Pegawai (SKP)"
     ]);
@@ -80,23 +81,36 @@ describe("Kontrak Review Export (Excel & Spreadsheet), Filter Review Bawahan Adm
         evaluasi_data: { evaluasi_doc_url: "javascript:alert(1)" },
         skp_data: { skp_file_url: "javascript:alert(2)" },
         atasan_nama: "Prof. Direktur Akademik"
+      },
+      {
+        id: "u3",
+        nip: "199205120225011007",
+        nama: "Citra Tidak Lolos",
+        unit: "Sekolah Vokasi",
+        tahun: "2026",
+        layanan: "Kontrak Tendik",
+        status: "evaluated_not_renewed",
+        evaluasi_data: { kriteria: [1, 2, 2, 2, 2, 2, 2], total_skor: 13, rekomendasi: "Tidak Direkomendasikan" },
+        atasan_nama: "Dr. Dekan SV"
       }
     ];
 
     const empMetaMap = new Map([
       ["199508100225011002", { nama_lengkap: "Budi Santoso", unit_es_ii: "Fakultas Teknik", jenis_peg: "Tenaga Kependidikan", status_kepegawaian: "Kontrak Penuh Waktu", tgl_lhr: "1995-08-10" }],
-      ["198801010225011009", { nama_lengkap: "Andi Pratama", unit_es_ii: "Direktorat Akademik", jenis_peg: "Dosen", status_kepegawaian: "Tenaga Profesional", tgl_lhr: "1988-01-01" }]
+      ["198801010225011009", { nama_lengkap: "Andi Pratama", unit_es_ii: "Direktorat Akademik", jenis_peg: "Dosen", status_kepegawaian: "Tenaga Profesional", tgl_lhr: "1988-01-01" }],
+      ["199205120225011007", { nama_lengkap: "Citra Tidak Lolos", unit_es_ii: "Sekolah Vokasi", jenis_peg: "Tenaga Kependidikan", status_kepegawaian: "Kontrak Paruh Waktu", tgl_lhr: "1992-05-12" }]
     ]);
 
     const atasanMap = new Map([
       [0, { nama: "Dr. Ir. Dekan FT", nip: "197001011995011001" }],
-      [1, { nama: "Prof. Direktur Akademik", nip: "196801011994011001" }]
+      [1, { nama: "Prof. Direktur Akademik", nip: "196801011994011001" }],
+      [2, { nama: "Dr. Dekan SV", nip: "197101011996011001" }]
     ]);
 
     const exported = buildKontrakReviewExportRows(rows, empMetaMap, atasanMap, { tahun: "2026" });
-    assert.equal(exported.length, 2);
+    assert.equal(exported.length, 3);
 
-    // Urut berdasarkan Unit Kerja Es. II (Direktorat Akademik lalu Fakultas Teknik)
+    // Urut berdasarkan Unit Kerja Es. II (Direktorat Akademik -> Fakultas Teknik -> Sekolah Vokasi)
     assert.equal(exported[0].nama_lengkap, "Andi Pratama");
     assert.equal(exported[0].unit_es_ii, "Direktorat Akademik");
     assert.equal(exported[0].jenis_pegawai, "Dosen");
@@ -104,16 +118,22 @@ describe("Kontrak Review Export (Excel & Spreadsheet), Filter Review Bawahan Adm
     assert.match(exported[0].umur, /\d+ tahun, \d+ bulan, \d+ hari/);
     assert.equal(exported[0].nama_atasan_langsung, "Prof. Direktur Akademik");
     assert.equal(exported[0].status_penilaian, "Belum Dinilai");
+    assert.equal(exported[0].hasil_penilaian, "-");
     assert.equal(exported[0].link_evaluasi_atasan, "-");
     assert.equal(exported[0].link_skp, "-");
 
     assert.equal(exported[1].nama_lengkap, "Budi Santoso");
     assert.equal(exported[1].unit_es_ii, "Fakultas Teknik");
     assert.equal(exported[1].status_penilaian, "Sudah Dinilai");
+    assert.equal(exported[1].hasil_penilaian, "Direkomendasikan");
     assert.equal(exported[1].link_evaluasi_atasan, evalLinkBudi);
     assert.equal(exported[1].link_skp, skpLinkBudi);
 
-    // Verifikasi workbook .xlsx valid, NIP bertipe string, dan kolom J/K memuat link klik langsung
+    assert.equal(exported[2].nama_lengkap, "Citra Tidak Lolos");
+    assert.equal(exported[2].status_penilaian, "Sudah Dinilai");
+    assert.equal(exported[2].hasil_penilaian, "Tidak Direkomendasikan");
+
+    // Verifikasi workbook .xlsx valid, NIP bertipe string, kolom J Hasil Penilaian, dan kolom K/L link klik langsung
     const buf = buildKontrakReviewExcelBuffer(exported, { baseName: "kontrak_review_usulan_unit_2026-12-17" });
     assert.ok(Buffer.isBuffer(buf) && buf.length > 500);
     const wb = XLSX.read(buf, { type: "buffer" });
@@ -122,20 +142,24 @@ describe("Kontrak Review Export (Excel & Spreadsheet), Filter Review Bawahan Adm
     assert.equal(ws.C2.t, "s");
     assert.equal(ws.C2.v, "198801010225011009");
     assert.equal(ws.I2.v, "Belum Dinilai");
-    assert.equal(ws.I3.v, "Sudah Dinilai");
     assert.equal(ws.J2.v, "-");
-    assert.equal(ws.J2.l, undefined);
     assert.equal(ws.K2.v, "-");
-    assert.equal(ws.J3.v, evalLinkBudi);
-    assert.equal(ws.J3.l.Target, evalLinkBudi);
-    assert.equal(ws.K3.v, skpLinkBudi);
-    assert.equal(ws.K3.l.Target, skpLinkBudi);
-    assert.equal(ws["!autofilter"].ref, "A1:K3");
+    assert.equal(ws.K2.l, undefined);
+    assert.equal(ws.L2.v, "-");
+    assert.equal(ws.I3.v, "Sudah Dinilai");
+    assert.equal(ws.J3.v, "Direkomendasikan");
+    assert.equal(ws.K3.v, evalLinkBudi);
+    assert.equal(ws.K3.l.Target, evalLinkBudi);
+    assert.equal(ws.L3.v, skpLinkBudi);
+    assert.equal(ws.L3.l.Target, skpLinkBudi);
+    assert.equal(ws.I4.v, "Sudah Dinilai");
+    assert.equal(ws.J4.v, "Tidak Direkomendasikan");
+    assert.equal(ws["!autofilter"].ref, "A1:L4");
 
     const tsv = buildKontrakReviewTsvText(exported);
-    assert.match(tsv, /Nama Lengkap\tNIP\/NPPU\/NUPK\tUnit Kerja Es\. II[\s\S]*Evaluasi Atasan Langsung\tSasaran Kinerja Pegawai \(SKP\)/);
-    assert.match(tsv, /Belum Dinilai/);
-    assert.match(tsv, /Sudah Dinilai/);
+    assert.match(tsv, /Status Penilaian\tHasil Penilaian\tEvaluasi Atasan Langsung\tSasaran Kinerja Pegawai \(SKP\)/);
+    assert.match(tsv, /Direkomendasikan/);
+    assert.match(tsv, /Tidak Direkomendasikan/);
     assert.ok(tsv.includes(evalLinkBudi));
     assert.ok(tsv.includes(skpLinkBudi));
   });
