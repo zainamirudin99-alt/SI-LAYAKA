@@ -646,6 +646,9 @@ describe("Nota Dinas & Generate Evaluasi Kinerja Kolektif (Dosen + Tenaga Kepend
     const gasDocGen = fs.readFileSync(path.join(REPO_ROOT, "DocumentGenerator.gs v2.txt"), "utf8");
     assert.match(gasDocGen, /function mergeEvaluasiKolektifGDocs\(/);
     assert.match(gasDocGen, /setLinkUrl\(/);
+    assert.match(gasDocGen, /https:\/\/www\.googleapis\.com\/upload\/drive\/v3\/files\?uploadType=multipart/);
+    assert.match(gasDocGen, /body\.appendTable\(matrix\)/);
+    assert.match(gasDocGen, /application\/vnd\.google-apps\.document/);
 
     const clientJs = fs.readFileSync(path.join(REPO_ROOT, "public", "si-layaka-client.js"), "utf8");
     assert.match(clientJs, /function salinLinkBulkEvalGDocs\(/);
