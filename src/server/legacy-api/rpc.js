@@ -308,6 +308,10 @@ function getRejectedInitialAttachments(usulan) {
   return rejected;
 }
 
+function normalizeGasWebAppUrl(rawUrl) {
+  return String(rawUrl || '').trim().replace(/^["']+|["']+$/g, '').trim();
+}
+
 async function parseGasResponse(response, contextName = 'GAS') {
   if (!response) {
     return { success: false, message: `Respon dari ${contextName} tidak ditemukan.` };
@@ -336,7 +340,13 @@ async function parseGasResponse(response, contextName = 'GAS') {
     } else if (text.includes('Service invoked too many times') || text.includes('Rate Limit')) {
       msg = 'Batas kuota Google Apps Script terlampaui. Silakan coba sesaat lagi.';
     } else if (text.startsWith('<!DOCTYPE') || text.startsWith('<html') || text.includes('<body')) {
-      msg = `Server Google Apps Script mengembalikan halaman HTML (HTTP ${response.status}).`;
+      if (response.status === 404) {
+        msg = 'Server Google Apps Script mengembalikan halaman HTML (HTTP 404) — URL deployment GOOGLE_SCRIPT_URL tidak ditemukan atau sudah diarsipkan. Di Apps Script gunakan "Manage deployments > Edit > New version > Deploy" (Who has access: Anyone) atau perbarui GOOGLE_SCRIPT_URL di Vercel dengan URL Web App (/exec) aktif.';
+      } else if (response.status === 401 || response.status === 403) {
+        msg = `Server Google Apps Script mengembalikan halaman HTML (HTTP ${response.status}) — akses Web App ditolak. Pastikan di Apps Script "Who has access" diset ke "Anyone" dan skrip sudah diotorisasi.`;
+      } else {
+        msg = `Server Google Apps Script mengembalikan halaman HTML (HTTP ${response.status}).`;
+      }
     }
     return {
       success: false,
@@ -18331,7 +18341,7 @@ const methods = {
       }
 
       // Prioritas 2: Google Apps Script mergeEvaluasiKolektifGDocs
-      const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+      const gasUrl = normalizeGasWebAppUrl(process.env.GOOGLE_SCRIPT_URL);
       if (!gdocsUrl) {
         if (gasUrl) {
           let timeoutId;
@@ -18394,7 +18404,9 @@ const methods = {
         const detail = gdocsDiagnostics.length
           ? gdocsDiagnostics.join(' | ')
           : 'Akun Google Drive belum terhubung pada sesi Admin ini.';
-        fallbackNote = `Belum dapat membuat file Google Docs asli otomatis (${detail}). Hubungkan akun Google Drive (1x login) agar langsung tersimpan sebagai Google Docs, atau unduh arsip .DOCX di bawah.`;
+        fallbackNote = hasGoogleOAuthCredentials
+          ? `Belum dapat membuat file Google Docs asli otomatis (${detail}). Hubungkan akun Google Drive (1x login) agar langsung tersimpan sebagai Google Docs, atau unduh arsip .DOCX di bawah.`
+          : `Belum dapat membuat file Google Docs asli otomatis (${detail}). Periksa deployment Google Apps Script (GOOGLE_SCRIPT_URL), atau unduh arsip .DOCX di bawah.`;
       }
     }
 
@@ -18637,7 +18649,7 @@ const methods = {
     }
 
     // Prioritas 2: Google Apps Script native (templateFileId sudah diekstrak ke Drive ID murni + flag polishNotaDinas)
-    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    const gasUrl = normalizeGasWebAppUrl(process.env.GOOGLE_SCRIPT_URL);
     let gasFailReason = '';
     if (gasUrl) {
       const shortId = uuidv4();
@@ -19077,7 +19089,7 @@ const methods = {
     }
 
     // 3. Google Apps Script native SpreadsheetApp.create (exportKontrakReviewToGoogleSpreadsheet_GAS)
-    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    const gasUrl = normalizeGasWebAppUrl(process.env.GOOGLE_SCRIPT_URL);
     if (!isNativeGoogleSheet && gasUrl) {
       let timeoutId;
       try {
@@ -23913,6 +23925,8 @@ module.exports._internals = {
   buildNotaDinasReviewDataContext,
   polishNotaDinasDocxBuffer,
   normalizeNativeGoogleDocUrl,
+  normalizeGasWebAppUrl,
+  parseGasResponse,
   resolveNotaDinasTemplateKind,
   createNativeGoogleDocFromDocxBuffer,
   formatKontrakExportDateWib,

@@ -1197,8 +1197,9 @@ function polishNotaDinasGoogleDoc_(doc) {
 /**
  * Buat Google Docs asli Rekapitulasi Evaluasi Kinerja & SKP Kolektif beserta
  * tautan aktif (clickable link) ke file hasil Evaluasi Kinerja dan file SKP di kolom Rekomendasi.
- * Dioptimalkan untuk ratusan pegawai (205+): konversi HTML -> Google Docs via Drive API v3 multipart
- * (~1-3 detik, bebas timeout 42s & bebas warna teks bocor antar baris), dengan fallback batch appendTable.
+ * Dioptimalkan untuk ratusan pegawai (206+): konversi HTML -> Google Docs via Advanced Drive Service
+ * (Drive.Files.create v3 / Drive.Files.insert v2 — tanpa UrlFetchApp / tanpa scope OAuth tambahan,
+ * ~1-2 detik, bebas timeout 42s & bebas warna teks bocor antar baris), dengan fallback batch appendTable.
  * Dipanggil oleh Vercel RPC generateEvaluasiKolektif (format='gdocs').
  */
 function mergeEvaluasiKolektifGDocs(title, items) {
@@ -1247,80 +1248,86 @@ function mergeEvaluasiKolektifGDocs(title, items) {
       };
     };
 
-    // Jalur 1 (Cepat ~1-3 detik untuk 205+ pegawai): konversi 1 dokumen HTML ke native Google Docs via Drive v3 multipart
+    // Jalur 1 (Cepat ~1-2 detik untuk 206+ pegawai, nol scope OAuth tambahan):
+    // Konversi 1 blob HTML -> Google Docs asli lewat Advanced Drive Service (sama seperti Templatescanner)
     try {
-      const rowsHtml = list.map(function (it, i) {
-        it = it || {};
-        const jenisLabel = String(it.jenis_peg || 'Tenaga Kependidikan');
-        const isDosen = /^dosen$/i.test(jenisLabel);
-        const skorText = it.has_score_data === false ? 'Evaluasi Standar' : ((Number(it.total_skor) || 0) + ' / 21');
-        const isLolos = typeof it.is_lolos === 'boolean' ? it.is_lolos : !/tidak/i.test(String(it.rekomendasi || ''));
-        const rekText = String(it.rekomendasi || '-');
-        const evalUrl = String(it.doc_url || it.evaluasi_doc_url || '').trim();
-        const skpUrl = String(it.skp_url || it.skp_file_url || '').trim();
-        const evalHtml = isHttpUrl(evalUrl)
-          ? '<a href="' + escHtml(evalUrl) + '" style="color:#1D4ED8;text-decoration:underline;">Buka File Evaluasi</a>'
-          : '<span style="color:#64748B;">Belum ada tautan</span>';
-        const skpHtml = isHttpUrl(skpUrl)
-          ? '<a href="' + escHtml(skpUrl) + '" style="color:#1D4ED8;text-decoration:underline;">Buka File SKP</a>'
-          : '<span style="color:#64748B;">' + (it.has_skp ? 'Terisi (belum ada tautan)' : 'Belum ada file') + '</span>';
+      if (typeof Drive !== 'undefined' && Drive.Files) {
+        const rowsHtml = list.map(function (it, i) {
+          it = it || {};
+          const jenisLabel = String(it.jenis_peg || 'Tenaga Kependidikan');
+          const isDosen = /^dosen$/i.test(jenisLabel);
+          const skorText = it.has_score_data === false ? 'Evaluasi Standar' : ((Number(it.total_skor) || 0) + ' / 21');
+          const isLolos = typeof it.is_lolos === 'boolean' ? it.is_lolos : !/tidak/i.test(String(it.rekomendasi || ''));
+          const rekText = String(it.rekomendasi || '-');
+          const evalUrl = String(it.doc_url || it.evaluasi_doc_url || '').trim();
+          const skpUrl = String(it.skp_url || it.skp_file_url || '').trim();
+          const evalHtml = isHttpUrl(evalUrl)
+            ? '<a href="' + escHtml(evalUrl) + '" style="color:#1D4ED8;text-decoration:underline;">Buka File Evaluasi</a>'
+            : '<span style="color:#64748B;">Belum ada tautan</span>';
+          const skpHtml = isHttpUrl(skpUrl)
+            ? '<a href="' + escHtml(skpUrl) + '" style="color:#1D4ED8;text-decoration:underline;">Buka File SKP</a>'
+            : '<span style="color:#64748B;">' + (it.has_skp ? 'Terisi (belum ada tautan)' : 'Belum ada file') + '</span>';
 
-        return '<tr>' +
-          '<td style="border:1px solid #94A3B8;padding:4px 4px;text-align:center;vertical-align:middle;font-size:9pt;color:#0F172A;font-weight:normal;">' + (i + 1) + '</td>' +
-          '<td style="border:1px solid #94A3B8;padding:4px 5px;text-align:left;vertical-align:middle;"><span style="font-size:9.5pt;font-weight:bold;color:#0F172A;">' + escHtml(it.nama || '-') + '</span><br><span style="font-size:8pt;color:#475569;font-weight:normal;">NIP/NUPK: ' + escHtml(it.nip || '-') + '</span></td>' +
-          '<td style="border:1px solid #94A3B8;padding:4px 4px;text-align:center;vertical-align:middle;font-size:9pt;font-weight:bold;color:' + (isDosen ? '#4338CA' : '#0F766E') + ';">' + escHtml(jenisLabel) + '</td>' +
-          '<td style="border:1px solid #94A3B8;padding:4px 5px;text-align:left;vertical-align:middle;font-size:9pt;color:#0F172A;font-weight:normal;">' + escHtml(it.unit || '-') + '</td>' +
-          '<td style="border:1px solid #94A3B8;padding:4px 4px;text-align:center;vertical-align:middle;font-size:9.5pt;font-weight:bold;color:#1E40AF;">' + escHtml(skorText) + '</td>' +
-          '<td style="border:1px solid #94A3B8;padding:4px 5px;text-align:left;vertical-align:middle;font-size:8.5pt;"><span style="font-weight:bold;color:' + (isLolos ? '#15803D' : '#B91C1C') + ';">' + escHtml(rekText) + '</span><br><span style="font-size:8pt;color:#334155;font-weight:normal;">Evaluasi: ' + evalHtml + '</span><br><span style="font-size:8pt;color:#334155;font-weight:normal;">SKP: ' + skpHtml + '</span></td>' +
-        '</tr>';
-      }).join('');
+          return '<tr>' +
+            '<td style="border:1px solid #94A3B8;padding:4px 4px;text-align:center;vertical-align:middle;font-size:9pt;color:#0F172A;font-weight:normal;">' + (i + 1) + '</td>' +
+            '<td style="border:1px solid #94A3B8;padding:4px 5px;text-align:left;vertical-align:middle;"><span style="font-size:9.5pt;font-weight:bold;color:#0F172A;">' + escHtml(it.nama || '-') + '</span><br><span style="font-size:8pt;color:#475569;font-weight:normal;">NIP/NUPK: ' + escHtml(it.nip || '-') + '</span></td>' +
+            '<td style="border:1px solid #94A3B8;padding:4px 4px;text-align:center;vertical-align:middle;font-size:9pt;font-weight:bold;color:' + (isDosen ? '#4338CA' : '#0F766E') + ';">' + escHtml(jenisLabel) + '</td>' +
+            '<td style="border:1px solid #94A3B8;padding:4px 5px;text-align:left;vertical-align:middle;font-size:9pt;color:#0F172A;font-weight:normal;">' + escHtml(it.unit || '-') + '</td>' +
+            '<td style="border:1px solid #94A3B8;padding:4px 4px;text-align:center;vertical-align:middle;font-size:9.5pt;font-weight:bold;color:#1E40AF;">' + escHtml(skorText) + '</td>' +
+            '<td style="border:1px solid #94A3B8;padding:4px 5px;text-align:left;vertical-align:middle;font-size:8.5pt;"><span style="font-weight:bold;color:' + (isLolos ? '#15803D' : '#B91C1C') + ';">' + escHtml(rekText) + '</span><br><span style="font-size:8pt;color:#334155;font-weight:normal;">Evaluasi: ' + evalHtml + '</span><br><span style="font-size:8pt;color:#334155;font-weight:normal;">SKP: ' + skpHtml + '</span></td>' +
+          '</tr>';
+        }).join('');
 
-      const htmlDoc = '<!DOCTYPE html><html><head><meta charset="utf-8"><style>' +
-        'body{font-family:"Times New Roman",serif;color:#0F172A;font-size:9pt;margin:0;}' +
-        'table{border-collapse:collapse;width:100%;table-layout:fixed;}' +
-        'th{background:#E2E8F0;border:1px solid #94A3B8;padding:5px 4px;font-size:9pt;font-weight:bold;text-align:center;vertical-align:middle;color:#0F172A;}' +
-        '</style></head><body>' +
-        '<p style="text-align:center;font-size:13pt;font-weight:bold;margin:0 0 2pt 0;">REKAPITULASI EVALUASI KINERJA &amp; SKP KOLEKTIF PEGAWAI KONTRAK</p>' +
-        '<p style="text-align:center;font-size:11pt;font-weight:bold;color:#1D4ED8;margin:0 0 3pt 0;">' + escHtml(title || 'UNIVERSITAS DIPONEGORO') + '</p>' +
-        '<p style="text-align:center;font-size:9.5pt;color:#475569;margin:0 0 10pt 0;">Total: ' + list.length + ' Orang (Dosen: ' + dosenCount + ' &bull; Tenaga Kependidikan: ' + tendikCount + ') &bull; SKP Terisi: ' + skpCount + '</p>' +
-        '<table>' +
-          '<colgroup><col style="width:5.5%;"><col style="width:24%;"><col style="width:14%;"><col style="width:20%;"><col style="width:10%;"><col style="width:26.5%;"></colgroup>' +
-          '<thead><tr><th>NO</th><th>NAMA &amp; NIP/NUPK</th><th>JENIS PEGAWAI</th><th>UNIT KERJA</th><th>SKOR</th><th>REKOMENDASI &amp; SKP</th></tr></thead>' +
-          '<tbody>' + rowsHtml + '</tbody>' +
-        '</table>' +
-        '</body></html>';
+        const thStyle = 'background-color:#E2E8F0;border:1px solid #94A3B8;padding:5px 4px;font-size:9pt;font-weight:bold;text-align:center;vertical-align:middle;color:#0F172A;';
+        const htmlDoc = '<!DOCTYPE html><html><head><meta charset="utf-8"><style>' +
+          '@page{size:A4 portrait;margin:1.4cm;}' +
+          'body{font-family:"Times New Roman",serif;color:#0F172A;font-size:9pt;margin:0;}' +
+          'table{border-collapse:collapse;width:100%;table-layout:fixed;}' +
+          'th{' + thStyle + '}' +
+          '</style></head><body>' +
+          '<p style="text-align:center;font-size:13pt;font-weight:bold;margin:0 0 2pt 0;">REKAPITULASI EVALUASI KINERJA &amp; SKP KOLEKTIF PEGAWAI KONTRAK</p>' +
+          '<p style="text-align:center;font-size:11pt;font-weight:bold;color:#1D4ED8;margin:0 0 3pt 0;">' + escHtml(title || 'UNIVERSITAS DIPONEGORO') + '</p>' +
+          '<p style="text-align:center;font-size:9.5pt;color:#475569;margin:0 0 10pt 0;">Total: ' + list.length + ' Orang (Dosen: ' + dosenCount + ' &bull; Tenaga Kependidikan: ' + tendikCount + ') &bull; SKP Terisi: ' + skpCount + '</p>' +
+          '<table>' +
+            '<colgroup><col style="width:5.5%;"><col style="width:24%;"><col style="width:14%;"><col style="width:20%;"><col style="width:10%;"><col style="width:26.5%;"></colgroup>' +
+            '<thead><tr>' +
+              '<th style="' + thStyle + '">NO</th>' +
+              '<th style="' + thStyle + '">NAMA &amp; NIP/NUPK</th>' +
+              '<th style="' + thStyle + '">JENIS PEGAWAI</th>' +
+              '<th style="' + thStyle + '">UNIT KERJA</th>' +
+              '<th style="' + thStyle + '">SKOR</th>' +
+              '<th style="' + thStyle + '">REKOMENDASI &amp; SKP</th>' +
+            '</tr></thead>' +
+            '<tbody>' + rowsHtml + '</tbody>' +
+          '</table>' +
+          '</body></html>';
 
-      const boundary = 'silayaka_bulk_gdoc_' + Date.now();
-      const metadata = { name: safeTitle, mimeType: 'application/vnd.google-apps.document' };
-      const multipartBody =
-        '--' + boundary + '\r\n' +
-        'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
-        JSON.stringify(metadata) + '\r\n' +
-        '--' + boundary + '\r\n' +
-        'Content-Type: text/html; charset=UTF-8\r\n\r\n' +
-        htmlDoc + '\r\n' +
-        '--' + boundary + '--';
-
-      const resp = UrlFetchApp.fetch(
-        'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,mimeType',
-        {
-          method: 'post',
-          contentType: 'multipart/related; boundary=' + boundary,
-          payload: Utilities.newBlob(multipartBody, 'multipart/related; boundary=' + boundary).getBytes(),
-          headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
-          muteHttpExceptions: true
+        const gdocMime = (typeof MimeType !== 'undefined' && MimeType.GOOGLE_DOCS)
+          ? MimeType.GOOGLE_DOCS
+          : 'application/vnd.google-apps.document';
+        const htmlBlob = Utilities.newBlob(htmlDoc, 'text/html', safeTitle + '.html');
+        let created = null;
+        if (typeof Drive.Files.create === 'function') {
+          // Drive API v3 (sesuai appsscript.json & Templatescanner v1.txt)
+          created = Drive.Files.create(
+            { name: safeTitle, mimeType: gdocMime },
+            htmlBlob,
+            { fields: 'id' }
+          );
+        } else if (typeof Drive.Files.insert === 'function') {
+          // Kompatibilitas Drive API v2
+          created = Drive.Files.insert(
+            { title: safeTitle, mimeType: gdocMime },
+            htmlBlob,
+            { convert: true }
+          );
         }
-      );
-      if (resp.getResponseCode() >= 200 && resp.getResponseCode() < 300) {
-        const created = JSON.parse(resp.getContentText() || '{}');
-        if (created && created.id && created.mimeType === 'application/vnd.google-apps.document') {
+        if (created && created.id) {
           return finalizeDriveFile_(created.id);
         }
-      } else {
-        Logger.log('mergeEvaluasiKolektifGDocs Drive convert HTTP ' + resp.getResponseCode() + ': ' + String(resp.getContentText() || '').slice(0, 200));
       }
     } catch (fastErr) {
-      Logger.log('mergeEvaluasiKolektifGDocs fast HTML convert fallback: ' + fastErr.message);
+      Logger.log('mergeEvaluasiKolektifGDocs fast Drive HTML convert fallback: ' + fastErr.message);
     }
 
     // Jalur 2 (Fallback batch): bangun seluruh matriks tabel dalam 1 panggilan body.appendTable(matrix)
@@ -1372,6 +1379,14 @@ function mergeEvaluasiKolektifGDocs(title, items) {
     const table = body.appendTable(matrix);
     table.setBorderColor('#94A3B8');
     table.setBorderWidth(0.5);
+    try {
+      const baseStyle = {};
+      baseStyle[DocumentApp.Attribute.FONT_FAMILY] = 'Times New Roman';
+      baseStyle[DocumentApp.Attribute.FONT_SIZE] = 9;
+      baseStyle[DocumentApp.Attribute.FOREGROUND_COLOR] = '#0F172A';
+      baseStyle[DocumentApp.Attribute.BOLD] = false;
+      table.setAttributes(baseStyle);
+    } catch (_) {}
     const colWidthsPt = [28, 120, 68, 98, 48, 134];
     for (let c = 0; c < colWidthsPt.length; c++) {
       try { table.setColumnWidth(c, colWidthsPt[c]); } catch (_) {}

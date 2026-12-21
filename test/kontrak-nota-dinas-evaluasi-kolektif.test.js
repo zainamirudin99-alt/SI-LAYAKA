@@ -644,15 +644,102 @@ describe("Nota Dinas & Generate Evaluasi Kinerja Kolektif (Dosen + Tenaga Kepend
     assert.match(evalSrc, /needsGoogleConnection:\s*reqFormat === 'gdocs' && !isNativeGoogleDoc/);
 
     const gasDocGen = fs.readFileSync(path.join(REPO_ROOT, "DocumentGenerator.gs v2.txt"), "utf8");
-    assert.match(gasDocGen, /function mergeEvaluasiKolektifGDocs\(/);
-    assert.match(gasDocGen, /setLinkUrl\(/);
-    assert.match(gasDocGen, /https:\/\/www\.googleapis\.com\/upload\/drive\/v3\/files\?uploadType=multipart/);
-    assert.match(gasDocGen, /body\.appendTable\(matrix\)/);
-    assert.match(gasDocGen, /application\/vnd\.google-apps\.document/);
+    const bulkFnStart = gasDocGen.indexOf("function mergeEvaluasiKolektifGDocs(");
+    assert.ok(bulkFnStart !== -1, "mergeEvaluasiKolektifGDocs wajib ada di DocumentGenerator.gs v2.txt");
+    const bulkFnSrc = gasDocGen.slice(bulkFnStart);
+    assert.match(bulkFnSrc, /Drive\.Files\.create\(/);
+    assert.match(bulkFnSrc, /Drive\.Files\.insert\(/);
+    assert.match(bulkFnSrc, /body\.appendTable\(matrix\)/);
+    assert.match(bulkFnSrc, /setLinkUrl\(/);
+    assert.match(bulkFnSrc, /application\/vnd\.google-apps\.document/);
+    assert.ok(!/UrlFetchApp/.test(bulkFnSrc), "mergeEvaluasiKolektifGDocs tidak boleh menambah scope UrlFetchApp");
+    assert.ok(!/ScriptApp\.getOAuthToken/.test(bulkFnSrc), "mergeEvaluasiKolektifGDocs tidak boleh bergantung pada ScriptApp.getOAuthToken");
+
+    // Eksekusi nyata mergeEvaluasiKolektifGDocs di sandbox VM dengan mock Drive v3 untuk 210 pegawai
+    const vm = require("vm");
+    let capturedResource = null;
+    let capturedHtml = "";
+    const sandbox = {
+      CONFIG: { FOLDER_KONTRAK_ROOT: "" },
+      MimeType: { GOOGLE_DOCS: "application/vnd.google-apps.document" },
+      sanitizeFileName_: (s) => String(s).replace(/[^\w\s-]/g, "_"),
+      pindahFileKeFolder_: () => {},
+      Logger: { log: () => {} },
+      Utilities: {
+        newBlob: (data, contentType, name) => ({ data, contentType, name }),
+        formatDate: () => "2026"
+      },
+      Drive: {
+        Files: {
+          create: (resource, blob) => {
+            capturedResource = resource;
+            capturedHtml = String(blob && blob.data || "");
+            return { id: "1MockBulkEvalGdocId123456" };
+          }
+        }
+      },
+      DriveApp: {
+        Access: { ANYONE_WITH_LINK: "ANYONE_WITH_LINK" },
+        Permission: { VIEW: "VIEW" },
+        getFileById: () => ({ setSharing: () => {} })
+      }
+    };
+    vm.runInNewContext(bulkFnSrc, sandbox);
+    const sample210 = Array.from({ length: 210 }, (_, idx) => ({
+      nama: `Pegawai Uji ${idx + 1}`,
+      nip: `19900101202601${String(idx + 1).padStart(4, "0")}`,
+      jenis_peg: idx < 42 ? "Dosen" : "Tenaga Kependidikan",
+      unit: idx < 42 ? "Fakultas Kedokteran" : "DOSDM",
+      total_skor: 20,
+      has_score_data: true,
+      is_lolos: true,
+      rekomendasi: "Direkomendasikan Pembaruan Kontrak s.d 31 Desember 2027",
+      doc_url: `https://docs.google.com/document/d/eval${idx}/edit`,
+      skp_url: `https://drive.google.com/file/d/skp${idx}/view`,
+      has_skp: true
+    }));
+    const gasOut = sandbox.mergeEvaluasiKolektifGDocs("Evaluasi Kinerja & SKP Kolektif Tahun 2026 - Semua Unit Kerja", sample210);
+    assert.strictEqual(gasOut.success, true);
+    assert.strictEqual(gasOut.gdocsUrl, "https://docs.google.com/document/d/1MockBulkEvalGdocId123456/edit");
+    assert.strictEqual(capturedResource.mimeType, "application/vnd.google-apps.document");
+    assert.ok(capturedHtml.includes("Buka File Evaluasi"));
+    assert.ok(capturedHtml.includes("Buka File SKP"));
+    assert.ok(capturedHtml.includes("https://docs.google.com/document/d/eval0/edit"));
+    assert.ok(capturedHtml.includes("https://drive.google.com/file/d/skp209/view"));
+    assert.ok(capturedHtml.includes("Total: 210 Orang (Dosen: 42"));
 
     const clientJs = fs.readFileSync(path.join(REPO_ROOT, "public", "si-layaka-client.js"), "utf8");
     assert.match(clientJs, /function salinLinkBulkEvalGDocs\(/);
     assert.match(clientJs, /function connectGoogleForBulkEvaluasi\(/);
+  });
+
+  it("normalizeGasWebAppUrl & parseGasResponse menangani spasi/kutip URL dan memberi panduan jelas saat GAS mengembalikan HTML HTTP 404/403", async () => {
+    const { normalizeGasWebAppUrl, parseGasResponse } = rpcHandler._internals;
+    assert.strictEqual(
+      normalizeGasWebAppUrl('  "https://script.google.com/macros/s/AKfycbTest/exec" \n'),
+      "https://script.google.com/macros/s/AKfycbTest/exec"
+    );
+
+    const mock404 = {
+      status: 404,
+      text: async () => "<!DOCTYPE html><html><body>Page Not Found</body></html>"
+    };
+    const res404 = await parseGasResponse(mock404, "generateEvaluasiKolektif-GAS");
+    assert.strictEqual(res404.success, false);
+    assert.strictEqual(res404.statusCode, 404);
+    assert.match(res404.message, /HTTP 404/);
+    assert.match(res404.message, /GOOGLE_SCRIPT_URL/);
+    assert.match(res404.message, /Manage deployments/);
+
+    const mock403 = {
+      status: 403,
+      text: async () => "<html><body>Forbidden</body></html>"
+    };
+    const res403 = await parseGasResponse(mock403, "generateEvaluasiKolektif-GAS");
+    assert.strictEqual(res403.success, false);
+    assert.strictEqual(res403.statusCode, 403);
+    assert.match(res403.message, /HTTP 403/);
+    assert.match(res403.message, /Anyone/);
   });
 
   it("sortEvaluasiKolektifItems mengurutkan Unit Kerja Es. II (A-Z, kosong/'-' di akhir), lalu Dosen sebelum Tendik, dan generateEvaluasiKolektif memprioritaskan nama_lengkap dari data_utama", () => {
