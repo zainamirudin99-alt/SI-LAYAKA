@@ -776,4 +776,210 @@ describe("Nota Dinas & Generate Evaluasi Kinerja Kolektif (Dosen + Tenaga Kepend
     assert.match(evalSrc, /const pegUnit = empData\.unit_es_ii \|\|/);
     assert.match(evalSrc, /sortEvaluasiKolektifItems\(items\)/);
   });
+
+  it("Evaluasi Kolektif menyambungkan filter Review Unit (Jenis Pegawai, Status Kepegawaian, Umur) dan menambahkan kolom terakhir USIA format x tahun y bulan z hari di DOCX & GDocs", () => {
+    const {
+      hitungUmurDetail,
+      formatUmurEvaluasiKolektif,
+      normalizeEvaluasiKolektifFilters,
+      matchesEvaluasiKolektifFilters,
+      buildEvaluasiKolektifFilterSummary,
+      generateEvaluasiKolektifDocxBuffer
+    } = rpcHandler._internals;
+
+    const refDate = new Date("2026-12-21T07:00:00Z");
+
+    // 1. Format USIA tepat "x tahun y bulan z hari" tanpa koma, tidak mengubah hitungUmurDetail().label
+    assert.strictEqual(formatUmurEvaluasiKolektif("1991-03-07", refDate), "35 tahun 9 bulan 14 hari");
+    assert.strictEqual(hitungUmurDetail("1991-03-07", refDate).label, "35 tahun, 9 bulan, 14 hari");
+    assert.strictEqual(formatUmurEvaluasiKolektif("", refDate), "-");
+    assert.strictEqual(formatUmurEvaluasiKolektif("bukan-tanggal", refDate), "-");
+
+    // 2. Normalisasi & matching filter (Jenis Pegawai, Status Kepegawaian, Umur)
+    const normalized = normalizeEvaluasiKolektifFilters({
+      jenisPegawai: "Dosen",
+      statusKepegawaian: "Kontrak Penuh Waktu",
+      umur: "dibawah_57"
+    });
+    assert.deepStrictEqual(normalized, {
+      jenisPegawai: "Dosen",
+      statusKepegawaian: "Kontrak Penuh Waktu",
+      umur: "dibawah_57"
+    });
+    assert.strictEqual(
+      buildEvaluasiKolektifFilterSummary(normalized),
+      "Jenis: Dosen • Status: Kontrak Penuh Waktu • Umur: Di bawah 57 Tahun"
+    );
+    assert.strictEqual(buildEvaluasiKolektifFilterSummary({}), "");
+
+    const uDosenMuda = { layanan: "Kontrak Dosen", sub_menu: "Kontrak Penuh Waktu" };
+    const metaDosenMuda = { jenis_peg: "Dosen", status_kepegawaian: "Kontrak Penuh Waktu", tgl_lhr: "1991-03-07" };
+    const uTendikSenior = { layanan: "Kontrak Tendik", sub_menu: "Tenaga Kontrak Penghargaan" };
+    const metaTendikSenior = { jenis_peg: "Tenaga Kependidikan", status_kepegawaian: "Tenaga Kontrak Penghargaan", tgl_lhr: "" };
+    const uDosenSenior = { layanan: "Kontrak Dosen", sub_menu: "Kontrak Penuh Waktu" };
+    const metaDosenSenior = { jenis_peg: "Dosen", status_kepegawaian: "Kontrak Penuh Waktu", tgl_lhr: "1960-01-10" };
+
+    assert.strictEqual(matchesEvaluasiKolektifFilters(uDosenMuda, metaDosenMuda, normalized, refDate), true);
+    assert.strictEqual(matchesEvaluasiKolektifFilters(uDosenSenior, metaDosenSenior, normalized, refDate), false);
+    assert.strictEqual(matchesEvaluasiKolektifFilters(uTendikSenior, metaTendikSenior, { umur: "diatas_57" }, refDate), true);
+    assert.strictEqual(matchesEvaluasiKolektifFilters(uTendikSenior, metaTendikSenior, { umur: "dibawah_57" }, refDate), false);
+    assert.strictEqual(matchesEvaluasiKolektifFilters(uDosenSenior, metaDosenSenior, {}, refDate), true);
+
+    // 3. Verifikasi DOCX menyertakan 7 kolom dengan kolom terakhir USIA & ringkasan filter
+    const buf = generateEvaluasiKolektifDocxBuffer(
+      [
+        {
+          nama: "Rukma Kawentar, S.Hum.",
+          nip: "199101310225030019",
+          jenis_peg: "Tenaga Kependidikan",
+          unit: "Badan Pengelola Kampus di Luar Kampus Utama",
+          usia: "35 tahun 10 bulan 20 hari",
+          total_skor: 19,
+          is_lolos: true,
+          rekomendasi: "Direkomendasikan Pembaruan Kontrak s.d 31 Desember 2027",
+          evaluasi_doc_url: "https://docs.google.com/document/d/1EvalRukma123456/edit",
+          skp_file_url: "https://drive.google.com/file/d/1SkpRukma123456/view",
+          has_skp: true,
+          skp: { has_skp: true }
+        }
+      ],
+      "2026",
+      "Semua Unit Kerja",
+      "Umur: Di bawah 57 Tahun"
+    );
+    const docXml = new PizZip(buf).file("word/document.xml").asText();
+    assertXmlWellFormed(docXml, "EvaluasiKolektif7Kolom:word/document.xml");
+    assert.ok(docXml.includes("<w:t>USIA</w:t>"), "Header kolom ke-7 USIA wajib ada di DOCX");
+    assert.ok(docXml.indexOf("REKOMENDASI &amp; SKP") < docXml.indexOf("<w:t>USIA</w:t>"), "Kolom USIA wajib berada di posisi paling terakhir");
+    assert.ok(docXml.includes("35 tahun 10 bulan 20 hari"), "Nilai usia format x tahun y bulan z hari wajib tampil di DOCX");
+    assert.ok(docXml.includes("Filter: Umur: Di bawah 57 Tahun"), "Subjudul DOCX wajib memuat filter aktif");
+
+    // 4. Verifikasi GAS mergeEvaluasiKolektifGDocs (Jalur 1 HTML Drive v3 & Jalur 2 fallback tabel) memuat 7 kolom berakhir USIA
+    const vm = require("vm");
+    const gasDocGen = fs.readFileSync(path.join(REPO_ROOT, "DocumentGenerator.gs v2.txt"), "utf8");
+    const bulkFnSrc = gasDocGen.slice(gasDocGen.indexOf("function mergeEvaluasiKolektifGDocs("));
+
+    let capturedHtml = "";
+    const sandboxV3 = {
+      CONFIG: { FOLDER_KONTRAK_ROOT: "" },
+      MimeType: { GOOGLE_DOCS: "application/vnd.google-apps.document" },
+      sanitizeFileName_: (s) => String(s),
+      pindahFileKeFolder_: () => {},
+      Logger: { log: () => {} },
+      Utilities: {
+        newBlob: (data, contentType, name) => ({ data, contentType, name }),
+        formatDate: () => "2026"
+      },
+      Drive: {
+        Files: {
+          create: (_res, blob) => {
+            capturedHtml = String(blob && blob.data || "");
+            return { id: "1MockBulkUsiaGdoc12345" };
+          }
+        }
+      },
+      DriveApp: {
+        Access: { ANYONE_WITH_LINK: "ANYONE_WITH_LINK" },
+        Permission: { VIEW: "VIEW" },
+        getFileById: () => ({ setSharing: () => {} })
+      }
+    };
+    vm.runInNewContext(bulkFnSrc, sandboxV3);
+    const outV3 = sandboxV3.mergeEvaluasiKolektifGDocs("Evaluasi Kinerja & SKP Kolektif Tahun 2026 - Semua Unit Kerja (Umur: Di bawah 57 Tahun)", [
+      {
+        nama: "Rukma Kawentar, S.Hum.",
+        nip: "199101310225030019",
+        jenis_peg: "Tenaga Kependidikan",
+        unit: "Badan Pengelola Kampus di Luar Kampus Utama",
+        usia: "35 tahun 10 bulan 20 hari",
+        total_skor: 19,
+        has_score_data: true,
+        is_lolos: true,
+        rekomendasi: "Direkomendasikan Pembaruan Kontrak s.d 31 Desember 2027",
+        doc_url: "https://docs.google.com/document/d/1EvalRukma123456/edit",
+        skp_url: "https://drive.google.com/file/d/1SkpRukma123456/view",
+        has_skp: true
+      }
+    ]);
+    assert.strictEqual(outV3.success, true);
+    const thMatches = capturedHtml.match(/<th\b[^>]*>[\s\S]*?<\/th>/gi) || [];
+    assert.strictEqual(thMatches.length, 7, "Tabel GDocs wajib memiliki 7 kolom header");
+    assert.match(thMatches[6], />USIA<\/th>/, "Kolom terakhir tabel GDocs wajib USIA");
+    assert.ok(capturedHtml.includes("35 tahun 10 bulan 20 hari"), "Nilai usia wajib dirender pada HTML GDocs");
+
+    // Jalur 2 fallback (tanpa Drive service)
+    let fallbackMatrix = null;
+    const fakeText = () => ({
+      _t: "Direkomendasikan\nEvaluasi: Buka File Evaluasi\nSKP: Buka File SKP",
+      getText() { return this._t; },
+      setFontFamily() { return this; },
+      setFontSize() { return this; },
+      setBold() { return this; },
+      setForegroundColor() { return this; },
+      setUnderline() { return this; },
+      setLinkUrl() { return this; }
+    });
+    const fakeParagraph = () => ({
+      setAlignment() { return this; },
+      setSpacingAfter() { return this; },
+      editAsText() { return fakeText(); }
+    });
+    const fakeCell = () => ({
+      setBackgroundColor() {},
+      setVerticalAlignment() {},
+      getChild() { return { asParagraph: () => fakeParagraph() }; }
+    });
+    const sandboxFallback = {
+      CONFIG: { FOLDER_KONTRAK_ROOT: "" },
+      sanitizeFileName_: (s) => String(s),
+      pindahFileKeFolder_: () => {},
+      Logger: { log: () => {} },
+      Utilities: { formatDate: () => "2026" },
+      DriveApp: {
+        Access: { ANYONE_WITH_LINK: "ANYONE_WITH_LINK" },
+        Permission: { VIEW: "VIEW" },
+        getFileById: () => ({ setSharing: () => {} })
+      },
+      DocumentApp: {
+        HorizontalAlignment: { CENTER: "CENTER" },
+        VerticalAlignment: { CENTER: "CENTER" },
+        Attribute: { FONT_FAMILY: "FF", FONT_SIZE: "FS", FOREGROUND_COLOR: "FC", BOLD: "B" },
+        create: () => ({
+          getId: () => "1MockFallbackUsiaGdoc99",
+          saveAndClose: () => {},
+          getBody: () => ({
+            setMarginTop() {}, setMarginBottom() {}, setMarginLeft() {}, setMarginRight() {},
+            appendParagraph: () => fakeParagraph(),
+            appendTable: (m) => {
+              fallbackMatrix = m;
+              return {
+                setBorderColor() {}, setBorderWidth() {}, setAttributes() {}, setColumnWidth() {},
+                getRow: () => ({ getCell: () => fakeCell() })
+              };
+            }
+          })
+        })
+      }
+    };
+    vm.runInNewContext(bulkFnSrc, sandboxFallback);
+    const outFb = sandboxFallback.mergeEvaluasiKolektifGDocs("Judul Uji", [
+      { nama: "A", nip: "123", jenis_peg: "Dosen", unit: "FT", usia: "40 tahun 2 bulan 5 hari", total_skor: 20, rekomendasi: "Direkomendasikan" }
+    ]);
+    assert.strictEqual(outFb.success, true);
+    assert.ok(Array.isArray(fallbackMatrix) && fallbackMatrix.length === 2);
+    assert.strictEqual(fallbackMatrix[0].length, 7);
+    assert.strictEqual(fallbackMatrix[0][6], "USIA");
+    assert.strictEqual(fallbackMatrix[1][6], "40 tahun 2 bulan 5 hari");
+
+    // 5. Verifikasi wiring frontend + modal + CSS
+    const modalsHtml = fs.readFileSync(path.join(REPO_ROOT, "src", "generated", "legacy-modals.html"), "utf8");
+    const clientJs = fs.readFileSync(path.join(REPO_ROOT, "public", "si-layaka-client.js"), "utf8");
+    const css = fs.readFileSync(path.join(REPO_ROOT, "src", "styles", "silayaka-legacy.css"), "utf8");
+    assert.match(modalsHtml, /id="bulkEval_activeFiltersStrip"/);
+    assert.match(clientJs, /function readKontrakReviewToolbarFiltersForBulk_\(/);
+    assert.match(clientJs, /rpc\('getRingkasanEvaluasiByTahun', \[SESSION\.token, bulkEvalSelectedTahun, unit, bulkEvalSelectedFilters\]\)/);
+    assert.match(clientJs, /rpc\('generateEvaluasiKolektif', \[SESSION\.token, bulkEvalSelectedTahun, unit, format, bulkEvalSelectedFilters\]\)/);
+    assert.match(css, /\.bulk-eval-filter-strip\s*\{/);
+    assert.match(css, /\.bulk-eval-filter-pill\.is-active\s*\{/);
+  });
 });

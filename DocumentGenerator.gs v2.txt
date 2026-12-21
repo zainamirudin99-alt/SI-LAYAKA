@@ -1263,6 +1263,7 @@ function mergeEvaluasiKolektifGDocs(title, items) {
           const skorText = it.has_score_data === false ? 'Evaluasi Standar' : ((Number(it.total_skor) || 0) + ' / 21');
           const isLolos = typeof it.is_lolos === 'boolean' ? it.is_lolos : !/tidak/i.test(String(it.rekomendasi || ''));
           const rekText = String(it.rekomendasi || '-');
+          const usiaText = String(it.usia || '-').trim() || '-';
           const evalUrl = String(it.doc_url || it.evaluasi_doc_url || '').trim();
           const skpUrl = String(it.skp_url || it.skp_file_url || '').trim();
           const evalHtml = isHttpUrl(evalUrl)
@@ -1273,27 +1274,28 @@ function mergeEvaluasiKolektifGDocs(title, items) {
             : '<span style="color:#64748B;">' + (it.has_skp ? 'Terisi (belum ada tautan)' : 'Belum ada file') + '</span>';
 
           return '<tr>' +
-            '<td style="border:1px solid #94A3B8;padding:4px 4px;text-align:center;vertical-align:middle;font-size:9pt;color:#0F172A;font-weight:normal;">' + (i + 1) + '</td>' +
-            '<td style="border:1px solid #94A3B8;padding:4px 5px;text-align:left;vertical-align:middle;"><span style="font-size:9.5pt;font-weight:bold;color:#0F172A;">' + escHtml(it.nama || '-') + '</span><br><span style="font-size:8pt;color:#475569;font-weight:normal;">NIP/NUPK: ' + escHtml(it.nip || '-') + '</span></td>' +
-            '<td style="border:1px solid #94A3B8;padding:4px 4px;text-align:center;vertical-align:middle;font-size:9pt;font-weight:bold;color:' + (isDosen ? '#4338CA' : '#0F766E') + ';">' + escHtml(jenisLabel) + '</td>' +
-            '<td style="border:1px solid #94A3B8;padding:4px 5px;text-align:left;vertical-align:middle;font-size:9pt;color:#0F172A;font-weight:normal;">' + escHtml(it.unit || '-') + '</td>' +
-            '<td style="border:1px solid #94A3B8;padding:4px 4px;text-align:center;vertical-align:middle;font-size:9.5pt;font-weight:bold;color:#1E40AF;">' + escHtml(skorText) + '</td>' +
-            '<td style="border:1px solid #94A3B8;padding:4px 5px;text-align:left;vertical-align:middle;font-size:8.5pt;"><span style="font-weight:bold;color:' + (isLolos ? '#15803D' : '#B91C1C') + ';">' + escHtml(rekText) + '</span><br><span style="font-size:8pt;color:#334155;font-weight:normal;">Evaluasi: ' + evalHtml + '</span><br><span style="font-size:8pt;color:#334155;font-weight:normal;">SKP: ' + skpHtml + '</span></td>' +
+            '<td style="border:1px solid #94A3B8;padding:4px 3px;text-align:center;vertical-align:middle;font-size:8.5pt;color:#0F172A;font-weight:normal;">' + (i + 1) + '</td>' +
+            '<td style="border:1px solid #94A3B8;padding:4px 4px;text-align:left;vertical-align:middle;"><span style="font-size:9pt;font-weight:bold;color:#0F172A;">' + escHtml(it.nama || '-') + '</span><br><span style="font-size:7.5pt;color:#475569;font-weight:normal;">NIP/NUPK: ' + escHtml(it.nip || '-') + '</span></td>' +
+            '<td style="border:1px solid #94A3B8;padding:4px 3px;text-align:center;vertical-align:middle;font-size:8.5pt;font-weight:bold;color:' + (isDosen ? '#4338CA' : '#0F766E') + ';">' + escHtml(jenisLabel) + '</td>' +
+            '<td style="border:1px solid #94A3B8;padding:4px 4px;text-align:left;vertical-align:middle;font-size:8.5pt;color:#0F172A;font-weight:normal;">' + escHtml(it.unit || '-') + '</td>' +
+            '<td style="border:1px solid #94A3B8;padding:4px 3px;text-align:center;vertical-align:middle;font-size:9pt;font-weight:bold;color:#1E40AF;">' + escHtml(skorText) + '</td>' +
+            '<td style="border:1px solid #94A3B8;padding:4px 5px;text-align:left;vertical-align:middle;font-size:8.5pt;"><span style="font-weight:bold;color:' + (isLolos ? '#15803D' : '#B91C1C') + ';">' + escHtml(rekText) + '</span><br><span style="font-size:7.5pt;color:#334155;font-weight:normal;">Evaluasi: ' + evalHtml + '</span><br><span style="font-size:7.5pt;color:#334155;font-weight:normal;">SKP: ' + skpHtml + '</span></td>' +
+            '<td style="border:1px solid #94A3B8;padding:4px 4px;text-align:center;vertical-align:middle;font-size:8.5pt;color:#0F172A;font-weight:normal;">' + escHtml(usiaText) + '</td>' +
           '</tr>';
         }).join('');
 
-        const thStyle = 'background-color:#E2E8F0;border:1px solid #94A3B8;padding:5px 4px;font-size:9pt;font-weight:bold;text-align:center;vertical-align:middle;color:#0F172A;';
+        const thStyle = 'background-color:#E2E8F0;border:1px solid #94A3B8;padding:5px 3px;font-size:8.5pt;font-weight:bold;text-align:center;vertical-align:middle;color:#0F172A;';
         const htmlDoc = '<!DOCTYPE html><html><head><meta charset="utf-8"><style>' +
-          '@page{size:A4 portrait;margin:1.4cm;}' +
-          'body{font-family:"Times New Roman",serif;color:#0F172A;font-size:9pt;margin:0;}' +
+          '@page{size:A4 portrait;margin:1.1cm;}' +
+          'body{font-family:"Times New Roman",serif;color:#0F172A;font-size:8.5pt;margin:0;}' +
           'table{border-collapse:collapse;width:100%;table-layout:fixed;}' +
           'th{' + thStyle + '}' +
           '</style></head><body>' +
           '<p style="text-align:center;font-size:13pt;font-weight:bold;margin:0 0 2pt 0;">REKAPITULASI EVALUASI KINERJA &amp; SKP KOLEKTIF PEGAWAI KONTRAK</p>' +
-          '<p style="text-align:center;font-size:11pt;font-weight:bold;color:#1D4ED8;margin:0 0 3pt 0;">' + escHtml(title || 'UNIVERSITAS DIPONEGORO') + '</p>' +
-          '<p style="text-align:center;font-size:9.5pt;color:#475569;margin:0 0 10pt 0;">Total: ' + list.length + ' Orang (Dosen: ' + dosenCount + ' &bull; Tenaga Kependidikan: ' + tendikCount + ') &bull; SKP Terisi: ' + skpCount + '</p>' +
+          '<p style="text-align:center;font-size:10.5pt;font-weight:bold;color:#1D4ED8;margin:0 0 3pt 0;">' + escHtml(title || 'UNIVERSITAS DIPONEGORO') + '</p>' +
+          '<p style="text-align:center;font-size:9pt;color:#475569;margin:0 0 10pt 0;">Total: ' + list.length + ' Orang (Dosen: ' + dosenCount + ' &bull; Tenaga Kependidikan: ' + tendikCount + ') &bull; SKP Terisi: ' + skpCount + '</p>' +
           '<table>' +
-            '<colgroup><col style="width:5.5%;"><col style="width:24%;"><col style="width:14%;"><col style="width:20%;"><col style="width:10%;"><col style="width:26.5%;"></colgroup>' +
+            '<colgroup><col style="width:4.5%;"><col style="width:21.5%;"><col style="width:11.5%;"><col style="width:16.0%;"><col style="width:7.5%;"><col style="width:25.5%;"><col style="width:13.5%;"></colgroup>' +
             '<thead><tr>' +
               '<th style="' + thStyle + '">NO</th>' +
               '<th style="' + thStyle + '">NAMA &amp; NIP/NUPK</th>' +
@@ -1301,6 +1303,7 @@ function mergeEvaluasiKolektifGDocs(title, items) {
               '<th style="' + thStyle + '">UNIT KERJA</th>' +
               '<th style="' + thStyle + '">SKOR</th>' +
               '<th style="' + thStyle + '">REKOMENDASI &amp; SKP</th>' +
+              '<th style="' + thStyle + '">USIA</th>' +
             '</tr></thead>' +
             '<tbody>' + rowsHtml + '</tbody>' +
           '</table>' +
@@ -1337,10 +1340,10 @@ function mergeEvaluasiKolektifGDocs(title, items) {
     // Jalur 2 (Fallback batch): bangun seluruh matriks tabel dalam 1 panggilan body.appendTable(matrix)
     const doc = DocumentApp.create(safeTitle);
     const body = doc.getBody();
-    body.setMarginTop(48);
-    body.setMarginBottom(48);
-    body.setMarginLeft(48);
-    body.setMarginRight(48);
+    body.setMarginTop(36);
+    body.setMarginBottom(36);
+    body.setMarginLeft(32);
+    body.setMarginRight(32);
 
     const pTitle = body.appendParagraph('REKAPITULASI EVALUASI KINERJA & SKP KOLEKTIF PEGAWAI KONTRAK');
     pTitle.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
@@ -1350,22 +1353,23 @@ function mergeEvaluasiKolektifGDocs(title, items) {
     const pSub = body.appendParagraph(String(title || 'UNIVERSITAS DIPONEGORO'));
     pSub.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
     pSub.setSpacingAfter(3);
-    pSub.editAsText().setFontFamily('Times New Roman').setFontSize(11).setBold(true).setForegroundColor('#1D4ED8');
+    pSub.editAsText().setFontFamily('Times New Roman').setFontSize(10.5).setBold(true).setForegroundColor('#1D4ED8');
 
     const pMeta = body.appendParagraph(
       'Total: ' + list.length + ' Orang (Dosen: ' + dosenCount + ' • Tenaga Kependidikan: ' + tendikCount + ') • SKP Terisi: ' + skpCount
     );
     pMeta.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
     pMeta.setSpacingAfter(10);
-    pMeta.editAsText().setFontFamily('Times New Roman').setFontSize(9.5).setForegroundColor('#475569');
+    pMeta.editAsText().setFontFamily('Times New Roman').setFontSize(9).setForegroundColor('#475569');
 
-    const headerCells = ['NO', 'NAMA & NIP/NUPK', 'JENIS PEGAWAI', 'UNIT KERJA', 'SKOR', 'REKOMENDASI & SKP'];
+    const headerCells = ['NO', 'NAMA & NIP/NUPK', 'JENIS PEGAWAI', 'UNIT KERJA', 'SKOR', 'REKOMENDASI & SKP', 'USIA'];
     const matrix = [headerCells];
     for (let i = 0; i < list.length; i++) {
       const it = list[i] || {};
       const jenisLabel = String(it.jenis_peg || 'Tenaga Kependidikan');
       const skorText = it.has_score_data === false ? 'Evaluasi Standar' : ((Number(it.total_skor) || 0) + ' / 21');
       const rekText = String(it.rekomendasi || '-');
+      const usiaText = String(it.usia || '-').trim() || '-';
       const evalUrl = String(it.doc_url || it.evaluasi_doc_url || '').trim();
       const skpUrl = String(it.skp_url || it.skp_file_url || '').trim();
       const evalLbl = isHttpUrl(evalUrl) ? 'Buka File Evaluasi' : 'Belum ada tautan';
@@ -1376,7 +1380,8 @@ function mergeEvaluasiKolektifGDocs(title, items) {
         jenisLabel,
         String(it.unit || '-'),
         skorText,
-        rekText + '\nEvaluasi: ' + evalLbl + '\nSKP: ' + skpLbl
+        rekText + '\nEvaluasi: ' + evalLbl + '\nSKP: ' + skpLbl,
+        usiaText
       ]);
     }
 
@@ -1386,12 +1391,12 @@ function mergeEvaluasiKolektifGDocs(title, items) {
     try {
       const baseStyle = {};
       baseStyle[DocumentApp.Attribute.FONT_FAMILY] = 'Times New Roman';
-      baseStyle[DocumentApp.Attribute.FONT_SIZE] = 9;
+      baseStyle[DocumentApp.Attribute.FONT_SIZE] = 8.5;
       baseStyle[DocumentApp.Attribute.FOREGROUND_COLOR] = '#0F172A';
       baseStyle[DocumentApp.Attribute.BOLD] = false;
       table.setAttributes(baseStyle);
     } catch (_) {}
-    const colWidthsPt = [28, 120, 68, 98, 48, 134];
+    const colWidthsPt = [24, 114, 61, 85, 40, 135, 72];
     for (let c = 0; c < colWidthsPt.length; c++) {
       try { table.setColumnWidth(c, colWidthsPt[c]); } catch (_) {}
     }
@@ -1403,7 +1408,7 @@ function mergeEvaluasiKolektifGDocs(title, items) {
       cell.setVerticalAlignment(DocumentApp.VerticalAlignment.CENTER);
       const p = cell.getChild(0).asParagraph();
       p.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
-      p.editAsText().setFontFamily('Times New Roman').setFontSize(9).setBold(true).setForegroundColor('#0F172A');
+      p.editAsText().setFontFamily('Times New Roman').setFontSize(8.5).setBold(true).setForegroundColor('#0F172A');
     }
 
     // Beri tautan klik aktif & warna pada kolom Rekomendasi tanpa styling ulang per-cell pada kolom polos

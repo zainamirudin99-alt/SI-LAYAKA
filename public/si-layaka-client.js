@@ -19721,9 +19721,43 @@ function refreshKontrakReviewCurrentDetail() {
 
 /* ==================== GENERATE EVALUASI KINERJA KOLEKTIF (BULK) ==================== */
 let bulkEvalSelectedTahun = '';
+let bulkEvalSelectedFilters = { jenisPegawai: 'Semua', statusKepegawaian: 'Semua', umur: 'Semua' };
 let _bulkEvalInFlight = false;
 let _bulkEvalSummarySeq = 0;
 let _notaDinasInFlight = false;
+
+function readKontrakReviewToolbarFiltersForBulk_() {
+  const jenisEl = document.getElementById('kontrakReviewFilterJenisPegawai');
+  const statusEl = document.getElementById('kontrakReviewFilterStatusKepegawaian');
+  const umurEl = document.getElementById('kontrakReviewFilterUmur');
+  return {
+    jenisPegawai: (jenisEl && jenisEl.value ? jenisEl.value.trim() : 'Semua') || 'Semua',
+    statusKepegawaian: (statusEl && statusEl.value ? statusEl.value.trim() : 'Semua') || 'Semua',
+    umur: (umurEl && umurEl.value ? umurEl.value.trim() : 'Semua') || 'Semua'
+  };
+}
+
+function formatBulkEvalUmurFilterLabel_(umurVal) {
+  if (umurVal === 'dibawah_57') return 'Di bawah 57 Tahun';
+  if (umurVal === 'diatas_57') return 'Di atas 57 Tahun';
+  return 'Semua Umur';
+}
+
+function renderBulkEvalActiveFiltersStrip_(filters) {
+  const strip = document.getElementById('bulkEval_activeFiltersStrip');
+  if (!strip) return;
+  const f = filters || { jenisPegawai: 'Semua', statusKepegawaian: 'Semua', umur: 'Semua' };
+  const jenisActive = f.jenisPegawai && f.jenisPegawai !== 'Semua';
+  const statusActive = f.statusKepegawaian && f.statusKepegawaian !== 'Semua';
+  const umurActive = f.umur && f.umur !== 'Semua';
+
+  const pills = [
+    `<span class="bulk-eval-filter-pill${jenisActive ? ' is-active' : ''}">Jenis: ${escapeHtml(jenisActive ? f.jenisPegawai : 'Semua')}</span>`,
+    `<span class="bulk-eval-filter-pill${statusActive ? ' is-active' : ''}">Status: ${escapeHtml(statusActive ? f.statusKepegawaian : 'Semua')}</span>`,
+    `<span class="bulk-eval-filter-pill${umurActive ? ' is-active' : ''}">Umur: ${escapeHtml(formatBulkEvalUmurFilterLabel_(f.umur))}</span>`
+  ];
+  strip.innerHTML = `<span class="bulk-eval-filter-label">Filter aktif:</span>${pills.join('')}`;
+}
 
 function downloadBase64Docx_(base64, fileName) {
   if (!base64) return false;
@@ -19783,6 +19817,7 @@ function openModalBulkGenerateEvaluasi() {
   }
 
   bulkEvalSelectedTahun = tahun;
+  bulkEvalSelectedFilters = readKontrakReviewToolbarFiltersForBulk_();
   const modal = document.getElementById('modalBulkGenerateEvaluasi');
   const tahunDisp = document.getElementById('bulkEval_tahunDisplay');
   const unitFilter = document.getElementById('bulkEval_unitFilter');
@@ -19790,6 +19825,7 @@ function openModalBulkGenerateEvaluasi() {
   const statusAlert = document.getElementById('bulkEval_statusAlert');
 
   if (tahunDisp) tahunDisp.textContent = tahun;
+  renderBulkEvalActiveFiltersStrip_(bulkEvalSelectedFilters);
   if (resultBox) resultBox.style.display = 'none';
   if (statusAlert) statusAlert.style.display = 'none';
 
@@ -19835,7 +19871,7 @@ async function muatRingkasanBulkEvaluasi() {
   if (btnGDocs) btnGDocs.disabled = true;
 
   try {
-    const res = await rpc('getRingkasanEvaluasiByTahun', [SESSION.token, bulkEvalSelectedTahun, unit]);
+    const res = await rpc('getRingkasanEvaluasiByTahun', [SESSION.token, bulkEvalSelectedTahun, unit, bulkEvalSelectedFilters]);
     if (seq !== _bulkEvalSummarySeq) return;
     if (res && res.success) {
       const total = Number(res.total) || 0;
@@ -19855,11 +19891,14 @@ async function muatRingkasanBulkEvaluasi() {
       if (btnGDocs) btnGDocs.disabled = siap === 0;
 
       if (siap === 0) {
+        const filterNoteHtml = res.filter_summary
+          ? ` dengan filter <strong>${escapeHtml(res.filter_summary)}</strong>`
+          : '';
         if (statusAlert) {
           statusAlert.style.display = 'block';
           statusAlert.innerHTML = `
             <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:10px 14px; font-size:12.5px; color:#92400e;">
-              ⚠️ Belum ada pegawai (Dosen/Tendik) yang memiliki evaluasi kinerja selesai pada tahun <strong>${escapeHtml(bulkEvalSelectedTahun)}</strong> untuk lingkup ini.
+              ⚠️ Belum ada pegawai (Dosen/Tendik) yang memiliki evaluasi kinerja selesai pada tahun <strong>${escapeHtml(bulkEvalSelectedTahun)}</strong>${filterNoteHtml} untuk lingkup ini.
             </div>`;
         }
       } else {
@@ -19928,7 +19967,7 @@ async function eksekusiBulkGenerateEvaluasi(format) {
   if (format === 'docx' && btnGDocs) btnGDocs.disabled = true;
 
   try {
-    const res = await rpc('generateEvaluasiKolektif', [SESSION.token, bulkEvalSelectedTahun, unit, format]);
+    const res = await rpc('generateEvaluasiKolektif', [SESSION.token, bulkEvalSelectedTahun, unit, format, bulkEvalSelectedFilters]);
     if (!res || !res.success) {
       showToast('error', res?.message || 'Gagal menghasilkan dokumen evaluasi kolektif.');
       if (statusAlert) {
@@ -19964,9 +20003,12 @@ async function eksekusiBulkGenerateEvaluasi(format) {
       const totDosen = Number(res.total_dosen) || 0;
       const totTendik = Number(res.total_tendik) || 0;
       const totSkp = Number(res.total_skp) || 0;
+      const filterSuffixHtml = res.filter_summary
+        ? ` &bull; Filter: <strong>${escapeHtml(res.filter_summary)}</strong>`
+        : '';
       resultText.innerHTML = `
-        Berhasil menyusun <strong>Evaluasi Kinerja &amp; SKP Kolektif</strong> untuk <strong>${totPeg} pegawai</strong> (${totDosen} Dosen, ${totTendik} Tenaga Kependidikan &bull; ${totSkp} SKP terisi) pada Tahun <strong>${escapeHtml(bulkEvalSelectedTahun)}</strong>.
-        <br><span style="font-size:12px; color:#15803d;">🛡️ Halaman 1 berisi rekapitulasi (dengan tautan file Evaluasi Kinerja &amp; SKP di kolom Rekomendasi), dilanjutkan 2 lampiran per pegawai, urutan Unit Kerja Es. II lalu Dosen dahulu kemudian Tenaga Kependidikan. File perorangan tetap aman.</span>
+        Berhasil menyusun <strong>Evaluasi Kinerja &amp; SKP Kolektif</strong> untuk <strong>${totPeg} pegawai</strong> (${totDosen} Dosen, ${totTendik} Tenaga Kependidikan &bull; ${totSkp} SKP terisi) pada Tahun <strong>${escapeHtml(bulkEvalSelectedTahun)}</strong>${filterSuffixHtml}.
+        <br><span style="font-size:12px; color:#15803d;">🛡️ Halaman 1 berisi rekapitulasi (dengan tautan file Evaluasi Kinerja &amp; SKP serta kolom Usia), dilanjutkan 2 lampiran per pegawai, urutan Unit Kerja Es. II lalu Dosen dahulu kemudian Tenaga Kependidikan. File perorangan tetap aman.</span>
         ${fallbackBanner}`;
 
       let actionsHtml = '';
