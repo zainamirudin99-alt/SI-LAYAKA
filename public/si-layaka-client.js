@@ -4779,7 +4779,7 @@ function handlePreviewGenerate(opt, mode) {
   const tipe = selectedOption.dataset.tipe;
   const templateId = selectEl.value;
 
-  const payload = { templateId, templateFileId: templateId, entries, subLayanan, layanan: 'Kenaikan Pangkat' };
+  const payload = { templateId, templateFileId: templateId, entries, subLayanan, layanan: 'Kenaikan Pangkat', tipeTemplate: tipe || 'gdocs' };
 
   const btnId = opt === 'A' ? (mode === 'preview' ? 'optA_previewBtn' : 'optA_generateBtn') : (mode === 'preview' ? 'optB_previewBtn' : 'optB_generateBtn');
   const btn = document.getElementById(btnId);
@@ -6524,6 +6524,8 @@ function pensiunRunGenerateDpcp() {
     templateFileId: templateId,
     layanan: 'Pensiun',
     subLayanan: 'DPCP',
+    tipeTemplate: tipe,
+    outputType: tipe === 'docx' ? 'docx' : 'gdocs',
     formData: fd,
     entries: [{ formData: fd, targetNip: fd.nip }]
   };
@@ -6656,6 +6658,8 @@ function pensiunRunGenerateSuper() {
     templateFileId: templateId,
     layanan: 'Pensiun',
     subLayanan: 'SUPER',
+    tipeTemplate: tipe,
+    outputType: tipe === 'docx' ? 'docx' : 'gdocs',
     formData: fd,
     entries: [{ formData: fd, targetNip: fd.nip }]
   };
@@ -26126,20 +26130,25 @@ async function buatSkPreview(btnEl) {
     form_data.tugas_tambahan         = BUAT_SK.jenisTutamStruktural;
   }
 
+  const tipeTemplate = BUAT_SK.tipeTemplate || document.getElementById('buatSk_tipeTemplate')?.value || 'docx';
   if (btn) setBtnLoading(btn, true, 'Membuat Preview...');
   showLoadingOverlay('Membuat Preview SK...');
   try {
     const res = await rpc('previewSkBaru', [SESSION.token, {
-      jenis_sk: jenisSk, template_id: templateId, form_data,
+      jenis_sk: jenisSk, template_id: templateId, tipe_template: tipeTemplate, tipe: tipeTemplate, form_data,
       pejabat_dilantik: BUAT_SK.pejabatDilantik,
       pejabat_diberhentikan: BUAT_SK.pejabatDiberhentikan
     }]);
     hideLoadingOverlay();
     if (btn) setBtnLoading(btn, false, '👁️ Preview SK');
 
-    if (res.success && res.pdfUrl) {
-      openPreviewModal(res.pdfUrl);
+    if (res.success && (res.previewUrl || res.pdfUrl)) {
+      openPreviewModal(res.previewUrl || res.pdfUrl);
       showToast('success', '👁️ Preview SK berhasil dibuka.');
+    } else if (res.success && res.base64 && res.outputType === 'gdocs') {
+      const blobUrl = convertBase64ToBlobUrl_(res.base64, 'application/pdf');
+      openPreviewModal(blobUrl);
+      showToast('success', '👁️ Preview SK (Google Docs) berhasil ditampilkan.');
     } else if (res.success && res.base64) {
       openDocxPreviewModal(res.base64, res.fileName || `Preview_${jenisSk}.docx`);
       showToast('success', '👁️ Preview SK berhasil ditampilkan.');

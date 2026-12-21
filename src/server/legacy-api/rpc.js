@@ -312,6 +312,24 @@ function normalizeGasWebAppUrl(rawUrl) {
   return String(rawUrl || '').trim().replace(/^["']+|["']+$/g, '').trim();
 }
 
+/**
+ * Menentukan secara ketat apakah sebuah baris template adalah MS Word (.docx)
+ * atau Google Docs (gdocs). Template bertipe 'gdocs'/'gdrive' TIDAK PERNAH
+ * dianggap .docx meskipun file_id-nya dapat diekspor lewat Google Drive.
+ */
+function isTemplateDocxStrict(tmpl) {
+  if (!tmpl || typeof tmpl !== 'object') return false;
+  const tipe = String(tmpl.tipe || '').trim().toLowerCase();
+  if (tipe === 'gdocs' || tipe === 'gdrive' || tipe === 'google_docs') return false;
+  if (tipe === 'docx' || tipe === 'word') return true;
+  const fid = String(tmpl.file_id || tmpl.fileId || '').trim();
+  if (!fid) return false;
+  if (/docs\.google\.com\/document\/d\//i.test(fid)) return false;
+  if (/\.docx(\?.*)?$/i.test(fid) || fid.includes('/storage/v1/') || fid.startsWith('templates/')) return true;
+  if (/^[a-zA-Z0-9_-]{20,}$/.test(fid)) return false;
+  return false;
+}
+
 async function parseGasResponse(response, contextName = 'GAS') {
   if (!response) {
     return { success: false, message: `Respon dari ${contextName} tidak ditemukan.` };
@@ -11688,7 +11706,124 @@ const methods = {
       dataCtx[k.toUpperCase()] = diberhentikanArr;
     });
 
-    // 5. Render template DOCX dengan fallback otomatis
+    const isGdocs = tmpl
+      ? !isTemplateDocxStrict(tmpl)
+      : Boolean(payload && (payload.tipe === 'gdocs' || payload.tipe_template === 'gdocs'));
+
+    const empNamaSafe = String(dataCtx.nama_lengkap || rawCtx.nama_lengkap || rawCtx.nama || '').trim().replace(/[^a-zA-Z0-9_\-]/g, '_');
+    const safeJenis = String(jenis_sk).replace(/[^a-zA-Z0-9&]/g, '_');
+    const safeName = empNamaSafe ? `${empNamaSafe}_${safeJenis}` : `${safeJenis}_${new Date().getFullYear()}`;
+
+    // 5a. Jalur Google Docs (strict): WAJIB menghasilkan salinan GDocs baru via GAS,
+    //     TIDAK PERNAH mengembalikan URL master template asli saat GAS gagal.
+    if (isGdocs) {
+      if (!tmpl || !tmpl.file_id) {
+        return {
+          success: false,
+          message: `Template Google Docs untuk "${jenis_sk}" belum terdaftar di menu Template.`
+        };
+      }
+      let cleanDriveId = String(tmpl.file_id).trim();
+      const m = cleanDriveId.match(/\/d\/([a-zA-Z0-9_-]{20,})/) || cleanDriveId.match(/id=([a-zA-Z0-9_-]{20,})/);
+      if (m) cleanDriveId = m[1];
+      if (!/^[a-zA-Z0-9_-]{20,}$/.test(cleanDriveId)) {
+        return {
+          success: false,
+          message: `ID Google Docs pada template "${tmpl.judul || jenis_sk}" tidak valid.`
+        };
+      }
+
+      const gasUrl = normalizeGasWebAppUrl(process.env.GOOGLE_SCRIPT_URL);
+      if (!gasUrl) {
+        return {
+          success: false,
+          message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi di Vercel untuk generate template Google Docs.'
+        };
+      }
+
+      const shortId = uuidv4();
+      const empNama = String(dataCtx.nama_lengkap || rawCtx.nama_lengkap || rawCtx.nama || '').trim();
+      const empNip = String(dataCtx.nip || rawCtx.nip || '').trim();
+      const remoteSession = {
+        id: shortId,
+        data: {
+          nip: decoded.nip || 'admin',
+          nama_lengkap: decoded.nama || 'Admin',
+          nama: decoded.nama || 'Admin',
+          role: decoded.role || 'admin'
+        }
+      };
+
+      const gasCtrl = new AbortController();
+      const gasTimer = setTimeout(() => gasCtrl.abort(), 55000);
+      try {
+        const gasResponse = await fetch(gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            method: 'generateDocument',
+            params: [shortId, {
+              templateFileId: cleanDriveId,
+              formData: dataCtx,
+              dataCtx: dataCtx,
+              targetNip: empNip || '',
+              employee: {
+                nama_lengkap: empNama || 'pegawai',
+                nama: empNama || 'pegawai',
+                nip: empNip || ''
+              },
+              layanan: 'Buat SK dan Surat',
+              subLayanan: jenis_sk,
+              tipeTemplate: 'gdocs',
+              outputType: 'gdocs'
+            }],
+            remoteSession
+          }),
+          signal: gasCtrl.signal
+        });
+        clearTimeout(gasTimer);
+
+        const gasResult = await parseGasResponse(gasResponse, 'generateSkBaru-GAS');
+        const resolvedUrl = normalizeNativeGoogleDocUrl(
+          gasResult && (gasResult.gdocsUrl || gasResult.docUrl || gasResult.viewUrl || (gasResult.fileId ? `https://docs.google.com/document/d/${gasResult.fileId}/edit` : ''))
+        );
+        if (!gasResult || !gasResult.success || !resolvedUrl) {
+          return {
+            success: false,
+            message: 'Gagal membuat dokumen Google Docs: ' + ((gasResult && gasResult.message) || 'Apps Script tidak mengembalikan tautan Google Docs.')
+          };
+        }
+
+        // Pastikan tautan hasil BUKAN file master template asli
+        if (gasResult.fileId && String(gasResult.fileId).trim() === cleanDriveId) {
+          return {
+            success: false,
+            message: 'Gagal menyalin template Google Docs (ID hasil sama dengan template master).'
+          };
+        }
+
+        return {
+          success: true,
+          outputType: 'gdocs',
+          viewUrl: resolvedUrl,
+          gdocsUrl: resolvedUrl,
+          docUrl: resolvedUrl,
+          fileId: gasResult.fileId || null,
+          fileName: gasResult.fileName || safeName,
+          dataCtx
+        };
+      } catch (gasErr) {
+        clearTimeout(gasTimer);
+        return {
+          success: false,
+          message: gasErr.name === 'AbortError'
+            ? 'Waktu proses Google Apps Script melebihi batas (55s).'
+            : ('Gagal menghubungi Google Apps Script: ' + gasErr.message)
+        };
+      }
+    }
+
+    // 5b. Jalur MS Word (.docx): render DOCX dengan fallback builder bawaan
     let renderedBuffer = null;
     if (tmpl && tmpl.file_id) {
       try {
@@ -11703,80 +11838,14 @@ const methods = {
       renderedBuffer = createDefaultSkDocxBuffer(jenis_sk, dataCtx);
     }
 
-    const isGdocs = (tmpl && (tmpl.tipe === 'gdocs' || tmpl.tipe === 'gdrive' || String(tmpl.file_id).includes('docs.google.com'))) || (payload && (payload.tipe === 'gdocs' || payload.tipe_template === 'gdocs'));
-    let viewUrl = null;
-    let fileId = null;
-
-    if (isGdocs && tmpl && tmpl.file_id) {
-      let cleanDriveId = String(tmpl.file_id).trim();
-      const m = cleanDriveId.match(/\/d\/([a-zA-Z0-9_-]{20,})/) || cleanDriveId.match(/id=([a-zA-Z0-9_-]{20,})/);
-      if (m) cleanDriveId = m[1];
-
-      const gasUrl = process.env.GOOGLE_SCRIPT_URL;
-      if (gasUrl && /^[a-zA-Z0-9_-]{20,}$/.test(cleanDriveId)) {
-        try {
-          const shortId = uuidv4();
-          const empNama = String(dataCtx.nama_lengkap || rawCtx.nama_lengkap || rawCtx.nama || '').trim();
-          const empNip = String(dataCtx.nip || rawCtx.nip || '').trim();
-          const remoteSession = {
-            id: shortId,
-            data: {
-              nip: decoded.nip || 'admin',
-              nama_lengkap: decoded.nama || 'Admin',
-              nama: decoded.nama || 'Admin',
-              role: decoded.role || 'admin'
-            }
-          };
-          const gasResponse = await fetch(gasUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              method: 'generateDocument',
-              params: [shortId, {
-                templateFileId: cleanDriveId,
-                formData: dataCtx,
-                dataCtx: dataCtx,
-                targetNip: empNip || '',
-                employee: {
-                  nama_lengkap: empNama || 'pegawai',
-                  nama: empNama || 'pegawai',
-                  nip: empNip || ''
-                },
-                layanan: 'Buat SK dan Surat',
-                subLayanan: jenis_sk,
-                tipeTemplate: 'gdocs',
-                outputType: 'gdocs'
-              }],
-              remoteSession
-            })
-          });
-          const gasResult = await gasResponse.json();
-          if (gasResult && gasResult.success) {
-            fileId = gasResult.fileId;
-            viewUrl = gasResult.gdocsUrl || gasResult.docUrl || gasResult.viewUrl || (fileId ? `https://docs.google.com/document/d/${fileId}/edit` : null);
-          }
-        } catch (gasErr) {
-          console.warn('[generateSkBaru] GAS call error:', gasErr.message);
-        }
-      }
-
-      if (!viewUrl && /^[a-zA-Z0-9_-]{20,}$/.test(cleanDriveId)) {
-        fileId = fileId || cleanDriveId;
-        viewUrl = `https://docs.google.com/document/d/${cleanDriveId}/edit`;
-      }
-    }
-
     const base64 = renderedBuffer.toString('base64');
-    const empNamaSafe = String(dataCtx.nama_lengkap || rawCtx.nama_lengkap || rawCtx.nama || '').trim().replace(/[^a-zA-Z0-9_\-]/g, '_');
-    const safeJenis = String(jenis_sk).replace(/[^a-zA-Z0-9&]/g, '_');
-    const safeName = empNamaSafe ? `${empNamaSafe}_${safeJenis}` : `${safeJenis}_${new Date().getFullYear()}`;
     return {
       success: true,
-      outputType: isGdocs ? 'gdocs' : 'docx',
-      viewUrl: viewUrl || null,
-      gdocsUrl: viewUrl || null,
-      docUrl: viewUrl || null,
-      fileId: fileId || null,
+      outputType: 'docx',
+      viewUrl: null,
+      gdocsUrl: null,
+      docUrl: null,
+      fileId: null,
       base64,
       fileName: `${safeName}.docx`,
       mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -11904,8 +11973,76 @@ const methods = {
       dataCtx[k.toUpperCase()] = diberhentikanArrPreview;
     });
 
+    const isGdocsPreview = tmpl
+      ? !isTemplateDocxStrict(tmpl)
+      : Boolean(payload && (payload.tipe === 'gdocs' || payload.tipe_template === 'gdocs'));
+    const safeName = 'PREVIEW_' + String(jenis_sk).replace(/[^a-zA-Z0-9&]/g, '_');
+
+    if (isGdocsPreview && tmpl && tmpl.file_id) {
+      let cleanDriveId = String(tmpl.file_id).trim();
+      const m = cleanDriveId.match(/\/d\/([a-zA-Z0-9_-]{20,})/) || cleanDriveId.match(/id=([a-zA-Z0-9_-]{20,})/);
+      if (m) cleanDriveId = m[1];
+      const gasUrl = normalizeGasWebAppUrl(process.env.GOOGLE_SCRIPT_URL);
+      if (!gasUrl) {
+        return { success: false, needsGas: true, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi untuk preview template Google Docs.' };
+      }
+      if (/^[a-zA-Z0-9_-]{20,}$/.test(cleanDriveId)) {
+        const shortId = uuidv4();
+        const empNama = String(dataCtx.nama_lengkap || rawCtx.nama_lengkap || rawCtx.nama || '').trim();
+        const empNip = String(dataCtx.nip || rawCtx.nip || '').trim();
+        const remoteSession = {
+          id: shortId,
+          data: { nip: decoded.nip || 'admin', nama_lengkap: decoded.nama || 'Admin', nama: decoded.nama || 'Admin', role: decoded.role || 'admin' }
+        };
+        const gasCtrl = new AbortController();
+        const gasTimer = setTimeout(() => gasCtrl.abort(), 35000);
+        try {
+          const gasResponse = await fetch(gasUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              method: 'previewDocument',
+              params: [shortId, {
+                templateFileId: cleanDriveId,
+                formData: dataCtx,
+                dataCtx: dataCtx,
+                targetNip: empNip || '',
+                employee: { nama_lengkap: empNama || 'pegawai', nama: empNama || 'pegawai', nip: empNip || '' },
+                layanan: 'Buat SK dan Surat',
+                subLayanan: jenis_sk,
+                tipeTemplate: 'gdocs'
+              }],
+              remoteSession
+            }),
+            signal: gasCtrl.signal
+          });
+          clearTimeout(gasTimer);
+          const gasResult = await parseGasResponse(gasResponse, 'previewSkBaru-GAS');
+          if (!gasResult || !gasResult.success) {
+            return { success: false, message: 'Gagal membuat preview Google Docs: ' + ((gasResult && gasResult.message) || 'Error pada Apps Script.') };
+          }
+          return {
+            success: true,
+            outputType: 'gdocs',
+            previewUrl: gasResult.previewUrl || gasResult.viewUrl || null,
+            base64: gasResult.base64 || undefined,
+            fileName: safeName,
+            dataCtx
+          };
+        } catch (gasErr) {
+          clearTimeout(gasTimer);
+          return {
+            success: false,
+            message: gasErr.name === 'AbortError'
+              ? 'Waktu preview Google Apps Script melebihi batas (35s).'
+              : ('Gagal menghubungi Google Apps Script: ' + gasErr.message)
+          };
+        }
+      }
+    }
+
     let renderedBuffer = null;
-    if (tmpl && tmpl.file_id && (tmpl.tipe === 'docx' || !tmpl.tipe)) {
+    if (tmpl && tmpl.file_id && isTemplateDocxStrict(tmpl)) {
       try {
         const templateBuffer = await downloadTemplateBuffer(tmpl.file_id);
         renderedBuffer = docxRenderTemplate(templateBuffer, dataCtx, null);
@@ -11919,7 +12056,6 @@ const methods = {
     }
 
     const base64 = renderedBuffer.toString('base64');
-    const safeName = 'PREVIEW_' + String(jenis_sk).replace(/[^a-zA-Z0-9&]/g, '_');
     return {
       success: true,
       outputType: 'docx',
@@ -14629,7 +14765,7 @@ const methods = {
     if (!templateRef) return { success: false, message: 'Template SK belum diatur.' };
 
     const { data: tmplRow } = await db.from('templates').select('*').eq('id', templateRef).maybeSingle();
-    const isDocxTemplate = tmplRow && tmplRow.tipe === 'docx';
+    const isDocxTemplate = isTemplateDocxStrict(tmplRow);
 
     const { data: emp } = await db.from('data_utama').select('*').eq('nip', row.nip).maybeSingle();
 
@@ -14668,7 +14804,7 @@ const methods = {
       };
     }
 
-    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    const gasUrl = normalizeGasWebAppUrl(process.env.GOOGLE_SCRIPT_URL);
     if (!gasUrl) return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi.' };
 
     const shortId = uuidv4();
@@ -14677,6 +14813,8 @@ const methods = {
       data: { nip: decoded.nip || '', nama_lengkap: decoded.nama || '', nama: decoded.nama || '', role: decoded.role || 'admin' }
     };
 
+    const gasCtrl = new AbortController();
+    const gasTimer = setTimeout(() => gasCtrl.abort(), 55000);
     try {
       const response = await fetch(gasUrl, {
         method: 'POST',
@@ -14685,21 +14823,34 @@ const methods = {
           method: 'generateSkFromUsulan',
           params: [shortId, tmplRow?.file_id || templateRef, dataCtx],
           remoteSession
-        })
+        }),
+        signal: gasCtrl.signal
       });
-      const gasResult = await response.json();
-      if (!gasResult.success) return gasResult;
+      clearTimeout(gasTimer);
+      const gasResult = await parseGasResponse(response, 'generateSkDraftVercel-GAS');
+      if (!gasResult || !gasResult.success) return gasResult || { success: false, message: 'Gagal generate draft SK.' };
+
+      const gdocsUrl = normalizeNativeGoogleDocUrl(
+        gasResult.gdocsUrl || gasResult.viewUrl || (gasResult.fileId ? `https://docs.google.com/document/d/${gasResult.fileId}/edit` : '')
+      ) || gasResult.viewUrl;
 
       return {
         success: true,
         fileId: gasResult.fileId,
-        viewUrl: gasResult.viewUrl,
+        viewUrl: gdocsUrl,
+        gdocsUrl,
         fileName: gasResult.fileName,
         message: gasResult.message,
         outputType: 'gdocs'
       };
     } catch (err) {
-      return { success: false, message: 'Gagal generate draft SK: ' + err.message };
+      clearTimeout(gasTimer);
+      return {
+        success: false,
+        message: err.name === 'AbortError'
+          ? 'Waktu generate Draft SK di Apps Script melebihi batas (55s).'
+          : ('Gagal generate draft SK: ' + err.message)
+      };
     }
   },
 
@@ -14946,10 +15097,15 @@ const methods = {
     const dataCtx = processDataCtxFormatting(rawDataCtx, false);
 
     let resultOutput = {};
+    const isDocxTemplate = isTemplateDocxStrict(tmpl);
 
-    let isDocxProcessed = false;
-    try {
-      const templateBuffer = await downloadTemplateBuffer(tmpl.file_id);
+    if (isDocxTemplate) {
+      let templateBuffer;
+      try {
+        templateBuffer = await downloadTemplateBuffer(tmpl.file_id);
+      } catch (errDl) {
+        return { success: false, message: 'Gagal mengunduh template Word (.docx): ' + errDl.message };
+      }
       let renderedBuffer;
       try {
         renderedBuffer = docxRenderTemplate(templateBuffer, dataCtx, null);
@@ -14966,14 +15122,9 @@ const methods = {
         mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         message: 'SK Kenaikan Pangkat Pegawai Undip Non ASN berhasil diterbitkan.'
       };
-      isDocxProcessed = true;
-    } catch (errDocx) {
-      console.warn('[generateSkKpNonAsn] DOCX rendering fallback to GDocs:', errDocx.message);
-    }
-
-    if (!isDocxProcessed) {
-      const gasUrl = process.env.GOOGLE_SCRIPT_URL;
-      if (!gasUrl) return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi untuk GDocs template.' };
+    } else {
+      const gasUrl = normalizeGasWebAppUrl(process.env.GOOGLE_SCRIPT_URL);
+      if (!gasUrl) return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi untuk template Google Docs.' };
 
       const sanitizedGasCtx = { ...dataCtx };
       if (dataCtx.foto || dataCtx.pas_foto || dataCtx.photo) {
@@ -14986,34 +15137,58 @@ const methods = {
         data: { nip: decoded.nip || '', nama_lengkap: decoded.nama || '', nama: decoded.nama || '', role: decoded.role || 'admin' }
       };
 
-      const response = await fetch(gasUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          method: 'generateDocument',
-          params: [shortId, {
-            templateFileId: tmpl.file_id,
-            formData: sanitizedGasCtx,
-            dataCtx: sanitizedGasCtx,
-            targetNip: emp.nip,
-            layanan: 'Kenaikan Pangkat',
-            subLayanan: subLayanan
-          }],
-          remoteSession
-        })
-      });
-      const gasResult = await response.json();
-      if (!gasResult.success) {
-        return { success: false, message: 'Gagal menerbitkan SK Kenaikan Pangkat: ' + (gasResult.message || 'Error pada template') };
+      const gasCtrl = new AbortController();
+      const gasTimer = setTimeout(() => gasCtrl.abort(), 55000);
+      let gasResult;
+      try {
+        const response = await fetch(gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            method: 'generateDocument',
+            params: [shortId, {
+              templateFileId: extractDriveFileId(tmpl.file_id) || tmpl.file_id,
+              formData: sanitizedGasCtx,
+              dataCtx: sanitizedGasCtx,
+              targetNip: emp.nip,
+              layanan: 'Kenaikan Pangkat',
+              subLayanan: subLayanan,
+              tipeTemplate: 'gdocs',
+              outputType: 'gdocs'
+            }],
+            remoteSession
+          }),
+          signal: gasCtrl.signal
+        });
+        clearTimeout(gasTimer);
+        gasResult = await parseGasResponse(response, 'generateSkKpNonAsn-GAS');
+      } catch (gasErr) {
+        clearTimeout(gasTimer);
+        return {
+          success: false,
+          message: gasErr.name === 'AbortError'
+            ? 'Waktu proses Google Apps Script melebihi batas (55s).'
+            : ('Gagal menghubungi Google Apps Script: ' + gasErr.message)
+        };
       }
+
+      if (!gasResult || !gasResult.success) {
+        return { success: false, message: 'Gagal menerbitkan SK Kenaikan Pangkat (Google Docs): ' + ((gasResult && gasResult.message) || 'Error pada template') };
+      }
+
+      const gdocsUrl = normalizeNativeGoogleDocUrl(
+        gasResult.gdocsUrl || gasResult.docUrl || gasResult.viewUrl || (gasResult.fileId ? `https://docs.google.com/document/d/${gasResult.fileId}/edit` : '')
+      ) || gasResult.viewUrl;
 
       resultOutput = {
         success: true,
         outputType: 'gdocs',
         fileId: gasResult.fileId,
-        viewUrl: gasResult.viewUrl,
-        fileName: gasResult.fileName || `SK_KP_Non_ASN_${emp.nip}.gdoc`,
-        message: 'SK Kenaikan Pangkat Pegawai Undip Non ASN berhasil diterbitkan.'
+        viewUrl: gdocsUrl,
+        gdocsUrl,
+        docUrl: gdocsUrl,
+        fileName: gasResult.fileName || `SK_KP_Non_ASN_${emp.nip}`,
+        message: 'SK Kenaikan Pangkat Pegawai Undip Non ASN berhasil diterbitkan sebagai Google Docs.'
       };
     }
 
@@ -15226,10 +15401,15 @@ const methods = {
     const dataCtx = processDataCtxFormatting(rawDataCtx, isDpcp);
 
     let resultOutput = {};
+    const isDocxTemplate = isTemplateDocxStrict(tmpl);
 
-    let isDocxProcessed = false;
-    try {
-      const templateBuffer = await downloadTemplateBuffer(tmpl.file_id);
+    if (isDocxTemplate) {
+      let templateBuffer;
+      try {
+        templateBuffer = await downloadTemplateBuffer(tmpl.file_id);
+      } catch (errDl) {
+        return { success: false, message: 'Gagal mengunduh template Word (.docx): ' + errDl.message };
+      }
       let renderedBuffer;
       try {
         renderedBuffer = docxRenderTemplate(templateBuffer, dataCtx, null);
@@ -15246,14 +15426,9 @@ const methods = {
         mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         message: 'SK Pensiun Pegawai Undip Non ASN berhasil diterbitkan.'
       };
-      isDocxProcessed = true;
-    } catch (errDocx) {
-      console.warn('[generateSkPensiunNonAsn] DOCX rendering fallback to GDocs:', errDocx.message);
-    }
-
-    if (!isDocxProcessed) {
-      const gasUrl = process.env.GOOGLE_SCRIPT_URL;
-      if (!gasUrl) return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi untuk GDocs template.' };
+    } else {
+      const gasUrl = normalizeGasWebAppUrl(process.env.GOOGLE_SCRIPT_URL);
+      if (!gasUrl) return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi untuk template Google Docs.' };
 
       const sanitizedGasCtx = { ...dataCtx };
       if (dataCtx.foto || dataCtx.pas_foto || dataCtx.photo) {
@@ -15266,34 +15441,58 @@ const methods = {
         data: { nip: decoded.nip || '', nama_lengkap: decoded.nama || '', nama: decoded.nama || '', role: decoded.role || 'admin' }
       };
 
-      const response = await fetch(gasUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          method: 'generateDocument',
-          params: [shortId, {
-            templateFileId: tmpl.file_id,
-            formData: sanitizedGasCtx,
-            dataCtx: sanitizedGasCtx,
-            targetNip: emp.nip,
-            layanan: 'Pensiun',
-            subLayanan: jenisPensiun
-          }],
-          remoteSession
-        })
-      });
-      const gasResult = await response.json();
-      if (!gasResult.success) {
-        return { success: false, message: 'Gagal menerbitkan SK Pensiun: ' + (gasResult.message || 'Error pada template') };
+      const gasCtrl = new AbortController();
+      const gasTimer = setTimeout(() => gasCtrl.abort(), 55000);
+      let gasResult;
+      try {
+        const response = await fetch(gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            method: 'generateDocument',
+            params: [shortId, {
+              templateFileId: extractDriveFileId(tmpl.file_id) || tmpl.file_id,
+              formData: sanitizedGasCtx,
+              dataCtx: sanitizedGasCtx,
+              targetNip: emp.nip,
+              layanan: 'Pensiun',
+              subLayanan: jenisPensiun,
+              tipeTemplate: 'gdocs',
+              outputType: 'gdocs'
+            }],
+            remoteSession
+          }),
+          signal: gasCtrl.signal
+        });
+        clearTimeout(gasTimer);
+        gasResult = await parseGasResponse(response, 'generateSkPensiunNonAsn-GAS');
+      } catch (gasErr) {
+        clearTimeout(gasTimer);
+        return {
+          success: false,
+          message: gasErr.name === 'AbortError'
+            ? 'Waktu proses Google Apps Script melebihi batas (55s).'
+            : ('Gagal menghubungi Google Apps Script: ' + gasErr.message)
+        };
       }
+
+      if (!gasResult || !gasResult.success) {
+        return { success: false, message: 'Gagal menerbitkan SK Pensiun (Google Docs): ' + ((gasResult && gasResult.message) || 'Error pada template') };
+      }
+
+      const gdocsUrl = normalizeNativeGoogleDocUrl(
+        gasResult.gdocsUrl || gasResult.docUrl || gasResult.viewUrl || (gasResult.fileId ? `https://docs.google.com/document/d/${gasResult.fileId}/edit` : '')
+      ) || gasResult.viewUrl;
 
       resultOutput = {
         success: true,
         outputType: 'gdocs',
         fileId: gasResult.fileId,
-        viewUrl: gasResult.viewUrl,
-        fileName: gasResult.fileName || `SK_Pensiun_Non_ASN_${emp.nip}.gdoc`,
-        message: 'SK Pensiun Pegawai Undip Non ASN berhasil diterbitkan.'
+        viewUrl: gdocsUrl,
+        gdocsUrl,
+        docUrl: gdocsUrl,
+        fileName: gasResult.fileName || `SK_Pensiun_Non_ASN_${emp.nip}`,
+        message: 'SK Pensiun Pegawai Undip Non ASN berhasil diterbitkan sebagai Google Docs.'
       };
     }
 
@@ -15376,7 +15575,7 @@ const methods = {
 
     const dataCtx = processDataCtxFormatting(rawDataCtx, false);
 
-    if (tmpl.tipe === 'docx' || tmpl.file_id?.endsWith('.docx')) {
+    if (isTemplateDocxStrict(tmpl)) {
       try {
         const templateBuffer = await downloadTemplateBuffer(tmpl.file_id);
         let renderedBuffer;
@@ -15393,11 +15592,11 @@ const methods = {
           mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
         };
       } catch (errDocx) {
-        console.warn('[previewSkKpNonAsn] DOCX preview error:', errDocx.message);
+        return { success: false, message: 'Gagal membuat preview Word (.docx): ' + errDocx.message };
       }
     }
 
-    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    const gasUrl = normalizeGasWebAppUrl(process.env.GOOGLE_SCRIPT_URL);
     if (!gasUrl) return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi untuk GDocs template.' };
 
     const sanitizedGasCtx = { ...dataCtx };
@@ -15411,31 +15610,48 @@ const methods = {
       data: { nip: decoded.nip || '', role: decoded.role || 'admin' }
     };
 
-    const response = await fetch(gasUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        method: 'previewDocument',
-        params: [shortId, {
-          templateFileId: tmpl.file_id,
-          formData: sanitizedGasCtx,
-          dataCtx: sanitizedGasCtx,
-          targetNip: emp.nip,
-          layanan: 'Kenaikan Pangkat',
-          subLayanan: subLayanan
-        }],
-        remoteSession
-      })
-    });
-    const gasResult = await response.json();
-    if (!gasResult.success) {
-      return { success: false, message: 'Gagal membuat preview SK Kenaikan Pangkat: ' + (gasResult.message || 'Error pada template') };
+    const gasCtrl = new AbortController();
+    const gasTimer = setTimeout(() => gasCtrl.abort(), 35000);
+    let gasResult;
+    try {
+      const response = await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          method: 'previewDocument',
+          params: [shortId, {
+            templateFileId: extractDriveFileId(tmpl.file_id) || tmpl.file_id,
+            formData: sanitizedGasCtx,
+            dataCtx: sanitizedGasCtx,
+            targetNip: emp.nip,
+            layanan: 'Kenaikan Pangkat',
+            subLayanan: subLayanan,
+            tipeTemplate: 'gdocs'
+          }],
+          remoteSession
+        }),
+        signal: gasCtrl.signal
+      });
+      clearTimeout(gasTimer);
+      gasResult = await parseGasResponse(response, 'previewSkKpNonAsn-GAS');
+    } catch (gasErr) {
+      clearTimeout(gasTimer);
+      return {
+        success: false,
+        message: gasErr.name === 'AbortError'
+          ? 'Waktu preview Apps Script melebihi batas (35s).'
+          : ('Gagal menghubungi Google Apps Script: ' + gasErr.message)
+      };
+    }
+    if (!gasResult || !gasResult.success) {
+      return { success: false, message: 'Gagal membuat preview SK Kenaikan Pangkat: ' + ((gasResult && gasResult.message) || 'Error pada template') };
     }
 
     return {
       success: true,
       outputType: 'gdocs',
       previewUrl: gasResult.previewUrl,
+      base64: gasResult.base64 || undefined,
       fileName: `Preview_SK_KP_Non_ASN_${emp.nip}`
     };
   },
@@ -15495,7 +15711,7 @@ const methods = {
     const isDpcp = String(tmpl.nama_layanan || tmpl.jenis_layanan || tmpl.nama || '').toUpperCase().includes('DPCP');
     const dataCtx = processDataCtxFormatting(rawDataCtx, isDpcp);
 
-    if (tmpl.tipe === 'docx' || tmpl.file_id?.endsWith('.docx')) {
+    if (isTemplateDocxStrict(tmpl)) {
       try {
         const templateBuffer = await downloadTemplateBuffer(tmpl.file_id);
         let renderedBuffer;
@@ -15512,11 +15728,11 @@ const methods = {
           mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
         };
       } catch (errDocx) {
-        console.warn('[previewSkPensiunNonAsn] DOCX preview error:', errDocx.message);
+        return { success: false, message: 'Gagal membuat preview Word (.docx): ' + errDocx.message };
       }
     }
 
-    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    const gasUrl = normalizeGasWebAppUrl(process.env.GOOGLE_SCRIPT_URL);
     if (!gasUrl) return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi untuk GDocs template.' };
 
     const sanitizedGasCtx = { ...dataCtx };
@@ -15530,31 +15746,48 @@ const methods = {
       data: { nip: decoded.nip || '', role: decoded.role || 'admin' }
     };
 
-    const response = await fetch(gasUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        method: 'previewDocument',
-        params: [shortId, {
-          templateFileId: tmpl.file_id,
-          formData: sanitizedGasCtx,
-          dataCtx: sanitizedGasCtx,
-          targetNip: emp.nip,
-          layanan: 'Pensiun',
-          subLayanan: jenisPensiun
-        }],
-        remoteSession
-      })
-    });
-    const gasResult = await response.json();
-    if (!gasResult.success) {
-      return { success: false, message: 'Gagal membuat preview SK Pensiun: ' + (gasResult.message || 'Error pada template') };
+    const gasCtrl = new AbortController();
+    const gasTimer = setTimeout(() => gasCtrl.abort(), 35000);
+    let gasResult;
+    try {
+      const response = await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          method: 'previewDocument',
+          params: [shortId, {
+            templateFileId: extractDriveFileId(tmpl.file_id) || tmpl.file_id,
+            formData: sanitizedGasCtx,
+            dataCtx: sanitizedGasCtx,
+            targetNip: emp.nip,
+            layanan: 'Pensiun',
+            subLayanan: jenisPensiun,
+            tipeTemplate: 'gdocs'
+          }],
+          remoteSession
+        }),
+        signal: gasCtrl.signal
+      });
+      clearTimeout(gasTimer);
+      gasResult = await parseGasResponse(response, 'previewSkPensiunNonAsn-GAS');
+    } catch (gasErr) {
+      clearTimeout(gasTimer);
+      return {
+        success: false,
+        message: gasErr.name === 'AbortError'
+          ? 'Waktu preview Apps Script melebihi batas (35s).'
+          : ('Gagal menghubungi Google Apps Script: ' + gasErr.message)
+      };
+    }
+    if (!gasResult || !gasResult.success) {
+      return { success: false, message: 'Gagal membuat preview SK Pensiun: ' + ((gasResult && gasResult.message) || 'Error pada template') };
     }
 
     return {
       success: true,
       outputType: 'gdocs',
       previewUrl: gasResult.previewUrl,
+      base64: gasResult.base64 || undefined,
       fileName: `Preview_SK_Pensiun_Non_ASN_${emp.nip}_${jenisPensiun}`
     };
   },
@@ -15619,9 +15852,11 @@ const methods = {
     };
 
     let res;
-    if (tmpl.tipe === 'docx' || tmpl.file_id?.endsWith('.docx')) {
+    if (isTemplateDocxStrict(tmpl)) {
       res = await methods.generateDocumentVercel([token, payload]);
     } else {
+      payload.tipeTemplate = 'gdocs';
+      payload.outputType = 'gdocs';
       res = await methods.generateDocument([token, payload]);
     }
 
@@ -15660,9 +15895,10 @@ const methods = {
       formData: formData || {},
       entries: [{ formData: formData || {}, targetNip: formData?.nip }]
     };
-    if (tmpl.tipe === 'docx' || tmpl.file_id?.endsWith('.docx')) {
+    if (isTemplateDocxStrict(tmpl)) {
       return methods.previewDocumentVercel([token, payload]);
     }
+    payload.tipeTemplate = 'gdocs';
     return methods.previewDocument([token, payload]);
   },
 
@@ -15693,9 +15929,11 @@ const methods = {
     };
 
     let res;
-    if (tmpl.tipe === 'docx' || tmpl.file_id?.endsWith('.docx')) {
+    if (isTemplateDocxStrict(tmpl)) {
       res = await methods.generateDocumentVercel([token, payload]);
     } else {
+      payload.tipeTemplate = 'gdocs';
+      payload.outputType = 'gdocs';
       res = await methods.generateDocument([token, payload]);
     }
 
@@ -21162,7 +21400,7 @@ const methods = {
         const { data: tmpl } = await db.from('templates').select('*').eq('id', tId).maybeSingle();
         if (tmpl) {
           templateFileId = tmpl.file_id || tId;
-          isDocx = (tmpl.tipe === 'docx');
+          isDocx = isTemplateDocxStrict(tmpl);
         }
       } catch (err) {
         console.warn('[previewDocument] get template error:', err.message);
@@ -21173,7 +21411,9 @@ const methods = {
       return methods.previewDocumentVercel([token, payload]);
     }
 
-    const enrichedPayload = Object.assign({}, payload, { templateFileId });
+    const enrichedPayload = Object.assign({}, payload, {
+      templateFileId: extractDriveFileId(templateFileId) || templateFileId
+    });
     if (enrichedPayload.entries && Array.isArray(enrichedPayload.entries)) {
       await Promise.all(enrichedPayload.entries.map(async (entry) => {
         const nip = entry.targetNip || (entry.formData && entry.formData.nip) || decoded.nip;
@@ -21256,7 +21496,7 @@ const methods = {
       }));
     }
 
-    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    const gasUrl = normalizeGasWebAppUrl(process.env.GOOGLE_SCRIPT_URL);
     if (!gasUrl) {
       return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi di server.' };
     }
@@ -21313,7 +21553,7 @@ const methods = {
         const { data: tmpl } = await db.from('templates').select('*').eq('id', tId).maybeSingle();
         if (tmpl) {
           templateFileId = tmpl.file_id || tId;
-          isDocx = (tmpl.tipe === 'docx');
+          isDocx = isTemplateDocxStrict(tmpl);
         }
       } catch (err) {
         console.warn('[generateDocument] get template error:', err.message);
@@ -21324,7 +21564,15 @@ const methods = {
       return methods.generateDocumentVercel([token, payload]);
     }
 
-    const enrichedPayload = Object.assign({}, payload, { templateFileId });
+    const isKontrakLayanan = /kontrak/i.test(String((payload && payload.layanan) || ''));
+    const enrichedPayload = Object.assign({}, payload, {
+      templateFileId: extractDriveFileId(templateFileId) || templateFileId
+    });
+    // Untuk semua menu non-Kontrak yang memilih template Google Docs, kunci output tetap Google Docs (bukan PDF)
+    if (!isKontrakLayanan) {
+      enrichedPayload.tipeTemplate = 'gdocs';
+      enrichedPayload.outputType = 'gdocs';
+    }
     if (enrichedPayload.entries && Array.isArray(enrichedPayload.entries)) {
       await Promise.all(enrichedPayload.entries.map(async (entry) => {
         const nip = entry.targetNip || (entry.formData && entry.formData.nip) || decoded.nip;
@@ -21407,7 +21655,7 @@ const methods = {
       }));
     }
 
-    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    const gasUrl = normalizeGasWebAppUrl(process.env.GOOGLE_SCRIPT_URL);
     if (!gasUrl) {
       return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi di server.' };
     }
@@ -24424,6 +24672,7 @@ module.exports._internals = {
   polishNotaDinasDocxBuffer,
   normalizeNativeGoogleDocUrl,
   normalizeGasWebAppUrl,
+  isTemplateDocxStrict,
   parseGasResponse,
   resolveNotaDinasTemplateKind,
   createNativeGoogleDocFromDocxBuffer,

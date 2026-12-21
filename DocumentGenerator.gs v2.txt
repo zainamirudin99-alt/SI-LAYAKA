@@ -760,12 +760,16 @@ function generateSkFromUsulan(sessionToken, templateFileId, dataCtx) {
     pindahFileKeFolder_(docCopyFile, outputFolder);
     try { docCopyFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch(e) {}
 
+    const gdocsEditUrl = 'https://docs.google.com/document/d/' + docCopyId + '/edit';
     return {
       success: true,
       message: 'Draft SK berhasil digenerate.',
       fileId: docCopyId,
       fileName: fileName,
-      viewUrl: docCopyFile.getUrl()
+      viewUrl: gdocsEditUrl,
+      gdocsUrl: gdocsEditUrl,
+      docUrl: gdocsEditUrl,
+      outputType: 'gdocs'
     };
   } catch (err) {
     return { success: false, message: 'Gagal generate SK di Google Drive: ' + err.message };
