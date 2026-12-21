@@ -132,19 +132,28 @@ describe("Kontrak Review Export (Excel & Spreadsheet), Filter Review Bawahan Adm
     }
   });
 
-  it("buildNotaDinasReviewDataContext mengisi {{unit_es_ii}} dan polishNotaDinasDocxBuffer mendukung tabel 7 kolom", () => {
+  it("buildNotaDinasReviewDataContext mengisi {{unit_es_ii}}, mengambil nama_lengkap dari data_utama, mengurutkan Unit Kerja Es. II lalu Dosen dulu, dan polishNotaDinasDocxBuffer mendukung tabel 7 kolom", () => {
     const { buildNotaDinasReviewDataContext, polishNotaDinasDocxBuffer } = rpcHandler._internals;
     const metaMap = new Map([
-      ["199001", { nama_lengkap: "Dr. Rina", jenis_peg: "Dosen", status_kepegawaian: "Tenaga Profesional", unit_es_ii: "Fakultas Hukum" }],
-      ["199002", { nama_lengkap: "Agus Staf", jenis_peg: "Tenaga Kependidikan", status_kepegawaian: "Kontrak Penuh Waktu", unit_es_ii: "DOSDM" }]
+      ["199001", { nama_lengkap: "Dr. Rina, S.H., M.H.", jenis_peg: "Dosen", status_kepegawaian: "Tenaga Profesional", unit_es_ii: "Fakultas Hukum" }],
+      ["199002", { nama_lengkap: "Agus Staf, S.E.", jenis_peg: "Tenaga Kependidikan", status_kepegawaian: "Kontrak Penuh Waktu", unit_es_ii: "DOSDM" }],
+      ["199003", { nama_lengkap: "Bambang Tendik, S.H.", jenis_peg: "Tenaga Kependidikan", status_kepegawaian: "Kontrak Penuh Waktu", unit_es_ii: "Fakultas Hukum" }]
     ]);
     const ctx = buildNotaDinasReviewDataContext([
-      { nip: "199001", nama: "Dr. Rina", unit: "Fakultas Hukum", layanan: "Kontrak Dosen", status: "validated_by_atasan", evaluasi_data: { kriteria: [2, 3, 2, 3, 2, 2, 3], total_skor: 17 } },
-      { nip: "199002", nama: "Agus Staf", unit: "", layanan: "Kontrak Tendik", status: "validated_by_atasan", evaluasi_data: { kriteria: [2, 2, 2, 2, 2, 2, 2], total_skor: 14 } }
+      { nip: "199003", nama: "Bambang", unit: "Fakultas Hukum", layanan: "Kontrak Tendik", status: "validated_by_atasan", evaluasi_data: { kriteria: [2, 2, 2, 2, 2, 2, 2], total_skor: 14 } },
+      { nip: "199001", nama: "Rina", unit: "Fakultas Hukum", layanan: "Kontrak Dosen", status: "validated_by_atasan", evaluasi_data: { kriteria: [2, 3, 2, 3, 2, 2, 3], total_skor: 17 } },
+      { nip: "199002", nama: "Agus", unit: "", layanan: "Kontrak Tendik", status: "validated_by_atasan", evaluasi_data: { kriteria: [2, 2, 2, 2, 2, 2, 2], total_skor: 14 } }
     ], "2026", metaMap);
 
-    assert.equal(ctx.daftar_kontrak[0].unit_es_ii, "Fakultas Hukum");
-    assert.equal(ctx.daftar_kontrak[1].unit_es_ii, "DOSDM");
+    // Urutan: DOSDM dahulu, lalu Fakultas Hukum (Dosen Dr. Rina sebelum Tendik Bambang); nama_lengkap dari data_utama
+    assert.deepEqual(
+      ctx.daftar_kontrak.map(r => [r.unit_es_ii, r.jenis_peg, r.nama_lengkap]),
+      [
+        ["DOSDM", "Tenaga Kependidikan", "Agus Staf, S.E."],
+        ["Fakultas Hukum", "Dosen", "Dr. Rina, S.H., M.H."],
+        ["Fakultas Hukum", "Tenaga Kependidikan", "Bambang Tendik, S.H."]
+      ]
+    );
 
     // Uji 7 kolom dengan Unit Kerja pada polishNotaDinasDocxBuffer
     const zip = new PizZip();

@@ -4031,11 +4031,11 @@ function buildNotaDinasReviewDataContext(rows, targetTahun, empMetaMap) {
     }
 
     const cleanSingleLine = (val) => String(val === null || val === undefined ? '' : val).replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
-    const unitEsIi = cleanSingleLine(u.unit || empMeta.unit_es_ii || fd.unit_es_ii || fd.unit || '-');
+    const unitEsIi = cleanSingleLine(empMeta.unit_es_ii || u.unit || fd.unit_es_ii || fd.unit || '-');
     rawEntries.push({
       isDosen,
       isRek,
-      nama_lengkap: cleanSingleLine(u.nama || u.nama_lengkap || empMeta.nama_lengkap || fd.nama_lengkap || fd.nama || '-'),
+      nama_lengkap: cleanSingleLine(empMeta.nama_lengkap || u.nama_lengkap || u.nama || fd.nama_lengkap || fd.nama || '-'),
       nip: cleanSingleLine(u.nip || '-'),
       jenis_peg: jenisPeg,
       jenis_pegawai: jenisPeg,
@@ -4049,13 +4049,22 @@ function buildNotaDinasReviewDataContext(rows, targetTahun, empMetaMap) {
     });
   }
 
-  // Urutan wajib: Dosen terlebih dahulu, lalu Tenaga Kependidikan; di tiap grup Direkomendasikan dulu, lalu abjad nama
+  // Urutan Nota Dinas: Unit Kerja Es. II (A-Z, kosong/'-' di akhir), lalu Jenis Pegawai (Dosen dahulu, lalu Tenaga Kependidikan),
+  // kemudian Direkomendasikan dulu, lalu abjad Nama Lengkap
+  const unitSortRank = (val) => {
+    const s = String(val || '').trim();
+    return (!s || s === '-') ? 1 : 0;
+  };
   rawEntries.sort((a, b) => {
+    const uEmptyDiff = unitSortRank(a.unit_es_ii) - unitSortRank(b.unit_es_ii);
+    if (uEmptyDiff !== 0) return uEmptyDiff;
+    const unitDiff = String(a.unit_es_ii || '').localeCompare(String(b.unit_es_ii || ''), 'id', { sensitivity: 'base' });
+    if (unitDiff !== 0) return unitDiff;
     const jpDiff = (a.isDosen ? 0 : 1) - (b.isDosen ? 0 : 1);
     if (jpDiff !== 0) return jpDiff;
     const rekDiff = (a.isRek ? 0 : 1) - (b.isRek ? 0 : 1);
     if (rekDiff !== 0) return rekDiff;
-    return String(a.nama_lengkap || '').localeCompare(String(b.nama_lengkap || ''), 'id');
+    return String(a.nama_lengkap || '').localeCompare(String(b.nama_lengkap || ''), 'id', { sensitivity: 'base' });
   });
 
   const daftar_kontrak = rawEntries.map((entry, idx) => ({

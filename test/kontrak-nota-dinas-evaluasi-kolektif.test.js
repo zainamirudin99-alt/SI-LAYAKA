@@ -213,15 +213,15 @@ describe("Nota Dinas & Generate Evaluasi Kinerja Kolektif (Dosen + Tenaga Kepend
     assert.strictEqual(hasUsulanEvaluasiSelesai(belumEval), false);
   });
 
-  it("buildNotaDinasReviewDataContext memisahkan hitungan Dosen & Tendik, mengisi jenis_peg, dan mengurutkan Dosen terlebih dahulu lalu Tendik", () => {
+  it("buildNotaDinasReviewDataContext memisahkan hitungan Dosen & Tendik, mengambil nama_lengkap dari data_utama, dan mengurutkan Unit Kerja Es. II lalu Dosen terlebih dahulu", () => {
     const { buildNotaDinasReviewDataContext } = rpcHandler._internals;
 
     const metaMap = new Map([
-      ["1001", { nama_lengkap: "Budi Tendik", jenis_peg: "Tenaga Kependidikan", status_kepegawaian: "Kontrak Penuh Waktu", unit_es_ii: "DOSDM", jabatan: "Staf" }],
-      ["1002", { nama_lengkap: "Prof. Siti Dosen", jenis_peg: "Dosen", status_kepegawaian: "Tenaga Kontrak Penghargaan", unit_es_ii: "FH", jabatan: "Dosen" }],
-      ["1003", { nama_lengkap: "Citra Tendik", jenis_peg: "Tenaga Kependidikan", status_kepegawaian: "Tenaga Profesional", unit_es_ii: "FT", jabatan: "Analis" }],
-      ["1004", { nama_lengkap: "Dr. Ahmad Dosen", jenis_peg: "Dosen", status_kepegawaian: "Kontrak Paruh Waktu", unit_es_ii: "FSM", jabatan: "Dosen" }],
-      ["1005", { nama_lengkap: "Dr. Zainal Dosen", jenis_peg: "Dosen", status_kepegawaian: "Kontrak Penuh Waktu", unit_es_ii: "FEB", jabatan: "Dosen" }],
+      ["1001", { nama_lengkap: "Budi Tendik, S.Kom.", jenis_peg: "Tenaga Kependidikan", status_kepegawaian: "Kontrak Penuh Waktu", unit_es_ii: "DOSDM", jabatan: "Staf" }],
+      ["1002", { nama_lengkap: "Prof. Siti Dosen, S.H., M.H.", jenis_peg: "Dosen", status_kepegawaian: "Tenaga Kontrak Penghargaan", unit_es_ii: "FH", jabatan: "Dosen" }],
+      ["1003", { nama_lengkap: "Citra Tendik, S.T.", jenis_peg: "Tenaga Kependidikan", status_kepegawaian: "Tenaga Profesional", unit_es_ii: "FT", jabatan: "Analis" }],
+      ["1004", { nama_lengkap: "Dr. Ahmad Dosen, M.Si.", jenis_peg: "Dosen", status_kepegawaian: "Kontrak Paruh Waktu", unit_es_ii: "FT", jabatan: "Dosen" }],
+      ["1005", { nama_lengkap: "Dr. Zainal Dosen, M.M.", jenis_peg: "Dosen", status_kepegawaian: "Kontrak Penuh Waktu", unit_es_ii: "FEB", jabatan: "Dosen" }],
     ]);
 
     const rows = [
@@ -239,7 +239,7 @@ describe("Nota Dinas & Generate Evaluasi Kinerja Kolektif (Dosen + Tenaga Kepend
       },
       {
         nip: "1002",
-        nama: "Prof. Siti Dosen",
+        nama: "Siti Dosen",
         unit: "FH",
         layanan: "Kontrak Dosen",
         status: "validated_by_atasan",
@@ -262,10 +262,10 @@ describe("Nota Dinas & Generate Evaluasi Kinerja Kolektif (Dosen + Tenaga Kepend
         },
       },
       {
-        // Dosen jalur standar (disetujui tanpa skor 7 kriteria) -> tetap dihitung Direkomendasikan
+        // Dosen jalur standar (disetujui tanpa skor 7 kriteria) -> tetap dihitung Direkomendasikan & di unit FT tampil sebelum Tendik FT
         nip: "1004",
-        nama: "Dr. Ahmad Dosen",
-        unit: "FSM",
+        nama: "Ahmad Dosen",
+        unit: "FT",
         layanan: "Kontrak Dosen",
         status: "Disetujui",
         evaluasi_kinerja: "Baik",
@@ -273,7 +273,7 @@ describe("Nota Dinas & Generate Evaluasi Kinerja Kolektif (Dosen + Tenaga Kepend
       },
       {
         nip: "1005",
-        nama: "Dr. Zainal Dosen",
+        nama: "Zainal Dosen",
         unit: "FEB",
         layanan: "Kontrak Dosen",
         status: "evaluated_not_renewed",
@@ -298,16 +298,17 @@ describe("Nota Dinas & Generate Evaluasi Kinerja Kolektif (Dosen + Tenaga Kepend
     assert.strictEqual(ctx.jumlah_tidak_rekomendasi_kontrak_penuh_waktu, 1);
     assert.strictEqual(ctx.jumlah_tidak_rekomendasi_tenaga_profesional, 1);
 
-    // Urutan wajib: Dosen (direkomendasikan dulu, abjad) lalu Tenaga Kependidikan (direkomendasikan dulu, abjad)
+    // Urutan wajib: Unit Kerja Es. II (DOSDM -> FEB -> FH -> FT), lalu di dalam unit sama Dosen dulu baru Tenaga Kependidikan;
+    // nama_lengkap wajib diambil dari data_utama (beserta gelar)
     assert.strictEqual(ctx.daftar_kontrak.length, 5);
     assert.deepStrictEqual(
-      ctx.daftar_kontrak.map((r) => [r.no, r.jenis_peg, r.nama_lengkap]),
+      ctx.daftar_kontrak.map((r) => [r.no, r.unit_es_ii, r.jenis_peg, r.nama_lengkap]),
       [
-        [1, "Dosen", "Dr. Ahmad Dosen"],
-        [2, "Dosen", "Prof. Siti Dosen"],
-        [3, "Dosen", "Dr. Zainal Dosen"],
-        [4, "Tenaga Kependidikan", "Budi Tendik"],
-        [5, "Tenaga Kependidikan", "Citra Tendik"],
+        [1, "DOSDM", "Tenaga Kependidikan", "Budi Tendik, S.Kom."],
+        [2, "FEB", "Dosen", "Dr. Zainal Dosen, M.M."],
+        [3, "FH", "Dosen", "Prof. Siti Dosen, S.H., M.H."],
+        [4, "FT", "Dosen", "Dr. Ahmad Dosen, M.Si."],
+        [5, "FT", "Tenaga Kependidikan", "Citra Tendik, S.T."],
       ]
     );
   });
