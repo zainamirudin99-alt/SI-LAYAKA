@@ -4518,6 +4518,14 @@ function sanitizeExportSpreadsheetCell(value) {
   return str;
 }
 
+function sanitizeExportHttpUrl(value) {
+  const str = String(value === null || value === undefined ? '' : value)
+    .replace(/[\u0000-\u001F\u007F\r\n\t]+/g, '')
+    .trim();
+  if (!str || !/^https?:\/\/\S+$/i.test(str)) return '-';
+  return str;
+}
+
 function buildKontrakReviewExportFilename(ext, dateInput) {
   const dateStamp = formatKontrakExportDateWib(dateInput);
   const baseName = `kontrak_review_usulan_unit_${dateStamp}`;
@@ -4577,7 +4585,26 @@ function buildKontrakReviewExportRows(rows, empMetaMap, atasanByIndexMap, filter
       atasanNama = String(atMeta.nama_lengkap || atMeta.nama || '').trim();
     }
 
-    const sudahDinilai = hasUsulanEvaluasiSelesai(u);
+    const ed = parseJsonObjectSafe(u.evaluasi_data);
+    const sd = parseJsonObjectSafe(u.skp_data);
+    const rawEvalUrl = String(
+      u.evaluasi_doc_url ||
+      ed.evaluasi_doc_url ||
+      ed.doc_evaluasi_url ||
+      ed.evaluasi_pdf_url ||
+      fd.evaluasi_doc_url ||
+      ''
+    ).trim();
+    const rawSkpUrl = String(
+      u.skp_file_url ||
+      sd.skp_file_url ||
+      sd.skp_pdf_url ||
+      sd.file_url ||
+      fd.skp_file_url ||
+      ''
+    ).trim();
+
+    const sudahDinilai = hasUsulanEvaluasiSelesai(u, ed);
     exportRows.push({
       nama_lengkap: sanitizeExportSpreadsheetCell(u.nama || u.nama_lengkap || empMeta.nama_lengkap || fd.nama_lengkap || fd.nama || '-'),
       nip: sanitizeExportSpreadsheetCell(u.nip || '-'),
@@ -4586,7 +4613,9 @@ function buildKontrakReviewExportRows(rows, empMetaMap, atasanByIndexMap, filter
       status_kepegawaian: sanitizeExportSpreadsheetCell(statusKep || '-'),
       umur: sanitizeExportSpreadsheetCell(umurInfo ? umurInfo.label : '-'),
       nama_atasan_langsung: sanitizeExportSpreadsheetCell(atasanNama || '-'),
-      status_penilaian: sudahDinilai ? 'Sudah Dinilai' : 'Belum Dinilai'
+      status_penilaian: sudahDinilai ? 'Sudah Dinilai' : 'Belum Dinilai',
+      link_evaluasi_atasan: sanitizeExportHttpUrl(rawEvalUrl),
+      link_skp: sanitizeExportHttpUrl(rawSkpUrl)
     });
   }
 
@@ -4608,7 +4637,9 @@ const KONTRAK_REVIEW_EXPORT_HEADERS = [
   'Status Kepegawaian',
   'Umur',
   'Nama Atasan Langsung',
-  'Status Penilaian'
+  'Status Penilaian',
+  'Evaluasi Atasan Langsung',
+  'Sasaran Kinerja Pegawai (SKP)'
 ];
 
 function buildKontrakReviewExcelBuffer(exportRows, meta = {}) {
@@ -4626,17 +4657,34 @@ function buildKontrakReviewExcelBuffer(exportRows, meta = {}) {
       r.status_kepegawaian || '-',
       r.umur || '-',
       r.nama_atasan_langsung || '-',
-      r.status_penilaian || 'Belum Dinilai'
+      r.status_penilaian || 'Belum Dinilai',
+      sanitizeExportHttpUrl(r.link_evaluasi_atasan),
+      sanitizeExportHttpUrl(r.link_skp)
     ])
   ];
 
   const ws = XLSX.utils.aoa_to_sheet(aoa);
-  // Pastikan kolom NIP/NPPU/NUPK (kolom C / index 2) bertipe teks agar 18 digit NIP tidak berubah menjadi notasi ilmiah
+  // Pastikan kolom NIP/NPPU/NUPK (kolom C / index 2) bertipe teks agar 18 digit NIP tidak berubah menjadi notasi ilmiah,
+  // dan aktifkan hyperlink klik langsung pada kolom J (Evaluasi Atasan Langsung) & kolom K (SKP)
   for (let r = 1; r < aoa.length; r++) {
-    const cellAddr = XLSX.utils.encode_cell({ r, c: 2 });
-    if (ws[cellAddr]) {
-      ws[cellAddr].t = 's';
-      ws[cellAddr].z = '@';
+    const nipAddr = XLSX.utils.encode_cell({ r, c: 2 });
+    if (ws[nipAddr]) {
+      ws[nipAddr].t = 's';
+      ws[nipAddr].z = '@';
+    }
+    const evalUrl = aoa[r][9];
+    if (evalUrl && evalUrl !== '-') {
+      const evalAddr = XLSX.utils.encode_cell({ r, c: 9 });
+      if (ws[evalAddr]) {
+        ws[evalAddr].l = { Target: evalUrl, Tooltip: 'Buka File Evaluasi Atasan Langsung' };
+      }
+    }
+    const skpUrl = aoa[r][10];
+    if (skpUrl && skpUrl !== '-') {
+      const skpAddr = XLSX.utils.encode_cell({ r, c: 10 });
+      if (ws[skpAddr]) {
+        ws[skpAddr].l = { Target: skpUrl, Tooltip: 'Buka File Sasaran Kinerja Pegawai (SKP)' };
+      }
     }
   }
   ws['!cols'] = [
@@ -4648,9 +4696,11 @@ function buildKontrakReviewExcelBuffer(exportRows, meta = {}) {
     { wch: 26 },
     { wch: 26 },
     { wch: 32 },
-    { wch: 18 }
+    { wch: 18 },
+    { wch: 48 },
+    { wch: 48 }
   ];
-  ws['!autofilter'] = { ref: `A1:I${Math.max(1, aoa.length)}` };
+  ws['!autofilter'] = { ref: `A1:K${Math.max(1, aoa.length)}` };
   XLSX.utils.book_append_sheet(wb, ws, 'Review Usulan Unit');
 
   const total = (exportRows || []).length;
@@ -4692,7 +4742,9 @@ function buildKontrakReviewTsvText(exportRows) {
       r.status_kepegawaian || '-',
       r.umur || '-',
       r.nama_atasan_langsung || '-',
-      r.status_penilaian || 'Belum Dinilai'
+      r.status_penilaian || 'Belum Dinilai',
+      sanitizeExportHttpUrl(r.link_evaluasi_atasan),
+      sanitizeExportHttpUrl(r.link_skp)
     ].map(v => String(v).replace(/[\t\r\n]+/g, ' ')).join('\t'))
   ];
   return lines.join('\n');
@@ -4907,7 +4959,7 @@ async function createNativeGoogleSpreadsheetViaApi(accessToken, payload, fetchIm
               gridProperties: {
                 frozenRowCount: 1,
                 rowCount: Math.max(rows.length + 10, 50),
-                columnCount: Math.max(headers.length, 9)
+                columnCount: Math.max(headers.length, 11)
               }
             }
           },
@@ -4940,7 +4992,9 @@ async function createNativeGoogleSpreadsheetViaApi(accessToken, payload, fetchIm
             String(r.status_kepegawaian || '-'),
             String(r.umur || '-'),
             String(r.nama_atasan_langsung || '-'),
-            String(r.status_penilaian || 'Belum Dinilai')
+            String(r.status_penilaian || 'Belum Dinilai'),
+            sanitizeExportHttpUrl(r.link_evaluasi_atasan),
+            sanitizeExportHttpUrl(r.link_skp)
           ];
         })
       ];
@@ -7154,7 +7208,7 @@ function generateEvaluasiKolektifDocxBuffer(items, tahun, unitLabel, filterSumma
     return `<w:hyperlink r:id="${rId}" w:history="1"><w:r><w:rPr>${fontRun}<w:sz w:val="16"/><w:color w:val="1D4ED8"/><w:u w:val="single"/></w:rPr><w:t xml:space="preserve">${esc(label)}</w:t></w:r></w:hyperlink>`;
   };
 
-  // 1. Rekapitulasi Table Rows (Halaman 1 — 7 kolom termasuk USIA, urutan Unit Kerja lalu Dosen dahulu)
+  // 1. Rekapitulasi Table Rows (Halaman 1 — 8 kolom termasuk STATUS KEPEGAWAIAN & USIA, urutan Unit Kerja lalu Dosen dahulu)
   let rekapRows = '';
   safeItems.forEach((it, idx) => {
     const isLolos = typeof it.is_lolos === 'boolean'
@@ -7162,6 +7216,7 @@ function generateEvaluasiKolektifDocxBuffer(items, tahun, unitLabel, filterSumma
       : !/tidak/i.test(String(it.rekomendasi || ''));
     const jenisLabel = String(it.jenis_peg || it.jenis_pegawai || 'Tenaga Kependidikan');
     const isDosenItem = /^dosen$/i.test(jenisLabel);
+    const statusKepLabel = String(it.status_kepegawaian || '-').trim() || '-';
     const hasSkpItem = Boolean(it.has_skp || (it.skp && it.skp.has_skp));
     const skorCellText = it.has_score_data === false ? 'Evaluasi Standar' : `${Number(it.total_skor) || 0} / 21`;
     const usiaText = String(it.usia || '-').trim() || '-';
@@ -7170,20 +7225,21 @@ function generateEvaluasiKolektifDocxBuffer(items, tahun, unitLabel, filterSumma
     const evalLinkXml = buildHyperlinkRun('Buka File Evaluasi', evalFileUrl);
     const skpLinkXml = buildHyperlinkRun('Buka File SKP', skpFileUrl);
     const evalLineXml = evalLinkXml
-      ? `<w:r><w:rPr>${fontRun}<w:sz w:val="16"/><w:color w:val="334155"/></w:rPr><w:br/><w:t xml:space="preserve">Evaluasi: </w:t></w:r>${evalLinkXml}`
-      : `<w:r><w:rPr>${fontRun}<w:sz w:val="16"/><w:color w:val="64748B"/></w:rPr><w:br/><w:t xml:space="preserve">Evaluasi: Lampiran ${idx + 1}.1</w:t></w:r>`;
+      ? `<w:r><w:rPr>${fontRun}<w:sz w:val="15"/><w:color w:val="334155"/></w:rPr><w:br/><w:t xml:space="preserve">Evaluasi: </w:t></w:r>${evalLinkXml}`
+      : `<w:r><w:rPr>${fontRun}<w:sz w:val="15"/><w:color w:val="64748B"/></w:rPr><w:br/><w:t xml:space="preserve">Evaluasi: Lampiran ${idx + 1}.1</w:t></w:r>`;
     const skpLineXml = skpLinkXml
-      ? `<w:r><w:rPr>${fontRun}<w:sz w:val="16"/><w:color w:val="334155"/></w:rPr><w:br/><w:t xml:space="preserve">SKP: </w:t></w:r>${skpLinkXml}`
-      : `<w:r><w:rPr>${fontRun}<w:sz w:val="16"/><w:color w:val="64748B"/></w:rPr><w:br/><w:t xml:space="preserve">SKP: ${hasSkpItem ? `Lampiran ${idx + 1}.2` : 'Belum ada file'}</w:t></w:r>`;
+      ? `<w:r><w:rPr>${fontRun}<w:sz w:val="15"/><w:color w:val="334155"/></w:rPr><w:br/><w:t xml:space="preserve">SKP: </w:t></w:r>${skpLinkXml}`
+      : `<w:r><w:rPr>${fontRun}<w:sz w:val="15"/><w:color w:val="64748B"/></w:rPr><w:br/><w:t xml:space="preserve">SKP: ${hasSkpItem ? `Lampiran ${idx + 1}.2` : 'Belum ada file'}</w:t></w:r>`;
 
     rekapRows += `<w:tr><w:trPr><w:cantSplit/></w:trPr>
-      <w:tc><w:tcPr><w:tcW w:w="480" w:type="dxa"/><w:tcMar><w:top w:w="55" w:type="dxa"/><w:bottom w:w="55" w:type="dxa"/><w:left w:w="50" w:type="dxa"/><w:right w:w="50" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="18"/></w:rPr><w:t>${idx + 1}</w:t></w:r></w:p></w:tc>
-      <w:tc><w:tcPr><w:tcW w:w="2180" w:type="dxa"/><w:tcMar><w:top w:w="55" w:type="dxa"/><w:bottom w:w="55" w:type="dxa"/><w:left w:w="70" w:type="dxa"/><w:right w:w="70" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${esc(it.nama || '-')}</w:t></w:r><w:r><w:rPr>${fontRun}<w:sz w:val="15"/><w:color w:val="555555"/></w:rPr><w:br/><w:t xml:space="preserve">NIP/NUPK: ${esc(it.nip || '-')}</w:t></w:r></w:p></w:tc>
-      <w:tc><w:tcPr><w:tcW w:w="1180" w:type="dxa"/><w:tcMar><w:top w:w="55" w:type="dxa"/><w:bottom w:w="55" w:type="dxa"/><w:left w:w="55" w:type="dxa"/><w:right w:w="55" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="17"/><w:color w:val="${isDosenItem ? '4338CA' : '0F766E'}"/></w:rPr><w:t xml:space="preserve">${esc(jenisLabel)}</w:t></w:r></w:p></w:tc>
-      <w:tc><w:tcPr><w:tcW w:w="1680" w:type="dxa"/><w:tcMar><w:top w:w="55" w:type="dxa"/><w:bottom w:w="55" w:type="dxa"/><w:left w:w="65" w:type="dxa"/><w:right w:w="65" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="17"/></w:rPr><w:t xml:space="preserve">${esc(it.unit || '-')}</w:t></w:r></w:p></w:tc>
-      <w:tc><w:tcPr><w:tcW w:w="780" w:type="dxa"/><w:tcMar><w:top w:w="55" w:type="dxa"/><w:bottom w:w="55" w:type="dxa"/><w:left w:w="50" w:type="dxa"/><w:right w:w="50" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/><w:color w:val="1E40AF"/></w:rPr><w:t>${esc(skorCellText)}</w:t></w:r></w:p></w:tc>
-      <w:tc><w:tcPr><w:tcW w:w="2600" w:type="dxa"/><w:tcMar><w:top w:w="55" w:type="dxa"/><w:bottom w:w="55" w:type="dxa"/><w:left w:w="70" w:type="dxa"/><w:right w:w="70" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="17"/><w:color w:val="${isLolos ? '15803D' : 'B91C1C'}"/></w:rPr><w:t xml:space="preserve">${esc(it.rekomendasi || '-')}</w:t></w:r><w:r><w:rPr>${fontRun}<w:sz w:val="15"/><w:color w:val="${hasSkpItem ? '1E40AF' : '64748B'}"/></w:rPr><w:br/><w:t xml:space="preserve">Lampiran: Evaluasi Kinerja + SKP (${hasSkpItem ? 'Terisi' : 'Belum Diisi'})</w:t></w:r>${evalLineXml}${skpLineXml}</w:p></w:tc>
-      <w:tc><w:tcPr><w:tcW w:w="1400" w:type="dxa"/><w:tcMar><w:top w:w="55" w:type="dxa"/><w:bottom w:w="55" w:type="dxa"/><w:left w:w="55" w:type="dxa"/><w:right w:w="55" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="17"/><w:color w:val="0F172A"/></w:rPr><w:t xml:space="preserve">${esc(usiaText)}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="420" w:type="dxa"/><w:tcMar><w:top w:w="50" w:type="dxa"/><w:bottom w:w="50" w:type="dxa"/><w:left w:w="40" w:type="dxa"/><w:right w:w="40" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="17"/></w:rPr><w:t>${idx + 1}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="2020" w:type="dxa"/><w:tcMar><w:top w:w="50" w:type="dxa"/><w:bottom w:w="50" w:type="dxa"/><w:left w:w="60" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="17"/></w:rPr><w:t xml:space="preserve">${esc(it.nama || '-')}</w:t></w:r><w:r><w:rPr>${fontRun}<w:sz w:val="14"/><w:color w:val="555555"/></w:rPr><w:br/><w:t xml:space="preserve">NIP/NUPK: ${esc(it.nip || '-')}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="1020" w:type="dxa"/><w:tcMar><w:top w:w="50" w:type="dxa"/><w:bottom w:w="50" w:type="dxa"/><w:left w:w="45" w:type="dxa"/><w:right w:w="45" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="16"/><w:color w:val="${isDosenItem ? '4338CA' : '0F766E'}"/></w:rPr><w:t xml:space="preserve">${esc(jenisLabel)}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="1280" w:type="dxa"/><w:tcMar><w:top w:w="50" w:type="dxa"/><w:bottom w:w="50" w:type="dxa"/><w:left w:w="50" w:type="dxa"/><w:right w:w="50" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="16"/><w:color w:val="0F172A"/></w:rPr><w:t xml:space="preserve">${esc(statusKepLabel)}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="1560" w:type="dxa"/><w:tcMar><w:top w:w="50" w:type="dxa"/><w:bottom w:w="50" w:type="dxa"/><w:left w:w="55" w:type="dxa"/><w:right w:w="55" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="16"/></w:rPr><w:t xml:space="preserve">${esc(it.unit || '-')}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="720" w:type="dxa"/><w:tcMar><w:top w:w="50" w:type="dxa"/><w:bottom w:w="50" w:type="dxa"/><w:left w:w="40" w:type="dxa"/><w:right w:w="40" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="17"/><w:color w:val="1E40AF"/></w:rPr><w:t>${esc(skorCellText)}</w:t></w:r></w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="2540" w:type="dxa"/><w:tcMar><w:top w:w="50" w:type="dxa"/><w:bottom w:w="50" w:type="dxa"/><w:left w:w="60" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="16"/><w:color w:val="${isLolos ? '15803D' : 'B91C1C'}"/></w:rPr><w:t xml:space="preserve">${esc(it.rekomendasi || '-')}</w:t></w:r><w:r><w:rPr>${fontRun}<w:sz w:val="14"/><w:color w:val="${hasSkpItem ? '1E40AF' : '64748B'}"/></w:rPr><w:br/><w:t xml:space="preserve">Lampiran: Evaluasi Kinerja + SKP (${hasSkpItem ? 'Terisi' : 'Belum Diisi'})</w:t></w:r>${evalLineXml}${skpLineXml}</w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="1300" w:type="dxa"/><w:tcMar><w:top w:w="50" w:type="dxa"/><w:bottom w:w="50" w:type="dxa"/><w:left w:w="45" w:type="dxa"/><w:right w:w="45" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="16"/><w:color w:val="0F172A"/></w:rPr><w:t xml:space="preserve">${esc(usiaText)}</w:t></w:r></w:p></w:tc>
     </w:tr>`;
   });
 
@@ -7197,16 +7253,17 @@ function generateEvaluasiKolektifDocxBuffer(items, tahun, unitLabel, filterSumma
     <w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="22"/><w:color w:val="1D4ED8"/></w:rPr><w:t xml:space="preserve">UNIVERSITAS DIPONEGORO - TAHUN ${esc(tahun)}</w:t></w:r></w:p>
     <w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="120"/></w:pPr><w:r><w:rPr>${fontRun}<w:sz w:val="18"/><w:color w:val="475569"/></w:rPr><w:t xml:space="preserve">Lingkup Unit Kerja: ${esc(unitLabel)} &#8226; Total: ${safeItems.length} Orang (Dosen: ${dosenCount} &#8226; Tenaga Kependidikan: ${tendikCount}) &#8226; SKP Terisi: ${skpCount}${filterMetaSuffix}</w:t></w:r></w:p>
     <w:tbl>
-      <w:tblPr><w:tblW w:w="10300" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="single" w:sz="6" w:space="0" w:color="333333"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="333333"/><w:left w:val="single" w:sz="6" w:space="0" w:color="333333"/><w:right w:val="single" w:sz="6" w:space="0" w:color="333333"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/></w:tblBorders></w:tblPr>
-      <w:tblGrid><w:gridCol w:w="480"/><w:gridCol w:w="2180"/><w:gridCol w:w="1180"/><w:gridCol w:w="1680"/><w:gridCol w:w="780"/><w:gridCol w:w="2600"/><w:gridCol w:w="1400"/></w:tblGrid>
+      <w:tblPr><w:tblW w:w="10860" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="single" w:sz="6" w:space="0" w:color="333333"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="333333"/><w:left w:val="single" w:sz="6" w:space="0" w:color="333333"/><w:right w:val="single" w:sz="6" w:space="0" w:color="333333"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/></w:tblBorders></w:tblPr>
+      <w:tblGrid><w:gridCol w:w="420"/><w:gridCol w:w="2020"/><w:gridCol w:w="1020"/><w:gridCol w:w="1280"/><w:gridCol w:w="1560"/><w:gridCol w:w="720"/><w:gridCol w:w="2540"/><w:gridCol w:w="1300"/></w:tblGrid>
       <w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>
-        <w:tc><w:tcPr><w:tcW w:w="480" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>NO</w:t></w:r></w:p></w:tc>
-        <w:tc><w:tcPr><w:tcW w:w="2180" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>NAMA &amp; NIP/NUPK</w:t></w:r></w:p></w:tc>
-        <w:tc><w:tcPr><w:tcW w:w="1180" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>JENIS PEGAWAI</w:t></w:r></w:p></w:tc>
-        <w:tc><w:tcPr><w:tcW w:w="1680" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>UNIT KERJA</w:t></w:r></w:p></w:tc>
-        <w:tc><w:tcPr><w:tcW w:w="780" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>SKOR</w:t></w:r></w:p></w:tc>
-        <w:tc><w:tcPr><w:tcW w:w="2600" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>REKOMENDASI &amp; SKP</w:t></w:r></w:p></w:tc>
-        <w:tc><w:tcPr><w:tcW w:w="1400" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="18"/></w:rPr><w:t>USIA</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="420" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="17"/></w:rPr><w:t>NO</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="2020" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="17"/></w:rPr><w:t>NAMA &amp; NIP/NUPK</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="1020" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="17"/></w:rPr><w:t>JENIS PEGAWAI</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="1280" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="17"/></w:rPr><w:t>STATUS KEPEGAWAIAN</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="1560" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="17"/></w:rPr><w:t>UNIT KERJA</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="720" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="17"/></w:rPr><w:t>SKOR</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="2540" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="17"/></w:rPr><w:t>REKOMENDASI &amp; SKP</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="1300" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr>${fontRun}<w:b/><w:sz w:val="17"/></w:rPr><w:t>USIA</w:t></w:r></w:p></w:tc>
       </w:tr>
       ${rekapRows}
     </w:tbl>
@@ -7473,7 +7530,7 @@ ${hyperlinkRels.map(r => `  <Relationship Id="${r.rId}" Type="http://schemas.ope
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <w:body>
     ${pagesXml}
-    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="850" w:right="794" w:bottom="850" w:left="794"/></w:sectPr>
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="850" w:right="510" w:bottom="850" w:left="510"/></w:sectPr>
   </w:body>
 </w:document>`;
 
@@ -18701,6 +18758,7 @@ const methods = {
                     nip: it.nip,
                     nama: it.nama,
                     jenis_peg: it.jenis_peg,
+                    status_kepegawaian: it.status_kepegawaian || '-',
                     unit: it.unit,
                     usia: it.usia || '-',
                     total_skor: it.total_skor,
@@ -19360,7 +19418,9 @@ const methods = {
       r.status_kepegawaian,
       r.umur,
       r.nama_atasan_langsung,
-      r.status_penilaian
+      r.status_penilaian,
+      sanitizeExportHttpUrl(r.link_evaluasi_atasan),
+      sanitizeExportHttpUrl(r.link_skp)
     ]);
 
     let sheetUrl = '';

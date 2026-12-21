@@ -389,7 +389,9 @@ function exportKontrakReviewToGoogleSpreadsheet_GAS(sessionToken, payload) {
         'Status Kepegawaian',
         'Umur',
         'Nama Atasan Langsung',
-        'Status Penilaian'
+        'Status Penilaian',
+        'Evaluasi Atasan Langsung',
+        'Sasaran Kinerja Pegawai (SKP)'
       ];
     const rows = Array.isArray(payload.rows) ? payload.rows : [];
     const summaryRows = Array.isArray(payload.summaryRows) ? payload.summaryRows : [];
@@ -415,7 +417,9 @@ function exportKontrakReviewToGoogleSpreadsheet_GAS(sessionToken, payload) {
         String(r.status_kepegawaian || '-'),
         String(r.umur || '-'),
         String(r.nama_atasan_langsung || '-'),
-        String(r.status_penilaian || 'Belum Dinilai')
+        String(r.status_penilaian || 'Belum Dinilai'),
+        String(r.link_evaluasi_atasan || '-'),
+        String(r.link_skp || '-')
       ];
     }));
 

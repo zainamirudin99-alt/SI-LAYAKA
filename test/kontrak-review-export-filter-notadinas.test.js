@@ -31,7 +31,7 @@ describe("Kontrak Review Export (Excel & Spreadsheet), Filter Review Bawahan Adm
     assert.equal(buildKontrakReviewExportFilename("", sampleDate), "kontrak_review_usulan_unit_2026-12-17");
   });
 
-  it("buildKontrakReviewExportRows & buildKontrakReviewExcelBuffer menyusun 8 kolom utama + No., status Sudah/Belum Dinilai, dan NIP bertipe teks", () => {
+  it("buildKontrakReviewExportRows & buildKontrakReviewExcelBuffer menyusun 10 kolom utama + No. (termasuk link Evaluasi Atasan & SKP), status Sudah/Belum Dinilai, dan NIP bertipe teks", () => {
     const {
       buildKontrakReviewExportRows,
       buildKontrakReviewExcelBuffer,
@@ -48,9 +48,13 @@ describe("Kontrak Review Export (Excel & Spreadsheet), Filter Review Bawahan Adm
       "Status Kepegawaian",
       "Umur",
       "Nama Atasan Langsung",
-      "Status Penilaian"
+      "Status Penilaian",
+      "Evaluasi Atasan Langsung",
+      "Sasaran Kinerja Pegawai (SKP)"
     ]);
 
+    const evalLinkBudi = "https://docs.google.com/document/d/1EvalBudi123456789/edit";
+    const skpLinkBudi = "https://drive.google.com/file/d/1SkpBudi987654321/view";
     const rows = [
       {
         id: "u1",
@@ -60,7 +64,9 @@ describe("Kontrak Review Export (Excel & Spreadsheet), Filter Review Bawahan Adm
         tahun: "2026",
         layanan: "Kontrak Tendik",
         status: "validated_by_atasan",
+        evaluasi_doc_url: evalLinkBudi,
         evaluasi_data: { kriteria: [2, 3, 2, 2, 2, 2, 3], total_skor: 16 },
+        skp_data: { skp_file_url: skpLinkBudi },
         atasan_nama: "Dr. Ir. Dekan FT"
       },
       {
@@ -71,7 +77,8 @@ describe("Kontrak Review Export (Excel & Spreadsheet), Filter Review Bawahan Adm
         tahun: "2026",
         layanan: "Kontrak Dosen",
         status: "submitted_to_atasan",
-        evaluasi_data: {},
+        evaluasi_data: { evaluasi_doc_url: "javascript:alert(1)" },
+        skp_data: { skp_file_url: "javascript:alert(2)" },
         atasan_nama: "Prof. Direktur Akademik"
       }
     ];
@@ -97,12 +104,16 @@ describe("Kontrak Review Export (Excel & Spreadsheet), Filter Review Bawahan Adm
     assert.match(exported[0].umur, /\d+ tahun, \d+ bulan, \d+ hari/);
     assert.equal(exported[0].nama_atasan_langsung, "Prof. Direktur Akademik");
     assert.equal(exported[0].status_penilaian, "Belum Dinilai");
+    assert.equal(exported[0].link_evaluasi_atasan, "-");
+    assert.equal(exported[0].link_skp, "-");
 
     assert.equal(exported[1].nama_lengkap, "Budi Santoso");
     assert.equal(exported[1].unit_es_ii, "Fakultas Teknik");
     assert.equal(exported[1].status_penilaian, "Sudah Dinilai");
+    assert.equal(exported[1].link_evaluasi_atasan, evalLinkBudi);
+    assert.equal(exported[1].link_skp, skpLinkBudi);
 
-    // Verifikasi workbook .xlsx valid & NIP bertipe string (tidak menjadi notasi ilmiah)
+    // Verifikasi workbook .xlsx valid, NIP bertipe string, dan kolom J/K memuat link klik langsung
     const buf = buildKontrakReviewExcelBuffer(exported, { baseName: "kontrak_review_usulan_unit_2026-12-17" });
     assert.ok(Buffer.isBuffer(buf) && buf.length > 500);
     const wb = XLSX.read(buf, { type: "buffer" });
@@ -112,11 +123,21 @@ describe("Kontrak Review Export (Excel & Spreadsheet), Filter Review Bawahan Adm
     assert.equal(ws.C2.v, "198801010225011009");
     assert.equal(ws.I2.v, "Belum Dinilai");
     assert.equal(ws.I3.v, "Sudah Dinilai");
+    assert.equal(ws.J2.v, "-");
+    assert.equal(ws.J2.l, undefined);
+    assert.equal(ws.K2.v, "-");
+    assert.equal(ws.J3.v, evalLinkBudi);
+    assert.equal(ws.J3.l.Target, evalLinkBudi);
+    assert.equal(ws.K3.v, skpLinkBudi);
+    assert.equal(ws.K3.l.Target, skpLinkBudi);
+    assert.equal(ws["!autofilter"].ref, "A1:K3");
 
     const tsv = buildKontrakReviewTsvText(exported);
-    assert.match(tsv, /Nama Lengkap\tNIP\/NPPU\/NUPK\tUnit Kerja Es\. II/);
+    assert.match(tsv, /Nama Lengkap\tNIP\/NPPU\/NUPK\tUnit Kerja Es\. II[\s\S]*Evaluasi Atasan Langsung\tSasaran Kinerja Pegawai \(SKP\)/);
     assert.match(tsv, /Belum Dinilai/);
     assert.match(tsv, /Sudah Dinilai/);
+    assert.ok(tsv.includes(evalLinkBudi));
+    assert.ok(tsv.includes(skpLinkBudi));
   });
 
   it("RPC exportReviewUsulanKontrak menolak akun normal dan user (hanya admin & super_admin)", async () => {

@@ -71,7 +71,7 @@ describe("Kontrak Review Native Google Spreadsheet & Info Dashboard Popup", () =
       fileName: "kontrak_review_usulan_unit_2026-12-18",
       headers: KONTRAK_REVIEW_EXPORT_HEADERS,
       rows: [
-        [1, "Budi Santoso", "199508100225011002", "Fakultas Teknik", "Tenaga Kependidikan", "Kontrak Penuh Waktu", "31 tahun, 4 bulan, 8 hari", "Dr. Dekan", "Sudah Dinilai"]
+        [1, "Budi Santoso", "199508100225011002", "Fakultas Teknik", "Tenaga Kependidikan", "Kontrak Penuh Waktu", "31 tahun, 4 bulan, 8 hari", "Dr. Dekan", "Sudah Dinilai", "https://docs.google.com/document/d/1EvalBudi123/edit", "https://drive.google.com/file/d/1SkpBudi123/view"]
       ],
       summaryRows: [["Metrik", "Jumlah"], ["Total Usulan", 1]]
     }, mockFetch);
@@ -80,11 +80,19 @@ describe("Kontrak Review Native Google Spreadsheet & Info Dashboard Popup", () =
     assert.equal(res.provider, "google_sheets_api");
     assert.equal(res.url, "https://docs.google.com/spreadsheets/d/1NativeSheetIdExample12345/edit");
 
+    const createCall = calls.find(c => c.url === "https://sheets.googleapis.com/v4/spreadsheets");
+    assert.ok(createCall);
+    const createPayload = JSON.parse(createCall.body);
+    assert.equal(createPayload.sheets[0].properties.gridProperties.columnCount, 11);
+
     const valCall = calls.find(c => c.url.includes("/values:batchUpdate"));
     assert.ok(valCall);
     const valPayload = JSON.parse(valCall.body);
     assert.equal(valPayload.valueInputOption, "RAW");
+    assert.equal(valPayload.data[0].values[0].length, 11);
     assert.equal(valPayload.data[0].values[1][2], "199508100225011002");
+    assert.equal(valPayload.data[0].values[1][9], "https://docs.google.com/document/d/1EvalBudi123/edit");
+    assert.equal(valPayload.data[0].values[1][10], "https://drive.google.com/file/d/1SkpBudi123/view");
 
     const permCall = calls.find(c => c.url.includes("/permissions"));
     assert.ok(permCall);
@@ -164,6 +172,8 @@ describe("Kontrak Review Native Google Spreadsheet & Info Dashboard Popup", () =
     assert.match(gasKontrak, /SpreadsheetApp\.create\(/);
     assert.match(gasKontrak, /setNumberFormat\('@'\)/);
     assert.match(gasKontrak, /DriveApp\.Access\.ANYONE_WITH_LINK/);
+    assert.match(gasKontrak, /Evaluasi Atasan Langsung/);
+    assert.match(gasKontrak, /Sasaran Kinerja Pegawai \(SKP\)/);
   });
 
   it("buildKontrakReviewInfoDashboardData & computeKontrakReviewInfoMetrics menghitung 4 metrik akurat tanpa hitung ganda dan merespons 3 filter", () => {
