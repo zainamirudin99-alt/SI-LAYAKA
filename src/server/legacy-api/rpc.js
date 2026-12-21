@@ -4112,6 +4112,28 @@ function polishNotaDinasDocxBuffer(renderedBuffer) {
     const roundDecimalTwips = (xmlStr) =>
       String(xmlStr || '').replace(/\bw:(w|before|after|line|left|right|top|bottom)="(\d+\.\d+)"/g, (_, attr, num) => `w:${attr}="${Math.round(parseFloat(num))}"`);
 
+    const detectPrintableWidthDxa = (docXml) => {
+      const sectMatches = String(docXml || '').match(/<w:sectPr\b[^>]*>[\s\S]*?<\/w:sectPr>/gi);
+      if (!sectMatches || !sectMatches.length) return 9360;
+      const lastSect = sectMatches[sectMatches.length - 1];
+      const pgWMatch = lastSect.match(/<w:pgSz\b[^>]*\bw:w="(\d+)"/i);
+      const marLMatch = lastSect.match(/<w:pgMar\b[^>]*\bw:left="(\d+)"/i);
+      const marRMatch = lastSect.match(/<w:pgMar\b[^>]*\bw:right="(\d+)"/i);
+      if (!pgWMatch || !marLMatch || !marRMatch) return 9360;
+      const printable = parseInt(pgWMatch[1], 10) - parseInt(marLMatch[1], 10) - parseInt(marRMatch[1], 10);
+      if (!Number.isFinite(printable) || printable < 8200 || printable > 10800) return 9360;
+      return printable;
+    };
+
+    const scaleColWidths = (baseWidths, targetTotal) => {
+      const baseTotal = baseWidths.reduce((s, w) => s + w, 0);
+      if (!baseTotal || targetTotal === baseTotal) return baseWidths.slice();
+      const scaled = baseWidths.map((w) => Math.max(400, Math.round((w * targetTotal) / baseTotal)));
+      const diff = targetTotal - scaled.reduce((s, w) => s + w, 0);
+      scaled[scaled.length - 1] = Math.max(400, scaled[scaled.length - 1] + diff);
+      return scaled;
+    };
+
     const applyRowNoSplit = (trXml, isHeaderRow) => {
       let out = trXml;
       if (/<w:trPr\b[^>]*>[\s\S]*?<\/w:trPr>/i.test(out)) {
@@ -4128,8 +4150,60 @@ function polishNotaDinasDocxBuffer(renderedBuffer) {
       return out;
     };
 
+    const ensureParagraphProps = (pXml, compactSpacing, align, keepNext, spacingOverride) => {
+      const spacingTag = spacingOverride || (compactSpacing ? '<w:spacing w:before="20" w:after="20" w:line="240" w:lineRule="auto"/>' : '');
+      const jcTag = align ? `<w:jc w:val="${align}"/>` : '';
+      const knTag = keepNext ? '<w:keepNext/>' : '';
+      if (!spacingTag && !jcTag && !knTag) return pXml;
+
+      if (/<w:pPr\b[^>]*\/>/i.test(pXml)) {
+        return pXml.replace(/<w:pPr\b[^>]*\/>/i, `<w:pPr>${knTag}${spacingTag}${jcTag}</w:pPr>`);
+      }
+      if (/<w:pPr\b[^>]*>[\s\S]*?<\/w:pPr>/i.test(pXml)) {
+        return pXml.replace(/<w:pPr\b[^>]*>[\s\S]*?<\/w:pPr>/i, (pPr) => {
+          let p = pPr;
+          if (spacingTag) {
+            p = p.replace(/<w:spacing\b[^>]*\/>/gi, '');
+          }
+          if (jcTag) {
+            p = p.replace(/<w:jc\b[^>]*\/>/gi, '');
+          }
+          const needKn = knTag && !/<w:keepNext\b[^>]*\/>/i.test(p);
+          if (needKn) {
+            p = p.replace(/<w:pPr\b[^>]*>/i, (open) => `${open}${knTag}`);
+          }
+          return p.replace(/<\/w:pPr>/i, `${spacingTag}${jcTag}</w:pPr>`);
+        });
+      }
+      return pXml.replace(/<w:p\b[^>]*>/i, (open) => `${open}<w:pPr>${knTag}${spacingTag}${jcTag}</w:pPr>`);
+    };
+
+    const ensureRunProps = (rXml, fontHalfPt, forceBold) => {
+      const szTags = fontHalfPt ? `<w:sz w:val="${String(fontHalfPt)}"/><w:szCs w:val="${String(fontHalfPt)}"/>` : '';
+      const boldTag = forceBold ? '<w:b/><w:bCs/>' : '';
+      if (!szTags && !boldTag) return rXml;
+
+      if (/<w:rPr\b[^>]*\/>/i.test(rXml)) {
+        return rXml.replace(/<w:rPr\b[^>]*\/>/i, `<w:rPr>${boldTag}${szTags}</w:rPr>`);
+      }
+      if (/<w:rPr\b[^>]*>[\s\S]*?<\/w:rPr>/i.test(rXml)) {
+        return rXml.replace(/<w:rPr\b[^>]*>[\s\S]*?<\/w:rPr>/i, (rPr) => {
+          let r = rPr;
+          if (szTags) {
+            r = r.replace(/<w:sz\b[^>]*\/>/gi, '').replace(/<w:szCs\b[^>]*\/>/gi, '');
+          }
+          if (boldTag) {
+            r = r.replace(/<w:b\b[^>]*\/>/gi, '').replace(/<w:bCs\b[^>]*\/>/gi, '');
+          }
+          return r.replace(/<\/w:rPr>/i, `${boldTag}${szTags}</w:rPr>`);
+        });
+      }
+      return rXml.replace(/<w:r\b[^>]*>/i, (open) => `${open}<w:rPr>${boldTag}${szTags}</w:rPr>`);
+    };
+
     const applyCellWidthsAndPolish = (trXml, colWidths, opts = {}) => {
       let colIdx = 0;
+      const vAlignVal = opts.vAlign || 'center';
       return trXml.replace(/<w:tc\b[^>]*>[\s\S]*?<\/w:tc>/gi, (tcXml) => {
         const width = colWidths[colIdx] || colWidths[colWidths.length - 1] || 1500;
         const align = Array.isArray(opts.aligns) ? opts.aligns[colIdx] : null;
@@ -4137,60 +4211,67 @@ function polishNotaDinasDocxBuffer(renderedBuffer) {
 
         let nextTc = tcXml;
         const marXml = opts.cellMar || '<w:tcMar><w:top w:w="65" w:type="dxa"/><w:left w:w="85" w:type="dxa"/><w:bottom w:w="65" w:type="dxa"/><w:right w:w="85" w:type="dxa"/></w:tcMar>';
-        if (/<w:tcPr\b[^>]*>[\s\S]*?<\/w:tcPr>/i.test(nextTc)) {
+        const shdTag = (opts.headerFill && !/<w:shd\b[^>]*w:fill="(?!auto|FFFFFF)[A-Fa-f0-9]{6}"/i.test(nextTc))
+          ? `<w:shd w:val="clear" w:color="auto" w:fill="${opts.headerFill}"/>`
+          : '';
+        if (/<w:tcPr\b[^>]*\/>/i.test(nextTc)) {
+          nextTc = nextTc.replace(/<w:tcPr\b[^>]*\/>/i, `<w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${shdTag}${marXml}<w:vAlign w:val="${vAlignVal}"/></w:tcPr>`);
+        } else if (/<w:tcPr\b[^>]*>[\s\S]*?<\/w:tcPr>/i.test(nextTc)) {
           nextTc = nextTc.replace(/<w:tcPr\b[^>]*>[\s\S]*?<\/w:tcPr>/i, (tcPr) => {
             let p = tcPr.replace(/<w:tcW\b[^>]*\/>/gi, '');
             p = p.replace(/<w:vAlign\b[^>]*\/>/gi, '');
             if (opts.cellMar) {
               p = p.replace(/<w:tcMar\b[^>]*>[\s\S]*?<\/w:tcMar>/gi, '');
             }
+            if (shdTag) {
+              p = p.replace(/<w:shd\b[^>]*\/>/gi, '');
+            }
             p = p.replace(/<w:tcPr\b[^>]*>/i, (open) => `${open}<w:tcW w:w="${width}" w:type="dxa"/>`);
-            return p.replace(/<\/w:tcPr>/i, `${opts.cellMar ? marXml : ''}<w:vAlign w:val="center"/></w:tcPr>`);
+            return p.replace(/<\/w:tcPr>/i, `${shdTag}${opts.cellMar ? marXml : ''}<w:vAlign w:val="${vAlignVal}"/></w:tcPr>`);
           });
         } else {
-          nextTc = nextTc.replace(/<w:tc\b[^>]*>/i, (open) => `${open}<w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${marXml}<w:vAlign w:val="center"/></w:tcPr>`);
+          nextTc = nextTc.replace(/<w:tc\b[^>]*>/i, (open) => `${open}<w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${shdTag}${marXml}<w:vAlign w:val="${vAlignVal}"/></w:tcPr>`);
         }
 
-        if (opts.compactSpacing || align) {
-          nextTc = nextTc.replace(/<w:pPr\b[^>]*>[\s\S]*?<\/w:pPr>/gi, (pPr) => {
-            let p = pPr;
-            if (opts.compactSpacing) {
-              p = p.replace(/<w:spacing\b[^>]*\/>/gi, '');
-              p = p.replace(/<\/w:pPr>/i, '<w:spacing w:before="20" w:after="20" w:line="240" w:lineRule="auto"/></w:pPr>');
-            }
-            if (align) {
-              p = p.replace(/<w:jc\b[^>]*\/>/gi, '');
-              p = p.replace(/<\/w:pPr>/i, `<w:jc w:val="${align}"/></w:pPr>`);
-            }
-            return p;
-          });
+        if (opts.compactSpacing || align || opts.spacingOverride) {
+          nextTc = nextTc.replace(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/gi, (pXml) =>
+            ensureParagraphProps(pXml, !!opts.compactSpacing, align, false, opts.spacingOverride)
+          );
         }
 
-        if (opts.fontHalfPt) {
-          const szVal = String(opts.fontHalfPt);
-          nextTc = nextTc.replace(/<w:rPr\b[^>]*>[\s\S]*?<\/w:rPr>/gi, (rPr) => {
-            let r = rPr.replace(/<w:sz\b[^>]*\/>/gi, '').replace(/<w:szCs\b[^>]*\/>/gi, '');
-            return r.replace(/<\/w:rPr>/i, `<w:sz w:val="${szVal}"/><w:szCs w:val="${szVal}"/></w:rPr>`);
-          });
+        if (opts.fontHalfPt || opts.forceBold) {
+          nextTc = nextTc.replace(/<w:r\b[^>]*>[\s\S]*?<\/w:r>/gi, (rXml) =>
+            ensureRunProps(rXml, opts.fontHalfPt, !!opts.forceBold)
+          );
         }
 
         return nextTc;
       });
     };
 
-    const rewriteTblGrid = (tblXml, colWidths) => {
+    const rewriteTblGrid = (tblXml, colWidths, opts = {}) => {
       const totalW = colWidths.reduce((s, w) => s + w, 0);
       let out = tblXml.replace(/<w:tblGridChange\b[^>]*>[\s\S]*?<\/w:tblGridChange>/gi, '');
-      if (/<w:tblW\b[^>]*\/>/i.test(out)) {
-        out = out.replace(/<w:tblW\b[^>]*\/>/i, `<w:tblW w:w="${totalW}" w:type="dxa"/>`);
-      } else {
-        out = out.replace(/<w:tblPr\b[^>]*>/i, (open) => `${open}<w:tblW w:w="${totalW}" w:type="dxa"/>`);
-      }
-      if (/<w:tblLayout\b[^>]*\/>/i.test(out)) {
-        out = out.replace(/<w:tblLayout\b[^>]*\/>/i, '<w:tblLayout w:type="fixed"/>');
-      } else {
-        out = out.replace(/<\/w:tblPr>/i, '<w:tblLayout w:type="fixed"/></w:tblPr>');
-      }
+      const ensureTblPr = (xml) => {
+        if (/<w:tblPr\b[^>]*\/>/i.test(xml)) {
+          return xml.replace(/<w:tblPr\b[^>]*\/>/i, '<w:tblPr></w:tblPr>');
+        }
+        if (/<w:tblPr\b[^>]*>[\s\S]*?<\/w:tblPr>/i.test(xml)) return xml;
+        return xml.replace(/<w:tbl\b[^>]*>/i, (open) => `${open}<w:tblPr></w:tblPr>`);
+      };
+      out = ensureTblPr(out);
+      out = out.replace(/<w:tblPr\b[^>]*>[\s\S]*?<\/w:tblPr>/i, (tblPr) => {
+        let pr = tblPr.replace(/<w:tblW\b[^>]*\/>/gi, '').replace(/<w:tblLayout\b[^>]*\/>/gi, '');
+        if (opts.centerTable) {
+          pr = pr.replace(/<w:jc\b[^>]*\/>/gi, '');
+        }
+        const bordersXml = (opts.addBordersIfMissing && !/<w:tblBorders\b/i.test(pr))
+          ? '<w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="94A3B8"/><w:left w:val="single" w:sz="4" w:space="0" w:color="94A3B8"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="94A3B8"/><w:right w:val="single" w:sz="4" w:space="0" w:color="94A3B8"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="94A3B8"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="94A3B8"/></w:tblBorders>'
+          : '';
+        const jcXml = opts.centerTable ? '<w:jc w:val="center"/>' : '';
+        pr = pr.replace(/<w:tblPr\b[^>]*>/i, (open) => `${open}<w:tblW w:w="${totalW}" w:type="dxa"/>`);
+        return pr.replace(/<\/w:tblPr>/i, `${jcXml}${bordersXml}<w:tblLayout w:type="fixed"/></w:tblPr>`);
+      });
       const gridCols = colWidths.map((w) => `<w:gridCol w:w="${w}"/>`).join('');
       out = out.replace(/<w:tblGrid\b[^>]*>[\s\S]*?<\/w:tblGrid>/i, `<w:tblGrid>${gridCols}</w:tblGrid>`);
       return out;
@@ -4201,6 +4282,8 @@ function polishNotaDinasDocxBuffer(renderedBuffer) {
       let xml = roundDecimalTwips(zip.file(xf).asText());
 
       if (xf === 'word/document.xml') {
+        const printableW = detectPrintableWidthDxa(xml);
+
         xml = xml.replace(/<w:tbl\b[^>]*>[\s\S]*?<\/w:tbl>/gi, (tblXml) => {
           const plain = tblXml
             .replace(/<\/w:(?:p|tc|tr)\b[^>]*>/gi, ' ')
@@ -4212,10 +4295,11 @@ function polishNotaDinasDocxBuffer(renderedBuffer) {
             const firstRowMatch = tblXml.match(/<w:tr\b[^>]*>[\s\S]*?<\/w:tr>/i);
             const colCount = firstRowMatch ? (firstRowMatch[0].match(/<w:tc\b/gi) || []).length : 6;
             const isSevenCol = colCount >= 7;
-            const widths = isSevenCol
+            const baseWidths = isSevenCol
               ? [460, 1780, 1520, 1080, 1300, 1580, 1640] // total 9360 dxa (7 kolom: No | Nama | NUPK | Jenis Pegawai | Status Kepegawaian | Unit Kerja | Rekomendasi)
               : [540, 2160, 1860, 1320, 1500, 1980]; // total 9360 dxa (6 kolom legacy)
-            let nextTbl = rewriteTblGrid(tblXml, widths);
+            const widths = scaleColWidths(baseWidths, printableW);
+            let nextTbl = rewriteTblGrid(tblXml, widths, { centerTable: true, addBordersIfMissing: true });
             let rIdx = 0;
             nextTbl = nextTbl.replace(/<w:tr\b[^>]*>[\s\S]*?<\/w:tr>/gi, (trXml) => {
               const isHeader = rIdx === 0;
@@ -4223,6 +4307,8 @@ function polishNotaDinasDocxBuffer(renderedBuffer) {
               const noSplit = applyRowNoSplit(trXml, isHeader);
               return applyCellWidthsAndPolish(noSplit, widths, {
                 compactSpacing: true,
+                forceBold: isHeader,
+                headerFill: isHeader ? 'F1F5F9' : '',
                 fontHalfPt: isSevenCol ? (isHeader ? 18 : 17) : (isHeader ? 20 : 19),
                 aligns: isSevenCol
                   ? (isHeader
@@ -4241,8 +4327,8 @@ function polishNotaDinasDocxBuffer(renderedBuffer) {
 
           // 2. Tabel Rekapitulasi Usulan Pembaruan Kontrak Kerja (6 kolom)
           if (/Kontrak\s+Penuh\s+Waktu/i.test(plain) && /Tenaga\s+Kontrak\s+Penghargaan/i.test(plain)) {
-            const widths = [1900, 1520, 1520, 1560, 1680, 1180]; // total 9360 dxa
-            let nextTbl = rewriteTblGrid(tblXml, widths);
+            const widths = scaleColWidths([1900, 1520, 1520, 1560, 1680, 1180], printableW);
+            let nextTbl = rewriteTblGrid(tblXml, widths, { centerTable: true, addBordersIfMissing: true });
             let rIdx = 0;
             nextTbl = nextTbl.replace(/<w:tr\b[^>]*>[\s\S]*?<\/w:tr>/gi, (trXml) => {
               const isHeader = rIdx === 0;
@@ -4250,6 +4336,8 @@ function polishNotaDinasDocxBuffer(renderedBuffer) {
               const noSplit = applyRowNoSplit(trXml, isHeader);
               return applyCellWidthsAndPolish(noSplit, widths, {
                 compactSpacing: true,
+                forceBold: isHeader,
+                headerFill: isHeader ? 'F1F5F9' : '',
                 fontHalfPt: 19,
                 aligns: isHeader
                   ? ['center', 'center', 'center', 'center', 'center', 'center']
@@ -4260,22 +4348,53 @@ function polishNotaDinasDocxBuffer(renderedBuffer) {
             return nextTbl;
           }
 
-          // 3. Tabel Blok Tanda Tangan Direktur OSDM & Tabel Kop Nota Dinas (anti terpotong antar halaman)
-          if ((/Direktur\s+Organisasi/i.test(plain) && /Semarang/i.test(plain)) || (/Yth\./i.test(plain) && /Dari/i.test(plain) && /Hal/i.test(plain))) {
-            return tblXml.replace(/<w:tr\b[^>]*>[\s\S]*?<\/w:tr>/gi, (trXml) => applyRowNoSplit(trXml, false));
+          // 3. Tabel Kop Nota Dinas (Yth. / Dari / Hal) — rapikan kolom label | titik dua | isi
+          if (/Yth\./i.test(plain) && /Dari/i.test(plain) && /Hal/i.test(plain)) {
+            const firstRowMatch = tblXml.match(/<w:tr\b[^>]*>[\s\S]*?<\/w:tr>/i);
+            const colCount = firstRowMatch ? (firstRowMatch[0].match(/<w:tc\b/gi) || []).length : 0;
+            let nextTbl = tblXml;
+            if (colCount === 3) {
+              const widths = scaleColWidths([1400, 320, 7640], printableW);
+              nextTbl = rewriteTblGrid(nextTbl, widths, { centerTable: true });
+              return nextTbl.replace(/<w:tr\b[^>]*>[\s\S]*?<\/w:tr>/gi, (trXml) =>
+                applyCellWidthsAndPolish(applyRowNoSplit(trXml, false), widths, {
+                  vAlign: 'top',
+                  spacingOverride: '<w:spacing w:before="20" w:after="20" w:line="264" w:lineRule="auto"/>',
+                  aligns: ['left', 'center', 'left'],
+                  cellMar: '<w:tcMar><w:top w:w="30" w:type="dxa"/><w:left w:w="40" w:type="dxa"/><w:bottom w:w="30" w:type="dxa"/><w:right w:w="40" w:type="dxa"/></w:tcMar>'
+                })
+              );
+            }
+            return nextTbl.replace(/<w:tr\b[^>]*>[\s\S]*?<\/w:tr>/gi, (trXml) => applyRowNoSplit(trXml, false));
+          }
+
+          // 4. Tabel Blok Tanda Tangan Direktur OSDM (anti terpotong & rata rapi di sisi kanan)
+          if (/Direktur\s+Organisasi/i.test(plain) && /Semarang/i.test(plain)) {
+            const firstRowMatch = tblXml.match(/<w:tr\b[^>]*>[\s\S]*?<\/w:tr>/i);
+            const colCount = firstRowMatch ? (firstRowMatch[0].match(/<w:tc\b/gi) || []).length : 0;
+            let nextTbl = tblXml;
+            if (colCount === 2) {
+              const widths = scaleColWidths([5000, 4360], printableW);
+              nextTbl = rewriteTblGrid(nextTbl, widths, { centerTable: true });
+              return nextTbl.replace(/<w:tr\b[^>]*>[\s\S]*?<\/w:tr>/gi, (trXml) =>
+                applyCellWidthsAndPolish(applyRowNoSplit(trXml, false), widths, {
+                  vAlign: 'top',
+                  spacingOverride: '<w:spacing w:before="15" w:after="15" w:line="252" w:lineRule="auto"/>',
+                  aligns: ['left', 'left'],
+                  cellMar: '<w:tcMar><w:top w:w="30" w:type="dxa"/><w:left w:w="40" w:type="dxa"/><w:bottom w:w="30" w:type="dxa"/><w:right w:w="40" w:type="dxa"/></w:tcMar>'
+                })
+              );
+            }
+            return nextTbl.replace(/<w:tr\b[^>]*>[\s\S]*?<\/w:tr>/gi, (trXml) => applyRowNoSplit(trXml, false));
           }
 
           return tblXml;
         });
 
-        // Jaga kalimat penutup "Demikian nota dinas ini disampaikan..." agar menyatu dengan blok tanda tangan
-        xml = xml.replace(/<w:p\b[^>]*>(?:(?!<w:p\b)[\s\S])*?Demikian\s+nota\s+dinas[\s\S]*?<\/w:p>/i, (pXml) => {
-          if (/<w:keepNext\b/i.test(pXml)) return pXml;
-          if (/<w:pPr\b[^>]*>[\s\S]*?<\/w:pPr>/i.test(pXml)) {
-            return pXml.replace(/<\/w:pPr>/i, '<w:keepNext/></w:pPr>');
-          }
-          return pXml.replace(/<w:p\b[^>]*>/i, (open) => `${open}<w:pPr><w:keepNext/></w:pPr>`);
-        });
+        // Jaga judul sub-bagian tabel & kalimat penutup agar tidak terpisah dari tabel / blok tanda tangan
+        xml = xml.replace(/<w:p\b[^>]*>(?:(?!<w:p\b)[\s\S])*?(?:Demikian\s+nota\s+dinas|Daftar\s+Nama\s+Pegawai\s+Kontrak|Rekapitulasi\s+Usulan)[\s\S]*?<\/w:p>/gi, (pXml) =>
+          ensureParagraphProps(pXml, false, null, true)
+        );
       }
 
       zip.file(xf, xml);
@@ -4493,6 +4612,94 @@ function buildKontrakReviewTsvText(exportRows) {
     ].map(v => String(v).replace(/[\t\r\n]+/g, ' ')).join('\t'))
   ];
   return lines.join('\n');
+}
+
+function normalizeNativeGoogleDocUrl(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  if (/docs\.google\.com\/viewer/i.test(s)) return '';
+  const m = s.match(/^https?:\/\/docs\.google\.com\/document\/d\/([a-zA-Z0-9_-]{15,})/i);
+  if (!m || !m[1]) return '';
+  return `https://docs.google.com/document/d/${m[1]}/edit`;
+}
+
+function resolveNotaDinasTemplateKind(tmpl) {
+  const rawFileId = String((tmpl && (tmpl.file_id || tmpl.id)) || '').trim();
+  const rawTipe = String((tmpl && tmpl.tipe) || '').trim().toLowerCase();
+  const isSupabaseOrDocx =
+    rawFileId.includes('/storage/v1/') ||
+    /\.docx(\?|$)/i.test(rawFileId);
+  const isExplicitGoogleDocsUrl = /docs\.google\.com\/document\//i.test(rawFileId);
+  const extractedDriveId = extractDriveFileId(rawFileId);
+  const isDocxTemplate = !isExplicitGoogleDocsUrl && (
+    rawTipe === 'docx' ||
+    isSupabaseOrDocx ||
+    (rawTipe !== 'gdocs' && rawFileId.includes('/') && !extractedDriveId)
+  );
+  return {
+    isDocxTemplate,
+    outputType: isDocxTemplate ? 'docx' : 'gdocs',
+    rawFileId,
+    driveTemplateId: !isDocxTemplate ? (extractedDriveId || rawFileId) : ''
+  };
+}
+
+async function createNativeGoogleDocFromDocxBuffer(accessToken, payload, fetchImpl = fetch) {
+  if (!accessToken) return { success: false, message: 'Access token Google tidak tersedia.' };
+  const docxBuffer = payload && payload.docxBuffer;
+  if (!docxBuffer || !Buffer.isBuffer(docxBuffer)) {
+    return { success: false, message: 'Buffer dokumen Nota Dinas tidak tersedia.' };
+  }
+  const fileName = String((payload && payload.fileName) || 'Nota_Dinas_Review_Usulan_Kontrak').replace(/\.docx$/i, '').trim();
+
+  try {
+    const boundary = `silayaka_gdoc_${Date.now()}`;
+    const metadataPart = JSON.stringify({
+      name: fileName,
+      mimeType: 'application/vnd.google-apps.document'
+    });
+    const multipartBody = Buffer.concat([
+      Buffer.from(
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadataPart}\r\n` +
+        `--${boundary}\r\nContent-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document\r\n\r\n`
+      ),
+      docxBuffer,
+      Buffer.from(`\r\n--${boundary}--`)
+    ]);
+
+    const driveRes = await fetchImpl(
+      'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,mimeType,webViewLink',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+          'Content-Length': String(multipartBody.length)
+        },
+        body: multipartBody
+      }
+    );
+    const driveData = await driveRes.json().catch(() => ({}));
+    if (
+      driveRes.ok &&
+      driveData &&
+      driveData.id &&
+      driveData.mimeType === 'application/vnd.google-apps.document'
+    ) {
+      await grantGoogleDriveAnyoneViewPermission(driveData.id, accessToken, fetchImpl);
+      return {
+        success: true,
+        fileId: driveData.id,
+        url: `https://docs.google.com/document/d/${driveData.id}/edit`,
+        fileName,
+        provider: 'google_drive_doc_convert'
+      };
+    }
+    const driveErr = (driveData && driveData.error && driveData.error.message) || `Google Drive HTTP ${driveRes.status}`;
+    return { success: false, message: driveErr };
+  } catch (err) {
+    return { success: false, message: err.message || String(err) };
+  }
 }
 
 function normalizeNativeGoogleSpreadsheetUrl(rawUrl) {
@@ -18151,12 +18358,10 @@ const methods = {
       tendik_tidak_rekomendasi: dataContext.jumlah_tidak_rekomendasi_tendik
     };
 
-    const fileNameDocx = `Nota_Dinas_Review_Usulan_Kontrak_${targetTahun}_${Date.now()}.docx`;
-    const isDocxTemplate =
-      String(tmpl.tipe || '').toLowerCase() === 'docx' ||
-      /\.docx(\?|$)/i.test(templateFileId) ||
-      templateFileId.includes('/storage/v1/') ||
-      templateFileId.includes('/');
+    const templateKind = resolveNotaDinasTemplateKind(tmpl);
+    const isDocxTemplate = templateKind.isDocxTemplate;
+    const baseDocName = `Nota_Dinas_Review_Usulan_Kontrak_${targetTahun}`;
+    const fileNameDocx = `${baseDocName}_${Date.now()}.docx`;
 
     const renderNotaDinasLocalDocx = async (fallbackNote = '') => {
       const templateBuffer = await downloadTemplateBuffer(templateFileId);
@@ -18183,14 +18388,22 @@ const methods = {
         fallback_docx: !!fallbackNote,
         fallbackNote,
         message: `Surat Nota Dinas untuk tahun ${targetTahun} berhasil dibuat.`,
-        stats
+        stats,
+        _buffer: renderedBuffer
       };
+    };
+
+    const stripInternalBuffer = (obj) => {
+      if (!obj || typeof obj !== 'object') return obj;
+      const clean = Object.assign({}, obj);
+      delete clean._buffer;
+      return clean;
     };
 
     // 4A. Template berbasis .docx -> render langsung di Node.js + poles tata letak tabel
     if (isDocxTemplate) {
       try {
-        return await renderNotaDinasLocalDocx('');
+        return stripInternalBuffer(await renderNotaDinasLocalDocx(''));
       } catch (docxErr) {
         return {
           success: false,
@@ -18199,7 +18412,9 @@ const methods = {
       }
     }
 
-    // 4B. Template Google Docs -> siapkan salinan .DOCX rapi + panggil GAS (paralel tidak perlu, render lokal cepat & jadi cadangan siap cetak)
+    // 4B. Template Google Docs -> hasil WAJIB berupa Google Docs asli (rapi otomatis).
+    // Siapkan salinan .DOCX yang sudah dipoles terlebih dahulu agar dapat dikonversi langsung
+    // menjadi native Google Docs (teks & tabel otomatis rapi tanpa menunggu redeploy GAS) sekaligus jadi cadangan .DOCX.
     let polishedDocxRes = null;
     try {
       polishedDocxRes = await renderNotaDinasLocalDocx('');
@@ -18207,6 +18422,83 @@ const methods = {
       console.warn('[generateNotaDinasReviewKontrak] pre-render polished DOCX notice:', localPreErr.message);
     }
 
+    const diagnosticReasons = [];
+    let hasGoogleOAuthCredentials = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+
+    // Prioritas 1: Google Drive API v3 konversi buffer .DOCX rapi -> native Google Docs (application/vnd.google-apps.document)
+    if (polishedDocxRes && polishedDocxRes._buffer) {
+      try {
+        const { data: tokRow } = await db
+          .from('jas_google_tokens')
+          .select('tokens')
+          .eq('owner_id', decoded.nip)
+          .maybeSingle();
+        if (tokRow && tokRow.tokens && tokRow.tokens.client_id && tokRow.tokens.client_secret) {
+          hasGoogleOAuthCredentials = true;
+        }
+        if (tokRow && tokRow.tokens && (tokRow.tokens.access_token || tokRow.tokens.refresh_token)) {
+          const oauthAccessToken = await jasCore.getValidGoogleAccessToken(decoded.nip, db);
+          if (oauthAccessToken) {
+            const gdocRes = await createNativeGoogleDocFromDocxBuffer(oauthAccessToken, {
+              fileName: baseDocName,
+              docxBuffer: polishedDocxRes._buffer
+            });
+            const canonicalUrl = normalizeNativeGoogleDocUrl(gdocRes && gdocRes.url);
+            if (gdocRes && gdocRes.success && canonicalUrl) {
+              return {
+                success: true,
+                outputType: 'gdocs',
+                viewUrl: canonicalUrl,
+                gdocsUrl: canonicalUrl,
+                downloadUrl: polishedDocxRes.downloadUrl || '',
+                docxBase64: !polishedDocxRes.downloadUrl ? polishedDocxRes.docxBase64 : undefined,
+                fileId: gdocRes.fileId,
+                fileName: `${baseDocName}.gdoc`,
+                docxFileName: fileNameDocx,
+                provider: 'google_oauth',
+                message: `Surat Nota Dinas Google Docs untuk tahun ${targetTahun} berhasil dibuat dengan tata letak rapi.`,
+                stats
+              };
+            }
+            if (gdocRes && gdocRes.message) diagnosticReasons.push(`Google OAuth: ${gdocRes.message}`);
+          }
+        }
+      } catch (oauthErr) {
+        diagnosticReasons.push(`Google OAuth: ${oauthErr.message}`);
+      }
+
+      try {
+        const sa = await getGoogleServiceAccountAccessToken();
+        if (sa && sa.accessToken) {
+          const saDocRes = await createNativeGoogleDocFromDocxBuffer(sa.accessToken, {
+            fileName: baseDocName,
+            docxBuffer: polishedDocxRes._buffer
+          });
+          const canonicalUrl = normalizeNativeGoogleDocUrl(saDocRes && saDocRes.url);
+          if (saDocRes && saDocRes.success && canonicalUrl) {
+            return {
+              success: true,
+              outputType: 'gdocs',
+              viewUrl: canonicalUrl,
+              gdocsUrl: canonicalUrl,
+              downloadUrl: polishedDocxRes.downloadUrl || '',
+              docxBase64: !polishedDocxRes.downloadUrl ? polishedDocxRes.docxBase64 : undefined,
+              fileId: saDocRes.fileId,
+              fileName: `${baseDocName}.gdoc`,
+              docxFileName: fileNameDocx,
+              provider: 'google_service_account',
+              message: `Surat Nota Dinas Google Docs untuk tahun ${targetTahun} berhasil dibuat dengan tata letak rapi.`,
+              stats
+            };
+          }
+          if (saDocRes && saDocRes.message) diagnosticReasons.push(`Service Account: ${saDocRes.message}`);
+        }
+      } catch (saErr) {
+        diagnosticReasons.push(`Service Account: ${saErr.message}`);
+      }
+    }
+
+    // Prioritas 2: Google Apps Script native (templateFileId sudah diekstrak ke Drive ID murni + flag polishNotaDinas)
     const gasUrl = process.env.GOOGLE_SCRIPT_URL;
     let gasFailReason = '';
     if (gasUrl) {
@@ -18231,12 +18523,15 @@ const methods = {
           body: JSON.stringify({
             method: 'generateDocument',
             params: [shortId, {
-              templateFileId: templateFileId,
-              layanan: 'Kontrak Tendik',
+              templateFileId: templateKind.driveTemplateId || templateFileId,
+              layanan: tmpl.layanan || 'Kontrak Tendik',
               subLayanan: 'Review Usulan Unit',
+              tipeTemplate: 'gdocs',
+              outputType: 'gdocs',
+              polishNotaDinas: true,
               entries: [{
                 employee: {
-                  nama_lengkap: `Nota_Dinas_Review_Usulan_Kontrak_${targetTahun}`,
+                  nama_lengkap: baseDocName,
                   nip: decoded.nip || 'ADMIN'
                 },
                 dataContext: dataContext
@@ -18249,43 +18544,51 @@ const methods = {
         clearTimeout(timeoutId);
 
         const gasResult = await parseGasResponse(response, 'generateNotaDinasReviewKontrak-GAS');
-        const resolvedViewUrl = gasResult && (gasResult.viewUrl || gasResult.docViewUrl || gasResult.url);
+        const resolvedViewUrl = normalizeNativeGoogleDocUrl(gasResult && (gasResult.viewUrl || gasResult.gdocsUrl || gasResult.docViewUrl || gasResult.url));
         if (gasResult && gasResult.success && resolvedViewUrl) {
           return {
             success: true,
             outputType: 'gdocs',
             viewUrl: resolvedViewUrl,
+            gdocsUrl: resolvedViewUrl,
             downloadUrl: (polishedDocxRes && polishedDocxRes.downloadUrl) || '',
             docxBase64: (polishedDocxRes && !polishedDocxRes.downloadUrl) ? polishedDocxRes.docxBase64 : undefined,
             fileId: gasResult.fileId,
-            fileName: gasResult.fileName || `Nota_Dinas_Review_Usulan_${targetTahun}.gdoc`,
+            fileName: gasResult.fileName || `${baseDocName}.gdoc`,
             docxFileName: fileNameDocx,
-            message: `Surat Nota Dinas untuk tahun ${targetTahun} berhasil dibuat.`,
+            provider: 'google_apps_script',
+            message: `Surat Nota Dinas Google Docs untuk tahun ${targetTahun} berhasil dibuat.`,
             stats
           };
         }
         gasFailReason = (gasResult && gasResult.message) || 'Terjadi kesalahan pada layanan Google Docs.';
+        diagnosticReasons.push(`Apps Script: ${gasFailReason}`);
       } catch (err) {
         clearTimeout(timeoutId);
         gasFailReason = err.name === 'AbortError'
           ? 'Waktu eksekusi Google Apps Script melebihi batas (Timeout).'
           : (err.message || 'Gagal menghubungi Google Apps Script.');
+        diagnosticReasons.push(`Apps Script: ${gasFailReason}`);
       }
     } else {
       gasFailReason = 'GOOGLE_SCRIPT_URL belum dikonfigurasi di server.';
+      diagnosticReasons.push(gasFailReason);
     }
 
-    // Fallback otomatis ke hasil render .DOCX rapi
+    // Fallback terakhir bila kedua jalur Google Docs belum tersedia
     if (polishedDocxRes && polishedDocxRes.success) {
-      return Object.assign({}, polishedDocxRes, {
+      const reasonText = diagnosticReasons.length ? diagnosticReasons.join(' | ') : gasFailReason;
+      return Object.assign({}, stripInternalBuffer(polishedDocxRes), {
         fallback_docx: true,
-        fallbackNote: `Layanan Google Docs sementara terkendala (${gasFailReason}); dokumen Nota Dinas siap cetak dibuat otomatis dalam format .DOCX.`
+        needsGoogleConnection: true,
+        hasGoogleOAuthCredentials,
+        fallbackNote: `Layanan Google Docs sementara terkendala (${reasonText}); dokumen Nota Dinas rapi sementara disediakan dalam format .DOCX. Hubungkan akun Google agar otomatis tersimpan sebagai Google Docs.`
       });
     }
 
     return {
       success: false,
-      message: 'Gagal membuat Surat Nota Dinas: ' + gasFailReason
+      message: 'Gagal membuat Surat Nota Dinas Google Docs: ' + (diagnosticReasons.join(' | ') || gasFailReason)
     };
   },
 
@@ -23471,6 +23774,9 @@ module.exports._internals = {
   hasUsulanSkpData,
   buildNotaDinasReviewDataContext,
   polishNotaDinasDocxBuffer,
+  normalizeNativeGoogleDocUrl,
+  resolveNotaDinasTemplateKind,
+  createNativeGoogleDocFromDocxBuffer,
   formatKontrakExportDateWib,
   buildKontrakReviewExportFilename,
   buildKontrakReviewExportRows,

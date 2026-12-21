@@ -475,4 +475,107 @@ describe("Nota Dinas & Generate Evaluasi Kinerja Kolektif (Dosen + Tenaga Kepend
     assert.match(css, /\.btn-eval-kolektif\s*\{/);
     assert.match(css, /\.kontrak-modal-split-strip\s*\{/);
   });
+
+  it("resolveNotaDinasTemplateKind mendeteksi URL/ID Google Docs sebagai gdocs (tidak salah jadi docx) dan normalizeNativeGoogleDocUrl menolak viewer", async () => {
+    const {
+      resolveNotaDinasTemplateKind,
+      normalizeNativeGoogleDocUrl,
+      createNativeGoogleDocFromDocxBuffer,
+      polishNotaDinasDocxBuffer
+    } = rpcHandler._internals;
+
+    // Google Docs URL yang memuat '/' tidak boleh dianggap DOCX
+    const gdocUrlKind = resolveNotaDinasTemplateKind({
+      tipe: "gdocs",
+      file_id: "https://docs.google.com/document/d/1F-8wXh3H_FxT33nq_X74_-YMzft4JJboKpT7ploFCZM/edit?tab=t.0"
+    });
+    assert.strictEqual(gdocUrlKind.isDocxTemplate, false);
+    assert.strictEqual(gdocUrlKind.outputType, "gdocs");
+    assert.strictEqual(gdocUrlKind.driveTemplateId, "1F-8wXh3H_FxT33nq_X74_-YMzft4JJboKpT7ploFCZM");
+
+    // URL Google Docs meski kolom tipe kosong tetap gdocs
+    const gdocEmptyTipe = resolveNotaDinasTemplateKind({
+      tipe: "",
+      file_id: "https://docs.google.com/document/d/1F-8wXh3H_FxT33nq_X74_-YMzft4JJboKpT7ploFCZM/edit"
+    });
+    assert.strictEqual(gdocEmptyTipe.isDocxTemplate, false);
+    assert.strictEqual(gdocEmptyTipe.outputType, "gdocs");
+
+    // File DOCX Supabase tetap docx
+    const docxKind = resolveNotaDinasTemplateKind({
+      tipe: "docx",
+      file_id: "https://example.supabase.co/storage/v1/object/public/lampiran-usulan/templates/nota.docx"
+    });
+    assert.strictEqual(docxKind.isDocxTemplate, true);
+    assert.strictEqual(docxKind.outputType, "docx");
+
+    // Normalisasi URL Google Docs asli
+    assert.strictEqual(
+      normalizeNativeGoogleDocUrl("https://docs.google.com/document/d/1F-8wXh3H_FxT33nq_X74_-YMzft4JJboKpT7ploFCZM/edit?usp=sharing"),
+      "https://docs.google.com/document/d/1F-8wXh3H_FxT33nq_X74_-YMzft4JJboKpT7ploFCZM/edit"
+    );
+    assert.strictEqual(normalizeNativeGoogleDocUrl("https://docs.google.com/viewer?url=https%3A%2F%2Ffoo.supabase.co%2Fnota.docx"), "");
+
+    // Konversi native Google Docs via Drive API v3 multipart
+    let capturedBody = "";
+    const okRes = await createNativeGoogleDocFromDocxBuffer("tok", {
+      fileName: "Nota_Dinas_Review_Usulan_Kontrak_2026",
+      docxBuffer: Buffer.from("PK\x03\x04dummy-docx")
+    }, async (url, init) => {
+      if (url.includes("/upload/drive/v3/files")) {
+        capturedBody = Buffer.isBuffer(init.body) ? init.body.toString("utf8") : "";
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ id: "1ConvertedNotaDinasDoc12345", mimeType: "application/vnd.google-apps.document" })
+        };
+      }
+      if (url.includes("/permissions")) {
+        return { ok: true, status: 200, json: async () => ({ id: "anyone" }) };
+      }
+      return { ok: false, status: 500, json: async () => ({}) };
+    });
+    assert.strictEqual(okRes.success, true);
+    assert.strictEqual(okRes.url, "https://docs.google.com/document/d/1ConvertedNotaDinasDoc12345/edit");
+    assert.match(capturedBody, /application\/vnd\.google-apps\.document/);
+
+    // Tolak jika Drive mengembalikan file .docx mentah
+    const badRes = await createNativeGoogleDocFromDocxBuffer("tok", {
+      fileName: "Nota_Dinas_Review_Usulan_Kontrak_2026",
+      docxBuffer: Buffer.from("PK\x03\x04dummy-docx")
+    }, async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ id: "1RawDocxNotConverted", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" })
+    }));
+    assert.strictEqual(badRes.success, false);
+
+    // Uji polishNotaDinasDocxBuffer pada halaman A4 (9026 dxa) dengan sel tanpa <w:pPr>/<w:rPr>
+    const zip = new PizZip();
+    const hdr = ["No.", "Nama", "NUPK", "Jenis Pegawai", "Status Kepegawaian", "Unit Kerja", "Rekomendasi"]
+      .map(t => `<w:tc><w:p><w:r><w:t>${t}</w:t></w:r></w:p></w:tc>`).join("");
+    const row = ["1", "Dr. Rina", "199001", "Dosen", "Tenaga Profesional", "FH", "Direkomendasikan"]
+      .map(t => `<w:tc><w:p><w:r><w:t>${t}</w:t></w:r></w:p></w:tc>`).join("");
+    const kop = `<w:tbl><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>Yth.</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>:</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Rektor</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>Dari</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>:</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Direktur</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>Hal</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>:</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Usulan</w:t></w:r></w:p></w:tc></w:tr></w:tbl>`;
+    zip.file("word/document.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${kop}<w:p><w:r><w:t>Daftar Nama Pegawai Kontrak:</w:t></w:r></w:p><w:tbl><w:tblGrid>${Array(7).fill('<w:gridCol w:w="1289"/>').join("")}</w:tblGrid><w:tr>${hdr}</w:tr><w:tr>${row}</w:tr></w:tbl><w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`);
+
+    const polished = polishNotaDinasDocxBuffer(zip.generate({ type: "nodebuffer" }));
+    const polishedXml = new PizZip(polished).file("word/document.xml").asText();
+    assertXmlWellFormed(polishedXml, "PolishedA4NotaDinas:word/document.xml");
+    assert.ok(polishedXml.includes('<w:tblW w:w="9026" w:type="dxa"/>'), "Lebar tabel harus mengikuti area cetak A4 (9026 dxa)");
+    assert.ok(polishedXml.includes('<w:tblBorders>'), "Tabel tanpa border harus diberi border tipis rapi");
+    assert.ok(polishedXml.includes('w:fill="F1F5F9"'), "Baris header harus diberi shading lembut #F1F5F9");
+    assert.ok(polishedXml.includes('<w:b/><w:bCs/>'), "Teks header tanpa rPr harus tetap diberi bold");
+    assert.ok(polishedXml.includes('<w:jc w:val="center"/>'), "Tabel & header harus diberi perataan rapi");
+    assert.ok(polishedXml.includes('<w:keepNext/>'), "Judul Daftar Nama Pegawai Kontrak harus diberi keepNext");
+
+    // Pastikan GAS DocumentGenerator.gs v2.txt menyertakan polishNotaDinasGoogleDoc_ & tombol connect Google ada di modal
+    const gasDocGen = fs.readFileSync(path.join(REPO_ROOT, "DocumentGenerator.gs v2.txt"), "utf8");
+    assert.match(gasDocGen, /function polishNotaDinasGoogleDoc_\(/);
+    assert.match(gasDocGen, /polishNotaDinasGoogleDoc_\(ndDoc\)/);
+    const modalsHtml = fs.readFileSync(path.join(REPO_ROOT, "src", "generated", "legacy-modals.html"), "utf8");
+    const clientJs = fs.readFileSync(path.join(REPO_ROOT, "public", "si-layaka-client.js"), "utf8");
+    assert.match(modalsHtml, /id="modalNotaDinasConnectGoogleBtn"/);
+    assert.match(clientJs, /function connectGoogleForNotaDinas\(/);
+  });
 });

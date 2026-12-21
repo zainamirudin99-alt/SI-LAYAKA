@@ -420,6 +420,17 @@ function generateDocument(sessionToken, payload) {
 
     const docCopy = renderMultiEntryDocument_(payload.templateFileId, entries, fileName);
 
+    // Rapikan otomatis penempatan teks & tabel untuk dokumen Nota Dinas Review Usulan Unit
+    if (String(payload.subLayanan || '').trim() === 'Review Usulan Unit' || payload.polishNotaDinas === true) {
+      try {
+        const ndDoc = DocumentApp.openById(docCopy.getId());
+        polishNotaDinasGoogleDoc_(ndDoc);
+        ndDoc.saveAndClose();
+      } catch (polishErr) {
+        Logger.log('polishNotaDinasGoogleDoc_ notice: ' + polishErr.message);
+      }
+    }
+
     // ── ROUTING OUTPUT FOLDER berdasarkan layanan ──────────────────────
     const layanan = String(payload.layanan || '').trim();
     let outputFolder;
@@ -967,4 +978,218 @@ function doPost(e) {
       message: 'Error internal Apps Script: ' + err.message
     })).setMimeType(ContentService.MimeType.JSON);
   }
-}
+}
+
+/**
+ * Merapikan tata letak tabel, lebar kolom proporsional, perataan teks,
+ * padding sel, dan jarak paragraf pada hasil generate Nota Dinas Google Docs.
+ */
+function polishNotaDinasGoogleDoc_(doc) {
+  if (!doc) return;
+  const body = doc.getBody();
+  if (!body) return;
+
+  const pageW = body.getPageWidth() || 595.28; // default A4 pt
+  const marginL = body.getMarginLeft() || 72;
+  const marginR = body.getMarginRight() || 72;
+  const rawPrintable = pageW - marginL - marginR;
+  const printablePt = (rawPrintable >= 410 && rawPrintable <= 540) ? rawPrintable : 468;
+
+  const scalePt = function (baseDxa) {
+    const total = baseDxa.reduce(function (s, w) { return s + w; }, 0);
+    if (!total) return baseDxa;
+    return baseDxa.map(function (w) { return Math.max(20, Math.round((w * printablePt) / total * 10) / 10); });
+  };
+
+  const applyTableCellStyle_ = function (table, widthsPt, opts) {
+    opts = opts || {};
+    for (let c = 0; c < widthsPt.length; c++) {
+      try { table.setColumnWidth(c, widthsPt[c]); } catch (_) {}
+    }
+    if (opts.borderColor) {
+      try {
+        table.setBorderColor(opts.borderColor);
+        table.setBorderWidth(opts.borderWidth || 0.5);
+      } catch (_) {}
+    }
+    const numRows = table.getNumRows();
+    for (let r = 0; r < numRows; r++) {
+      const row = table.getRow(r);
+      const isHeader = !!opts.hasHeader && r === 0;
+      const numCells = row.getNumCells();
+      for (let c = 0; c < numCells; c++) {
+        const cell = row.getCell(c);
+        try { cell.setVerticalAlignment(opts.vAlign || DocumentApp.VerticalAlignment.CENTER); } catch (_) {}
+        try {
+          cell.setPaddingTop(isHeader ? (opts.hdrPadV || 4.5) : (opts.padV || 3));
+          cell.setPaddingBottom(isHeader ? (opts.hdrPadV || 4.5) : (opts.padV || 3));
+          cell.setPaddingLeft(opts.padH || 3.5);
+          cell.setPaddingRight(opts.padH || 3.5);
+        } catch (_) {}
+        if (isHeader && opts.headerBg) {
+          try { cell.setBackgroundColor(opts.headerBg); } catch (_) {}
+        }
+        const aligns = isHeader ? opts.headerAligns : opts.bodyAligns;
+        const align = Array.isArray(aligns) ? aligns[c] : null;
+        const fontPt = isHeader ? opts.headerFontPt : opts.bodyFontPt;
+        const nChild = cell.getNumChildren();
+        for (let k = 0; k < nChild; k++) {
+          const ch = cell.getChild(k);
+          if (ch.getType() !== DocumentApp.ElementType.PARAGRAPH) continue;
+          const p = ch.asParagraph();
+          if (align) { try { p.setAlignment(align); } catch (_) {} }
+          try {
+            p.setSpacingBefore(opts.spacingPt !== undefined ? opts.spacingPt : 1);
+            p.setSpacingAfter(opts.spacingPt !== undefined ? opts.spacingPt : 1);
+            p.setLineSpacing(opts.lineSpacing || 1.05);
+          } catch (_) {}
+          if (fontPt || isHeader) {
+            const t = p.editAsText();
+            if (t && t.getText()) {
+              if (fontPt) { try { t.setFontSize(fontPt); } catch (_) {} }
+              if (isHeader) { try { t.setBold(true); } catch (_) {} }
+            }
+          }
+        }
+      }
+    }
+  };
+
+  const tables = body.getTables();
+  for (let i = 0; i < tables.length; i++) {
+    const tbl = tables[i];
+    if (!tbl || tbl.getNumRows() === 0) continue;
+    const plain = String(tbl.getText() || '').replace(/\s+/g, ' ');
+    const cols = tbl.getRow(0).getNumCells();
+
+    if (/Jenis\s+Pegawai/i.test(plain) && /Rekomendasi/i.test(plain) && /Status\s+Kepegawaian/i.test(plain)) {
+      if (cols >= 7) {
+        applyTableCellStyle_(tbl, scalePt([460, 1780, 1520, 1080, 1300, 1580, 1640]), {
+          hasHeader: true,
+          headerBg: '#F1F5F9',
+          borderColor: '#94A3B8',
+          borderWidth: 0.5,
+          headerFontPt: 9,
+          bodyFontPt: 8.5,
+          padV: 3,
+          hdrPadV: 4.5,
+          padH: 3.5,
+          headerAligns: [
+            DocumentApp.HorizontalAlignment.CENTER,
+            DocumentApp.HorizontalAlignment.CENTER,
+            DocumentApp.HorizontalAlignment.CENTER,
+            DocumentApp.HorizontalAlignment.CENTER,
+            DocumentApp.HorizontalAlignment.CENTER,
+            DocumentApp.HorizontalAlignment.CENTER,
+            DocumentApp.HorizontalAlignment.CENTER
+          ],
+          bodyAligns: [
+            DocumentApp.HorizontalAlignment.CENTER,
+            DocumentApp.HorizontalAlignment.LEFT,
+            DocumentApp.HorizontalAlignment.CENTER,
+            DocumentApp.HorizontalAlignment.LEFT,
+            DocumentApp.HorizontalAlignment.LEFT,
+            DocumentApp.HorizontalAlignment.LEFT,
+            DocumentApp.HorizontalAlignment.LEFT
+          ]
+        });
+      } else if (cols === 6) {
+        applyTableCellStyle_(tbl, scalePt([540, 2160, 1860, 1320, 1500, 1980]), {
+          hasHeader: true,
+          headerBg: '#F1F5F9',
+          borderColor: '#94A3B8',
+          borderWidth: 0.5,
+          headerFontPt: 10,
+          bodyFontPt: 9.5,
+          headerAligns: [
+            DocumentApp.HorizontalAlignment.CENTER,
+            DocumentApp.HorizontalAlignment.CENTER,
+            DocumentApp.HorizontalAlignment.CENTER,
+            DocumentApp.HorizontalAlignment.CENTER,
+            DocumentApp.HorizontalAlignment.CENTER,
+            DocumentApp.HorizontalAlignment.CENTER
+          ],
+          bodyAligns: [
+            DocumentApp.HorizontalAlignment.CENTER,
+            DocumentApp.HorizontalAlignment.LEFT,
+            DocumentApp.HorizontalAlignment.CENTER,
+            DocumentApp.HorizontalAlignment.LEFT,
+            DocumentApp.HorizontalAlignment.LEFT,
+            DocumentApp.HorizontalAlignment.LEFT
+          ]
+        });
+      }
+    } else if (/Kontrak\s+Penuh\s+Waktu/i.test(plain) && /Tenaga\s+Kontrak\s+Penghargaan/i.test(plain) && cols === 6) {
+      applyTableCellStyle_(tbl, scalePt([1900, 1520, 1520, 1560, 1680, 1180]), {
+        hasHeader: true,
+        headerBg: '#F1F5F9',
+        borderColor: '#94A3B8',
+        borderWidth: 0.5,
+        headerFontPt: 9.5,
+        bodyFontPt: 9.5,
+        headerAligns: [
+          DocumentApp.HorizontalAlignment.CENTER,
+          DocumentApp.HorizontalAlignment.CENTER,
+          DocumentApp.HorizontalAlignment.CENTER,
+          DocumentApp.HorizontalAlignment.CENTER,
+          DocumentApp.HorizontalAlignment.CENTER,
+          DocumentApp.HorizontalAlignment.CENTER
+        ],
+        bodyAligns: [
+          DocumentApp.HorizontalAlignment.LEFT,
+          DocumentApp.HorizontalAlignment.CENTER,
+          DocumentApp.HorizontalAlignment.CENTER,
+          DocumentApp.HorizontalAlignment.CENTER,
+          DocumentApp.HorizontalAlignment.CENTER,
+          DocumentApp.HorizontalAlignment.CENTER
+        ]
+      });
+    } else if (/Yth\./i.test(plain) && /Dari/i.test(plain) && /Hal/i.test(plain) && cols === 3) {
+      applyTableCellStyle_(tbl, scalePt([1400, 320, 7640]), {
+        hasHeader: false,
+        vAlign: DocumentApp.VerticalAlignment.TOP,
+        padV: 1.5,
+        padH: 2,
+        spacingPt: 1,
+        lineSpacing: 1.12,
+        bodyAligns: [
+          DocumentApp.HorizontalAlignment.LEFT,
+          DocumentApp.HorizontalAlignment.CENTER,
+          DocumentApp.HorizontalAlignment.LEFT
+        ]
+      });
+    } else if (/Direktur\s+Organisasi/i.test(plain) && /Semarang/i.test(plain) && cols === 2) {
+      applyTableCellStyle_(tbl, scalePt([5000, 4360]), {
+        hasHeader: false,
+        vAlign: DocumentApp.VerticalAlignment.TOP,
+        padV: 1.5,
+        padH: 2,
+        spacingPt: 1,
+        lineSpacing: 1.1,
+        bodyAligns: [
+          DocumentApp.HorizontalAlignment.LEFT,
+          DocumentApp.HorizontalAlignment.LEFT
+        ]
+      });
+    }
+  }
+
+  const paragraphs = body.getParagraphs();
+  for (let pIdx = 0; pIdx < paragraphs.length; pIdx++) {
+    const p = paragraphs[pIdx];
+    const txt = String(p.getText() || '').trim();
+    if (/^(Daftar\s+Nama\s+Pegawai\s+Kontrak|Rekapitulasi)/i.test(txt)) {
+      try {
+        p.setSpacingBefore(8);
+        p.setSpacingAfter(4);
+        p.setLineSpacing(1.15);
+      } catch (_) {}
+    } else if (/^Demikian\s+nota\s+dinas/i.test(txt)) {
+      try {
+        p.setSpacingBefore(8);
+        p.setSpacingAfter(6);
+        p.setLineSpacing(1.15);
+      } catch (_) {}
+    }
+  }
+}

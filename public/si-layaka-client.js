@@ -20720,19 +20720,19 @@ function bukaModalNotaDinas(res) {
 
   const subHeader = document.getElementById('modalNotaDinasSubHeader');
   if (subHeader) {
-    subHeader.textContent = `Tahun Usulan: ${stats.tahun || '-'} • Total ${stats.total || 0} Pegawai (Urutan: Dosen lalu Tendik)`;
+    subHeader.textContent = `Tahun Usulan: ${stats.tahun || '-'} • Total ${stats.total || 0} Pegawai (Urutan: Unit Es. II, Dosen lalu Tendik)`;
   }
 
   const readyTitle = document.getElementById('modalNotaDinasReadyTitle');
   if (readyTitle) {
-    readyTitle.textContent = isDocx ? '✅ Dokumen Nota Dinas (.DOCX) Telah Siap!' : '✅ Dokumen Google Docs Telah Siap!';
+    readyTitle.textContent = isDocx ? '✅ Dokumen Nota Dinas (.DOCX) Telah Siap!' : '✅ Dokumen Google Docs Asli Telah Siap!';
   }
 
   const detailTeks = document.getElementById('modalNotaDinasDetailTeks');
   if (detailTeks) {
     detailTeks.textContent = isDocx
-      ? 'Dokumen Nota Dinas telaah hasil evaluasi perpanjangan kontrak berhasil disusun dalam format .DOCX dan siap diunduh atau dipratinjau.'
-      : 'Dokumen Nota Dinas telaah hasil evaluasi perpanjangan kontrak telah digenerate secara otomatis ke Google Drive Anda.';
+      ? 'Dokumen Nota Dinas telaah hasil evaluasi perpanjangan kontrak berhasil disusun rapi dalam format .DOCX.'
+      : 'Dokumen Nota Dinas telaah hasil evaluasi perpanjangan kontrak berhasil digenerate sebagai Google Docs asli dengan tata letak teks dan tabel yang sudah dirapikan otomatis.';
   }
 
   const fallbackEl = document.getElementById('modalNotaDinasFallbackNote');
@@ -20767,6 +20767,11 @@ function bukaModalNotaDinas(res) {
   if (linkWrap) linkWrap.style.display = primaryLink ? 'block' : 'none';
   if (linkInput) linkInput.value = primaryLink;
 
+  const connectGoogleBtn = document.getElementById('modalNotaDinasConnectGoogleBtn');
+  if (connectGoogleBtn) {
+    connectGoogleBtn.style.display = (isDocx && res.needsGoogleConnection && res.hasGoogleOAuthCredentials) ? 'inline-flex' : 'none';
+  }
+
   const dlBtn = document.getElementById('modalNotaDinasDownloadBtn');
   if (dlBtn) {
     dlBtn.style.display = (downloadUrl || docxBase64) ? 'inline-flex' : 'none';
@@ -20786,6 +20791,30 @@ function bukaModalNotaDinas(res) {
   }
 
   modal.style.display = 'flex';
+}
+
+function connectGoogleForNotaDinas() {
+  if (!SESSION || !SESSION.token) {
+    showToast('error', 'Sesi login tidak ditemukan.');
+    return;
+  }
+  const authUrl = `/api/jas-google-auth?token=${encodeURIComponent(SESSION.token)}`;
+  const popup = window.open(authUrl, 'silayaka_google_auth_notadinas', 'width=560,height=680,scrollbars=yes');
+  if (!popup) {
+    showToast('warning', 'Popup diblokir browser. Izinkan popup untuk menghubungkan akun Google.');
+    return;
+  }
+  showToast('info', 'Selesaikan login Google di jendela popup untuk membuat Nota Dinas Google Docs...');
+  const onConnected = (event) => {
+    if (event.origin !== window.location.origin) return;
+    if (event.data && event.data.type === 'JAS_GOOGLE_CONNECTED') {
+      window.removeEventListener('message', onConnected);
+      showToast('success', 'Akun Google berhasil terhubung! Membuat Nota Dinas Google Docs...');
+      if (typeof tutupModalNotaDinas === 'function') tutupModalNotaDinas();
+      setTimeout(() => { buatNotaDinasReviewUsulan(); }, 350);
+    }
+  };
+  window.addEventListener('message', onConnected);
 }
 
 function unduhNotaDinasDocx() {
