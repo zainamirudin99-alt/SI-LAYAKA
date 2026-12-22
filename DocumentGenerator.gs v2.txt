@@ -1017,7 +1017,17 @@ function polishNotaDinasGoogleDoc_(doc) {
       } catch (_) {}
     }
     const numRows = table.getNumRows();
-    for (let r = 0; r < numRows; r++) {
+    // Terapkan ukuran font dasar pada level tabel (1 panggilan RPC, cepat untuk tabel 200+ baris)
+    if (opts.bodyFontPt) {
+      try {
+        const baseAttrs = {};
+        baseAttrs[DocumentApp.Attribute.FONT_SIZE] = opts.bodyFontPt;
+        table.setAttributes(baseAttrs);
+      } catch (_) {}
+    }
+    // Untuk tabel besar (> 20 baris), format rinci hanya pada baris header agar bebas timeout Apps Script
+    const maxStyledRows = numRows > 20 ? (opts.hasHeader ? 1 : 0) : numRows;
+    for (let r = 0; r < maxStyledRows; r++) {
       const row = table.getRow(r);
       const isHeader = !!opts.hasHeader && r === 0;
       const numCells = row.getNumCells();
@@ -1195,6 +1205,91 @@ function polishNotaDinasGoogleDoc_(doc) {
         p.setLineSpacing(1.15);
       } catch (_) {}
     }
+  }
+}
+
+/**
+ * Konversi cepat buffer .DOCX (base64) -> Google Docs asli via Advanced Drive Service
+ * (Drive.Files.create v3 / Drive.Files.insert v2 — ~1-2 detik untuk 206+ baris, tanpa
+ * UrlFetchApp dan tanpa timeout loop per-sel DocumentApp).
+ * Dipanggil oleh Vercel RPC generateNotaDinasReviewKontrak.
+ */
+function convertDocxBase64ToGoogleDoc(fileName, docxBase64, folderType) {
+  try {
+    const cleanB64 = String(docxBase64 || '').replace(/^data:[^;]+;base64,/, '').trim();
+    if (!cleanB64) {
+      return { success: false, message: 'Data base64 DOCX kosong.' };
+    }
+    if (typeof Drive === 'undefined' || !Drive.Files) {
+      return { success: false, message: 'Advanced Drive Service (Drive API) belum aktif di Apps Script.' };
+    }
+
+    const safeName = sanitizeFileName_(String(fileName || ('Dokumen_SI_LAYAKA_' + new Date().getFullYear())).replace(/\.docx$/i, ''));
+    const bytes = Utilities.base64Decode(cleanB64);
+    const docxMime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    const gdocMime = (typeof MimeType !== 'undefined' && MimeType.GOOGLE_DOCS)
+      ? MimeType.GOOGLE_DOCS
+      : 'application/vnd.google-apps.document';
+    const docxBlob = Utilities.newBlob(bytes, docxMime, safeName + '.docx');
+
+    let created = null;
+    if (typeof Drive.Files.create === 'function') {
+      created = Drive.Files.create(
+        { name: safeName, mimeType: gdocMime },
+        docxBlob,
+        { fields: 'id' }
+      );
+    } else if (typeof Drive.Files.insert === 'function') {
+      created = Drive.Files.insert(
+        { title: safeName, mimeType: gdocMime },
+        docxBlob,
+        { convert: true }
+      );
+    } else {
+      return { success: false, message: 'Drive.Files.create / insert tidak tersedia di Apps Script.' };
+    }
+
+    if (!created || !created.id) {
+      return { success: false, message: 'Gagal mengonversi DOCX menjadi Google Docs asli.' };
+    }
+
+    const fileId = created.id;
+    try {
+      const file = DriveApp.getFileById(fileId);
+      const targetType = String(folderType || 'kontrak').trim().toLowerCase();
+      let outFolder = null;
+      if (targetType === 'kontrak' && CONFIG && CONFIG.FOLDER_KONTRAK_ROOT) {
+        try {
+          const tahunStr = Utilities.formatDate(new Date(), 'GMT+7', 'yyyy');
+          const rootKontrak = DriveApp.getFolderById(CONFIG.FOLDER_KONTRAK_ROOT);
+          const existing = rootKontrak.getFoldersByName(tahunStr);
+          outFolder = existing.hasNext() ? existing.next() : rootKontrak.createFolder(tahunStr);
+        } catch (_) {}
+      } else if (targetType === 'pensiun' && CONFIG && CONFIG.FOLDER_PENSIUN_OUTPUT) {
+        try { outFolder = DriveApp.getFolderById(CONFIG.FOLDER_PENSIUN_OUTPUT); } catch (_) {}
+      } else if (CONFIG && CONFIG.FOLDER_KP_OUTPUT) {
+        try { outFolder = DriveApp.getFolderById(CONFIG.FOLDER_KP_OUTPUT); } catch (_) {}
+      }
+      if (outFolder) {
+        try { pindahFileKeFolder_(file, outFolder); } catch (_) {}
+      }
+      try {
+        file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      } catch (_) {}
+    } catch (_) {}
+
+    const gdocsEditUrl = 'https://docs.google.com/document/d/' + fileId + '/edit';
+    return {
+      success: true,
+      fileId: fileId,
+      fileName: safeName,
+      url: gdocsEditUrl,
+      viewUrl: gdocsEditUrl,
+      gdocsUrl: gdocsEditUrl,
+      outputType: 'gdocs'
+    };
+  } catch (err) {
+    return { success: false, message: 'Gagal konversi DOCX ke Google Docs: ' + err.message };
   }
 }
 

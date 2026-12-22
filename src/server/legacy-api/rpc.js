@@ -19101,9 +19101,12 @@ const methods = {
       }
     }
 
-    // Prioritas 2: Google Apps Script native (templateFileId sudah diekstrak ke Drive ID murni + flag polishNotaDinas)
+    // Prioritas 2: Google Apps Script native
+    //   2A (Cepat ~1-2 detik untuk 206+ pegawai): konversi langsung buffer .DOCX rapi -> native Google Docs via Drive.Files.create
+    //   2B (Fallback kompatibilitas): generateDocument jika fungsi 2A belum dideploy di Apps Script
     const gasUrl = normalizeGasWebAppUrl(process.env.GOOGLE_SCRIPT_URL);
     let gasFailReason = '';
+    let skipGasFallbackGenerateDoc = false;
     if (gasUrl) {
       const shortId = uuidv4();
       const remoteSession = {
@@ -19116,62 +19119,117 @@ const methods = {
         }
       };
 
-      let timeoutId;
-      try {
-        const ctrl = new AbortController();
-        timeoutId = setTimeout(() => ctrl.abort(), 38000);
-        const response = await fetch(gasUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            method: 'generateDocument',
-            params: [shortId, {
-              templateFileId: templateKind.driveTemplateId || templateFileId,
-              layanan: tmpl.layanan || 'Kontrak Tendik',
-              subLayanan: 'Review Usulan Unit',
-              tipeTemplate: 'gdocs',
-              outputType: 'gdocs',
-              polishNotaDinas: true,
-              entries: [{
-                employee: {
-                  nama_lengkap: baseDocName,
-                  nip: decoded.nip || 'ADMIN'
-                },
-                dataContext: dataContext
-              }]
-            }],
-            remoteSession
-          }),
-          signal: ctrl.signal
-        });
-        clearTimeout(timeoutId);
+      // Prioritas 2A: konversi langsung .DOCX yang sudah dipoles menjadi Google Docs asli (~1-2 detik, bebas timeout 206+ baris)
+      if (polishedDocxRes && polishedDocxRes._buffer) {
+        let fastTimeoutId;
+        try {
+          const fastCtrl = new AbortController();
+          fastTimeoutId = setTimeout(() => fastCtrl.abort(), 24000);
+          const fastResp = await fetch(gasUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              method: 'convertDocxBase64ToGoogleDoc',
+              params: [baseDocName, polishedDocxRes._buffer.toString('base64'), 'kontrak'],
+              remoteSession
+            }),
+            signal: fastCtrl.signal
+          });
+          clearTimeout(fastTimeoutId);
 
-        const gasResult = await parseGasResponse(response, 'generateNotaDinasReviewKontrak-GAS');
-        const resolvedViewUrl = normalizeNativeGoogleDocUrl(gasResult && (gasResult.viewUrl || gasResult.gdocsUrl || gasResult.docViewUrl || gasResult.url));
-        if (gasResult && gasResult.success && resolvedViewUrl) {
-          return {
-            success: true,
-            outputType: 'gdocs',
-            viewUrl: resolvedViewUrl,
-            gdocsUrl: resolvedViewUrl,
-            downloadUrl: (polishedDocxRes && polishedDocxRes.downloadUrl) || '',
-            docxBase64: (polishedDocxRes && !polishedDocxRes.downloadUrl) ? polishedDocxRes.docxBase64 : undefined,
-            fileId: gasResult.fileId,
-            fileName: gasResult.fileName || `${baseDocName}.gdoc`,
-            docxFileName: fileNameDocx,
-            provider: 'google_apps_script',
-            message: `Surat Nota Dinas Google Docs untuk tahun ${targetTahun} berhasil dibuat.`,
-            stats
-          };
+          const fastJson = await parseGasResponse(fastResp, 'generateNotaDinasReviewKontrak-GAS-Convert');
+          const fastGdocsUrl = normalizeNativeGoogleDocUrl(fastJson && (fastJson.viewUrl || fastJson.gdocsUrl || fastJson.docViewUrl || fastJson.url));
+          if (fastJson && fastJson.success && fastGdocsUrl) {
+            return {
+              success: true,
+              outputType: 'gdocs',
+              viewUrl: fastGdocsUrl,
+              gdocsUrl: fastGdocsUrl,
+              downloadUrl: polishedDocxRes.downloadUrl || '',
+              docxBase64: !polishedDocxRes.downloadUrl ? polishedDocxRes.docxBase64 : undefined,
+              fileId: fastJson.fileId,
+              fileName: fastJson.fileName || `${baseDocName}.gdoc`,
+              docxFileName: fileNameDocx,
+              provider: 'google_apps_script_convert',
+              message: `Surat Nota Dinas Google Docs untuk tahun ${targetTahun} berhasil dibuat dengan tata letak rapi.`,
+              stats
+            };
+          }
+          if (fastJson && (fastJson.statusCode === 404 || fastJson.statusCode === 403)) {
+            skipGasFallbackGenerateDoc = true;
+            gasFailReason = fastJson.message || `HTTP ${fastJson.statusCode}`;
+            diagnosticReasons.push(`Apps Script: ${gasFailReason}`);
+          } else if (fastJson && fastJson.message) {
+            diagnosticReasons.push(`Apps Script Convert: ${fastJson.message}`);
+          }
+        } catch (fastErr) {
+          clearTimeout(fastTimeoutId);
+          const fastMsg = fastErr.name === 'AbortError'
+            ? 'Konversi DOCX ke Google Docs melebihi batas waktu (24s).'
+            : (fastErr.message || 'Gagal menghubungi konversi Apps Script.');
+          diagnosticReasons.push(`Apps Script Convert: ${fastMsg}`);
         }
-        gasFailReason = (gasResult && gasResult.message) || 'Terjadi kesalahan pada layanan Google Docs.';
-        diagnosticReasons.push(`Apps Script: ${gasFailReason}`);
-      } catch (err) {
-        clearTimeout(timeoutId);
-        gasFailReason = err.name === 'AbortError'
-          ? 'Waktu eksekusi Google Apps Script melebihi batas (Timeout).'
-          : (err.message || 'Gagal menghubungi Google Apps Script.');
-        diagnosticReasons.push(`Apps Script: ${gasFailReason}`);
+      }
+
+      // Prioritas 2B: fallback ke generateDocument di GAS (templateFileId sudah diekstrak ke Drive ID murni + polishNotaDinas)
+      if (!skipGasFallbackGenerateDoc) {
+        let timeoutId;
+        try {
+          const ctrl = new AbortController();
+          timeoutId = setTimeout(() => ctrl.abort(), 32000);
+          const response = await fetch(gasUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              method: 'generateDocument',
+              params: [shortId, {
+                templateFileId: templateKind.driveTemplateId || templateFileId,
+                layanan: tmpl.layanan || 'Kontrak Tendik',
+                subLayanan: 'Review Usulan Unit',
+                tipeTemplate: 'gdocs',
+                outputType: 'gdocs',
+                polishNotaDinas: true,
+                entries: [{
+                  employee: {
+                    nama_lengkap: baseDocName,
+                    nip: decoded.nip || 'ADMIN'
+                  },
+                  dataContext: dataContext
+                }]
+              }],
+              remoteSession
+            }),
+            signal: ctrl.signal
+          });
+          clearTimeout(timeoutId);
+
+          const gasResult = await parseGasResponse(response, 'generateNotaDinasReviewKontrak-GAS');
+          const resolvedViewUrl = normalizeNativeGoogleDocUrl(gasResult && (gasResult.viewUrl || gasResult.gdocsUrl || gasResult.docViewUrl || gasResult.url));
+          if (gasResult && gasResult.success && resolvedViewUrl) {
+            return {
+              success: true,
+              outputType: 'gdocs',
+              viewUrl: resolvedViewUrl,
+              gdocsUrl: resolvedViewUrl,
+              downloadUrl: (polishedDocxRes && polishedDocxRes.downloadUrl) || '',
+              docxBase64: (polishedDocxRes && !polishedDocxRes.downloadUrl) ? polishedDocxRes.docxBase64 : undefined,
+              fileId: gasResult.fileId,
+              fileName: gasResult.fileName || `${baseDocName}.gdoc`,
+              docxFileName: fileNameDocx,
+              provider: 'google_apps_script',
+              message: `Surat Nota Dinas Google Docs untuk tahun ${targetTahun} berhasil dibuat.`,
+              stats
+            };
+          }
+          gasFailReason = (gasResult && gasResult.message) || 'Terjadi kesalahan pada layanan Google Docs.';
+          diagnosticReasons.push(`Apps Script: ${gasFailReason}`);
+        } catch (err) {
+          clearTimeout(timeoutId);
+          gasFailReason = err.name === 'AbortError'
+            ? 'Waktu eksekusi Google Apps Script melebihi batas (Timeout).'
+            : (err.message || 'Gagal menghubungi Google Apps Script.');
+          diagnosticReasons.push(`Apps Script: ${gasFailReason}`);
+        }
       }
     } else {
       gasFailReason = 'GOOGLE_SCRIPT_URL belum dikonfigurasi di server.';
@@ -19181,11 +19239,14 @@ const methods = {
     // Fallback terakhir bila kedua jalur Google Docs belum tersedia
     if (polishedDocxRes && polishedDocxRes.success) {
       const reasonText = diagnosticReasons.length ? diagnosticReasons.join(' | ') : gasFailReason;
+      const actionHint = hasGoogleOAuthCredentials
+        ? 'Hubungkan akun Google atau perbarui DocumentGenerator.gs di Apps Script agar otomatis tersimpan sebagai Google Docs.'
+        : 'Perbarui dan redeploy DocumentGenerator.gs di Apps Script agar otomatis tersimpan sebagai Google Docs.';
       return Object.assign({}, stripInternalBuffer(polishedDocxRes), {
         fallback_docx: true,
         needsGoogleConnection: true,
         hasGoogleOAuthCredentials,
-        fallbackNote: `Layanan Google Docs sementara terkendala (${reasonText}); dokumen Nota Dinas rapi sementara disediakan dalam format .DOCX. Hubungkan akun Google agar otomatis tersimpan sebagai Google Docs.`
+        fallbackNote: `Layanan Google Docs sementara terkendala (${reasonText}); dokumen Nota Dinas rapi sementara disediakan dalam format .DOCX. ${actionHint}`
       });
     }
 

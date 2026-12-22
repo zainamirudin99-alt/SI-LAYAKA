@@ -1000,4 +1000,119 @@ describe("Nota Dinas & Generate Evaluasi Kinerja Kolektif (Dosen + Tenaga Kepend
     assert.match(css, /\.bulk-eval-filter-strip\s*\{/);
     assert.match(css, /\.bulk-eval-filter-pill\.is-active\s*\{/);
   });
+
+  it("Nota Dinas Review Unit: convertDocxBase64ToGoogleDoc mengonversi .DOCX rapi ke Google Docs asli via Drive v3/v2, polishNotaDinasGoogleDoc_ bebas timeout 210 baris, dan rpc.js memprioritaskan jalur cepat", () => {
+    const vm = require("vm");
+    const gasDocGen = fs.readFileSync(path.join(REPO_ROOT, "DocumentGenerator.gs v2.txt"), "utf8");
+    const rpcSrc = fs.readFileSync(path.join(REPO_ROOT, "src", "server", "legacy-api", "rpc.js"), "utf8");
+
+    // 1. Verifikasi rpc.js memanggil convertDocxBase64ToGoogleDoc lebih dulu di generateNotaDinasReviewKontrak
+    const ndStart = rpcSrc.indexOf("async generateNotaDinasReviewKontrak(");
+    const ndEnd = rpcSrc.indexOf("async exportUsulanMasukToGoogleDocs(", ndStart);
+    assert.ok(ndStart > 0 && ndEnd > ndStart);
+    const ndSrc = rpcSrc.slice(ndStart, ndEnd);
+    const fastIdx = ndSrc.indexOf("method: 'convertDocxBase64ToGoogleDoc'");
+    const fallbackIdx = ndSrc.indexOf("method: 'generateDocument'");
+    assert.ok(fastIdx > 0 && fallbackIdx > fastIdx, "Jalur cepat convertDocxBase64ToGoogleDoc wajib dijalankan sebelum fallback generateDocument");
+    assert.match(ndSrc, /provider:\s*'google_apps_script_convert'/);
+    assert.match(ndSrc, /skipGasFallbackGenerateDoc/);
+
+    // 2. Uji nyata convertDocxBase64ToGoogleDoc di sandbox VM (Drive v3 & Drive v2)
+    const convStart = gasDocGen.indexOf("function convertDocxBase64ToGoogleDoc(");
+    const bulkStart = gasDocGen.indexOf("function mergeEvaluasiKolektifGDocs(", convStart);
+    assert.ok(convStart > 0 && bulkStart > convStart);
+    const convSrc = gasDocGen.slice(convStart, bulkStart);
+
+    let capturedResource = null;
+    let capturedBlob = null;
+    let shareCalled = false;
+    const sandboxV3 = {
+      CONFIG: { FOLDER_KONTRAK_ROOT: "" },
+      MimeType: { GOOGLE_DOCS: "application/vnd.google-apps.document" },
+      sanitizeFileName_: (s) => String(s).replace(/[^\w\s-]/g, "_"),
+      pindahFileKeFolder_: () => {},
+      Utilities: {
+        base64Decode: (b64) => Buffer.from(b64, "base64"),
+        newBlob: (bytes, contentType, name) => ({ bytes, contentType, name }),
+        formatDate: () => "2026"
+      },
+      Drive: {
+        Files: {
+          create: (resource, blob) => {
+            capturedResource = resource;
+            capturedBlob = blob;
+            return { id: "1MockNotaDinasGDocId12345" };
+          }
+        }
+      },
+      DriveApp: {
+        Access: { ANYONE_WITH_LINK: "ANYONE_WITH_LINK" },
+        Permission: { VIEW: "VIEW" },
+        getFileById: () => ({ setSharing: () => { shareCalled = true; } })
+      }
+    };
+    vm.runInNewContext(convSrc, sandboxV3);
+
+    const emptyOut = sandboxV3.convertDocxBase64ToGoogleDoc("Nota_Dinas", "", "kontrak");
+    assert.strictEqual(emptyOut.success, false);
+
+    const sampleB64 = Buffer.from("PK\x03\x04dummy-nota-dinas").toString("base64");
+    const okV3 = sandboxV3.convertDocxBase64ToGoogleDoc("Nota_Dinas_Review_Usulan_Kontrak_2026", sampleB64, "kontrak");
+    assert.strictEqual(okV3.success, true);
+    assert.strictEqual(okV3.outputType, "gdocs");
+    assert.strictEqual(okV3.viewUrl, "https://docs.google.com/document/d/1MockNotaDinasGDocId12345/edit");
+    assert.strictEqual(okV3.gdocsUrl, "https://docs.google.com/document/d/1MockNotaDinasGDocId12345/edit");
+    assert.strictEqual(capturedResource.mimeType, "application/vnd.google-apps.document");
+    assert.strictEqual(capturedBlob.contentType, "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    assert.strictEqual(shareCalled, true);
+
+    // 3. Uji polishNotaDinasGoogleDoc_ pada tabel 210 baris: tidak boleh menyentuh sel baris body (> 1 baris) agar bebas timeout
+    const polishStart = gasDocGen.indexOf("function polishNotaDinasGoogleDoc_(");
+    assert.ok(polishStart > 0 && convStart > polishStart);
+    const polishSrc = gasDocGen.slice(polishStart, convStart);
+    let getRowCalls = 0;
+    let tableSetAttrsCalled = false;
+    const mockCell = {
+      setVerticalAlignment() {}, setPaddingTop() {}, setPaddingBottom() {}, setPaddingLeft() {}, setPaddingRight() {},
+      setBackgroundColor() {},
+      getNumChildren: () => 1,
+      getChild: () => ({
+        getType: () => "PARAGRAPH",
+        asParagraph: () => ({
+          setAlignment() {}, setSpacingBefore() {}, setSpacingAfter() {}, setLineSpacing() {},
+          editAsText: () => ({ getText: () => "Header", setFontSize() {}, setBold() {} })
+        })
+      })
+    };
+    const mockBigTable = {
+      getNumRows: () => 210,
+      getText: () => "No. Nama NUPK Jenis Pegawai Status Kepegawaian Unit Kerja Rekomendasi",
+      setColumnWidth() {}, setBorderColor() {}, setBorderWidth() {},
+      setAttributes: () => { tableSetAttrsCalled = true; },
+      getRow: () => {
+        getRowCalls++;
+        return { getNumCells: () => 7, getCell: () => mockCell };
+      }
+    };
+    const polishSandbox = {
+      DocumentApp: {
+        VerticalAlignment: { CENTER: "C", TOP: "T" },
+        HorizontalAlignment: { CENTER: "C", LEFT: "L" },
+        ElementType: { PARAGRAPH: "PARAGRAPH" },
+        Attribute: { FONT_SIZE: "FONT_SIZE" }
+      }
+    };
+    vm.runInNewContext(polishSrc, polishSandbox);
+    polishSandbox.polishNotaDinasGoogleDoc_({
+      getBody: () => ({
+        getPageWidth: () => 595.28,
+        getMarginLeft: () => 72,
+        getMarginRight: () => 72,
+        getTables: () => [mockBigTable],
+        getParagraphs: () => []
+      })
+    });
+    assert.strictEqual(tableSetAttrsCalled, true, "Tabel besar harus memakai setAttributes level tabel (1 RPC)");
+    assert.ok(getRowCalls <= 3, `polishNotaDinasGoogleDoc_ tidak boleh loop 210 baris (getRowCalls=${getRowCalls})`);
+  });
 });
