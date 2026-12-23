@@ -1115,4 +1115,103 @@ describe("Nota Dinas & Generate Evaluasi Kinerja Kolektif (Dosen + Tenaga Kepend
     assert.strictEqual(tableSetAttrsCalled, true, "Tabel besar harus memakai setAttributes level tabel (1 RPC)");
     assert.ok(getRowCalls <= 3, `polishNotaDinasGoogleDoc_ tidak boleh loop 210 baris (getRowCalls=${getRowCalls})`);
   });
+
+  it("buildNotaDinasReviewDataContext mengisi daftar_kontrak_dosen & daftar_kontrak_tendik terpisah yang masing-masing disort Unit Kerja Es. II, dan docxRenderTemplate + polishNotaDinasDocxBuffer merender kedua tabel rapi", () => {
+    const {
+      buildNotaDinasReviewDataContext,
+      docxRenderTemplate,
+      polishNotaDinasDocxBuffer
+    } = rpcHandler._internals;
+
+    const metaMap = new Map([
+      ["1001", { nama_lengkap: "Budi Tendik, S.Kom.", jenis_peg: "Tenaga Kependidikan", status_kepegawaian: "Kontrak Penuh Waktu", unit_es_ii: "Sekolah Vokasi" }],
+      ["1002", { nama_lengkap: "Prof. Siti Dosen, M.H.", jenis_peg: "Dosen", status_kepegawaian: "Tenaga Kontrak Penghargaan", unit_es_ii: "Fakultas Teknik" }],
+      ["1003", { nama_lengkap: "Citra Tendik, S.T.", jenis_peg: "Tenaga Kependidikan", status_kepegawaian: "Tenaga Profesional", unit_es_ii: "DOSDM" }],
+      ["1004", { nama_lengkap: "Dr. Ahmad Dosen, M.Si.", jenis_peg: "Dosen", status_kepegawaian: "Kontrak Paruh Waktu", unit_es_ii: "Fakultas Hukum" }],
+      ["1005", { nama_lengkap: "Dr. Zainal Dosen, M.M.", jenis_peg: "Dosen", status_kepegawaian: "Kontrak Penuh Waktu", unit_es_ii: "Fakultas Ekonomika dan Bisnis" }],
+      ["1006", { nama_lengkap: "Agus Tendik, S.E.", jenis_peg: "Tenaga Kependidikan", status_kepegawaian: "Kontrak Penuh Waktu", unit_es_ii: "Fakultas Hukum" }],
+      ["1007", { nama_lengkap: "Dr. Tanpa Unit, M.T.", jenis_peg: "Dosen", status_kepegawaian: "Tenaga Profesional", unit_es_ii: "" }]
+    ]);
+
+    const rows = [
+      { nip: "1001", nama: "Budi", unit: "Sekolah Vokasi", layanan: "Kontrak Tendik", status: "validated_by_atasan", evaluasi_data: { kriteria: [2, 2, 2, 2, 2, 2, 2], total_skor: 14 } },
+      { nip: "1002", nama: "Siti", unit: "Fakultas Teknik", layanan: "Kontrak Dosen", status: "validated_by_atasan", evaluasi_data: { kriteria: [3, 3, 3, 3, 3, 3, 3], total_skor: 21 } },
+      { nip: "1003", nama: "Citra", unit: "DOSDM", layanan: "Kontrak Tendik", status: "evaluated_not_renewed", evaluasi_data: { kriteria: [1, 2, 2, 2, 2, 2, 2], total_skor: 13, rekomendasi: "Tidak Direkomendasikan" } },
+      { nip: "1004", nama: "Ahmad", unit: "Fakultas Hukum", layanan: "Kontrak Dosen", status: "evaluated_not_renewed", evaluasi_data: { kriteria: [1, 2, 2, 2, 2, 2, 2], total_skor: 13, rekomendasi: "Tidak Direkomendasikan" } },
+      { nip: "1005", nama: "Zainal", unit: "Fakultas Ekonomika dan Bisnis", layanan: "Kontrak Dosen", status: "validated_by_atasan", evaluasi_data: { kriteria: [2, 3, 2, 3, 2, 2, 3], total_skor: 17 } },
+      { nip: "1006", nama: "Agus", unit: "Fakultas Hukum", layanan: "Kontrak Tendik", status: "validated_by_atasan", evaluasi_data: { kriteria: [2, 2, 2, 2, 2, 2, 3], total_skor: 15 } },
+      { nip: "1007", nama: "Tanpa Unit", unit: "", layanan: "Kontrak Dosen", status: "validated_by_atasan", evaluasi_data: { kriteria: [2, 2, 2, 2, 2, 2, 2], total_skor: 14 } }
+    ];
+
+    const ctx = buildNotaDinasReviewDataContext(rows, "2026", metaMap);
+
+    // 1. Tabel Dosen: khusus Dosen, nomor urut 1..4, diurutkan berdasarkan Unit Kerja Es. II (kosong/'-' di akhir)
+    assert.deepStrictEqual(
+      ctx.daftar_kontrak_dosen.map(r => [r.no, r.unit_es_ii, r.jenis_peg, r.nama_lengkap]),
+      [
+        [1, "Fakultas Ekonomika dan Bisnis", "Dosen", "Dr. Zainal Dosen, M.M."],
+        [2, "Fakultas Hukum", "Dosen", "Dr. Ahmad Dosen, M.Si."],
+        [3, "Fakultas Teknik", "Dosen", "Prof. Siti Dosen, M.H."],
+        [4, "-", "Dosen", "Dr. Tanpa Unit, M.T."]
+      ]
+    );
+
+    // 2. Tabel Tenaga Kependidikan: khusus Tendik, nomor urut mulai 1..3, diurutkan berdasarkan Unit Kerja Es. II
+    assert.deepStrictEqual(
+      ctx.daftar_kontrak_tendik.map(r => [r.no, r.unit_es_ii, r.jenis_peg, r.nama_lengkap]),
+      [
+        [1, "DOSDM", "Tenaga Kependidikan", "Citra Tendik, S.T."],
+        [2, "Fakultas Hukum", "Tenaga Kependidikan", "Agus Tendik, S.E."],
+        [3, "Sekolah Vokasi", "Tenaga Kependidikan", "Budi Tendik, S.Kom."]
+      ]
+    );
+
+    // 3. Legacy daftar_kontrak tetap dipertahankan
+    assert.strictEqual(ctx.daftar_kontrak.length, 7);
+
+    // 4. Uji render nyata template DOCX 2 tabel ({{#daftar_kontrak_dosen}} & {{#daftar_kontrak_tendik}}) + polishNotaDinasDocxBuffer
+    const makeTableXml = (loopKey) => {
+      const hdr = ["No.", "Nama", "NUPK", "Jenis Pegawai", "Status Kepegawaian", "Unit Kerja", "Rekomendasi"]
+        .map(t => `<w:tc><w:p><w:r><w:t>${t}</w:t></w:r></w:p></w:tc>`).join("");
+      const loopCells = [
+        `{{#${loopKey}}}{{no}}`,
+        "{{nama_lengkap}}",
+        "{{nip}}",
+        "{{jenis_peg}}",
+        "{{status_kepegawaian}}",
+        "{{unit_es_ii}}",
+        `{{rekomendasi}}{{/${loopKey}}}`
+      ].map(t => `<w:tc><w:p><w:r><w:t>${t}</w:t></w:r></w:p></w:tc>`).join("");
+      const grid = Array(7).fill('<w:gridCol w:w="1337"/>').join("");
+      return `<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/></w:tblPr><w:tblGrid>${grid}</w:tblGrid><w:tr>${hdr}</w:tr><w:tr>${loopCells}</w:tr></w:tbl>`;
+    };
+
+    const tplZip = new PizZip();
+    tplZip.file("[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`);
+    tplZip.file("_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`);
+    tplZip.file("word/document.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Daftar Nama Pegawai Kontrak Dosen:</w:t></w:r></w:p>${makeTableXml("daftar_kontrak_dosen")}<w:p><w:r><w:t>Daftar Nama Pegawai Kontrak Tenaga Kependidikan:</w:t></w:r></w:p>${makeTableXml("daftar_kontrak_tendik")}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1273" w:bottom="1440" w:left="1273"/></w:sectPr></w:body></w:document>`);
+
+    const rendered = docxRenderTemplate(tplZip.generate({ type: "nodebuffer" }), ctx);
+    const polished = polishNotaDinasDocxBuffer(rendered);
+    const outXml = new PizZip(polished).file("word/document.xml").asText();
+    assertXmlWellFormed(outXml, "NotaDinas2Tabel:word/document.xml");
+
+    assert.ok(!outXml.includes("daftar_kontrak_dosen"), "Tag loop daftar_kontrak_dosen wajib ter-render penuh");
+    assert.ok(!outXml.includes("daftar_kontrak_tendik"), "Tag loop daftar_kontrak_tendik wajib ter-render penuh");
+    assert.strictEqual((outXml.match(/<w:tblHeader\/>/g) || []).length, 2, "Kedua tabel Dosen dan Tendik wajib memiliki tblHeader");
+
+    // Pastikan urutan di dalam tabel Dosen (FEB -> FH -> FT -> '-') dan tabel Tendik (DOSDM -> FH -> SV)
+    const tbls = outXml.match(/<w:tbl\b[^>]*>[\s\S]*?<\/w:tbl>/gi) || [];
+    assert.strictEqual(tbls.length, 2);
+    assert.ok(tbls[0].includes("Dr. Zainal Dosen, M.M.") && !tbls[0].includes("Citra Tendik, S.T."));
+    assert.ok(tbls[0].indexOf("Fakultas Ekonomika dan Bisnis") < tbls[0].indexOf("Fakultas Hukum"));
+    assert.ok(tbls[0].indexOf("Fakultas Hukum") < tbls[0].indexOf("Fakultas Teknik"));
+    assert.ok(tbls[1].includes("Citra Tendik, S.T.") && !tbls[1].includes("Dr. Zainal Dosen, M.M."));
+    assert.ok(tbls[1].indexOf("DOSDM") < tbls[1].indexOf("Fakultas Hukum"));
+    assert.ok(tbls[1].indexOf("Fakultas Hukum") < tbls[1].indexOf("Sekolah Vokasi"));
+
+    // Pastikan generateNotaDinasReviewKontrak melewati cache template (bypassCache: true) agar edit template GDocs langsung terbaca
+    const rpcSrc = fs.readFileSync(path.join(REPO_ROOT, "src", "server", "legacy-api", "rpc.js"), "utf8");
+    assert.match(rpcSrc, /downloadTemplateBuffer\(templateFileId,\s*\{\s*bypassCache:\s*true\s*\}\)/);
+  });
 });

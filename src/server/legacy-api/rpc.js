@@ -4151,7 +4151,7 @@ function buildNotaDinasReviewDataContext(rows, targetTahun, empMetaMap) {
     return String(a.nama_lengkap || '').localeCompare(String(b.nama_lengkap || ''), 'id', { sensitivity: 'base' });
   });
 
-  const daftar_kontrak = rawEntries.map((entry, idx) => ({
+  const mapNotaDinasRow = (entry, idx) => ({
     no: idx + 1,
     nama_lengkap: entry.nama_lengkap,
     nip: entry.nip,
@@ -4164,7 +4164,29 @@ function buildNotaDinasReviewDataContext(rows, targetTahun, empMetaMap) {
     status_kepegawaian: entry.status_kepegawaian,
     total_skor: entry.total_skor,
     rekomendasi: entry.rekomendasi
-  }));
+  });
+
+  // Urutan per tabel terpisah (Dosen & Tenaga Kependidikan): sort berdasarkan Unit Kerja Es. II (A-Z, kosong/'-' di akhir),
+  // lalu tie-breaker abjad Nama Lengkap agar stabil di dalam unit yang sama
+  const compareByUnitEsIi = (a, b) => {
+    const uEmptyDiff = unitSortRank(a.unit_es_ii) - unitSortRank(b.unit_es_ii);
+    if (uEmptyDiff !== 0) return uEmptyDiff;
+    const unitDiff = String(a.unit_es_ii || '').localeCompare(String(b.unit_es_ii || ''), 'id', { sensitivity: 'base' });
+    if (unitDiff !== 0) return unitDiff;
+    return String(a.nama_lengkap || '').localeCompare(String(b.nama_lengkap || ''), 'id', { sensitivity: 'base' });
+  };
+
+  const daftar_kontrak_dosen = rawEntries
+    .filter(entry => entry.isDosen)
+    .sort(compareByUnitEsIi)
+    .map(mapNotaDinasRow);
+
+  const daftar_kontrak_tendik = rawEntries
+    .filter(entry => !entry.isDosen)
+    .sort(compareByUnitEsIi)
+    .map(mapNotaDinasRow);
+
+  const daftar_kontrak = rawEntries.map(mapNotaDinasRow);
 
   return {
     jumlah_rekomendasi,
@@ -4182,6 +4204,8 @@ function buildNotaDinasReviewDataContext(rows, targetTahun, empMetaMap) {
     jumlah_tidak_rekomendasi_tenaga_profesional,
     jumlah_tidak_rekomendasi_tenaga_kontrak_penghargaan,
     daftar_kontrak,
+    daftar_kontrak_dosen,
+    daftar_kontrak_tendik,
     tgl_buat: formatTanggalIndonesia(new Date()),
     tahun: String(targetTahun || '').trim(),
     tahun_usulan: String(targetTahun || '').trim()
@@ -9179,10 +9203,11 @@ function docxCleanMassalLoops(xml) {
 // ================================================================
 const TEMPLATE_BUFFER_CACHE = new Map();
 
-async function downloadTemplateBuffer(fileIdOrUrl) {
+async function downloadTemplateBuffer(fileIdOrUrl, options = {}) {
   if (!fileIdOrUrl) throw new Error('File ID atau URL template tidak boleh kosong');
   const cacheKey = String(fileIdOrUrl).trim();
-  if (TEMPLATE_BUFFER_CACHE.has(cacheKey)) {
+  const bypassCache = Boolean(options && options.bypassCache);
+  if (!bypassCache && TEMPLATE_BUFFER_CACHE.has(cacheKey)) {
     return TEMPLATE_BUFFER_CACHE.get(cacheKey);
   }
 
@@ -18967,7 +18992,7 @@ const methods = {
     const fileNameDocx = `${baseDocName}_${Date.now()}.docx`;
 
     const renderNotaDinasLocalDocx = async (fallbackNote = '') => {
-      const templateBuffer = await downloadTemplateBuffer(templateFileId);
+      const templateBuffer = await downloadTemplateBuffer(templateFileId, { bypassCache: true });
       const rawRenderedBuffer = docxRenderTemplate(templateBuffer, dataContext);
       const renderedBuffer = polishNotaDinasDocxBuffer(rawRenderedBuffer);
       const docB64 = renderedBuffer.toString('base64');
