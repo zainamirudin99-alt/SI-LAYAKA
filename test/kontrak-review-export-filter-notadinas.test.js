@@ -253,4 +253,155 @@ describe("Kontrak Review Export (Excel & Spreadsheet), Filter Review Bawahan Adm
     assert.match(viewKontrakHtml, /id="kontrakAtasanSortMode"/);
     assert.match(clientJs, /const isAdmin = \(SESSION\.user\?\.role === 'admin' \|\| SESSION\.user\?\.role === 'super_admin'\);[\s\S]{0,400}if \(isAdmin\) \{[\s\S]{0,250}filterBar\.style\.display = 'flex';[\s\S]{0,120}\} else \{[\s\S]{0,120}filterBar\.style\.display = 'none';/);
   });
+
+  it("parseBirthDateStrict & fetchEmployeeReviewMetaMapByNips menangani format tanggal lahir beragam, NIP berspasi/duplikat, dan fallback nama (drg. Devi Farida Utami, Sp.BM(K))", async () => {
+    const {
+      parseBirthDateStrict,
+      extractCoreEmployeeNameForLookup,
+      buildEmployeeNameHintsMap,
+      fetchEmployeeReviewMetaMapByNips,
+      resolveEmployeeReviewMetaFromMap
+    } = rpcHandler._internals;
+
+    // 1. Format tanggal lahir beragam (11 Desember 1970)
+    const expectedDec11 = { year: 1970, month: 12, day: 11 };
+    for (const rawDate of [
+      "1970-12-11",
+      "1970/12/11",
+      "19701211",
+      "11-12-1970",
+      "11/12/1970 00:00:00",
+      "11/12/70",
+      "11-Des-1970",
+      "11-Desember-1970",
+      "11-Dec-70",
+      "Semarang, 11 Desember 1970",
+      "'1970-12-11",
+      "Desember 11, 1970",
+      "25913" // Excel serial untuk 1970-12-11
+    ]) {
+      assert.deepEqual(parseBirthDateStrict(rawDate), expectedDec11, `Gagal parse format tgl_lhr: ${rawDate}`);
+    }
+    assert.deepEqual(parseBirthDateStrict("12/25/1970"), { year: 1970, month: 12, day: 25 });
+
+    // 2. Ekstraksi nama inti tanpa gelar depan/belakang
+    assert.equal(extractCoreEmployeeNameForLookup("drg. Devi Farida Utami, Sp.BM(K)"), "Devi Farida Utami");
+    assert.equal(extractCoreEmployeeNameForLookup("Prof. Dr. dr. Bambang Satoto, Sp.Rad(K)"), "Bambang Satoto");
+
+    // 3. Mock DB: duplikat NIP (baris 2 tgl_lhr kosong tidak menimpa baris 1), NIP berspasi trailing, dan fallback nama inti
+    const mockDbRows = [
+      // Duplikat NIP: baris 1 punya tgl_lhr, baris 2 kosong
+      { nip: "199508100225011002", nama_lengkap: "Budi Santoso", tgl_lhr: "1995-08-10", unit_es_ii: "FT" },
+      { nip: "199508100225011002", nama_lengkap: "Budi Santoso", tgl_lhr: "", unit_es_ii: "FT" },
+      // NIP dengan spasi trailing (tidak cocok exact .in)
+      { nip: "198911150119112001 ", nama_lengkap: "Brigitta Natania", tgl_lhr: "15-Nov-1989", unit_es_ii: "Fakultas Kedokteran" },
+      // NIP berbeda di data_utama (mis. format NUPK / NIP lama), namun nama_lengkap & unit cocok
+      { nip: "H.7.19701211999900", nama_lengkap: "drg. Devi Farida Utami, Sp.BM(K)", tgl_lhr: "11 Desember 1970", unit_es_ii: "Fakultas Kedokteran" }
+    ];
+
+    const makeMockDb = () => ({
+      from() {
+        return {
+          select() {
+            return {
+              async in(col, vals) {
+                const set = new Set(vals);
+                return { data: mockDbRows.filter(r => set.has(r[col])), error: null };
+              },
+              or(expr) {
+                const clauses = String(expr || "").split(",").map(s => s.trim());
+                const matched = mockDbRows.filter(row => clauses.some(cl => {
+                  const m = cl.match(/^([a-z0-9_]+)\.ilike\.%(.*)%$/i);
+                  if (!m) return false;
+                  return String(row[m[1]] || "").toLowerCase().includes(m[2].toLowerCase());
+                }));
+                const promise = Promise.resolve({ data: matched, error: null });
+                promise.limit = async (n) => ({ data: matched.slice(0, n), error: null });
+                return promise;
+              }
+            };
+          }
+        };
+      }
+    });
+
+    const hints = buildEmployeeNameHintsMap([
+      { nip: "199508100225011002", nama: "Budi Santoso", unit: "FT" },
+      { nip: "198911150119112001", nama: "Brigitta Natania", unit: "Fakultas Kedokteran" },
+      { nip: "197012111999032001", nama: "drg. Devi Farida Utami, Sp.BM(K)", unit: "Fakultas Kedokteran" }
+    ]);
+
+    const metaMap = await fetchEmployeeReviewMetaMapByNips(
+      makeMockDb(),
+      ["199508100225011002", "198911150119112001", "197012111999032001"],
+      { nameHintsByNip: hints }
+    );
+
+    assert.equal(resolveEmployeeReviewMetaFromMap(metaMap, "199508100225011002").tgl_lhr, "1995-08-10");
+    assert.equal(resolveEmployeeReviewMetaFromMap(metaMap, "198911150119112001").tgl_lhr, "15-Nov-1989");
+    assert.equal(resolveEmployeeReviewMetaFromMap(metaMap, "197012111999032001").tgl_lhr, "11 Desember 1970");
+  });
+
+  it("resolveKontrakExportDocLinks memprioritaskan tautan Google Drive/Docs, membaca fallback evaluasi_data.skp_file_url, dan syncDocxBufferToGoogleDriveViaGas menyinkronkan .docx ke GDrive", async () => {
+    const {
+      isGoogleDriveOrDocsUrl,
+      resolveKontrakExportDocLinks,
+      syncDocxBufferToGoogleDriveViaGas
+    } = rpcHandler._internals;
+
+    assert.equal(isGoogleDriveOrDocsUrl("https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQr/edit"), true);
+    assert.equal(isGoogleDriveOrDocsUrl("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQr/view"), true);
+    assert.equal(isGoogleDriveOrDocsUrl("https://docs.google.com/viewer?url=https%3A%2F%2Ffoo.supabase.co%2Fskp.docx"), false);
+    assert.equal(isGoogleDriveOrDocsUrl("https://example.supabase.co/storage/v1/object/public/lampiran-usulan/skp.docx"), false);
+
+    // Prioritaskan Google Docs/Drive dibanding Supabase .docx dan baca ed.skp_file_url bila kolom top-level kosong
+    const links = resolveKontrakExportDocLinks(
+      {
+        evaluasi_doc_url: "https://example.supabase.co/storage/v1/object/public/lampiran-usulan/eval.docx",
+        skp_file_url: ""
+      },
+      {
+        gdocsUrl: "https://docs.google.com/document/d/1EvalGDocPriority12345/edit",
+        skp_file_url: "https://docs.google.com/document/d/1SkpFromEvalData67890/edit"
+      },
+      {},
+      {}
+    );
+    assert.equal(links.link_evaluasi_atasan, "https://docs.google.com/document/d/1EvalGDocPriority12345/edit");
+    assert.equal(links.link_skp, "https://docs.google.com/document/d/1SkpFromEvalData67890/edit");
+
+    // Uji syncDocxBufferToGoogleDriveViaGas (menggunakan GAS convertDocxBase64ToGoogleDoc)
+    const prevGasUrl = process.env.GOOGLE_SCRIPT_URL;
+    process.env.GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbMockSync/exec";
+    try {
+      let sentBody = null;
+      const syncedUrl = await syncDocxBufferToGoogleDriveViaGas(
+        Buffer.concat([Buffer.from("PK\x03\x04"), Buffer.alloc(120, 65)]),
+        "SKP_Brigitta_2027.docx",
+        { nip: "19800101", nama: "Admin" },
+        "kontrak",
+        async (_url, init) => {
+          sentBody = JSON.parse(init.body);
+          return {
+            status: 200,
+            text: async () => JSON.stringify({
+              success: true,
+              viewUrl: "https://docs.google.com/document/d/1SyncedSkpGDoc123456/edit"
+            })
+          };
+        }
+      );
+      assert.equal(sentBody.method, "convertDocxBase64ToGoogleDoc");
+      assert.equal(sentBody.params[0], "SKP_Brigitta_2027");
+      assert.equal(syncedUrl, "https://docs.google.com/document/d/1SyncedSkpGDoc123456/edit");
+    } finally {
+      if (prevGasUrl === undefined) delete process.env.GOOGLE_SCRIPT_URL;
+      else process.env.GOOGLE_SCRIPT_URL = prevGasUrl;
+    }
+
+    // Pastikan jalur .docx pada simpanDanGenerateEvaluasiTkk, generateSkpTendik, dan exportReviewUsulanKontrak terhubung ke syncDocxBufferToGoogleDriveViaGas
+    const rpcSrc = fs.readFileSync(path.join(REPO_ROOT, "src", "server", "legacy-api", "rpc.js"), "utf8");
+    const matches = rpcSrc.match(/syncDocxBufferToGoogleDriveViaGas\(/g) || [];
+    assert.ok(matches.length >= 4, `syncDocxBufferToGoogleDriveViaGas harus terhubung di evaluasi, SKP docx/fallback, dan ekspor (ditemukan ${matches.length})`);
+  });
 });

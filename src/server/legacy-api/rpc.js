@@ -3480,28 +3480,74 @@ function parseBirthDateStrict(value) {
     return isValidCalendarYmd(y, m, d) ? { year: y, month: m, day: d } : null;
   }
   if (typeof value === 'string') {
-    const s = value.trim();
-    if (!s || s === '-') return null;
-    // ISO YYYY-MM-DD atau ISO datetime YYYY-MM-DDTHH:mm:ss...
-    const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$/);
+    let s = value.replace(/[\u00A0\u200B-\u200D\uFEFF]/g, ' ').trim();
+    s = s.replace(/^['"`]+|['"`]+$/g, '').trim();
+    if (!s || s === '-' || /^null$/i.test(s) || /^n\/a$/i.test(s)) return null;
+
+    // Hilangkan prefiks nama tempat lahir jika tergabung (contoh: "Semarang, 11 Desember 1970")
+    if (s.includes(',') && !/^[A-Za-z]+\s+\d{1,2}\s*,\s*\d{4}$/.test(s)) {
+      const afterComma = s.slice(s.lastIndexOf(',') + 1).trim();
+      if (afterComma && /\d/.test(afterComma)) s = afterComma;
+    }
+
+    const expandTwoDigitYear = (yy) => (yy >= 30 ? 1900 + yy : 2000 + yy);
+
+    // Excel serial number tersimpan sebagai string teks (contoh: "25913")
+    if (/^\d{4,5}(?:\.\d+)?$/.test(s)) {
+      const serial = Number(s);
+      if (serial >= 1 && serial <= 73050) {
+        const dt = toDate(serial);
+        if (dt) {
+          const y = dt.getUTCFullYear(), m = dt.getUTCMonth() + 1, d = dt.getUTCDate();
+          if (isValidCalendarYmd(y, m, d)) return { year: y, month: m, day: d };
+        }
+      }
+    }
+
+    // 8 digit padat YYYYMMDD (contoh: "19701211")
+    const compactYmd = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+    if (compactYmd) {
+      const y = Number(compactYmd[1]), m = Number(compactYmd[2]), d = Number(compactYmd[3]);
+      if (isValidCalendarYmd(y, m, d)) return { year: y, month: m, day: d };
+    }
+
+    // ISO YYYY-MM-DD / YYYY/MM/DD / YYYY.MM.DD dengan atau tanpa jam/timezone
+    const iso = s.match(/^(\d{4})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})(?:[T\s].*)?$/);
     if (iso) {
       const y = Number(iso[1]), m = Number(iso[2]), d = Number(iso[3]);
       return isValidCalendarYmd(y, m, d) ? { year: y, month: m, day: d } : null;
     }
-    // DD-MM-YYYY, DD/MM/YYYY, DD.MM.YYYY
-    const dmy = s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})$/);
+
+    // DD-MM-YYYY, DD/MM/YYYY, DD.MM.YYYY (mendukung suffix waktu & swap aman bila format MM/DD/YYYY)
+    const dmy = s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})(?:[T\s].*)?$/);
     if (dmy) {
-      const d = Number(dmy[1]), m = Number(dmy[2]), y = Number(dmy[3]);
-      return isValidCalendarYmd(y, m, d) ? { year: y, month: m, day: d } : null;
+      const p1 = Number(dmy[1]), p2 = Number(dmy[2]);
+      const rawY = dmy[3];
+      const y = rawY.length === 2 ? expandTwoDigitYear(Number(rawY)) : Number(rawY);
+      if (isValidCalendarYmd(y, p2, p1)) return { year: y, month: p2, day: p1 };
+      if (p2 > 12 && p1 <= 12 && isValidCalendarYmd(y, p1, p2)) return { year: y, month: p1, day: p2 };
+      return null;
     }
-    // Teks Indonesia: "10 Agustus 1995" / "10 Agu 1995"
-    const idText = s.match(/^(\d{1,2})\s+([A-Za-z]+)\.?\s+(\d{4})$/);
+
+    // Teks bulan Indonesia/Inggris dengan spasi/strip/slash (contoh: "11 Desember 1970", "11-Des-1970", "11-Dec-70")
+    const idText = s.match(/^(\d{1,2})[\s\-\/\.]+([A-Za-z]+)\.?[\s\-\/\.,]+(\d{2,4})(?:\s.*)?$/);
     if (idText) {
       const d = Number(idText[1]);
       const m = BULAN_ID_MAP[String(idText[2] || '').toLowerCase()];
-      const y = Number(idText[3]);
+      const rawY = idText[3];
+      const y = rawY.length === 2 ? expandTwoDigitYear(Number(rawY)) : Number(rawY);
       if (m && isValidCalendarYmd(y, m, d)) return { year: y, month: m, day: d };
     }
+
+    // Format "Desember 11, 1970" / "December 11, 1970"
+    const mdyText = s.match(/^([A-Za-z]+)\.?\s+(\d{1,2})\s*,?\s+(\d{4})(?:\s.*)?$/);
+    if (mdyText) {
+      const m = BULAN_ID_MAP[String(mdyText[1] || '').toLowerCase()];
+      const d = Number(mdyText[2]);
+      const y = Number(mdyText[3]);
+      if (m && isValidCalendarYmd(y, m, d)) return { year: y, month: m, day: d };
+    }
+
     // Fallback parser Date standar
     const fallback = new Date(s);
     if (!isNaN(fallback.getTime())) {
@@ -3660,22 +3706,114 @@ function resolveUsulanStatusKepegawaian(usulan, empMeta) {
 }
 
 function stripH7PrefixForLookup(nip) {
-  return String(nip || '').trim().replace(/^H\s*\.\s*7\s*\.\s*/i, '').trim();
+  return String(nip || '').trim().replace(/^'+/, '').replace(/^H\s*\.\s*7\s*\.\s*/i, '').trim();
 }
 
-async function fetchEmployeeReviewMetaMapByNips(db, nips) {
+function normalizeNipDigitsForLookup(nip) {
+  return stripH7PrefixForLookup(nip).replace(/[\s\u00A0\-_.'"]/g, '').trim();
+}
+
+function extractCoreEmployeeNameForLookup(rawName) {
+  let s = String(rawName || '').trim();
+  if (!s) return '';
+  // Buang gelar belakang setelah koma pertama (contoh: "drg. Devi Farida Utami, Sp.BM(K)" -> "drg. Devi Farida Utami")
+  const commaIdx = s.indexOf(',');
+  if (commaIdx > 0) s = s.slice(0, commaIdx);
+  // Buang gelar depan umum berulang (Prof., Dr., dr., drg., Ir., Drs., Dra., Ns., Apt., H., Hj.)
+  s = s.replace(/^(?:(?:prof|drg|dr|drs|dra|ir|ns|apt|h|hj|kh)\.?\s+)+/i, '').trim();
+  return s.replace(/\s+/g, ' ').trim();
+}
+
+function buildEmployeeNameHintsMap(rows) {
+  const hints = new Map();
+  if (!Array.isArray(rows)) return hints;
+  for (const r of rows) {
+    if (!r || typeof r !== 'object') continue;
+    const nip = String(r.nip || '').trim();
+    const nama = String(r.nama_lengkap || r.nama || '').trim();
+    const unit = String(r.unit || r.unit_es_ii || '').trim();
+    if (nip && nama && !hints.has(nip)) {
+      hints.set(nip, { nama, unit });
+    }
+  }
+  return hints;
+}
+
+function mergeEmployeeMetaPreserveFilled(prev, next) {
+  if (!prev) return next;
+  if (!next) return prev;
+  const pick = (a, b) => {
+    const sa = (a !== null && a !== undefined) ? String(a).trim() : '';
+    const sb = (b !== null && b !== undefined) ? String(b).trim() : '';
+    if (sb && sb !== '-') return b;
+    if (sa && sa !== '-') return a;
+    return b || a || '';
+  };
+  return {
+    nama_lengkap: pick(prev.nama_lengkap, next.nama_lengkap),
+    nama: pick(prev.nama, next.nama),
+    jabatan: pick(prev.jabatan, next.jabatan),
+    jenis_peg: pick(prev.jenis_peg, next.jenis_peg),
+    pangkat: pick(prev.pangkat, next.pangkat),
+    golongan: pick(prev.golongan, next.golongan),
+    tgl_lhr: pick(prev.tgl_lhr, next.tgl_lhr),
+    status_kepegawaian: pick(prev.status_kepegawaian, next.status_kepegawaian),
+    unit_es_ii: pick(prev.unit_es_ii, next.unit_es_ii),
+    unit_es_iii: pick(prev.unit_es_iii, next.unit_es_iii),
+    unit_es_iv: pick(prev.unit_es_iv, next.unit_es_iv)
+  };
+}
+
+function buildMetaFromDataUtamaRow(row) {
+  return {
+    nama_lengkap: String(row?.nama_lengkap || row?.nama || '').trim(),
+    nama: String(row?.nama || row?.nama_lengkap || '').trim(),
+    jabatan: String(row?.jabatan || '').trim(),
+    jenis_peg: String(row?.jenis_peg || '').trim(),
+    pangkat: String(row?.pangkat || '').trim(),
+    golongan: String(row?.golongan || '').trim(),
+    tgl_lhr: (row?.tgl_lhr !== null && row?.tgl_lhr !== undefined && String(row.tgl_lhr).trim() !== '') ? row.tgl_lhr : '',
+    status_kepegawaian: String(row?.status_kepegawaian || '').trim(),
+    unit_es_ii: String(row?.unit_es_ii || '').trim(),
+    unit_es_iii: String(row?.unit_es_iii || '').trim(),
+    unit_es_iv: String(row?.unit_es_iv || '').trim()
+  };
+}
+
+function storeEmployeeMetaInMap(map, keys, meta) {
+  for (const k of keys) {
+    if (!k) continue;
+    map.set(k, mergeEmployeeMetaPreserveFilled(map.get(k), meta));
+  }
+}
+
+async function fetchEmployeeReviewMetaMapByNips(db, nips, options = {}) {
   const map = new Map();
   if (!db || !Array.isArray(nips) || nips.length === 0) return map;
 
+  const DATA_UTAMA_COLS = 'nip, nama_lengkap, nama, jabatan, jenis_peg, pangkat, golongan, tgl_lhr, status_kepegawaian, unit_es_ii, unit_es_iii, unit_es_iv';
   const lookupSet = new Set();
+  const uniqueRequestedNips = [];
+  const seenReq = new Set();
+
   for (const raw of nips) {
     const trimmed = String(raw || '').trim();
     if (!trimmed) continue;
+    if (!seenReq.has(trimmed)) {
+      seenReq.add(trimmed);
+      uniqueRequestedNips.push(trimmed);
+    }
     lookupSet.add(trimmed);
     const stripped = stripH7PrefixForLookup(trimmed);
+    const compact = normalizeNipDigitsForLookup(trimmed);
     if (stripped && stripped !== trimmed) lookupSet.add(stripped);
-    if (stripped && !/^H\s*\.\s*7\s*\./i.test(trimmed)) {
-      lookupSet.add(`${CONFIG.NIP_IGNORED_PREFIX}${stripped}`);
+    if (compact && compact !== trimmed && compact !== stripped) lookupSet.add(compact);
+    if (compact) {
+      lookupSet.add(`${CONFIG.NIP_IGNORED_PREFIX}${compact}`);
+      lookupSet.add(`'${compact}`);
+      if (/^\d{18}$/.test(compact)) {
+        lookupSet.add(`${compact.slice(0, 8)} ${compact.slice(8, 14)} ${compact.slice(14, 15)} ${compact.slice(15)}`);
+      }
     }
   }
 
@@ -3686,30 +3824,98 @@ async function fetchEmployeeReviewMetaMapByNips(db, nips) {
     try {
       const { data, error } = await db
         .from('data_utama')
-        .select('nip, nama_lengkap, nama, jabatan, jenis_peg, pangkat, golongan, tgl_lhr, status_kepegawaian, unit_es_ii, unit_es_iii, unit_es_iv')
+        .select(DATA_UTAMA_COLS)
         .in('nip', chunk);
       if (error || !Array.isArray(data)) continue;
       for (const row of data) {
         const rNip = String(row?.nip || '').trim();
         if (!rNip) continue;
-        const meta = {
-          nama_lengkap: String(row?.nama_lengkap || row?.nama || '').trim(),
-          nama: String(row?.nama || row?.nama_lengkap || '').trim(),
-          jabatan: String(row?.jabatan || '').trim(),
-          jenis_peg: String(row?.jenis_peg || '').trim(),
-          pangkat: String(row?.pangkat || '').trim(),
-          golongan: String(row?.golongan || '').trim(),
-          tgl_lhr: (row?.tgl_lhr !== null && row?.tgl_lhr !== undefined && String(row.tgl_lhr).trim() !== '') ? row.tgl_lhr : '',
-          status_kepegawaian: String(row?.status_kepegawaian || '').trim(),
-          unit_es_ii: String(row?.unit_es_ii || '').trim(),
-          unit_es_iii: String(row?.unit_es_iii || '').trim(),
-          unit_es_iv: String(row?.unit_es_iv || '').trim()
-        };
-        map.set(rNip, meta);
-        const stripped = stripH7PrefixForLookup(rNip);
-        if (stripped && !map.has(stripped)) map.set(stripped, meta);
+        const meta = buildMetaFromDataUtamaRow(row);
+        storeEmployeeMetaInMap(map, [rNip, stripH7PrefixForLookup(rNip), normalizeNipDigitsForLookup(rNip)], meta);
       }
     } catch (_) {}
+  }
+
+  // Fallback ringan untuk NIP yang gagal exact-match atau belum memiliki tgl_lhr (mis. spasi trailing/internal, apostrof, atau selisih format NIP di data_utama)
+  const missedNips = uniqueRequestedNips.filter((reqNip) => {
+    const found = resolveEmployeeReviewMetaFromMap(map, reqNip);
+    return !found.nama_lengkap || !found.tgl_lhr;
+  }).slice(0, 25);
+
+  if (missedNips.length > 0) {
+    const orClauses = [];
+    for (const reqNip of missedNips) {
+      const compact = normalizeNipDigitsForLookup(reqNip);
+      if (compact && compact.length >= 8 && /^[a-zA-Z0-9]+$/.test(compact)) {
+        orClauses.push(`nip.ilike.%${compact}%`);
+      }
+    }
+    if (orClauses.length > 0) {
+      try {
+        const { data: ilikeRows } = await db
+          .from('data_utama')
+          .select(DATA_UTAMA_COLS)
+          .or(orClauses.join(','));
+        if (Array.isArray(ilikeRows)) {
+          for (const row of ilikeRows) {
+            const rNip = String(row?.nip || '').trim();
+            if (!rNip) continue;
+            const meta = buildMetaFromDataUtamaRow(row);
+            storeEmployeeMetaInMap(map, [rNip, stripH7PrefixForLookup(rNip), normalizeNipDigitsForLookup(rNip)], meta);
+          }
+        }
+      } catch (_) {}
+    }
+
+    // Fallback lapis 2: bila masih kosong tgl_lhr dan tersedia hint nama (mis. beda format NUPK vs NIP PNS di data_utama)
+    const nameHintsByNip = options && options.nameHintsByNip instanceof Map ? options.nameHintsByNip : null;
+    if (nameHintsByNip && nameHintsByNip.size > 0) {
+      const stillMissing = missedNips.filter((reqNip) => {
+        const found = resolveEmployeeReviewMetaFromMap(map, reqNip);
+        return !found.tgl_lhr;
+      }).slice(0, 15);
+
+      for (const reqNip of stillMissing) {
+        const hint = nameHintsByNip.get(reqNip);
+        const coreName = hint && hint.nama ? extractCoreEmployeeNameForLookup(hint.nama) : '';
+        if (!coreName || coreName.length < 4) continue;
+        try {
+          const safePattern = coreName.replace(/[%_,()]/g, '').trim();
+          if (!safePattern || safePattern.length < 4) continue;
+          const { data: nameRows } = await db
+            .from('data_utama')
+            .select(DATA_UTAMA_COLS)
+            .or(`nama_lengkap.ilike.%${safePattern}%,nama.ilike.%${safePattern}%`)
+            .limit(5);
+          if (!Array.isArray(nameRows) || nameRows.length === 0) continue;
+
+          const normHintName = coreName.toLowerCase();
+          const normHintUnit = String(hint.unit || '').trim().toLowerCase();
+          const candidates = nameRows.filter((row) => {
+            const c1 = extractCoreEmployeeNameForLookup(row?.nama_lengkap || '').toLowerCase();
+            const c2 = extractCoreEmployeeNameForLookup(row?.nama || '').toLowerCase();
+            return c1 === normHintName || c2 === normHintName;
+          });
+          if (candidates.length === 0) continue;
+          let matchedRow = null;
+          if (candidates.length === 1) {
+            matchedRow = candidates[0];
+          } else if (normHintUnit) {
+            const byUnit = candidates.filter(r => String(r?.unit_es_ii || '').trim().toLowerCase() === normHintUnit);
+            if (byUnit.length === 1) matchedRow = byUnit[0];
+            else if (byUnit.length > 1) matchedRow = byUnit.find(r => r?.tgl_lhr) || byUnit[0];
+          }
+          if (!matchedRow) {
+            const withBirth = candidates.filter(r => r?.tgl_lhr && String(r.tgl_lhr).trim() !== '');
+            if (withBirth.length === 1) matchedRow = withBirth[0];
+          }
+          if (matchedRow) {
+            const meta = buildMetaFromDataUtamaRow(matchedRow);
+            storeEmployeeMetaInMap(map, [reqNip, stripH7PrefixForLookup(reqNip), normalizeNipDigitsForLookup(reqNip)], meta);
+          }
+        } catch (_) {}
+      }
+    }
   }
   return map;
 }
@@ -3722,6 +3928,8 @@ function resolveEmployeeReviewMetaFromMap(metaMap, nip) {
   if (metaMap.has(trimmed)) return metaMap.get(trimmed);
   const stripped = stripH7PrefixForLookup(trimmed);
   if (stripped && metaMap.has(stripped)) return metaMap.get(stripped);
+  const compact = normalizeNipDigitsForLookup(trimmed);
+  if (compact && metaMap.has(compact)) return metaMap.get(compact);
   return empty;
 }
 
@@ -3741,6 +3949,8 @@ function resolveTanggalLahirFromMap(tglLhrMap, nip) {
   if (tglLhrMap.has(trimmed)) return tglLhrMap.get(trimmed);
   const stripped = stripH7PrefixForLookup(trimmed);
   if (stripped && tglLhrMap.has(stripped)) return tglLhrMap.get(stripped);
+  const compact = normalizeNipDigitsForLookup(trimmed);
+  if (compact && tglLhrMap.has(compact)) return tglLhrMap.get(compact);
   return '';
 }
 
@@ -4550,6 +4760,101 @@ function sanitizeExportHttpUrl(value) {
   return str;
 }
 
+function isGoogleDriveOrDocsUrl(rawUrl) {
+  const s = sanitizeExportHttpUrl(rawUrl);
+  if (s === '-') return false;
+  if (/docs\.google\.com\/viewer/i.test(s)) return false;
+  return /^https?:\/\/(?:docs|drive)\.google\.com\//i.test(s);
+}
+
+function pickPreferredExportDocUrl(candidates) {
+  const validUrls = [];
+  for (const c of (candidates || [])) {
+    const clean = sanitizeExportHttpUrl(c);
+    if (clean !== '-') validUrls.push(clean);
+  }
+  if (!validUrls.length) return '-';
+  const gdriveFirst = validUrls.find(u => isGoogleDriveOrDocsUrl(u));
+  return gdriveFirst || validUrls[0];
+}
+
+function resolveKontrakExportDocLinks(u, ed, sd, fd) {
+  const row = u || {};
+  const evalObj = (ed && typeof ed === 'object') ? ed : {};
+  const skpObj = (sd && typeof sd === 'object') ? sd : {};
+  const formObj = (fd && typeof fd === 'object') ? fd : {};
+
+  const link_evaluasi_atasan = pickPreferredExportDocUrl([
+    row.evaluasi_doc_url,
+    row.doc_evaluasi_url,
+    evalObj.evaluasi_doc_url,
+    evalObj.doc_evaluasi_url,
+    evalObj.gdocsUrl,
+    evalObj.viewUrl,
+    evalObj.docUrl,
+    evalObj.url,
+    evalObj.evaluasi_pdf_url,
+    formObj.evaluasi_doc_url
+  ]);
+
+  const link_skp = pickPreferredExportDocUrl([
+    row.skp_file_url,
+    row.skp_url,
+    skpObj.skp_file_url,
+    skpObj.skp_url,
+    skpObj.gdocsUrl,
+    skpObj.viewUrl,
+    skpObj.docUrl,
+    skpObj.fileUrl,
+    skpObj.file_url,
+    skpObj.url,
+    skpObj.skp_pdf_url,
+    evalObj.skp_file_url,
+    evalObj.skp_url,
+    formObj.skp_file_url
+  ]);
+
+  return { link_evaluasi_atasan, link_skp };
+}
+
+async function syncDocxBufferToGoogleDriveViaGas(docxBuffer, fileName, decoded, folderType = 'kontrak', fetchImpl = fetch) {
+  const gasUrl = normalizeGasWebAppUrl(process.env.GOOGLE_SCRIPT_URL);
+  if (!gasUrl || !Buffer.isBuffer(docxBuffer) || docxBuffer.length < 100) return '';
+  let timeoutId;
+  try {
+    const shortId = `sync_docx_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    const ctrl = new AbortController();
+    timeoutId = setTimeout(() => ctrl.abort(), 14000);
+    const resp = await fetchImpl(gasUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        method: 'convertDocxBase64ToGoogleDoc',
+        params: [String(fileName || 'Dokumen_Kontrak').replace(/\.docx$/i, ''), docxBuffer.toString('base64'), folderType],
+        remoteSession: {
+          id: shortId,
+          data: {
+            nip: (decoded && decoded.nip) || '',
+            nama: (decoded && decoded.nama) || 'Admin',
+            nama_lengkap: (decoded && decoded.nama) || 'Admin',
+            role: 'admin'
+          }
+        }
+      }),
+      signal: ctrl.signal
+    });
+    clearTimeout(timeoutId);
+    const gasJson = await parseGasResponse(resp, 'syncDocxBufferToGoogleDriveViaGas');
+    const canonicalUrl = normalizeNativeGoogleDocUrl(gasJson && (gasJson.viewUrl || gasJson.gdocsUrl || gasJson.docViewUrl || gasJson.url));
+    if (gasJson && gasJson.success && canonicalUrl) return canonicalUrl;
+    return '';
+  } catch (err) {
+    clearTimeout(timeoutId);
+    console.warn('[syncDocxBufferToGoogleDriveViaGas] notice:', err.message);
+    return '';
+  }
+}
+
 function resolveKontrakExportHasilPenilaian(u, ed, isDosen, sudahDinilai) {
   if (!sudahDinilai) return '-';
   const evalObj = (ed && typeof ed === 'object') ? ed : {};
@@ -4640,7 +4945,7 @@ function buildKontrakReviewExportRows(rows, empMetaMap, atasanByIndexMap, filter
       continue;
     }
 
-    const umurInfo = hitungUmurDetail(empMeta.tgl_lhr);
+    const umurInfo = hitungUmurDetail(empMeta.tgl_lhr || fd.tgl_lhr || fd.tanggal_lahir || u.tgl_lhr);
     const umurKategori = umurInfo
       ? umurInfo.kategori
       : (statusKep === 'Tenaga Kontrak Penghargaan' ? 'diatas_57' : null);
@@ -4657,22 +4962,7 @@ function buildKontrakReviewExportRows(rows, empMetaMap, atasanByIndexMap, filter
 
     const ed = parseJsonObjectSafe(u.evaluasi_data);
     const sd = parseJsonObjectSafe(u.skp_data);
-    const rawEvalUrl = String(
-      u.evaluasi_doc_url ||
-      ed.evaluasi_doc_url ||
-      ed.doc_evaluasi_url ||
-      ed.evaluasi_pdf_url ||
-      fd.evaluasi_doc_url ||
-      ''
-    ).trim();
-    const rawSkpUrl = String(
-      u.skp_file_url ||
-      sd.skp_file_url ||
-      sd.skp_pdf_url ||
-      sd.file_url ||
-      fd.skp_file_url ||
-      ''
-    ).trim();
+    const { link_evaluasi_atasan, link_skp } = resolveKontrakExportDocLinks(u, ed, sd, fd);
 
     const sudahDinilai = hasUsulanEvaluasiSelesai(u, ed);
     const hasilPenilaian = resolveKontrakExportHasilPenilaian(u, ed, jenisPeg === 'Dosen', sudahDinilai);
@@ -4686,8 +4976,8 @@ function buildKontrakReviewExportRows(rows, empMetaMap, atasanByIndexMap, filter
       nama_atasan_langsung: sanitizeExportSpreadsheetCell(atasanNama || '-'),
       status_penilaian: sudahDinilai ? 'Sudah Dinilai' : 'Belum Dinilai',
       hasil_penilaian: hasilPenilaian,
-      link_evaluasi_atasan: sanitizeExportHttpUrl(rawEvalUrl),
-      link_skp: sanitizeExportHttpUrl(rawSkpUrl)
+      link_evaluasi_atasan,
+      link_skp
     });
   }
 
@@ -17329,7 +17619,9 @@ const methods = {
     }
     const validRows = (data || []).filter(u => !isAdminDirectBuatKontrakRow(u));
 
-    const empMetaMap = await fetchEmployeeReviewMetaMapByNips(db, validRows.map(u => u.nip));
+    const empMetaMap = await fetchEmployeeReviewMetaMapByNips(db, validRows.map(u => u.nip), {
+      nameHintsByNip: buildEmployeeNameHintsMap(validRows)
+    });
 
     const makeEmptyAgeBucket = () => ({ jumlah: 0, pending: 0, selesai: 0 });
     const perUnitTahun = {};
@@ -17353,7 +17645,7 @@ const methods = {
       const statusKep = resolveUsulanStatusKepegawaian(u, empMeta);
       if (statusKep && statusKep !== 'Lainnya') observedStatusSet.add(statusKep);
 
-      const umurInfo = hitungUmurDetail(empMeta.tgl_lhr);
+      const umurInfo = hitungUmurDetail(empMeta.tgl_lhr || u.form_data?.tgl_lhr || u.form_data?.tanggal_lahir || u.tgl_lhr);
       const umurKey = umurInfo
         ? umurInfo.kategori
         : (statusKep === 'Tenaga Kontrak Penghargaan' ? 'diatas_57' : 'unknown');
@@ -17482,7 +17774,9 @@ const methods = {
     for (const at of directAtasanList) {
       if (!at.nama && at.nip) lookupNips.push(at.nip);
     }
-    const empMetaMap = await fetchEmployeeReviewMetaMapByNips(db, lookupNips);
+    const empMetaMap = await fetchEmployeeReviewMetaMapByNips(db, lookupNips, {
+      nameHintsByNip: buildEmployeeNameHintsMap(filtered)
+    });
     const filterUmur = normalizeFilterUmurKontrak(filterUmurRaw);
     const filterStatusKep = normalizeFilterStatusKepegawaianKontrak(filterStatusKepRaw);
 
@@ -17519,7 +17813,7 @@ const methods = {
       const isDosen = /dosen/i.test(u.layanan) || /dosen/i.test(u.form_data?.jenis_pegawai) || /dosen/i.test(u.status_kepegawaian);
       const empMeta = resolveEmployeeReviewMetaFromMap(empMetaMap, u.nip);
       const statusKep = resolveUsulanStatusKepegawaian(u, empMeta);
-      const umurInfo = hitungUmurDetail(empMeta.tgl_lhr);
+      const umurInfo = hitungUmurDetail(empMeta.tgl_lhr || u.form_data?.tgl_lhr || u.form_data?.tanggal_lahir || u.tgl_lhr);
       const umurKategori = umurInfo
         ? umurInfo.kategori
         : (statusKep === 'Tenaga Kontrak Penghargaan' ? 'diatas_57' : null);
@@ -18475,7 +18769,9 @@ const methods = {
     if (error) throw error;
 
     const validRows = (data || []).filter(u => !isAdminDirectBuatKontrakRow(u));
-    const empMetaMap = await fetchEmployeeReviewMetaMapByNips(db, validRows.map(u => u.nip));
+    const empMetaMap = await fetchEmployeeReviewMetaMapByNips(db, validRows.map(u => u.nip), {
+      nameHintsByNip: buildEmployeeNameHintsMap(validRows)
+    });
 
     const list = validRows.map(u => {
       const empMeta = resolveEmployeeReviewMetaFromMap(empMetaMap, u.nip);
@@ -18506,7 +18802,9 @@ const methods = {
     if (error) throw error;
 
     const yearRows = (data || []).filter(u => isKontrakReviewUsulanForTahun(u, targetTahun));
-    const empMetaMap = await fetchEmployeeReviewMetaMapByNips(db, yearRows.map(u => u.nip));
+    const empMetaMap = await fetchEmployeeReviewMetaMapByNips(db, yearRows.map(u => u.nip), {
+      nameHintsByNip: buildEmployeeNameHintsMap(yearRows)
+    });
     const rows = yearRows.filter(u => matchesEvaluasiKolektifFilters(u, resolveEmployeeReviewMetaFromMap(empMetaMap, u.nip), filters));
 
     let siapCount = 0;
@@ -18585,7 +18883,9 @@ const methods = {
     for (const at of directAtasanListAll) {
       if (at.nip) lookupNips.push(at.nip);
     }
-    const empMetaMap = await fetchEmployeeReviewMetaMapByNips(db, lookupNips);
+    const empMetaMap = await fetchEmployeeReviewMetaMapByNips(db, lookupNips, {
+      nameHintsByNip: buildEmployeeNameHintsMap(evaluatedRowsAll.map(e => e.u))
+    });
 
     const evaluatedEntries = evaluatedRowsAll
       .map((entry, idx) => ({ ...entry, directAt: directAtasanListAll[idx] }))
@@ -18640,7 +18940,8 @@ const methods = {
       const pegNama = empData.nama_lengkap || u.nama || u.nama_lengkap || fd.nama_lengkap || empData.nama || '-';
       const pegUnit = empData.unit_es_ii || u.unit || fd.unit_es_ii || fd.unit || '-';
       const pegJabatan = u.jabatan || empData.jabatan || fd.jabatan || (isDosen ? 'Dosen Kontrak' : 'Tenaga Kependidikan Kontrak');
-      const pegUsia = formatUmurEvaluasiKolektif(empData.tgl_lhr);
+      const pegUsia = formatUmurEvaluasiKolektif(empData.tgl_lhr || fd.tgl_lhr || fd.tanggal_lahir || u.tgl_lhr);
+      const { link_evaluasi_atasan: resolvedEvalLink, link_skp: resolvedSkpLink } = resolveKontrakExportDocLinks(u, ed, sd, fd);
       const hasSkp = hasUsulanSkpData(u, sd);
       const skpThn = getDefaultSkpTahunPenilaian(sd.tahun_penilaian);
       const skpObj = {
@@ -18671,17 +18972,10 @@ const methods = {
         ekspektasi_loyal: sd.ekspektasi_loyal || '',
         ekspektasi_adaptif: sd.ekspektasi_adaptif || '',
         ekspektasi_kolaboratif: sd.ekspektasi_kolaboratif || '',
-        skp_file_url: String(u.skp_file_url || sd.skp_file_url || sd.skp_pdf_url || sd.file_url || fd.skp_file_url || '').trim()
+        skp_file_url: resolvedSkpLink !== '-' ? resolvedSkpLink : ''
       };
 
-      const resolvedEvalDocUrl = String(
-        u.evaluasi_doc_url ||
-        ed.evaluasi_doc_url ||
-        ed.doc_evaluasi_url ||
-        ed.evaluasi_pdf_url ||
-        fd.evaluasi_doc_url ||
-        ''
-      ).trim();
+      const resolvedEvalDocUrl = resolvedEvalLink !== '-' ? resolvedEvalLink : '';
 
       return {
         id: u.id,
@@ -18972,7 +19266,9 @@ const methods = {
     }
 
     // 3. Batch lookup data_utama (1 query) agar jenis_peg & status kepegawaian akurat
-    const empMetaMap = await fetchEmployeeReviewMetaMapByNips(db, rows.map(u => u.nip));
+    const empMetaMap = await fetchEmployeeReviewMetaMapByNips(db, rows.map(u => u.nip), {
+      nameHintsByNip: buildEmployeeNameHintsMap(rows)
+    });
     const dataContext = buildNotaDinasReviewDataContext(rows, targetTahun, empMetaMap);
 
     const stats = {
@@ -19424,7 +19720,9 @@ const methods = {
     for (const at of directAtasanList) {
       if (!at.nama && at.nip) lookupNips.push(at.nip);
     }
-    const empMetaMap = await fetchEmployeeReviewMetaMapByNips(db, lookupNips);
+    const empMetaMap = await fetchEmployeeReviewMetaMapByNips(db, lookupNips, {
+      nameHintsByNip: buildEmployeeNameHintsMap(rawList)
+    });
 
     // Resolusi fallback atasan langsung dengan cache per (jenis + unit) agar bebas query N+1
     const fallbackAtasanCache = new Map();
@@ -19471,6 +19769,116 @@ const methods = {
         if (!nipAt && fb.nip) nipAt = fb.nip;
       }
       atasanByIndexMap.set(idx, { nama: namaAt, nip: nipAt });
+    }
+
+    // Best-effort auto-sync: bila ada pegawai yang sudah dinilai / punya data SKP namun tautannya masih kosong ('-')
+    // atau masih berupa file .docx non-Google Drive (karena dinilai memakai template MS Word), sinkronkan ke Google Drive
+    // secara permanen ke database dalam anggaran waktu terkendali agar ekspor tetap cepat & bebas timeout.
+    const gasUrlForSync = normalizeGasWebAppUrl(process.env.GOOGLE_SCRIPT_URL);
+    if (gasUrlForSync) {
+      const syncStartMs = Date.now();
+      const SYNC_BUDGET_MS = 16000;
+      const MAX_HEAL_ITEMS = 8;
+      let healedCount = 0;
+
+      const tahunFilterVal = String(filters.tahun || 'Semua').trim();
+      const jenisFilterVal = String(filters.jenisPegawai || 'Semua').trim();
+      const umurFilterVal = normalizeFilterUmurKontrak(filters.filterUmur);
+      const statusFilterVal = normalizeFilterStatusKepegawaianKontrak(filters.statusKepegawaian);
+
+      const syncExternalDocxUrlToGDrive = async (rawDocxUrl, docTitle) => {
+        if (!rawDocxUrl || rawDocxUrl === '-' || isGoogleDriveOrDocsUrl(rawDocxUrl)) return '';
+        try {
+          const ctrl = new AbortController();
+          const tId = setTimeout(() => ctrl.abort(), 8000);
+          const dlResp = await fetch(rawDocxUrl, { redirect: 'follow', signal: ctrl.signal });
+          clearTimeout(tId);
+          if (!dlResp.ok) return '';
+          const buf = Buffer.from(await dlResp.arrayBuffer());
+          if (buf.length < 100 || buf[0] !== 0x50 || buf[1] !== 0x4b) return '';
+          return await syncDocxBufferToGoogleDriveViaGas(buf, docTitle, decoded, 'kontrak');
+        } catch (_) {
+          return '';
+        }
+      };
+
+      for (let idx = 0; idx < rawList.length; idx++) {
+        if (healedCount >= MAX_HEAL_ITEMS || (Date.now() - syncStartMs) > SYNC_BUDGET_MS) break;
+        const u = rawList[idx];
+        if (!u || typeof u !== 'object' || isAdminDirectBuatKontrakRow(u)) continue;
+
+        const fd = parseJsonObjectSafe(u.form_data);
+        if (tahunFilterVal && tahunFilterVal !== 'Semua') {
+          const uTahun = String(
+            u.tahun || u.tahun_evaluasi || fd.tahun || fd.tahun_evaluasi ||
+            (u.tanggal_diajukan ? new Date(u.tanggal_diajukan).getFullYear() : '') || ''
+          ).trim();
+          if (uTahun !== tahunFilterVal) continue;
+        }
+        const empMeta = resolveEmployeeReviewMetaFromMap(empMetaMap, u.nip);
+        const jenisPeg = classifyKontrakJenisPegawai(u, empMeta);
+        if (jenisFilterVal && jenisFilterVal !== 'Semua' && jenisPeg !== jenisFilterVal) continue;
+        const statusKep = resolveUsulanStatusKepegawaian(u, empMeta);
+        if (statusFilterVal !== 'Semua' && String(statusKep || '').trim().toLowerCase() !== statusFilterVal.toLowerCase()) continue;
+        if (umurFilterVal !== 'Semua') {
+          const umurInfo = hitungUmurDetail(empMeta.tgl_lhr || fd.tgl_lhr || fd.tanggal_lahir || u.tgl_lhr);
+          const umurCat = umurInfo ? umurInfo.kategori : (statusKep === 'Tenaga Kontrak Penghargaan' ? 'diatas_57' : null);
+          if (umurCat !== umurFilterVal) continue;
+        }
+
+        const ed = parseJsonObjectSafe(u.evaluasi_data);
+        const sd = parseJsonObjectSafe(u.skp_data);
+        const links = resolveKontrakExportDocLinks(u, ed, sd, fd);
+        const sudahEval = hasUsulanEvaluasiSelesai(u, ed);
+        const adaDataSkp = hasUsulanSkpData(u, sd);
+        const needEvalSync = sudahEval && !isGoogleDriveOrDocsUrl(links.link_evaluasi_atasan);
+        const needSkpSync = adaDataSkp && !isGoogleDriveOrDocsUrl(links.link_skp);
+        if (!needEvalSync && !needSkpSync) continue;
+
+        const safeName = String(u.nama || u.nama_lengkap || empMeta.nama_lengkap || 'Pegawai').replace(/[^a-zA-Z0-9_-]/g, '_');
+
+        if (needEvalSync && healedCount < MAX_HEAL_ITEMS && (Date.now() - syncStartMs) <= SYNC_BUDGET_MS) {
+          healedCount++;
+          try {
+            let newEvalUrl = '';
+            if (links.link_evaluasi_atasan !== '-') {
+              newEvalUrl = await syncExternalDocxUrlToGDrive(links.link_evaluasi_atasan, `Evaluasi_${safeName}_${u.nip || ''}`);
+            } else if (u.id) {
+              const evRes = await methods.getDokumenEvaluasiUrl([token, u.id]);
+              const evCand = evRes && evRes.success ? sanitizeExportHttpUrl(evRes.url) : '-';
+              if (isGoogleDriveOrDocsUrl(evCand)) newEvalUrl = evCand;
+              else if (evCand !== '-') newEvalUrl = await syncExternalDocxUrlToGDrive(evCand, `Evaluasi_${safeName}_${u.nip || ''}`);
+            }
+            if (isGoogleDriveOrDocsUrl(newEvalUrl)) {
+              u.evaluasi_doc_url = newEvalUrl;
+              await db.from('usulan_kontrak').update({ evaluasi_doc_url: newEvalUrl }).eq('id', u.id);
+            }
+          } catch (eSyncEval) {
+            console.warn('[exportReviewUsulanKontrak] sync eval GDrive notice:', eSyncEval.message);
+          }
+        }
+
+        if (needSkpSync && healedCount < MAX_HEAL_ITEMS && (Date.now() - syncStartMs) <= SYNC_BUDGET_MS) {
+          healedCount++;
+          try {
+            let newSkpUrl = '';
+            if (links.link_skp !== '-') {
+              newSkpUrl = await syncExternalDocxUrlToGDrive(links.link_skp, `SKP_${safeName}_${u.nip || ''}`);
+            } else if (u.id) {
+              const skpRes = await methods.getDokumenSkpUrl([token, u.id]);
+              const skpCand = skpRes && skpRes.success ? sanitizeExportHttpUrl(skpRes.url) : '-';
+              if (isGoogleDriveOrDocsUrl(skpCand)) newSkpUrl = skpCand;
+              else if (skpCand !== '-') newSkpUrl = await syncExternalDocxUrlToGDrive(skpCand, `SKP_${safeName}_${u.nip || ''}`);
+            }
+            if (isGoogleDriveOrDocsUrl(newSkpUrl)) {
+              u.skp_file_url = newSkpUrl;
+              await db.from('usulan_kontrak').update({ skp_file_url: newSkpUrl }).eq('id', u.id);
+            }
+          } catch (eSyncSkp) {
+            console.warn('[exportReviewUsulanKontrak] sync skp GDrive notice:', eSyncSkp.message);
+          }
+        }
+      }
     }
 
     const exportRows = buildKontrakReviewExportRows(rawList, empMetaMap, atasanByIndexMap, filters);
@@ -20220,15 +20628,20 @@ const methods = {
         };
       }
 
-      // Upload dokumen hasil evaluasi ke Supabase Storage (atau simpan link Google Docs)
+      // Simpan link Google Drive / Docs walau template MS Word (.docx) yang dipilih, agar tautan Google Drive selalu tersedia di ekspor & rekap
       docB64 = renderedBuffer ? renderedBuffer.toString('base64') : '';
       const docDataUrl = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${docB64}`;
       try {
         if (isGDocs && gdocsViewUrl) {
           evalDocUrl = gdocsViewUrl;
         } else if (docB64) {
-          const supUrl = await uploadLampiran(docDataUrl, fileNameSafe, 'evaluasi-tkk');
-          evalDocUrl = supUrl || evalDocUrl;
+          const gdriveUrl = await syncDocxBufferToGoogleDriveViaGas(renderedBuffer, fileNameSafe, decoded, 'kontrak');
+          if (gdriveUrl) {
+            evalDocUrl = gdriveUrl;
+          } else {
+            const supUrl = await uploadLampiran(docDataUrl, fileNameSafe, 'evaluasi-tkk');
+            evalDocUrl = supUrl || evalDocUrl;
+          }
         }
       } catch (eUp) {
         console.warn('[simpanDanGenerateEvaluasiTkk] Supabase upload warning:', eUp.message);
@@ -20549,6 +20962,13 @@ const methods = {
         .ilike('sub_menu', '%Sasaran%')
         .order('dibuat_pada', { ascending: false }).limit(1);
       if (tmplList && tmplList.length > 0) tmpl = tmplList[0];
+    }
+    if (!tmpl) {
+      const { data: tmplListAny } = await db.from('templates').select('*')
+        .or('layanan.ilike.%Kontrak%,layanan.ilike.%Dosen%,layanan.ilike.%Tendik%')
+        .ilike('sub_menu', '%Sasaran%')
+        .order('dibuat_pada', { ascending: false }).limit(1);
+      if (tmplListAny && tmplListAny.length > 0) tmpl = tmplListAny[0];
     }
 
     const reqSkpType = usulan.skp_data?.skp_template_type || usulan.skp_data?.template_type;
@@ -21461,15 +21881,17 @@ const methods = {
         }
       }
 
-      // Output Word (.docx) & simpan ke Supabase Storage
+      // Output Word (.docx) untuk diunduh + sinkron salinan ke Google Drive agar link GDrive tetap tersedia di ekspor
       const base64Out = renderedBuffer.toString('base64');
       const fileNameSafe = `SKP_${String(dataCtx.nama_lengkap || 'Tendik').replace(/[^a-zA-Z0-9_-]/g, '_')}_${thnPenilaian}.docx`;
-      let docUrl = '';
-      try {
-        const docDataUrl = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${base64Out}`;
-        docUrl = await uploadLampiran(docDataUrl, fileNameSafe, 'skp-tendik');
-      } catch (upErr) {
-        console.warn('[generateSkpTendik] uploadLampiran skp warning:', upErr.message);
+      let docUrl = await syncDocxBufferToGoogleDriveViaGas(renderedBuffer, fileNameSafe, decoded, 'kontrak');
+      if (!docUrl) {
+        try {
+          const docDataUrl = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${base64Out}`;
+          docUrl = await uploadLampiran(docDataUrl, fileNameSafe, 'skp-tendik');
+        } catch (upErr) {
+          console.warn('[generateSkpTendik] uploadLampiran skp warning:', upErr.message);
+        }
       }
 
       await db.from('usulan_kontrak').update({
@@ -21639,12 +22061,14 @@ const methods = {
         const renderedBuffer = docxRenderTemplate(templateBuffer, dataCtx);
         const base64Out = renderedBuffer.toString('base64');
         const fileNameSafe = `SKP_${String(dataCtx.nama_lengkap || 'Tendik').replace(/[^a-zA-Z0-9_-]/g, '_')}_${thnPenilaian}.docx`;
-        let docUrl = '';
-        try {
-          const docDataUrl = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${base64Out}`;
-          docUrl = await uploadLampiran(docDataUrl, fileNameSafe, 'skp-tendik');
-        } catch (upErr) {
-          console.warn('[generateSkpTendik] uploadLampiran skp fallback warning:', upErr.message);
+        let docUrl = await syncDocxBufferToGoogleDriveViaGas(renderedBuffer, fileNameSafe, decoded, 'kontrak');
+        if (!docUrl) {
+          try {
+            const docDataUrl = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${base64Out}`;
+            docUrl = await uploadLampiran(docDataUrl, fileNameSafe, 'skp-tendik');
+          } catch (upErr) {
+            console.warn('[generateSkpTendik] uploadLampiran skp fallback warning:', upErr.message);
+          }
         }
 
         if (!isPreview) {
@@ -24946,6 +25370,12 @@ module.exports._internals = {
   resolveUsulanStatusKepegawaian,
   fetchEmployeeReviewMetaMapByNips,
   resolveEmployeeReviewMetaFromMap,
+  normalizeNipDigitsForLookup,
+  extractCoreEmployeeNameForLookup,
+  buildEmployeeNameHintsMap,
+  isGoogleDriveOrDocsUrl,
+  resolveKontrakExportDocLinks,
+  syncDocxBufferToGoogleDriveViaGas,
   fetchTanggalLahirMapByNips,
   resolveTanggalLahirFromMap,
   extractUsulanAtasanFromRow,
