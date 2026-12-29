@@ -18,6 +18,7 @@ import { KP4_NO_STORE_HEADERS, kp4Json } from "@/lib/kp4/api-helpers";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
   try {

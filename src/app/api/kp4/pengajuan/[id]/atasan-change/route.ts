@@ -25,6 +25,7 @@ import {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 type OwnerAtasanChangeAction = "request_permission" | "select_candidate" | "cancel";
 

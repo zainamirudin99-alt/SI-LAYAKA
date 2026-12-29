@@ -60,23 +60,30 @@ export async function GET(req: NextRequest) {
     }
 
     const db = getKp4Supabase();
-    const { data, error } = await db
-      .from("kp4_pengajuan")
-      .select(
-        "id, tahun, status, nip, nama_lengkap, jenis_peg, unit_es_ii, atasan_resolution_meta, updated_at, created_at"
-      )
-      .order("updated_at", { ascending: false })
-      .limit(1000);
+    const rawRows: Array<Record<string, unknown>> = [];
+    const pageSize = 1000;
+    for (let from = 0; from < 10000; from += pageSize) {
+      const { data, error } = await db
+        .from("kp4_pengajuan")
+        .select(
+          "id, tahun, status, nip, nama_lengkap, jenis_peg, unit_es_ii, atasan_resolution_meta, updated_at, created_at"
+        )
+        .order("updated_at", { ascending: false })
+        .range(from, from + pageSize - 1);
 
-    if (error) {
-      if (isMissingTableError(error)) {
-        return kp4Json({ success: true, migrationPending: true, items: [], pendingCount: 0 });
+      if (error) {
+        if (isMissingTableError(error)) {
+          return kp4Json({ success: true, migrationPending: true, items: [], pendingCount: 0 });
+        }
+        throw error;
       }
-      throw error;
+      const batch = (data || []) as Array<Record<string, unknown>>;
+      rawRows.push(...batch);
+      if (batch.length < pageSize) break;
     }
 
     const items: Kp4AtasanChangeAdminListItem[] = [];
-    for (const row of data || []) {
+    for (const row of rawRows) {
       const parsed = extractKp4AtasanChangeRequest(row.atasan_resolution_meta);
       if (!parsed) continue;
       items.push({
@@ -389,8 +396,10 @@ export async function POST(req: NextRequest) {
         });
         updateFields.dokumen_docx_path = gen.docxPath;
         updateFields.dokumen_pdf_path = gen.pdfPath;
-        updateFields.dokumen_gdocs_url = gen.gdocsUrl || existing.dokumen_gdocs_url || null;
-        updateFields.dokumen_gdocs_id = gen.gdocsId || existing.dokumen_gdocs_id || null;
+        updateFields.dokumen_gdocs_url =
+          gen.gdocsUrl || (template?.tipe === "gdocs" ? null : existing.dokumen_gdocs_url || null);
+        updateFields.dokumen_gdocs_id =
+          gen.gdocsId || (template?.tipe === "gdocs" ? null : existing.dokumen_gdocs_id || null);
         updateFields.dokumen_sha256 = gen.sha256;
         updateFields.dokumen_generated_at = nowIso;
       }

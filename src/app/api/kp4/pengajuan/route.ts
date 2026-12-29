@@ -211,31 +211,36 @@ export async function POST(req: NextRequest) {
 
     let finalRow = created;
     if (!isDraft) {
-      const gen = await generateAndStoreKp4Document({
-        db,
-        record: created as Kp4PengajuanDocRecord,
-        signatures: { pengusulDataUrl: null, atasanDataUrl: null },
-        template: activeTemplate,
-        extraProfile: buildKp4ExtraProfile(employee),
-        createGdocsCopy: true,
-        actor: { nip: user.nip, nama: namaLengkap },
-      });
-      const genAt = new Date().toISOString();
-      const { data: syncedRow } = await db
-        .from("kp4_pengajuan")
-        .update({
-          dokumen_docx_path: gen.docxPath,
-          dokumen_pdf_path: gen.pdfPath,
-          dokumen_gdocs_url: gen.gdocsUrl,
-          dokumen_gdocs_id: gen.gdocsId,
-          dokumen_sha256: gen.sha256,
-          dokumen_generated_at: genAt,
-          updated_at: genAt,
-        })
-        .eq("id", created.id)
-        .select("*")
-        .maybeSingle();
-      if (syncedRow) finalRow = syncedRow;
+      try {
+        const gen = await generateAndStoreKp4Document({
+          db,
+          record: created as Kp4PengajuanDocRecord,
+          signatures: { pengusulDataUrl: null, atasanDataUrl: null },
+          template: activeTemplate,
+          extraProfile: buildKp4ExtraProfile(employee),
+          createGdocsCopy: true,
+          actor: { nip: user.nip, nama: namaLengkap },
+        });
+        const genAt = new Date().toISOString();
+        const { data: syncedRow } = await db
+          .from("kp4_pengajuan")
+          .update({
+            dokumen_docx_path: gen.docxPath,
+            dokumen_pdf_path: gen.pdfPath,
+            dokumen_gdocs_url: gen.gdocsUrl,
+            dokumen_gdocs_id: gen.gdocsId,
+            dokumen_sha256: gen.sha256,
+            dokumen_generated_at: genAt,
+            updated_at: genAt,
+          })
+          .eq("id", created.id)
+          .select("*")
+          .maybeSingle();
+        if (syncedRow) finalRow = syncedRow;
+      } catch (genErr) {
+        // Non-fatal: baris kp4_pengajuan sudah tersimpan di DB; preview/TTD akan men-generate ulang dokumen
+        console.warn("[POST /api/kp4/pengajuan] initial document generate warning:", genErr);
+      }
     }
 
     await logKp4StatusChange(db, {

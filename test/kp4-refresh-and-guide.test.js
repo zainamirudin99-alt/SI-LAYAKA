@@ -63,6 +63,12 @@ describe("KP4 & LOG tombol Refresh + Alur & Panduan KP4 aktual", () => {
       "Kembalikan untuk Perbaikan",
       "Kontrol Akses Menu KP4",
       "Ekspor Excel (.xlsx)",
+      "Ubah Atasan Langsung",
+      "Permohonan Izin & Persetujuan Ubah Atasan Langsung KP4",
+      "Setujui Izin",
+      "Setujui Atasan Baru",
+      "Hapus Ajuan",
+      "NIK (16 digit angka)",
     ]) {
       assert.ok(kp4GuideSlice.includes(keyword), `Panduan KP4 harus mencakup alur aktual: ${keyword}`);
     }

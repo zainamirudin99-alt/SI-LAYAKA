@@ -119,6 +119,7 @@ export async function GET(
       record.atasan_resolution_meta && typeof record.atasan_resolution_meta === "object"
         ? (record.atasan_resolution_meta as Record<string, unknown>)
         : {};
+    const hasPengusulSig = Boolean(signatures.pengusulDataUrl);
     const hasAtasanSig = Boolean(signatures.atasanDataUrl);
     const metaSyncedWithCurrentAtasanSig = Boolean(
       hasAtasanSig &&
@@ -131,6 +132,13 @@ export async function GET(
         atasanSig?.signed_at &&
         (!record.dokumen_generated_at ||
           new Date(atasanSig.signed_at).getTime() >
+            new Date(record.dokumen_generated_at).getTime() + 5000)
+    );
+    const pengusulSignedAfterDocGen = Boolean(
+      hasPengusulSig &&
+        pengusulSig?.signed_at &&
+        (!record.dokumen_generated_at ||
+          new Date(pengusulSig.signed_at).getTime() >
             new Date(record.dokumen_generated_at).getTime() + 5000)
     );
 
@@ -146,7 +154,7 @@ export async function GET(
     };
 
     if (template?.tipe === "gdocs" && template.file_id) {
-      let shouldRegenerateGdocs = !activeGdocsId;
+      let shouldRegenerateGdocs = !activeGdocsId || pengusulSignedAfterDocGen;
 
       // Pastikan dokumen Google Docs sudah benar-benar menyertakan TTD Atasan Langsung
       // (menangani kasus GAS timeout saat approve sebelumnya atau record lama sebelum fix).
@@ -213,6 +221,8 @@ export async function GET(
             dokumen_generated_at: nowIso,
             atasan_resolution_meta: {
               ...existingMeta,
+              gdocs_has_pengusul_sig: hasPengusulSig,
+              gdocs_pengusul_sig_hash: hasPengusulSig ? pengusulSig?.signature_hash || null : null,
               gdocs_has_atasan_sig: hasAtasanSig ? newDocHasAtasan : false,
               gdocs_atasan_sig_hash:
                 hasAtasanSig && newDocHasAtasan ? atasanSig?.signature_hash || null : null,

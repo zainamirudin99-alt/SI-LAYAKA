@@ -651,7 +651,7 @@ export function Kp4DashboardPanel({
           }}
         >
           <div
-            className="kp4-modal"
+            className="kp4-modal-card"
             style={{ maxWidth: 480 }}
             onClick={(e) => e.stopPropagation()}
           >

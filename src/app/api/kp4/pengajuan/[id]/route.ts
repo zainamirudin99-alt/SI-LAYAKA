@@ -195,6 +195,12 @@ export async function PATCH(
     if (isRemake) {
       delete nextResolutionMeta.ubah_atasan;
     }
+    if (isRemake || !isDraft) {
+      delete nextResolutionMeta.gdocs_has_pengusul_sig;
+      delete nextResolutionMeta.gdocs_pengusul_sig_hash;
+      delete nextResolutionMeta.gdocs_has_atasan_sig;
+      delete nextResolutionMeta.gdocs_atasan_sig_hash;
+    }
 
     const updatePayload: Record<string, unknown> = {
       tahun: validated.data.tahun,
@@ -276,31 +282,35 @@ export async function PATCH(
           .eq("is_active", true);
       }
 
-      const gen = await generateAndStoreKp4Document({
-        db,
-        record: updated as Kp4PengajuanDocRecord,
-        signatures: { pengusulDataUrl: null, atasanDataUrl: null },
-        template: activeTemplate,
-        extraProfile: buildKp4ExtraProfile(employee),
-        createGdocsCopy: true,
-        actor: { nip: user.nip, nama: updated.nama_lengkap || user.nama || user.nip },
-      });
-      const genAt = new Date().toISOString();
-      const { data: syncedRow } = await db
-        .from("kp4_pengajuan")
-        .update({
-          dokumen_docx_path: gen.docxPath,
-          dokumen_pdf_path: gen.pdfPath,
-          dokumen_gdocs_url: gen.gdocsUrl,
-          dokumen_gdocs_id: gen.gdocsId,
-          dokumen_sha256: gen.sha256,
-          dokumen_generated_at: genAt,
-          updated_at: genAt,
-        })
-        .eq("id", id)
-        .select("*")
-        .maybeSingle();
-      if (syncedRow) finalRow = syncedRow;
+      try {
+        const gen = await generateAndStoreKp4Document({
+          db,
+          record: updated as Kp4PengajuanDocRecord,
+          signatures: { pengusulDataUrl: null, atasanDataUrl: null },
+          template: activeTemplate,
+          extraProfile: buildKp4ExtraProfile(employee),
+          createGdocsCopy: true,
+          actor: { nip: user.nip, nama: updated.nama_lengkap || user.nama || user.nip },
+        });
+        const genAt = new Date().toISOString();
+        const { data: syncedRow } = await db
+          .from("kp4_pengajuan")
+          .update({
+            dokumen_docx_path: gen.docxPath,
+            dokumen_pdf_path: gen.pdfPath,
+            dokumen_gdocs_url: gen.gdocsUrl,
+            dokumen_gdocs_id: gen.gdocsId,
+            dokumen_sha256: gen.sha256,
+            dokumen_generated_at: genAt,
+            updated_at: genAt,
+          })
+          .eq("id", id)
+          .select("*")
+          .maybeSingle();
+        if (syncedRow) finalRow = syncedRow;
+      } catch (genErr) {
+        console.warn("[PATCH /api/kp4/pengajuan/[id]] document regenerate warning:", genErr);
+      }
     }
 
     if (isRemake || existing.status !== nextStatus) {

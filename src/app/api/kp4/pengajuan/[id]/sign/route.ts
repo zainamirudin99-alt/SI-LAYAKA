@@ -435,6 +435,22 @@ export async function POST(
           gdocsId: existing.dokumen_gdocs_id || null,
         };
 
+    const isGdocsTemplate = template?.tipe === "gdocs";
+    // Bila dokumen diregenerasi (mis. setelah TTD pengusul atau ganti atasan), jangan fallback diam-diam
+    // ke dokumen_gdocs_id lama yang belum memuat TTD pengusul / nama atasan terbaru.
+    const nextGdocsId = needsRegenerate
+      ? generated.gdocsId || (isGdocsTemplate ? null : existing.dokumen_gdocs_id || null)
+      : generated.gdocsId || existing.dokumen_gdocs_id || null;
+    const nextGdocsUrl = needsRegenerate
+      ? generated.gdocsUrl || (isGdocsTemplate ? null : existing.dokumen_gdocs_url || null)
+      : generated.gdocsUrl || existing.dokumen_gdocs_url || null;
+    const finalResolutionMeta: Record<string, unknown> = {
+      ...nextResolutionMeta,
+      gdocs_has_pengusul_sig: Boolean(nextGdocsId && activePengusulDataUrl),
+      gdocs_pengusul_sig_hash:
+        nextGdocsId && activePengusulDataUrl ? activeSigHash || null : null,
+    };
+
     // =========================================================================
     // TAHAP TTD PENGUSUL SAJA (simpan TTD & regenerate dokumen, belum diteruskan)
     // =========================================================================
@@ -448,12 +464,12 @@ export async function POST(
           atasan_unit: signerRes.signer?.unit_kerja || existing.atasan_unit,
           atasan_level: signerRes.signer?.level || existing.atasan_level,
           atasan_source: signerRes.signer?.source || existing.atasan_source,
-          atasan_resolution_meta: nextResolutionMeta,
+          atasan_resolution_meta: finalResolutionMeta,
           status: "menunggu_ttd_pengusul",
           dokumen_docx_path: generated.docxPath,
           dokumen_pdf_path: generated.pdfPath,
-          dokumen_gdocs_url: generated.gdocsUrl || existing.dokumen_gdocs_url || null,
-          dokumen_gdocs_id: generated.gdocsId || existing.dokumen_gdocs_id || null,
+          dokumen_gdocs_url: nextGdocsUrl,
+          dokumen_gdocs_id: nextGdocsId,
           dokumen_sha256: generated.sha256,
           dokumen_generated_at: nowIso,
           updated_at: nowIso,
@@ -514,7 +530,7 @@ export async function POST(
         atasan_unit: signerRes.signer!.unit_kerja,
         atasan_level: signerRes.signer!.level,
         atasan_source: signerRes.signer!.source,
-        atasan_resolution_meta: nextResolutionMeta,
+        atasan_resolution_meta: finalResolutionMeta,
         data_tambahan: {
           ...existingExtra,
           jalur_ttd: "atasan_digital",
@@ -524,8 +540,8 @@ export async function POST(
         submitted_at: nowIso,
         dokumen_docx_path: generated.docxPath,
         dokumen_pdf_path: generated.pdfPath,
-        dokumen_gdocs_url: generated.gdocsUrl || existing.dokumen_gdocs_url || null,
-        dokumen_gdocs_id: generated.gdocsId || existing.dokumen_gdocs_id || null,
+        dokumen_gdocs_url: nextGdocsUrl,
+        dokumen_gdocs_id: nextGdocsId,
         dokumen_sha256: generated.sha256,
         dokumen_generated_at: nowIso,
         updated_at: nowIso,

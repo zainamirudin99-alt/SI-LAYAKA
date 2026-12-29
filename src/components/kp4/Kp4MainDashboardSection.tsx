@@ -31,7 +31,7 @@ function Kp4MainDashboardContent() {
   const [filterStatus, setFilterStatus] = useState<string>("");
   const [previewDocId, setPreviewDocId] = useState<string | null>(null);
 
-  const loadData = useCallback(async (showSpinner = false) => {
+  const loadData = useCallback(async (showSpinner = false, signal?: AbortSignal) => {
     if (showSpinner) setLoading(true);
     const params = new URLSearchParams({ scope: "main" });
     if (filterTahun) params.set("tahun", filterTahun);
@@ -42,8 +42,9 @@ function Kp4MainDashboardContent() {
       role?: string;
       scopedUnit?: string | null;
       analytics?: Kp4DashboardAnalytics;
-    }>(`/api/kp4/dashboard?${params.toString()}`);
+    }>(`/api/kp4/dashboard?${params.toString()}`, signal ? { signal } : undefined);
 
+    if (signal?.aborted) return;
     setLoading(false);
     if (res.status === 401 || res.status === 403) {
       setUnauthorized(true);
@@ -61,8 +62,9 @@ function Kp4MainDashboardContent() {
   }, [filterTahun, filterUnit, filterStatus]);
 
   useEffect(() => {
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      void loadData(false);
+      void loadData(false, controller.signal);
     }, 0);
     const onRefresh = () => {
       void loadData(true);
@@ -70,6 +72,7 @@ function Kp4MainDashboardContent() {
     window.addEventListener("silayaka:dashboard-refresh", onRefresh);
     return () => {
       window.clearTimeout(timer);
+      controller.abort();
       window.removeEventListener("silayaka:dashboard-refresh", onRefresh);
     };
   }, [loadData]);
@@ -161,7 +164,7 @@ function Kp4MainDashboardContent() {
             type="button"
             className="kp4-btn kp4-btn-sm"
             disabled={loading}
-            onClick={() => void loadData()}
+            onClick={() => void loadData(true)}
           >
             <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
             <span>Refresh KP4</span>

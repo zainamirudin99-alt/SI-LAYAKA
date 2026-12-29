@@ -1,11 +1,12 @@
 import type { NextRequest } from "next/server";
-import { getKp4AuthenticatedUser } from "@/lib/kp4/auth";
+import { cleanNip, getKp4AuthenticatedUser } from "@/lib/kp4/auth";
 import { isKp4Status } from "@/lib/kp4/constants";
 import { getKp4Supabase, isMissingTableError } from "@/lib/kp4/db";
 import { kp4Json } from "@/lib/kp4/api-helpers";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
   try {
@@ -21,47 +22,55 @@ export async function GET(req: NextRequest) {
 
     const db = getKp4Supabase();
 
-    // Atasan biasa hanya melihat pengajuan bawahan yang ditetapkan ke NIP-nya.
-    // Admin/Super Admin default melihat tugas review miliknya, atau dapat beralih ke "all" untuk pemantauan (namun aksi TTD atasan tetap khusus atasan terkait!).
-    let query = db
-      .from("kp4_pengajuan")
-      .select(
-        "id, tahun, nip, nama_lengkap, jns_kel, jenis_peg, status_kepegawaian, kategori_template, pangkat, golongan, jabatan, unit_es_ii, unit_es_iii, unit_es_iv, link_kp4_lama, perempuan_tanggung_suami_ortu, link_cortex_pajak, ada_perubahan_data, dokumen_pendukung, data_tambahan, atasan_nip, atasan_nama, atasan_jabatan, atasan_unit, status, catatan_perbaikan, submitted_at, approved_at, completed_at, dokumen_filename_base, dokumen_gdocs_url, created_at, updated_at"
-      )
-      .neq("status", "draft");
-
     const showAllForAdmin = user.isAdmin && scopeParam === "all";
-    if (!showAllForAdmin) {
-      query = query.eq("atasan_nip", user.nip);
-    }
+    const selectCols =
+      "id, tahun, nip, nama_lengkap, jns_kel, jenis_peg, status_kepegawaian, kategori_template, pangkat, golongan, jabatan, unit_es_ii, unit_es_iii, unit_es_iv, link_kp4_lama, perempuan_tanggung_suami_ortu, link_cortex_pajak, ada_perubahan_data, dokumen_pendukung, data_tambahan, atasan_nip, atasan_nama, atasan_jabatan, atasan_unit, status, catatan_perbaikan, submitted_at, approved_at, completed_at, dokumen_filename_base, dokumen_gdocs_url, created_at, updated_at";
 
-    if (tahunParam && /^\d{4}$/.test(tahunParam)) {
-      query = query.eq("tahun", Number(tahunParam));
-    }
+    const rawItems: Array<Record<string, unknown>> = [];
+    const pageSize = 1000;
+    for (let from = 0; from < 5000; from += pageSize) {
+      let query = db
+        .from("kp4_pengajuan")
+        .select(selectCols)
+        .neq("status", "draft");
 
-    if (statusParam && isKp4Status(statusParam)) {
-      query = query.eq("status", statusParam);
-    }
-
-    query = query.order("submitted_at", {
-      ascending: sortDir === "asc",
-      nullsFirst: false,
-    });
-
-    const { data, error } = await query.limit(200);
-    if (error) {
-      if (isMissingTableError(error)) {
-        return kp4Json({
-          success: true,
-          items: [],
-          availableYears: [new Date().getFullYear()],
-          migrationPending: true,
-        });
+      if (!showAllForAdmin) {
+        query = query.eq("atasan_nip", user.nip);
       }
-      throw error;
+
+      if (tahunParam && /^\d{4}$/.test(tahunParam)) {
+        query = query.eq("tahun", Number(tahunParam));
+      }
+
+      if (statusParam && isKp4Status(statusParam)) {
+        query = query.eq("status", statusParam);
+      }
+
+      query = query
+        .order("submitted_at", {
+          ascending: sortDir === "asc",
+          nullsFirst: false,
+        })
+        .range(from, from + pageSize - 1);
+
+      const { data, error } = await query;
+      if (error) {
+        if (isMissingTableError(error)) {
+          return kp4Json({
+            success: true,
+            items: [],
+            availableYears: [new Date().getFullYear()],
+            migrationPending: true,
+          });
+        }
+        throw error;
+      }
+      const batch = (data || []) as Array<Record<string, unknown>>;
+      rawItems.push(...batch);
+      if (batch.length < pageSize) break;
     }
 
-    let items = Array.isArray(data) ? data : [];
+    let items = rawItems;
 
     // Jika bukan admin dan tidak punya pengajuan bawahan sama sekali, beri tahu akses terbatas
     if (!user.isAdmin && items.length === 0 && !q && !tahunParam && !statusParam) {
@@ -95,13 +104,14 @@ export async function GET(req: NextRequest) {
       new Set([new Date().getFullYear(), ...items.map((i) => Number(i.tahun)).filter(Boolean)])
     ).sort((a, b) => b - a);
 
+    const userCleanNip = cleanNip(user.nip);
     return kp4Json({
       success: true,
       items: items.map((item) => ({
         ...item,
         canActAsAtasan:
-          String(item.atasan_nip || "").trim() === user.nip &&
-          String(item.nip || "").trim() !== user.nip &&
+          cleanNip(item.atasan_nip) === userCleanNip &&
+          cleanNip(item.nip) !== userCleanNip &&
           (item.status === "menunggu_review_atasan" || item.status === "menunggu_ttd_atasan"),
       })),
       availableYears: years,

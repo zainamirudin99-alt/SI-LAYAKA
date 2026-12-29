@@ -12,6 +12,7 @@ import { kp4Json } from "@/lib/kp4/api-helpers";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const MASTER_UNIT_CACHE_TTL_MS = 5 * 60 * 1000;
 let _masterUnitCache: { ts: number; units: string[] } | null = null;

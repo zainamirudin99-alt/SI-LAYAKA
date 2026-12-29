@@ -108,6 +108,13 @@ export async function getKp4AuthenticatedUser(
           roleNormalized,
           isAdmin: roleNormalized === "admin" || roleNormalized === "super_admin",
         };
+        if (_kp4UserCache.size > 500) {
+          const now = Date.now();
+          for (const [k, v] of _kp4UserCache.entries()) {
+            if (now - v.ts >= KP4_USER_CACHE_TTL_MS) _kp4UserCache.delete(k);
+          }
+          if (_kp4UserCache.size > 500) _kp4UserCache.clear();
+        }
         _kp4UserCache.set(hydrated.nip, { ts: Date.now(), user: hydrated });
         return hydrated;
       }
@@ -226,22 +233,30 @@ export async function resolveUserKp4Access(
 
   if (!migrationPending) {
     try {
-      const { data, error } = await db
-        .from("kp4_pengajuan")
-        .select("id, status")
-        .eq("atasan_nip", user.nip)
-        .in("status", [
-          "menunggu_review_atasan",
-          "menunggu_ttd_atasan",
-          "dikembalikan_perbaikan",
-          "disetujui",
-          "selesai",
-        ]);
-      if (!error && Array.isArray(data)) {
-        incomingReviewCount = data.length;
-        pendingReviewCount = data.filter(
-          (r) => r.status === "menunggu_review_atasan" || r.status === "menunggu_ttd_atasan"
-        ).length;
+      const reviewStatuses = [
+        "menunggu_review_atasan",
+        "menunggu_ttd_atasan",
+        "dikembalikan_perbaikan",
+        "disetujui",
+        "selesai",
+      ];
+      const [incomingRes, pendingRes] = await Promise.all([
+        db
+          .from("kp4_pengajuan")
+          .select("id", { count: "exact", head: true })
+          .eq("atasan_nip", user.nip)
+          .in("status", reviewStatuses),
+        db
+          .from("kp4_pengajuan")
+          .select("id", { count: "exact", head: true })
+          .eq("atasan_nip", user.nip)
+          .in("status", ["menunggu_review_atasan", "menunggu_ttd_atasan"]),
+      ]);
+      if (!incomingRes.error && typeof incomingRes.count === "number") {
+        incomingReviewCount = incomingRes.count;
+      }
+      if (!pendingRes.error && typeof pendingRes.count === "number") {
+        pendingReviewCount = pendingRes.count;
       }
     } catch {
       // Non-fatal fallback

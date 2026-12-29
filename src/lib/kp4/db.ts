@@ -86,17 +86,21 @@ export async function logKp4StatusChange(
     meta?: Record<string, unknown>;
   }
 ): Promise<void> {
-  const { error } = await db.from("kp4_status_logs").insert({
-    pengajuan_id: entry.pengajuan_id,
-    from_status: entry.from_status,
-    to_status: entry.to_status,
-    actor_nip: entry.actor_nip,
-    actor_nama: entry.actor_nama || null,
-    actor_role: entry.actor_role || null,
-    catatan: entry.catatan || null,
-    meta: entry.meta || {},
-  });
-  if (error) {
-    console.warn("[kp4_status_logs] insert warning:", error.message);
+  try {
+    const { error } = await db.from("kp4_status_logs").insert({
+      pengajuan_id: entry.pengajuan_id,
+      from_status: entry.from_status,
+      to_status: entry.to_status,
+      actor_nip: entry.actor_nip,
+      actor_nama: entry.actor_nama || null,
+      actor_role: entry.actor_role || null,
+      catatan: entry.catatan || null,
+      meta: entry.meta || {},
+    });
+    if (error) {
+      console.warn("[kp4_status_logs] insert warning:", error.message);
+    }
+  } catch (err) {
+    console.warn("[kp4_status_logs] non-fatal logging warning:", err);
   }
 }

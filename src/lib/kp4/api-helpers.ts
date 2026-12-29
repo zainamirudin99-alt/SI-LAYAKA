@@ -28,20 +28,67 @@ export function kp4Json(body: unknown, status = 200): NextResponse {
   return NextResponse.json(body, { status, headers: KP4_NO_STORE_HEADERS });
 }
 
+import { cleanNip } from "./permissions";
+
+function scoreEmployeeCompleteness(row: Record<string, unknown>): number {
+  let score = 0;
+  if (String(row.nama_lengkap || "").trim()) score += 3;
+  if (String(row.unit_es_ii || "").trim()) score += 3;
+  if (String(row.status_kepegawaian || "").trim()) score += 2;
+  if (String(row.jenis_peg || "").trim()) score += 2;
+  if (String(row.jabatan || "").trim()) score += 1;
+  if (String(row.tgl_lhr || "").trim()) score += 1;
+  return score;
+}
+
 export async function fetchEmployeeFromDataUtama(
   db: SupabaseClient,
   nip: string
 ): Promise<DataUtamaEmployee | null> {
+  const selectCols =
+    "nip, nama_lengkap, nama, tmp_lhr, tgl_lhr, jns_kel, agama, status_menikah, tmt_pengangkatan, golongan, pangkat, tmt_gol, jabatan, jenis_jab, pendidikan, jurusan, jenis_peg, status_kepegawaian, unit_es_ii, unit_es_iii, unit_es_iv, tmt_awal_bekerja_di_undip, alamat, nomor_telepon, no_hp";
+  const targetClean = cleanNip(nip);
+  if (!targetClean) return null;
+
+  const pickBest = (rows: unknown[] | null | undefined): DataUtamaEmployee | null => {
+    if (!Array.isArray(rows) || rows.length === 0) return null;
+    const matched = rows
+      .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
+      .filter((r) => cleanNip(r.nip).toLowerCase() === targetClean.toLowerCase());
+    const pool = matched.length > 0 ? matched : (rows as Record<string, unknown>[]);
+    if (pool.length === 0) return null;
+    const sorted = [...pool].sort(
+      (a, b) => scoreEmployeeCompleteness(b) - scoreEmployeeCompleteness(a)
+    );
+    return sorted[0] as unknown as DataUtamaEmployee;
+  };
+
+  // Gunakan .limit(5) alih-alih .maybeSingle() agar duplikat NIP di data_utama tidak memicu PGRST116 (404 palsu)
   const { data, error } = await db
     .from("data_utama")
-    .select(
-      "nip, nama_lengkap, nama, tmp_lhr, tgl_lhr, jns_kel, agama, status_menikah, tmt_pengangkatan, golongan, pangkat, tmt_gol, jabatan, jenis_jab, pendidikan, jurusan, jenis_peg, status_kepegawaian, unit_es_ii, unit_es_iii, unit_es_iv, tmt_awal_bekerja_di_undip, alamat, nomor_telepon, no_hp"
-    )
-    .eq("nip", nip)
-    .maybeSingle();
+    .select(selectCols)
+    .eq("nip", targetClean)
+    .limit(5);
 
-  if (error || !data) return null;
-  return data as DataUtamaEmployee;
+  if (!error) {
+    const exact = pickBest(data);
+    if (exact) return exact;
+  }
+
+  // Fallback case-insensitive / spasi pinggir untuk NIP seperti h.7. vs H.7.
+  const escapedPattern = targetClean.replace(/[\\%_]/g, "\\$&");
+  const { data: ilikeRows, error: ilikeErr } = await db
+    .from("data_utama")
+    .select(selectCols)
+    .ilike("nip", escapedPattern)
+    .limit(5);
+
+  if (!ilikeErr) {
+    const fuzzy = pickBest(ilikeRows);
+    if (fuzzy) return fuzzy;
+  }
+
+  return null;
 }
 
 /**
