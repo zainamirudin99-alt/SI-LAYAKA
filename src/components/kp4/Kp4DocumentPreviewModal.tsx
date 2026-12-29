@@ -186,7 +186,7 @@ export function Kp4DocumentPreviewModal({
           {loading ? (
             <div style={{ padding: 48, textAlign: "center", color: "var(--text-muted)" }}>
               <Loader2 size={24} className="animate-spin" style={{ margin: "0 auto 8px" }} />
-              <div>Menyiapkan preview dokumen KP4 dari template terdaftar...</div>
+              <div>Membuka preview dokumen KP4 hasil generate...</div>
             </div>
           ) : error ? (
             <div className="kp4-alert kp4-alert-danger">{error}</div>

@@ -2397,6 +2397,22 @@ export function Kp4BuatWizard({
                             <button
                               type="button"
                               className="kp4-btn kp4-btn-sm kp4-btn-primary"
+                              disabled={
+                                !Boolean(
+                                  row.dokumen_generated_at ||
+                                    row.dokumen_docx_path ||
+                                    row.dokumen_gdocs_url ||
+                                    row.dokumen_sha256
+                                )
+                              }
+                              title={
+                                row.dokumen_generated_at ||
+                                row.dokumen_docx_path ||
+                                row.dokumen_gdocs_url ||
+                                row.dokumen_sha256
+                                  ? "Buka preview dokumen KP4 hasil generate"
+                                  : "Dokumen KP4 belum digenerate"
+                              }
                               onClick={() => {
                                 setPreviewCacheKey(
                                   row.dokumen_generated_at || row.updated_at || String(Date.now())

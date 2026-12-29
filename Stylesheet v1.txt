@@ -850,6 +850,12 @@
   }
   .btn-danger { background: var(--danger); color: #fff; }
   .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+  .btn-preview-locked,
+  .btn-preview-locked:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+    filter: grayscale(0.25);
+  }
 
   .error-box {
     background: rgba(214,69,69,0.1); border: 1px solid var(--danger);

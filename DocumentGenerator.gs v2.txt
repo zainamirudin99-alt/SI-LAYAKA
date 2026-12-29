@@ -172,12 +172,12 @@ function renderTemplateCopy_(templateFileId, dataContext, tempName, preProcessFn
 
   if (preProcessFn) preProcessFn(doc, dataContext);
 
-  renderDocumentBody_(body, dataContext);
+  renderDocumentBody_(body, dataContext, doc);
   // Proses juga header & footer bila ada tag di sana
   const header = doc.getHeader();
-  if (header && header.getText().indexOf('{{') !== -1) renderDocumentBody_(header, dataContext);
+  if (header && header.getText().indexOf('{{') !== -1) renderDocumentBody_(header, dataContext, doc);
   const footer = doc.getFooter();
-  if (footer && footer.getText().indexOf('{{') !== -1) renderDocumentBody_(footer, dataContext);
+  if (footer && footer.getText().indexOf('{{') !== -1) renderDocumentBody_(footer, dataContext, doc);
 
   doc.saveAndClose();
   return copy; // File Drive
@@ -222,9 +222,13 @@ function buildEntriesContexts_(sessionToken, employeeSession, payload) {
         employee.nama_lengkap = namaDariForm;
         employee.nama = namaDariForm;
       }
+      const builtCtx = e.dataContext || buildDataContext_(employee, fd, payload.subLayanan);
+      if (payload.preserveSignatureAnchors === true) {
+        builtCtx._preserveSignatureAnchors = true;
+      }
       return {
         employee: employee,
-        dataContext: e.dataContext || buildDataContext_(employee, fd, payload.subLayanan)
+        dataContext: builtCtx
       };
     });
 }
@@ -242,11 +246,11 @@ function renderMultiEntryDocument_(templateFileId, entries, tempName) {
   // Entri pertama = dokumen utama yang menampung SEMUA entri.
   const mainCopy = templateFile.makeCopy(tempName);
   const mainDoc = DocumentApp.openById(mainCopy.getId());
-  renderDocumentBody_(mainDoc.getBody(), entries[0].dataContext);
+  renderDocumentBody_(mainDoc.getBody(), entries[0].dataContext, mainDoc);
   const mainHeader = mainDoc.getHeader();
-  if (mainHeader && mainHeader.getText().indexOf('{{') !== -1) renderDocumentBody_(mainHeader, entries[0].dataContext);
+  if (mainHeader && mainHeader.getText().indexOf('{{') !== -1) renderDocumentBody_(mainHeader, entries[0].dataContext, mainDoc);
   const mainFooter = mainDoc.getFooter();
-  if (mainFooter && mainFooter.getText().indexOf('{{') !== -1) renderDocumentBody_(mainFooter, entries[0].dataContext);
+  if (mainFooter && mainFooter.getText().indexOf('{{') !== -1) renderDocumentBody_(mainFooter, entries[0].dataContext, mainDoc);
 
   // Entri ke-2 dst: render template SEKALI LAGI di salinan sementara
   // terpisah (supaya variabel "set" antar-entri tidak saling tertukar),
@@ -255,7 +259,7 @@ function renderMultiEntryDocument_(templateFileId, entries, tempName) {
   for (let i = 1; i < entries.length; i++) {
     const extraCopy = templateFile.makeCopy('TEMP_' + tempName + '_' + i);
     const extraDoc = DocumentApp.openById(extraCopy.getId());
-    renderDocumentBody_(extraDoc.getBody(), entries[i].dataContext);
+    renderDocumentBody_(extraDoc.getBody(), entries[i].dataContext, extraDoc);
 
     mainDoc.getBody().appendPageBreak();
     appendBodyContent_(mainDoc.getBody(), extraDoc.getBody());
@@ -505,6 +509,80 @@ function generateDocument(sessionToken, payload) {
     }
   } catch (err) {
     return { success: false, message: 'Gagal generate dokumen: ' + err.message };
+  }
+}
+
+/**
+ * Memperbarui gambar tanda tangan (Pengusul dan/atau Atasan Langsung) secara IN-PLACE
+ * pada file Google Docs yang SUDAH ADA (memakai NamedRange SILAYAKA_SIG_PENGUSUL /
+ * SILAYAKA_SIG_ATASAN), sehingga tidak perlu membuat salinan template baru setiap kali TTD.
+ * Dipakai oleh modul KP4 saat Pengusul simpan TTD dan saat Atasan menyetujui & TTD.
+ */
+function updateDocumentSignatures(sessionToken, payload) {
+  requireRole_(sessionToken, ['normal', 'user', 'admin', 'super_admin']);
+  try {
+    payload = payload || {};
+    const rawFileId = String(payload.fileId || payload.docFileId || '').trim();
+    if (!rawFileId) {
+      return { success: false, updatedInPlace: false, needsRegenerate: true, message: 'fileId dokumen tidak diberikan.' };
+    }
+    const idMatch = rawFileId.match(/\/d\/([a-zA-Z0-9_-]{15,})/) || rawFileId.match(/[?&]id=([a-zA-Z0-9_-]{15,})/);
+    const cleanFileId = idMatch ? idMatch[1] : rawFileId;
+
+    const wantPengusul = Boolean(payload.ttd_pengusul || payload.ttd_pegawai);
+    const wantAtasan = Boolean(payload.ttd_atasan_langsung || payload.ttd_atasan);
+    if (!wantPengusul && !wantAtasan) {
+      return { success: false, updatedInPlace: false, needsRegenerate: false, message: 'Tidak ada data tanda tangan yang dikirim.' };
+    }
+
+    const doc = DocumentApp.openById(cleanFileId);
+    const res = updateSignaturesInDoc_(doc, {
+      ttd_pengusul: payload.ttd_pengusul || payload.ttd_pegawai || '',
+      ttd_atasan_langsung: payload.ttd_atasan_langsung || payload.ttd_atasan || ''
+    });
+    doc.saveAndClose();
+
+    const okPengusul = !wantPengusul || res.injectedPengusul;
+    const okAtasan = !wantAtasan || res.injectedAtasan;
+    if (!okPengusul || !okAtasan) {
+      return {
+        success: false,
+        updatedInPlace: false,
+        needsRegenerate: true,
+        injectedPengusul: res.injectedPengusul,
+        injectedAtasan: res.injectedAtasan,
+        message: 'Anchor tanda tangan tidak lengkap pada file Google Docs lama; sistem akan membuat salinan baru.'
+      };
+    }
+
+    try {
+      const f = DriveApp.getFileById(cleanFileId);
+      f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (shareErr) {
+      Logger.log('Share err on updateDocumentSignatures: ' + shareErr.message);
+    }
+
+    const gdocsEditUrl = 'https://docs.google.com/document/d/' + cleanFileId + '/edit';
+    return {
+      success: true,
+      updatedInPlace: true,
+      fileId: cleanFileId,
+      docFileId: cleanFileId,
+      viewUrl: gdocsEditUrl,
+      gdocsUrl: gdocsEditUrl,
+      docUrl: gdocsEditUrl,
+      previewUrl: 'https://docs.google.com/document/d/' + cleanFileId + '/preview',
+      injectedPengusul: res.injectedPengusul,
+      injectedAtasan: res.injectedAtasan,
+      outputType: 'gdocs'
+    };
+  } catch (err) {
+    return {
+      success: false,
+      updatedInPlace: false,
+      needsRegenerate: true,
+      message: 'Gagal update tanda tangan in-place: ' + err.message
+    };
   }
 }
 

@@ -219,9 +219,15 @@ export async function POST(req: NextRequest) {
           template: activeTemplate,
           extraProfile: buildKp4ExtraProfile(employee),
           createGdocsCopy: true,
+          preserveSignatureAnchors: true,
+          reuseExistingDocument: false,
           actor: { nip: user.nip, nama: namaLengkap },
         });
         const genAt = new Date().toISOString();
+        const createdMeta =
+          created.atasan_resolution_meta && typeof created.atasan_resolution_meta === "object"
+            ? (created.atasan_resolution_meta as Record<string, unknown>)
+            : {};
         const { data: syncedRow } = await db
           .from("kp4_pengajuan")
           .update({
@@ -231,6 +237,12 @@ export async function POST(req: NextRequest) {
             dokumen_gdocs_id: gen.gdocsId,
             dokumen_sha256: gen.sha256,
             dokumen_generated_at: genAt,
+            atasan_resolution_meta: {
+              ...createdMeta,
+              docx_used_custom_template: Boolean(gen.usedCustomTemplate),
+              gdocs_has_pengusul_sig: false,
+              gdocs_has_atasan_sig: false,
+            },
             updated_at: genAt,
           })
           .eq("id", created.id)

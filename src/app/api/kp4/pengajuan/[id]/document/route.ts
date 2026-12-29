@@ -4,10 +4,8 @@ import { KP4_FINAL_DOC_STATUSES, isKp4Status } from "@/lib/kp4/constants";
 import { getKp4Supabase, logKp4Activity } from "@/lib/kp4/db";
 import {
   buildKp4ExtraProfile,
-  docxContainsAtasanSignatureImage,
   exportGoogleDocBinary,
   extractCleanGoogleFileId,
-  generateAndStoreKp4Document,
   generateKp4DocxBuffer,
   generateKp4PdfDocument,
   renderKp4PreviewHtml,
@@ -102,34 +100,33 @@ export async function GET(
     const jalurTtd = record.data_tambahan?.jalur_ttd || null;
     const filenameBase = record.dokumen_filename_base || `KP4-${record.nip}-${record.tahun}`;
 
-    // Jika template aktif adalah Google Docs (Menu Template) namun record lama belum memiliki salinan GDocs,
-    // generate on-demand via GAS dan simpan agar Preview, PDF, DOCX, dan GDocs memakai template asli.
+    // Endpoint Preview & Download bersifat READ-ONLY terhadap file yang sudah digenerate
+    // (pada Tahap 2 Generate, Tahap 3 TTD Pengusul, atau Review Setujui Atasan).
+    // Preview TIDAK PERNAH memicu generate ulang dokumen / panggilan GAS baru.
     let activeGdocsId = extractCleanGoogleFileId(
       record.dokumen_gdocs_id || record.dokumen_gdocs_url
     );
-    let activeGdocsUrl: string | null =
+    const activeGdocsUrl: string | null =
       record.dokumen_gdocs_url ||
       (activeGdocsId ? `https://docs.google.com/document/d/${activeGdocsId}/edit` : null);
-    let activeDocxPath: string | null = record.dokumen_docx_path || null;
-    let activePdfPath: string | null = record.dokumen_pdf_path || null;
-    let activeSha256: string | null = record.dokumen_sha256 || null;
+    const activeDocxPath: string | null = record.dokumen_docx_path || null;
+    const activePdfPath: string | null = record.dokumen_pdf_path || null;
+    const activeSha256: string | null = record.dokumen_sha256 || null;
     let gdocsMissingAtasanWarning = false;
-    let docxUsedCustomTemplate = false;
 
     const existingMeta =
       record.atasan_resolution_meta && typeof record.atasan_resolution_meta === "object"
         ? (record.atasan_resolution_meta as Record<string, unknown>)
         : {};
-    if (existingMeta.docx_used_custom_template === true) {
-      docxUsedCustomTemplate = true;
-    }
+    const docxUsedCustomTemplate = existingMeta.docx_used_custom_template === true;
     const hasPengusulSig = Boolean(signatures.pengusulDataUrl);
     const hasAtasanSig = Boolean(signatures.atasanDataUrl);
-    const metaSyncedWithCurrentAtasanSig = Boolean(
-      hasAtasanSig &&
-        existingMeta.gdocs_has_atasan_sig === true &&
-        (!atasanSig?.signature_hash ||
-          existingMeta.gdocs_atasan_sig_hash === atasanSig.signature_hash)
+    const pengusulSignedAfterDocGen = Boolean(
+      hasPengusulSig &&
+        pengusulSig?.signed_at &&
+        (!record.dokumen_generated_at ||
+          new Date(pengusulSig.signed_at).getTime() >
+            new Date(record.dokumen_generated_at).getTime() + 5000)
     );
     const atasanSignedAfterDocGen = Boolean(
       hasAtasanSig &&
@@ -138,164 +135,24 @@ export async function GET(
           new Date(atasanSig.signed_at).getTime() >
             new Date(record.dokumen_generated_at).getTime() + 5000)
     );
-    const pengusulSignedAfterDocGen = Boolean(
-      hasPengusulSig &&
-        pengusulSig?.signed_at &&
-        (!record.dokumen_generated_at ||
-          new Date(pengusulSig.signed_at).getTime() >
-            new Date(record.dokumen_generated_at).getTime() + 5000)
+    const hasGeneratedDocument = Boolean(
+      activeGdocsId || activeDocxPath || activePdfPath || record.dokumen_generated_at
     );
 
-    const persistMetaUpdate = async (patch: Record<string, unknown>) => {
-      try {
-        await db
-          .from("kp4_pengajuan")
-          .update(patch)
-          .eq("id", id);
-      } catch {
-        // Non-fatal
-      }
-    };
-
-    if (template?.tipe === "gdocs" && template.file_id) {
-      let shouldRegenerateGdocs = !activeGdocsId || pengusulSignedAfterDocGen;
-
-      // Pastikan dokumen Google Docs sudah benar-benar menyertakan TTD Atasan Langsung
-      // (menangani kasus GAS timeout saat approve sebelumnya atau record lama sebelum fix).
-      if (hasAtasanSig && activeGdocsId && !metaSyncedWithCurrentAtasanSig) {
-        if (atasanSignedAfterDocGen) {
-          shouldRegenerateGdocs = true;
-        } else {
-          const currentExportedDocx = await exportGoogleDocBinary(activeGdocsId, "docx");
-          if (
-            currentExportedDocx &&
-            docxContainsAtasanSignatureImage(currentExportedDocx, record.atasan_nama)
-          ) {
-            await persistMetaUpdate({
-              atasan_resolution_meta: {
-                ...existingMeta,
-                gdocs_has_atasan_sig: true,
-                gdocs_atasan_sig_hash: atasanSig?.signature_hash || null,
-                gdocs_synced_at: new Date().toISOString(),
-              },
-            });
-          } else {
-            shouldRegenerateGdocs = true;
-          }
-        }
-      }
-
-      if (shouldRegenerateGdocs) {
-        const prevGdocsId = activeGdocsId;
-        const synced = await generateAndStoreKp4Document({
-          db,
-          record: docRecord,
-          signatures,
-          template,
-          extraProfile,
-          createGdocsCopy: true,
-          actor: { nip: user.nip, nama: user.nama || record.nama_lengkap || user.nip },
-          gdocsTimeoutMs: 22000,
-          allowGdocsRetry: false,
-          skipTemplateScan: true,
-          skipRemoteTemplateFallback: false,
-        });
-
-        // Selalu simpan hasil DOCX/PDF template asli dari synced walau GAS GDocs sedang gagal/timeout
-        if (synced.docxPath) activeDocxPath = synced.docxPath;
-        if (synced.pdfPath) activePdfPath = synced.pdfPath;
-        if (synced.sha256) activeSha256 = synced.sha256;
-        if (synced.usedCustomTemplate) docxUsedCustomTemplate = true;
-
-        if (synced.gdocsId) {
-          let newDocHasAtasan = true;
-          if (hasAtasanSig) {
-            const exportedNew = await exportGoogleDocBinary(synced.gdocsId, "docx", 8000);
-            if (exportedNew) {
-              newDocHasAtasan = docxContainsAtasanSignatureImage(
-                exportedNew,
-                record.atasan_nama
-              );
-            }
-          }
-
-          activeGdocsId = synced.gdocsId;
-          activeGdocsUrl =
-            synced.gdocsUrl || `https://docs.google.com/document/d/${synced.gdocsId}/edit`;
-
-          const nowIso = new Date().toISOString();
-          await persistMetaUpdate({
-            dokumen_gdocs_id: activeGdocsId,
-            dokumen_gdocs_url: activeGdocsUrl,
-            dokumen_docx_path: activeDocxPath,
-            dokumen_pdf_path: activePdfPath,
-            dokumen_sha256: activeSha256,
-            dokumen_generated_at: nowIso,
-            atasan_resolution_meta: {
-              ...existingMeta,
-              gdocs_has_pengusul_sig: hasPengusulSig,
-              gdocs_pengusul_sig_hash: hasPengusulSig ? pengusulSig?.signature_hash || null : null,
-              gdocs_has_atasan_sig: hasAtasanSig ? newDocHasAtasan : false,
-              gdocs_atasan_sig_hash:
-                hasAtasanSig && newDocHasAtasan ? atasanSig?.signature_hash || null : null,
-              gdocs_synced_at: nowIso,
-              docx_used_custom_template: docxUsedCustomTemplate,
-            },
-          });
-
-          if (hasAtasanSig && !newDocHasAtasan) {
-            // Template GDocs hasil GAS belum memuat TTD atasan -> render ulang DOCX langsung
-            // dari template Menu Template dengan injeksi TTD lengkap di server untuk Office iframe.
-            gdocsMissingAtasanWarning = true;
-            activeGdocsId = null;
-            try {
-              const directDocx = await generateKp4DocxBuffer({
-                record: docRecord,
-                signatures,
-                template,
-                db,
-                extraProfile,
-              });
-              if (directDocx.usedCustomTemplate) {
-                const storagePath = `pengajuan/${record.tahun}/${record.nip}/${record.id}/${filenameBase}.docx`;
-                const { error: upErr } = await db.storage
-                  .from("kp4-dokumen")
-                  .upload(storagePath, directDocx.buffer, {
-                    contentType:
-                      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    upsert: true,
-                  });
-                if (!upErr) {
-                  activeDocxPath = storagePath;
-                  docxUsedCustomTemplate = true;
-                }
-              }
-            } catch {
-              // Non-fatal fallback
-            }
-          }
-        } else {
-          // GAS gagal/timeout: tetap simpan dokumen DOCX template asli yang baru dirender ke DB
-          const nowIso = new Date().toISOString();
-          if (synced.docxPath) {
-            await persistMetaUpdate({
-              dokumen_docx_path: activeDocxPath,
-              dokumen_pdf_path: activePdfPath,
-              dokumen_sha256: activeSha256,
-              dokumen_generated_at: nowIso,
-              atasan_resolution_meta: {
-                ...existingMeta,
-                docx_used_custom_template: docxUsedCustomTemplate,
-              },
-            });
-          }
-          if (hasAtasanSig && prevGdocsId) {
-            // Jangan tampilkan iframe GDocs lama yang belum memuat TTD atasan
-            gdocsMissingAtasanWarning = true;
-            activeGdocsId = null;
-          }
-        }
-      }
+    // Jangan tampilkan salinan Google Docs lama yang tercatat belum memuat TTD pengusul/atasan
+    if (
+      hasAtasanSig &&
+      activeGdocsId &&
+      (atasanSignedAfterDocGen || existingMeta.gdocs_has_atasan_sig === false)
+    ) {
+      gdocsMissingAtasanWarning = true;
+      activeGdocsId = null;
+    } else if (
+      hasPengusulSig &&
+      activeGdocsId &&
+      (pengusulSignedAfterDocGen || existingMeta.gdocs_has_pengusul_sig === false)
+    ) {
+      activeGdocsId = null;
     }
 
     const gdocsPreviewUrl = activeGdocsId
@@ -303,6 +160,18 @@ export async function GET(
       : null;
 
     if (format === "preview") {
+      if (!hasGeneratedDocument) {
+        return kp4Json(
+          {
+            success: false,
+            code: "DOCUMENT_NOT_GENERATED",
+            message:
+              "Dokumen KP4 belum digenerate. Klik Generate / Simpan terlebih dahulu sebelum membuka Preview.",
+          },
+          409
+        );
+      }
+
       const html = renderKp4PreviewHtml({
         record: docRecord,
         signatures,
@@ -310,52 +179,20 @@ export async function GET(
       });
 
       let officePreviewUrl: string | null = null;
-      // Lapis 2 Template Asli: bila GDocs iframe tidak tersedia, gunakan Office Online Viewer
-      // untuk berkas DOCX hasil render template resmi dari Menu Template (baik template .docx maupun .gdocs).
-      if (!gdocsPreviewUrl && template && template.tipe !== "builtin") {
-        // Jika belum punya salinan DOCX dari template asli, render cepat di server (1-2 detik, tanpa GAS)
-        if (!activeDocxPath || !docxUsedCustomTemplate) {
-          try {
-            const directDocx = await generateKp4DocxBuffer({
-              record: docRecord,
-              signatures,
-              template,
-              db,
-              extraProfile,
-            });
-            if (directDocx.usedCustomTemplate) {
-              const storagePath = `pengajuan/${record.tahun}/${record.nip}/${record.id}/${filenameBase}.docx`;
-              const { error: upErr } = await db.storage
-                .from("kp4-dokumen")
-                .upload(storagePath, directDocx.buffer, {
-                  contentType:
-                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                  upsert: true,
-                });
-              if (!upErr) {
-                activeDocxPath = storagePath;
-                docxUsedCustomTemplate = true;
-                await persistMetaUpdate({
-                  dokumen_docx_path: storagePath,
-                  atasan_resolution_meta: {
-                    ...existingMeta,
-                    docx_used_custom_template: true,
-                  },
-                });
-              }
-            }
-          } catch {
-            // Fall through to HTML summary fallback
-          }
-        }
-
-        if (activeDocxPath && (template.tipe === "docx" || docxUsedCustomTemplate)) {
-          const { data: signed } = await db.storage
-            .from("kp4-dokumen")
-            .createSignedUrl(activeDocxPath, 600);
-          if (signed?.signedUrl) {
-            officePreviewUrl = `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(signed.signedUrl)}`;
-          }
+      // Lapis 2 Template Asli (100% read-only): bila GDocs iframe tidak tersedia, langsung
+      // tampilkan berkas DOCX hasil generate yang sudah tersimpan di Storage lewat Office Viewer.
+      if (
+        !gdocsPreviewUrl &&
+        activeDocxPath &&
+        template &&
+        template.tipe !== "builtin" &&
+        (template.tipe === "docx" || docxUsedCustomTemplate || Boolean(record.dokumen_generated_at))
+      ) {
+        const { data: signed } = await db.storage
+          .from("kp4-dokumen")
+          .createSignedUrl(activeDocxPath, 600);
+        if (signed?.signedUrl) {
+          officePreviewUrl = `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(signed.signedUrl)}`;
         }
       }
 
@@ -397,7 +234,7 @@ export async function GET(
     }
 
     if (format === "gdocs") {
-      if (activeGdocsUrl) {
+      if (activeGdocsUrl && !gdocsMissingAtasanWarning) {
         return kp4Json({
           success: true,
           mode: "direct_gdocs",
@@ -432,17 +269,10 @@ export async function GET(
     }
 
     if (format === "pdf") {
-      // Prioritas 1: Ekspor PDF langsung dari Google Docs hasil generate (100% sesuai template yang diunggah)
+      // Prioritas 1: Gunakan berkas PDF hasil generate yang sudah tersimpan di bucket private (instan, tanpa generate ulang)
       let pdfBuffer: Buffer | null = null;
       let pdfSource = "builtin";
-      if (activeGdocsId) {
-        pdfBuffer = await exportGoogleDocBinary(activeGdocsId, "pdf");
-        if (pdfBuffer) pdfSource = "gdocs_template";
-      }
-
-      // Prioritas 2: Gunakan PDF hasil generate template yang tersimpan di bucket private
-      // (kecuali saat terdeteksi GDocs belum memuat TTD atasan)
-      if (!pdfBuffer && !gdocsMissingAtasanWarning && activePdfPath && template?.tipe === "gdocs") {
+      if (!gdocsMissingAtasanWarning && activePdfPath) {
         try {
           const { data: storedPdf, error: dlErr } = await db.storage
             .from("kp4-dokumen")
@@ -455,8 +285,14 @@ export async function GET(
             }
           }
         } catch {
-          // Fall through to builtin PDF fallback
+          // Fall through
         }
+      }
+
+      // Prioritas 2: Ekspor PDF langsung dari Google Docs hasil generate bila belum ada di Storage
+      if (!pdfBuffer && activeGdocsId) {
+        pdfBuffer = await exportGoogleDocBinary(activeGdocsId, "pdf");
+        if (pdfBuffer) pdfSource = "gdocs_template";
       }
 
       // Prioritas 3 (Fallback): Generator PDF bawaan
@@ -493,17 +329,35 @@ export async function GET(
     }
 
     // format === "docx"
-    // Prioritas 1: Ekspor DOCX langsung dari Google Docs hasil generate (100% sesuai template yang diunggah)
+    // Prioritas 1: Gunakan berkas DOCX hasil generate yang sudah tersimpan di Storage (instan, sama persis dengan Preview)
     let docxBuffer: Buffer | null = null;
     let docxSource = "builtin";
     const docxFilename = `${filenameBase}.docx`;
 
-    if (activeGdocsId) {
+    if (activeDocxPath) {
+      try {
+        const { data: storedDocx, error: dlErr } = await db.storage
+          .from("kp4-dokumen")
+          .download(activeDocxPath);
+        if (!dlErr && storedDocx) {
+          const buf = Buffer.from(await storedDocx.arrayBuffer());
+          if (buf.length > 500 && buf[0] === 0x50 && buf[1] === 0x4b) {
+            docxBuffer = buf;
+            docxSource = "stored_docx";
+          }
+        }
+      } catch {
+        // Fall through
+      }
+    }
+
+    // Prioritas 2: Ekspor DOCX langsung dari Google Docs hasil generate bila belum ada di Storage
+    if (!docxBuffer && activeGdocsId) {
       docxBuffer = await exportGoogleDocBinary(activeGdocsId, "docx");
       if (docxBuffer) docxSource = "gdocs_template";
     }
 
-    // Prioritas 2: Render template DOCX / public GDocs export via Docxtemplater, lalu fallback built-in
+    // Prioritas 3: Render fallback hanya bila berkas tersimpan belum ada
     if (!docxBuffer) {
       const docxDoc = await generateKp4DocxBuffer({
         record: docRecord,

@@ -421,7 +421,7 @@
               <!-- Tombol Generate & Preview -->
               <div id="buatSk_actionBar" style="display:none;margin-top:24px;padding-top:16px;border-top:1px solid var(--border);gap:10px;flex-wrap:wrap;">
                 <button class="btn btn-primary" id="buatSk_btnGenerate" onclick="buatSkGenerate(this)" style="font-weight:700;">⚡ Buat SK</button>
-                <button class="btn btn-secondary" id="buatSk_btnPreview" onclick="buatSkPreview(this)" style="font-weight:600;background:var(--surface-alt);color:var(--text-main);border:1px solid var(--border);">👁️ Preview SK</button>
+                <button class="btn btn-secondary btn-preview-locked" id="buatSk_btnPreview" onclick="buatSkPreview(this)" disabled aria-disabled="true" title="Klik Buat SK terlebih dahulu untuk membuka Preview" style="font-weight:600;background:var(--surface-alt);color:var(--text-main);border:1px solid var(--border);">👁️ Preview SK</button>
                 <button class="btn btn-secondary" onclick="buatSkReset()">🔄 Reset Form</button>
               </div>
 

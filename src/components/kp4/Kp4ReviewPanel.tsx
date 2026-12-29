@@ -42,8 +42,14 @@ interface ReviewItem {
   atasan_jabatan: string | null;
   status: string;
   catatan_perbaikan: string | null;
+  dokumen_docx_path?: string | null;
+  dokumen_pdf_path?: string | null;
+  dokumen_gdocs_url?: string | null;
+  dokumen_sha256?: string | null;
+  dokumen_generated_at?: string | null;
   submitted_at: string | null;
   created_at: string;
+  updated_at?: string | null;
   canActAsAtasan: boolean;
 }
 
@@ -530,7 +536,30 @@ export function Kp4ReviewPanel({
                   <button
                     type="button"
                     className="kp4-btn kp4-btn-sm kp4-btn-primary"
-                    onClick={() => setPreviewDocId(selected.id)}
+                    disabled={
+                      !Boolean(
+                        selected.dokumen_generated_at ||
+                          selected.dokumen_docx_path ||
+                          selected.dokumen_gdocs_url ||
+                          selected.dokumen_sha256 ||
+                          selected.status !== "draft"
+                      )
+                    }
+                    title={
+                      selected.dokumen_generated_at ||
+                      selected.dokumen_docx_path ||
+                      selected.dokumen_gdocs_url ||
+                      selected.dokumen_sha256 ||
+                      selected.status !== "draft"
+                        ? "Buka preview dokumen KP4 hasil generate"
+                        : "Dokumen KP4 belum digenerate"
+                    }
+                    onClick={() => {
+                      setPreviewCacheKey(
+                        selected.dokumen_generated_at || selected.updated_at || String(Date.now())
+                      );
+                      setPreviewDocId(selected.id);
+                    }}
                   >
                     <Eye size={13} />
                     <span>Preview Dokumen KP4</span>

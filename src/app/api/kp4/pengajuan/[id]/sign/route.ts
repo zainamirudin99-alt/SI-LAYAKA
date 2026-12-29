@@ -407,13 +407,22 @@ export async function POST(
           new Date(activeChangeReq.final_decided_at).getTime() >
             new Date(existing.dokumen_generated_at).getTime())
     );
+    const atasanChanged = Boolean(
+      signerRes.signer?.nip && existing.atasan_nip !== signerRes.signer.nip
+    );
     const needsRegenerate =
       action !== "submit_atasan" ||
       Boolean(typeof rawSigInput === "string" && rawSigInput.trim()) ||
       !existing.dokumen_sha256 ||
-      (signerRes.signer?.nip && existing.atasan_nip !== signerRes.signer.nip) ||
+      atasanChanged ||
       overrideDecidedAfterDoc ||
       (template?.tipe === "gdocs" && !existing.dokumen_gdocs_id);
+
+    // Reuse dokumen awal (Google Docs in-place via NamedRange & staged DOCX) apabila identitas atasan tidak berubah
+    const canReuseExistingDoc =
+      !atasanChanged &&
+      !overrideDecidedAfterDoc &&
+      Boolean(existing.dokumen_gdocs_id || existing.dokumen_docx_path);
 
     const generated = needsRegenerate
       ? await generateAndStoreKp4Document({
@@ -423,6 +432,10 @@ export async function POST(
           template,
           extraProfile,
           createGdocsCopy: true,
+          reuseExistingDocument: canReuseExistingDoc,
+          existingGdocsId: existing.dokumen_gdocs_id || null,
+          existingDocxPath: existing.dokumen_docx_path || null,
+          preserveSignatureAnchors: true,
           actor: { nip: user.nip, nama: existing.nama_lengkap || user.nama || user.nip },
         })
       : {
@@ -430,9 +443,12 @@ export async function POST(
           pdfPath: existing.dokumen_pdf_path || null,
           sha256: existing.dokumen_sha256 || "",
           filenameBase: existing.dokumen_filename_base || "",
-          usedCustomTemplate: Boolean(existing.dokumen_gdocs_id),
+          usedCustomTemplate: Boolean(
+            existing.dokumen_gdocs_id || existingResolutionMeta.docx_used_custom_template === true
+          ),
           gdocsUrl: existing.dokumen_gdocs_url || null,
           gdocsId: existing.dokumen_gdocs_id || null,
+          reusedInPlace: true,
         };
 
     const isGdocsTemplate = template?.tipe === "gdocs";
@@ -449,6 +465,9 @@ export async function POST(
       gdocs_has_pengusul_sig: Boolean(nextGdocsId && activePengusulDataUrl),
       gdocs_pengusul_sig_hash:
         nextGdocsId && activePengusulDataUrl ? activeSigHash || null : null,
+      docx_used_custom_template: Boolean(
+        generated.usedCustomTemplate || existingResolutionMeta.docx_used_custom_template === true
+      ),
     };
 
     // =========================================================================

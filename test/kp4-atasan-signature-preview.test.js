@@ -185,21 +185,27 @@ describe("KP4 Preview — Keutuhan Tanda Tangan Atasan Langsung", () => {
     );
   });
 
-  it("review/route.ts tidak fallback ke GDocs lama tanpa TTD atasan, dan document/route.ts memverifikasi & auto-sync", () => {
+  it("review/route.ts tidak fallback ke GDocs lama tanpa TTD atasan, dan document/route.ts read-only tanpa generate ulang saat preview", () => {
     const reviewSrc = readRepoFile("src/app/api/kp4/pengajuan/[id]/review/route.ts");
     assert.match(reviewSrc, /gdocs_has_atasan_sig/);
     assert.match(reviewSrc, /gdocs_atasan_sig_hash/);
     assert.match(reviewSrc, /isGdocsTemplate \? null : existing\.dokumen_gdocs_id/);
+    assert.match(reviewSrc, /reuseExistingDocument:\s*true/);
 
     const docRouteSrc = readRepoFile("src/app/api/kp4/pengajuan/[id]/document/route.ts");
-    assert.match(docRouteSrc, /docxContainsAtasanSignatureImage/);
-    assert.match(docRouteSrc, /shouldRegenerateGdocs/);
+    assert.ok(
+      !docRouteSrc.includes("generateAndStoreKp4Document"),
+      "Preview route tidak boleh memicu generateAndStoreKp4Document (harus read-only)"
+    );
+    assert.match(docRouteSrc, /DOCUMENT_NOT_GENERATED/);
     assert.match(docRouteSrc, /gdocsMissingAtasanWarning/);
 
     const docLibSrc = readRepoFile("src/lib/kp4/document.ts");
     assert.match(docLibSrc, /KP4_ATASAN_SIG_PLACEHOLDER_KEYS/);
     assert.match(docLibSrc, /tanda_tangan_atasan/);
     assert.match(docLibSrc, /lightContext/);
+    assert.match(docLibSrc, /tryUpdateGoogleDocsSignaturesInPlace/);
+    assert.match(docLibSrc, /patchKp4StagedDocxWithSignatures/);
 
     const modalSrc = readRepoFile("src/components/kp4/Kp4DocumentPreviewModal.tsx");
     assert.match(modalSrc, /gdocsMissingAtasanWarning/);

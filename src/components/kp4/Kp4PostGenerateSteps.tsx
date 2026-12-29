@@ -66,7 +66,10 @@ export interface Kp4SubmissionRow {
   atasan_resolution_meta?: Record<string, unknown> | null;
   catatan_perbaikan: string | null;
   dokumen_filename_base: string | null;
+  dokumen_docx_path?: string | null;
+  dokumen_pdf_path?: string | null;
   dokumen_gdocs_url?: string | null;
+  dokumen_gdocs_id?: string | null;
   dokumen_sha256?: string | null;
   dokumen_generated_at?: string | null;
   submitted_at: string | null;
@@ -321,6 +324,14 @@ export function Kp4Step3PostGenerate({
 
   const filenameBase = pengajuan.dokumen_filename_base || `KP4-${employeeNip}-${pengajuan.tahun}`;
   const docVersionTs = pengajuan.dokumen_generated_at || pengajuan.updated_at || pengajuan.created_at;
+  const hasGeneratedDoc = Boolean(
+    pengajuan.dokumen_generated_at ||
+      pengajuan.dokumen_docx_path ||
+      pengajuan.dokumen_pdf_path ||
+      pengajuan.dokumen_gdocs_url ||
+      pengajuan.dokumen_gdocs_id ||
+      pengajuan.dokumen_sha256
+  );
 
   const handleDirectDownload = async (format: "pdf" | "docx") => {
     setDownloading(format);
@@ -454,6 +465,12 @@ export function Kp4Step3PostGenerate({
             <button
               type="button"
               className="kp4-btn kp4-btn-primary"
+              disabled={!hasGeneratedDoc || submitting}
+              title={
+                hasGeneratedDoc
+                  ? "Buka preview dokumen KP4 hasil generate"
+                  : "Klik Generate / Simpan KP4 terlebih dahulu untuk membuka Preview"
+              }
               onClick={() => onOpenPreview(pengajuan.id)}
             >
               <Eye size={15} />
@@ -462,7 +479,7 @@ export function Kp4Step3PostGenerate({
             <button
               type="button"
               className="kp4-btn kp4-btn-sm"
-              disabled={downloading !== null}
+              disabled={!hasGeneratedDoc || downloading !== null}
               onClick={() => void handleDirectDownload("pdf")}
             >
               {downloading === "pdf" ? (
@@ -475,7 +492,7 @@ export function Kp4Step3PostGenerate({
             <button
               type="button"
               className="kp4-btn kp4-btn-sm"
-              disabled={downloading !== null}
+              disabled={!hasGeneratedDoc || downloading !== null}
               onClick={() => void handleDirectDownload("docx")}
             >
               {downloading === "docx" ? (
@@ -488,7 +505,7 @@ export function Kp4Step3PostGenerate({
             <button
               type="button"
               className="kp4-btn kp4-btn-sm"
-              disabled={downloading !== null}
+              disabled={!hasGeneratedDoc || downloading !== null}
               onClick={() => void handleOpenGdocs()}
             >
               {downloading === "gdocs" ? (
@@ -1096,6 +1113,14 @@ export function Kp4Step4StatusSummary({
     pengajuan.status === "menunggu_ttd_atasan" || pengajuan.status === "menunggu_review_atasan";
   const isDigitalFinal =
     !isHardfileCompleted && (pengajuan.status === "disetujui" || pengajuan.status === "selesai");
+  const hasGeneratedDoc = Boolean(
+    pengajuan.dokumen_generated_at ||
+      pengajuan.dokumen_docx_path ||
+      pengajuan.dokumen_pdf_path ||
+      pengajuan.dokumen_gdocs_url ||
+      pengajuan.dokumen_gdocs_id ||
+      pengajuan.dokumen_sha256
+  );
 
   const stages = isHardfileCompleted
     ? [
@@ -1231,6 +1256,12 @@ export function Kp4Step4StatusSummary({
           <button
             type="button"
             className="kp4-btn kp4-btn-primary"
+            disabled={!hasGeneratedDoc}
+            title={
+              hasGeneratedDoc
+                ? "Buka preview dan unduh dokumen KP4 hasil generate"
+                : "Dokumen KP4 belum digenerate"
+            }
             onClick={() => onOpenPreview(pengajuan.id)}
           >
             <Eye size={15} />

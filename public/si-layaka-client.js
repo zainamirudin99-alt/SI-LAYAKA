@@ -3879,16 +3879,16 @@ function bindKenaikanPangkatForms() {
   _isKenaikanPangkatFormsBound = true;
 
   const optA_addBtn = document.getElementById('optA_addEntryBtn');
-  if (optA_addBtn) optA_addBtn.onclick = () => addOptAEntry();
+  if (optA_addBtn) optA_addBtn.onclick = () => { addOptAEntry(); resetGeneratedPreview_('optA', 'optA_previewBtn'); };
 
   const optA_copyBtn = document.getElementById('optA_copyEntryBtn');
-  if (optA_copyBtn) optA_copyBtn.onclick = () => copyOptAEntry();
+  if (optA_copyBtn) optA_copyBtn.onclick = () => { copyOptAEntry(); resetGeneratedPreview_('optA', 'optA_previewBtn'); };
 
   const optB_addBtn = document.getElementById('optB_addEntryBtn');
-  if (optB_addBtn) optB_addBtn.onclick = () => addOptBEntry();
+  if (optB_addBtn) optB_addBtn.onclick = () => { addOptBEntry(); resetGeneratedPreview_('optB', 'optB_previewBtn'); };
 
   const optB_copyBtn = document.getElementById('optB_copyEntryBtn');
-  if (optB_copyBtn) optB_copyBtn.onclick = () => copyOptBEntry();
+  if (optB_copyBtn) optB_copyBtn.onclick = () => { copyOptBEntry(); resetGeneratedPreview_('optB', 'optB_previewBtn'); };
 
   const optA_container = document.getElementById('optA_entriesContainer');
   if (optA_container) optA_container.innerHTML = '';
@@ -3909,6 +3909,11 @@ function bindKenaikanPangkatForms() {
 
   const optB_genBtn = document.getElementById('optB_generateBtn');
   if (optB_genBtn) optB_genBtn.onclick = () => handlePreviewGenerate('B', 'generate');
+
+  resetGeneratedPreview_('optA', 'optA_previewBtn');
+  resetGeneratedPreview_('optB', 'optB_previewBtn');
+  bindPreviewInvalidationOnContainer_('tab-optA', () => resetGeneratedPreview_('optA', 'optA_previewBtn'));
+  bindPreviewInvalidationOnContainer_('tab-optB', () => resetGeneratedPreview_('optB', 'optB_previewBtn'));
 }
 
 /**
@@ -4621,11 +4626,95 @@ function downloadDocxFromBase64(base64Data, fileName) {
   URL.revokeObjectURL(url);
 }
 
-function openDocxPreviewModal(base64Data, fileName) {
+/* ---------- CACHE & GATE PREVIEW HASIL GENERATE (ZERO DOUBLE-GENERATE) ---------- */
+window._GENERATED_PREVIEW_CACHE = window._GENERATED_PREVIEW_CACHE || {};
+
+function resolvePreviewGateButton_(btnOrId) {
+  if (!btnOrId) return null;
+  return typeof btnOrId === 'string' ? document.getElementById(btnOrId) : btnOrId;
+}
+
+function setGeneratedPreviewReady_(scopeKey, btnOrId, res, opts) {
+  if (!scopeKey || !res) return;
+  window._GENERATED_PREVIEW_CACHE = window._GENERATED_PREVIEW_CACHE || {};
+  window._GENERATED_PREVIEW_CACHE[scopeKey] = {
+    res: res,
+    generatedAt: Date.now()
+  };
+  const btn = resolvePreviewGateButton_(btnOrId);
+  if (btn) {
+    btn.disabled = false;
+    btn.removeAttribute('aria-disabled');
+    btn.classList.remove('btn-preview-locked');
+    btn.title = (opts && opts.readyTitle) || 'Buka preview dokumen hasil generate';
+  }
+}
+
+function resetGeneratedPreview_(scopeKey, btnOrId, opts) {
+  if (scopeKey && window._GENERATED_PREVIEW_CACHE) {
+    delete window._GENERATED_PREVIEW_CACHE[scopeKey];
+  }
+  const btn = resolvePreviewGateButton_(btnOrId);
+  if (btn) {
+    btn.disabled = true;
+    btn.setAttribute('aria-disabled', 'true');
+    btn.classList.add('btn-preview-locked');
+    btn.title = (opts && opts.lockedTitle) || 'Klik Generate terlebih dahulu untuk membuka Preview';
+  }
+}
+
+function bindPreviewInvalidationOnContainer_(containerOrId, onInvalidate) {
+  const el = typeof containerOrId === 'string' ? document.getElementById(containerOrId) : containerOrId;
+  if (!el || typeof onInvalidate !== 'function') return;
+  if (el.dataset && el.dataset.previewGateBound === '1') return;
+  if (el.dataset) el.dataset.previewGateBound = '1';
+  const handler = (ev) => {
+    const target = ev && ev.target;
+    if (target && target.closest && target.closest('button')) return;
+    onInvalidate(ev);
+  };
+  el.addEventListener('input', handler);
+  el.addEventListener('change', handler);
+}
+
+function openGeneratedPreviewFromCache_(scopeKey, opts) {
+  opts = opts || {};
+  const entry = window._GENERATED_PREVIEW_CACHE && window._GENERATED_PREVIEW_CACHE[scopeKey];
+  const res = entry && entry.res;
+  if (!res) {
+    showToast('info', opts.emptyMessage || 'Silakan klik Generate terlebih dahulu sebelum membuka Preview.');
+    return false;
+  }
+  const isDocx = Boolean((res.isDocx || res.outputType === 'docx') && res.base64);
+  if (isDocx) {
+    openDocxPreviewModal(res.base64, res.fileName || opts.defaultFileName || 'Dokumen.docx', { isGenerated: true });
+    return true;
+  }
+  if (res.base64 && res.outputType !== 'docx') {
+    const blobUrl = convertBase64ToBlobUrl_(res.base64, res.mimeType || 'application/pdf');
+    openPreviewModal(blobUrl, { title: opts.title || 'Preview Dokumen' });
+    return true;
+  }
+  if (res.success && (res.previewUrl || res.pdfUrl)) {
+    openPreviewModal(res.previewUrl || res.pdfUrl, { title: opts.title || 'Preview Dokumen' });
+    return true;
+  }
+  const viewUrl = res.gdocsUrl || res.docUrl || res.docViewUrl || res.viewUrl ||
+    (res.fileId ? `https://docs.google.com/document/d/${res.fileId}/preview` : '');
+  if (viewUrl) {
+    openPreviewModal(viewUrl, { title: opts.title || 'Preview Dokumen' });
+    return true;
+  }
+  showToast('error', 'Berkas hasil generate tidak memiliki tautan preview.');
+  return false;
+}
+
+function openDocxPreviewModal(base64Data, fileName, options) {
+  const isGenerated = Boolean(options && options.isGenerated);
   document.getElementById('modalTitle').textContent = 'Preview Dokumen (' + fileName + ')';
   document.getElementById('modalBody').innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-      <span style="font-size:13px; color:var(--text-muted);">Hasil preview dokumen sementara (belum disimpan)</span>
+      <span style="font-size:13px; color:var(--text-muted);">${isGenerated ? 'Pratinjau dokumen hasil generate (siap diunduh)' : 'Hasil preview dokumen sementara (belum disimpan)'}</span>
       <button class="btn btn-secondary" id="docxPreviewDownloadBtn" style="font-size:12px; padding:6px 14px; display:inline-flex; align-items:center; gap:6px; font-weight:600;">📥 Unduh File (.docx)</button>
     </div>
     <div id="docxPreviewContainer" style="width:100%; height:550px; overflow:auto; padding:20px; background:#f8fafc; color:#334155; border:1px solid var(--border,#cbd5e1); border-radius:8px; box-shadow:inset 0 0 6px rgba(0,0,0,0.06);"></div>
@@ -4721,27 +4810,39 @@ async function runPreviewVercel(payload, btn) {
 }
 
 async function runGenerateVercel(payload, btn) {
+  const isOptA = Boolean(btn?.id?.includes('optA'));
+  const scopeKey = isOptA ? 'optA' : 'optB';
+  const otherBtn = document.getElementById(isOptA ? 'optA_previewBtn' : 'optB_previewBtn');
   showToast('info', 'Memproses dokumen, mohon tunggu...');
   try {
     const res = await rpc('generateDocumentVercel', [SESSION.token, payload]);
     if (btn) setBtnLoading(btn, false, 'Generate');
-    const otherBtn = document.getElementById(btn?.id?.includes('optA') ? 'optA_previewBtn' : 'optB_previewBtn');
-    if (otherBtn) otherBtn.disabled = false;
     if (res && res.success) {
+      setGeneratedPreviewReady_(scopeKey, otherBtn, res);
       showToast('success', `${res.fileName || 'Dokumen'} berhasil dibuat.`);
       openDownloadModalVercel(res);
     } else {
+      if (otherBtn) otherBtn.disabled = !(window._GENERATED_PREVIEW_CACHE && window._GENERATED_PREVIEW_CACHE[scopeKey]);
       showToast('error', (res && res.message) || 'Gagal memproses dokumen.');
     }
   } catch (err) {
     if (btn) setBtnLoading(btn, false, 'Generate');
-    const otherBtn = document.getElementById(btn?.id?.includes('optA') ? 'optA_previewBtn' : 'optB_previewBtn');
-    if (otherBtn) otherBtn.disabled = false;
+    if (otherBtn) otherBtn.disabled = !(window._GENERATED_PREVIEW_CACHE && window._GENERATED_PREVIEW_CACHE[scopeKey]);
     showToast('error', 'Gagal generate: ' + (err.message || err));
   }
 }
 
 function handlePreviewGenerate(opt, mode) {
+  if (mode === 'preview') {
+    const scopeKey = opt === 'A' ? 'optA' : 'optB';
+    openGeneratedPreviewFromCache_(scopeKey, {
+      title: opt === 'A' ? 'Preview AK Konversi Tahunan' : 'Preview AK Konversi Kumulatif',
+      defaultFileName: opt === 'A' ? 'AK_Konversi_Tahunan.docx' : 'AK_Konversi_Kumulatif.docx',
+      emptyMessage: 'Silakan klik Generate terlebih dahulu sebelum membuka Preview.'
+    });
+    return;
+  }
+
   const container = document.getElementById(opt === 'A' ? 'optA_entriesContainer' : 'optB_entriesContainer');
   const cards = Array.from(container.querySelectorAll('.kp-entry-card'));
   if (!cards.length) { showToast('error', 'Tambahkan minimal 1 data (klik "+ Tambah Data") terlebih dahulu.'); return; }
@@ -4845,22 +4946,24 @@ function convertBase64ToBlobUrl_(base64, mimeType) {
 }
 
 async function runGenerate(payload, btn) {
+  const isOptA = Boolean(btn?.id?.includes('optA'));
+  const scopeKey = isOptA ? 'optA' : 'optB';
+  const otherBtn = document.getElementById(isOptA ? 'optA_previewBtn' : 'optB_previewBtn');
   showToast('info', 'Memproses dokumen, mohon tunggu...');
   try {
     const res = await rpc('generateDocument', [SESSION.token, payload]);
     if (btn) setBtnLoading(btn, false, 'Generate');
-    const otherBtn = document.getElementById(btn?.id?.includes('optA') ? 'optA_previewBtn' : 'optB_previewBtn');
-    if (otherBtn) otherBtn.disabled = false;
     if (res && res.success) {
+      setGeneratedPreviewReady_(scopeKey, otherBtn, res);
       showToast('success', `${res.fileName || 'Dokumen'} berhasil dibuat.`);
       openDownloadModal(res);
     } else {
+      if (otherBtn) otherBtn.disabled = !(window._GENERATED_PREVIEW_CACHE && window._GENERATED_PREVIEW_CACHE[scopeKey]);
       showToast('error', res?.message || 'Gagal generate.');
     }
   } catch (err) {
     if (btn) setBtnLoading(btn, false, 'Generate');
-    const otherBtn = document.getElementById(btn?.id?.includes('optA') ? 'optA_previewBtn' : 'optB_previewBtn');
-    if (otherBtn) otherBtn.disabled = false;
+    if (otherBtn) otherBtn.disabled = !(window._GENERATED_PREVIEW_CACHE && window._GENERATED_PREVIEW_CACHE[scopeKey]);
     showToast('error', 'Gagal generate: ' + (err.message || err));
   }
 }
@@ -6050,6 +6153,8 @@ function onSelectPensiunEmployee(nip, nama) {
     bukaModalAjukanUsulanPensiun(nip, nama);
     return;
   }
+  resetGeneratedPreview_('pensiun_dpcp', 'pensiun_previewDpcpBtn', { lockedTitle: 'Klik Generate DPCP terlebih dahulu untuk membuka Preview' });
+  resetGeneratedPreview_('pensiun_super', 'pensiun_previewSuperBtn', { lockedTitle: 'Klik Generate SUPER terlebih dahulu untuk membuka Preview' });
   pensiunGoToFormState();
   document.getElementById('subjectPensiun_input').value = `${nama} (${nip})`;
   document.getElementById('subjectPensiun_nip').value = nip;
@@ -6432,74 +6537,11 @@ function openPensiunResultModal(res, label) {
 }
 
 function pensiunRunPreviewDpcp() {
-  const fd = pensiunBuildFormData();
-  if (!fd.nip) { showToast('error', 'Pilih pegawai terlebih dahulu.'); return; }
-
-  const selectEl = document.getElementById('pensiun_dpcpTemplateSelect');
-  if (!selectEl || !selectEl.value) {
-    showToast('error', 'Pilih template DPCP terlebih dahulu.');
-    return;
-  }
-  const selectedOption = selectEl.options[selectEl.selectedIndex];
-  const tipe = selectedOption?.dataset?.tipe || (document.querySelector('input[name="pensiun_dpcpTemplateSelectType"]:checked')?.value || 'gdocs');
-  const templateId = selectEl.value;
-
-  const btn = document.getElementById('pensiun_previewDpcpBtn');
-  setBtnLoading(btn, true, 'Membuat preview DPCP...');
-
-  const payload = {
-    templateId,
-    templateFileId: templateId,
-    layanan: 'Pensiun',
-    subLayanan: 'DPCP',
-    formData: fd,
-    entries: [{ formData: fd, targetNip: fd.nip }]
-  };
-
-  if (tipe === 'docx') {
-    showToast('info', 'Membuat preview DPCP (.docx)...');
-    google.script.run
-      .withSuccessHandler(res => {
-        setBtnLoading(btn, false, 'Preview DPCP');
-        if (res && res.success) {
-          if (res.outputType === 'pdf') {
-            openPreviewModal(res.pdfUrl);
-          } else {
-            openDocxPreviewModal(res.base64, res.fileName || 'Preview_DPCP.docx');
-          }
-        } else {
-          showToast('error', (res && res.message) || 'Gagal preview DPCP.');
-        }
-      })
-      .withFailureHandler(err => {
-        setBtnLoading(btn, false, 'Preview DPCP');
-        showToast('error', 'Gagal preview DPCP: ' + (err.message || err));
-      })
-      .previewDocumentVercel(SESSION.token, payload);
-  } else {
-    showToast('info', 'Membuat preview DPCP (Google Docs)...');
-    google.script.run
-      .withSuccessHandler(res => {
-        setBtnLoading(btn, false, 'Preview DPCP');
-        if (res && res.success) {
-          if (res.base64) {
-            const blobUrl = convertBase64ToBlobUrl_(res.base64, 'application/pdf');
-            openPreviewModal(blobUrl);
-          } else if (res.previewUrl) {
-            openPreviewModal(res.previewUrl);
-          } else {
-            showToast('error', 'URL preview DPCP tidak ditemukan.');
-          }
-        } else {
-          showToast('error', (res && res.message) || 'Gagal preview DPCP.');
-        }
-      })
-      .withFailureHandler(err => {
-        setBtnLoading(btn, false, 'Preview DPCP');
-        showToast('error', 'Gagal preview DPCP: ' + (err.message || err));
-      })
-      .previewDocument(SESSION.token, payload);
-  }
+  openGeneratedPreviewFromCache_('pensiun_dpcp', {
+    title: 'Preview Dokumen DPCP',
+    defaultFileName: 'DPCP.docx',
+    emptyMessage: 'Silakan klik Generate DPCP terlebih dahulu sebelum membuka Preview.'
+  });
 }
 
 function pensiunRunGenerateDpcp() {
@@ -6536,6 +6578,7 @@ function pensiunRunGenerateDpcp() {
       .withSuccessHandler(res => {
         setBtnLoading(btn, false, 'Generate DPCP');
         if (res && res.success) {
+          setGeneratedPreviewReady_('pensiun_dpcp', 'pensiun_previewDpcpBtn', res);
           showToast('success', res.message || 'Dokumen DPCP berhasil dibuat.');
           openPensiunResultModal(res, 'DPCP');
         } else {
@@ -6552,6 +6595,7 @@ function pensiunRunGenerateDpcp() {
       .withSuccessHandler(res => {
         setBtnLoading(btn, false, 'Generate DPCP');
         if (res && res.success) {
+          setGeneratedPreviewReady_('pensiun_dpcp', 'pensiun_previewDpcpBtn', res);
           showToast('success', res.message || 'Dokumen DPCP berhasil dibuat.');
           openPensiunResultModal(res, 'DPCP');
         } else {
@@ -6567,74 +6611,11 @@ function pensiunRunGenerateDpcp() {
 }
 
 function pensiunRunPreviewSuper() {
-  const fd = pensiunBuildFormData();
-  if (!fd.nip) { showToast('error', 'Pilih pegawai terlebih dahulu.'); return; }
-
-  const selectEl = document.getElementById('pensiun_superTemplateSelect');
-  if (!selectEl || !selectEl.value) {
-    showToast('error', 'Pilih template SUPER terlebih dahulu.');
-    return;
-  }
-  const selectedOption = selectEl.options[selectEl.selectedIndex];
-  const tipe = selectedOption?.dataset?.tipe || (document.querySelector('input[name="pensiun_superTemplateSelectType"]:checked')?.value || 'gdocs');
-  const templateId = selectEl.value;
-
-  const btn = document.getElementById('pensiun_previewSuperBtn');
-  setBtnLoading(btn, true, 'Membuat preview SUPER...');
-
-  const payload = {
-    templateId,
-    templateFileId: templateId,
-    layanan: 'Pensiun',
-    subLayanan: 'SUPER',
-    formData: fd,
-    entries: [{ formData: fd, targetNip: fd.nip }]
-  };
-
-  if (tipe === 'docx') {
-    showToast('info', 'Membuat preview SUPER (.docx)...');
-    google.script.run
-      .withSuccessHandler(res => {
-        setBtnLoading(btn, false, 'Preview SUPER');
-        if (res && res.success) {
-          if (res.outputType === 'pdf') {
-            openPreviewModal(res.pdfUrl);
-          } else {
-            openDocxPreviewModal(res.base64, res.fileName || 'Preview_SUPER.docx');
-          }
-        } else {
-          showToast('error', (res && res.message) || 'Gagal preview SUPER.');
-        }
-      })
-      .withFailureHandler(err => {
-        setBtnLoading(btn, false, 'Preview SUPER');
-        showToast('error', 'Gagal preview SUPER: ' + (err.message || err));
-      })
-      .previewDocumentVercel(SESSION.token, payload);
-  } else {
-    showToast('info', 'Membuat preview SUPER (Google Docs)...');
-    google.script.run
-      .withSuccessHandler(res => {
-        setBtnLoading(btn, false, 'Preview SUPER');
-        if (res && res.success) {
-          if (res.base64) {
-            const blobUrl = convertBase64ToBlobUrl_(res.base64, 'application/pdf');
-            openPreviewModal(blobUrl);
-          } else if (res.previewUrl) {
-            openPreviewModal(res.previewUrl);
-          } else {
-            showToast('error', 'URL preview SUPER tidak ditemukan.');
-          }
-        } else {
-          showToast('error', (res && res.message) || 'Gagal preview SUPER.');
-        }
-      })
-      .withFailureHandler(err => {
-        setBtnLoading(btn, false, 'Preview SUPER');
-        showToast('error', 'Gagal preview SUPER: ' + (err.message || err));
-      })
-      .previewDocument(SESSION.token, payload);
-  }
+  openGeneratedPreviewFromCache_('pensiun_super', {
+    title: 'Preview Dokumen SUPER',
+    defaultFileName: 'SUPER.docx',
+    emptyMessage: 'Silakan klik Generate SUPER terlebih dahulu sebelum membuka Preview.'
+  });
 }
 
 function pensiunRunGenerateSuper() {
@@ -6670,6 +6651,7 @@ function pensiunRunGenerateSuper() {
       .withSuccessHandler(res => {
         setBtnLoading(btn, false, 'Generate SUPER');
         if (res && res.success) {
+          setGeneratedPreviewReady_('pensiun_super', 'pensiun_previewSuperBtn', res);
           showToast('success', res.message || 'Dokumen SUPER berhasil dibuat.');
           openPensiunResultModal(res, 'SUPER');
         } else {
@@ -6686,6 +6668,7 @@ function pensiunRunGenerateSuper() {
       .withSuccessHandler(res => {
         setBtnLoading(btn, false, 'Generate SUPER');
         if (res && res.success) {
+          setGeneratedPreviewReady_('pensiun_super', 'pensiun_previewSuperBtn', res);
           showToast('success', res.message || 'Dokumen SUPER berhasil dibuat.');
           openPensiunResultModal(res, 'SUPER');
         } else {
@@ -6761,6 +6744,24 @@ function bindPensiunForm() {
   document.getElementById('pensiun_generateDpcpBtn').addEventListener('click', pensiunRunGenerateDpcp);
   document.getElementById('pensiun_previewSuperBtn').addEventListener('click', pensiunRunPreviewSuper);
   document.getElementById('pensiun_generateSuperBtn').addEventListener('click', pensiunRunGenerateSuper);
+
+  resetGeneratedPreview_('pensiun_dpcp', 'pensiun_previewDpcpBtn', { lockedTitle: 'Klik Generate DPCP terlebih dahulu untuk membuka Preview' });
+  resetGeneratedPreview_('pensiun_super', 'pensiun_previewSuperBtn', { lockedTitle: 'Klik Generate SUPER terlebih dahulu untuk membuka Preview' });
+  bindPreviewInvalidationOnContainer_('pensiunFormState', (ev) => {
+    const t = ev && ev.target;
+    const tid = (t && t.id) || '';
+    const tname = (t && t.name) || '';
+    if (tid === 'pensiun_dpcpTemplateSelect' || tname === 'pensiun_dpcpTemplateSelectType') {
+      resetGeneratedPreview_('pensiun_dpcp', 'pensiun_previewDpcpBtn', { lockedTitle: 'Klik Generate DPCP terlebih dahulu untuk membuka Preview' });
+      return;
+    }
+    if (tid === 'pensiun_superTemplateSelect' || tname === 'pensiun_superTemplateSelectType' || tid === 'pensiun_nomorSuperHukdis' || tid === 'pensiun_nomorSuperPidana') {
+      resetGeneratedPreview_('pensiun_super', 'pensiun_previewSuperBtn', { lockedTitle: 'Klik Generate SUPER terlebih dahulu untuk membuka Preview' });
+      return;
+    }
+    resetGeneratedPreview_('pensiun_dpcp', 'pensiun_previewDpcpBtn', { lockedTitle: 'Klik Generate DPCP terlebih dahulu untuk membuka Preview' });
+    resetGeneratedPreview_('pensiun_super', 'pensiun_previewSuperBtn', { lockedTitle: 'Klik Generate SUPER terlebih dahulu untuk membuka Preview' });
+  });
 }
 
 /* ---------- USULAN MASUK (peran admin/super_admin) ---------- */
@@ -9842,6 +9843,10 @@ function bindSkPensiunNonAsnForm() {
   if (previewBtn) {
     previewBtn.onclick = submitPreviewSkPensiunNonAsn;
   }
+  resetGeneratedPreview_('skPensiunNonAsn', 'skNonAsn_previewBtn', { lockedTitle: 'Klik Generate & Terbitkan SK terlebih dahulu untuk membuka Preview' });
+  bindPreviewInvalidationOnContainer_('tab-skPensiunNonAsn', () => {
+    resetGeneratedPreview_('skPensiunNonAsn', 'skNonAsn_previewBtn', { lockedTitle: 'Klik Generate & Terbitkan SK terlebih dahulu untuk membuka Preview' });
+  });
 
   // Setup Real-time Autocomplete Manual Search via RPC searchEmployees
   const manualInput = document.getElementById('skNonAsn_manualInput');
@@ -10262,6 +10267,10 @@ function bindSkKpNonAsnForm() {
   if (previewBtn) {
     previewBtn.onclick = submitPreviewSkKpNonAsn;
   }
+  resetGeneratedPreview_('skKp', 'skKp_previewBtn', { lockedTitle: 'Klik Generate & Terbitkan SK terlebih dahulu untuk membuka Preview' });
+  bindPreviewInvalidationOnContainer_('tab-siapSk', () => {
+    resetGeneratedPreview_('skKp', 'skKp_previewBtn', { lockedTitle: 'Klik Generate & Terbitkan SK terlebih dahulu untuk membuka Preview' });
+  });
 
   // Setup Real-time Autocomplete Manual Search via RPC searchEmployees
   const manualInput = document.getElementById('skKp_manualInput');
@@ -10676,6 +10685,7 @@ function submitGenerateSkKpNonAsn() {
 
       loadSkKpSiapList();
       onSkKpFormChange();
+      setGeneratedPreviewReady_('skKp', 'skKp_previewBtn', res, { readyTitle: 'Buka preview SK Kenaikan Pangkat hasil generate' });
     })
     .withFailureHandler(err => {
       setBtnLoading(btn, false, '🚀 Generate & Terbitkan SK Kenaikan Pangkat');
@@ -10741,6 +10751,7 @@ function submitGenerateSkPensiunNonAsn() {
     .withSuccessHandler(res => {
       setBtnLoading(btn, false, '🚀 Generate & Terbitkan SK Pensiun');
       if (res.success) {
+        setGeneratedPreviewReady_('skPensiunNonAsn', 'skNonAsn_previewBtn', res, { readyTitle: 'Buka preview SK Pensiun hasil generate' });
         showToast('success', res.message || 'SK Pensiun Non-ASN berhasil diterbitkan.');
         openSkPensiunResultModal(res);
         loadSkNonAsnUsulanList();
@@ -10809,154 +10820,19 @@ function openSkPensiunResultModal(res) {
 }
 
 function submitPreviewSkKpNonAsn() {
-  const searchMode = document.querySelector('input[name="skKp_modeSearch"]:checked')?.value || 'usulan';
-  let targetNip = '';
-  let usulanId = '';
-
-  if (searchMode === 'usulan') {
-    usulanId = document.getElementById('skKp_usulanSelect')?.value || '';
-    const usulan = skKpUsulanListCache.find(u => String(u.id) === String(usulanId));
-    if (!usulan) {
-      showToast('error', 'Pilih pegawai dari daftar usulan terlebih dahulu.');
-      return;
-    }
-    targetNip = usulan.nip;
-  } else {
-    targetNip = document.getElementById('skKp_manualNip')?.value || '';
-    if (!targetNip) {
-      showToast('error', 'Cari dan pilih pegawai Non-ASN terlebih dahulu.');
-      return;
-    }
-  }
-
-  const subLayanan = document.getElementById('skKp_subLayanan')?.value || '';
-  if (!subLayanan) {
-    showToast('error', 'Sub-menu SK Kenaikan Pangkat wajib diisi.');
-    return;
-  }
-
-  const templateId = document.getElementById('skKp_templateSelect')?.value || '';
-  if (!templateId) {
-    showToast('error', 'Template SK Kenaikan Pangkat wajib dipilih.');
-    return;
-  }
-
-  const formData = {};
-  document.querySelectorAll('#skKp_dynamicFields [data-sk-field]').forEach(input => {
-    const key = input.getAttribute('data-sk-field');
-    formData[key] = input.value.trim();
+  openGeneratedPreviewFromCache_('skKp', {
+    title: 'Preview SK Kenaikan Pangkat',
+    defaultFileName: 'SK_Kenaikan_Pangkat.docx',
+    emptyMessage: 'Silakan klik Generate & Terbitkan SK Kenaikan Pangkat terlebih dahulu sebelum membuka Preview.'
   });
-
-  const btn = document.getElementById('skKp_previewBtn');
-  setBtnLoading(btn, true, 'Membuat Preview...');
-
-  const payload = {
-    usulanId,
-    targetNip,
-    subLayanan,
-    templateId,
-    formData
-  };
-
-  google.script.run
-    .withSuccessHandler(res => {
-      setBtnLoading(btn, false, '👁️ Preview SK Kenaikan Pangkat');
-      if (!res.success) {
-        showToast('error', res.message || 'Gagal membuat preview SK Kenaikan Pangkat.');
-        return;
-      }
-
-      showToast('success', 'Preview SK Kenaikan Pangkat berhasil dibuat.');
-
-      if (res.outputType === 'docx' && res.base64) {
-        openDocxPreviewModal(res.base64, res.fileName || 'Preview_SK_KP.docx');
-      } else if (res.previewUrl) {
-        openPreviewModal(res.previewUrl);
-      }
-    })
-    .withFailureHandler(err => {
-      setBtnLoading(btn, false, '👁️ Preview SK Kenaikan Pangkat');
-      showToast('error', 'Gagal membuat preview SK Kenaikan Pangkat: ' + (err.message || err));
-    })
-    .previewSkKpNonAsn(SESSION.token, payload);
 }
 
 function submitPreviewSkPensiunNonAsn() {
-  const searchMode = document.querySelector('input[name="skNonAsn_modeSearch"]:checked')?.value || 'usulan';
-  let targetNip = '';
-  let usulanId = '';
-
-  if (searchMode === 'usulan') {
-    usulanId = document.getElementById('skNonAsn_usulanSelect')?.value || '';
-    const usulan = skNonAsnUsulanListCache.find(u => String(u.id) === String(usulanId));
-    if (!usulan) {
-      showToast('error', 'Pilih pegawai dari daftar usulan terlebih dahulu.');
-      return;
-    }
-    targetNip = usulan.nip;
-  } else {
-    targetNip = document.getElementById('skNonAsn_manualNip')?.value || '';
-    if (!targetNip) {
-      showToast('error', 'Cari dan pilih pegawai Non-ASN terlebih dahulu.');
-      return;
-    }
-  }
-
-  const jenisPensiun = document.getElementById('skNonAsn_jenisPensiun')?.value || '';
-  if (!jenisPensiun) {
-    showToast('error', 'Pilihan Jenis Pensiun wajib diisi.');
-    return;
-  }
-
-  const templateId = document.getElementById('skNonAsn_templateSelect')?.value || '';
-  if (!templateId) {
-    showToast('error', 'Template SK Pensiun wajib dipilih.');
-    return;
-  }
-
-  const formData = {};
-  document.querySelectorAll('#skNonAsn_dynamicFields [data-sk-field]').forEach(input => {
-    const key = input.getAttribute('data-sk-field');
-    formData[key] = input.value.trim();
+  openGeneratedPreviewFromCache_('skPensiunNonAsn', {
+    title: 'Preview SK Pensiun',
+    defaultFileName: 'SK_Pensiun_Non_ASN.docx',
+    emptyMessage: 'Silakan klik Generate & Terbitkan SK Pensiun terlebih dahulu sebelum membuka Preview.'
   });
-
-  const btn = document.getElementById('skNonAsn_previewBtn');
-  setBtnLoading(btn, true, 'Membuat Preview...');
-
-  const payload = {
-    usulanId,
-    targetNip,
-    jenisPensiun,
-    templateId,
-    formData
-  };
-
-  google.script.run
-    .withSuccessHandler(res => {
-      setBtnLoading(btn, false, '👁️ Preview SK Pensiun');
-      if (!res.success) {
-        showToast('error', res.message || 'Gagal membuat preview SK Pensiun.');
-        return;
-      }
-
-      showToast('success', 'Preview SK Pensiun berhasil dibuat.');
-
-      if (res.outputType === 'docx' && res.base64) {
-        openDocxPreviewModal(res.base64, res.fileName || 'Preview_SK_Pensiun.docx');
-      } else if (res.base64 && res.outputType !== 'docx') {
-        const blobUrl = convertBase64ToBlobUrl_(res.base64, 'application/pdf');
-        openPreviewModal(blobUrl);
-      } else if (res.previewUrl) {
-        openPreviewModal(res.previewUrl);
-      } else {
-        showToast('error', 'URL preview SK Pensiun tidak ditemukan.');
-      }
-    })
-    .withFailureHandler(err => {
-      setBtnLoading(btn, false, '👁️ Preview SK Pensiun');
-      showToast('error', 'Gagal membuat preview SK Pensiun: ' + (err.message || err));
-    })
-    .previewSkPensiunNonAsn(SESSION.token, payload);
 }
 
 /* =====================================================================
@@ -11084,6 +10960,11 @@ function bindKontrakForm() {
 
   document.getElementById('kontrak_previewBtn').addEventListener('click', () => runKontrakPreviewGenerate('preview'));
   document.getElementById('kontrak_generateBtn').addEventListener('click', () => runKontrakPreviewGenerate('generate'));
+
+  resetGeneratedPreview_('kontrak_admin', 'kontrak_previewBtn', { lockedTitle: 'Klik Generate terlebih dahulu untuk membuka Preview' });
+  bindPreviewInvalidationOnContainer_('kontrakFormState', () => {
+    resetGeneratedPreview_('kontrak_admin', 'kontrak_previewBtn', { lockedTitle: 'Klik Generate terlebih dahulu untuk membuka Preview' });
+  });
 
   google.script.run
     .withSuccessHandler(opts => {
@@ -11746,6 +11627,7 @@ function renderUserAtasanSearchResults_(results, searchInput, searchList) {
 }
 
 function kontrakGoToState_(state) {
+  resetGeneratedPreview_('kontrak_admin', 'kontrak_previewBtn', { lockedTitle: 'Klik Generate terlebih dahulu untuk membuka Preview' });
   const idMap = { kategori: 'kontrakPilihKategoriState', subMenu: 'kontrakPilihSubMenuState', mode: 'kontrakPilihModeState', form: 'kontrakFormState', kelolaAkses: 'kontrakKelolaAksesState' };
   Object.values(idMap).forEach(id => { 
     const el = document.getElementById(id);
@@ -13531,6 +13413,15 @@ async function saveKontrakPeriodeAdmin(usulanId) {
 }
 
 async function runKontrakPreviewGenerate(mode) {
+  if (mode === 'preview') {
+    openGeneratedPreviewFromCache_('kontrak_admin', {
+      title: 'Preview Dokumen Perjanjian Kerja',
+      defaultFileName: 'Perjanjian_Kerja.docx',
+      emptyMessage: 'Silakan klik Generate terlebih dahulu sebelum membuka Preview.'
+    });
+    return;
+  }
+
   const formData = kontrakBuildFormData_();
   const isCptu = (kontrakSelectedSubMenu === 'Calon Pegawai Tetap Undip NON ASN');
   if (!formData.nip) { showToast('error', 'NIP/NPPU/NUPK wajib diisi (cari pegawai, atau isi manual untuk usulan baru).'); return; }
@@ -13562,62 +13453,13 @@ async function runKontrakPreviewGenerate(mode) {
     tipe: tipe
   };
 
-  if (mode === 'preview') {
-    const previewBtn = document.getElementById('kontrak_previewBtn');
-    if (previewBtn) setBtnLoading(previewBtn, true, 'Membuat Preview...');
-    showToast('info', 'Membuat preview Kontrak...');
-    try {
-      const res = await rpc('previewKontrakDocument', [SESSION.token, payload]);
-      if (previewBtn) setBtnLoading(previewBtn, false, 'Preview');
-      if (res && res.success) {
-        if ((res.isDocx || res.outputType === 'docx') && res.base64) {
-          openDocxPreviewModal(res.base64, res.fileName || 'Preview_Kontrak.docx');
-        } else if (res.base64) {
-          const blobUrl = convertBase64ToBlobUrl_(res.base64, res.mimeType || 'application/pdf');
-          openPreviewModal(blobUrl);
-        } else {
-          openPreviewModal(res.previewUrl || res.docViewUrl || res.viewUrl);
-        }
-      } else {
-        showToast('error', res?.message || 'Gagal preview Kontrak.');
-      }
-    } catch (rpcErr) {
-      if (typeof google !== 'undefined' && google.script && google.script.run && google.script.host) {
-        google.script.run
-          .withSuccessHandler(res => {
-            if (previewBtn) setBtnLoading(previewBtn, false, 'Preview');
-            if (res.success) {
-              if ((res.isDocx || res.outputType === 'docx') && res.base64) {
-                openDocxPreviewModal(res.base64, res.fileName || 'Preview_Kontrak.docx');
-              } else if (res.base64) {
-                const blobUrl = convertBase64ToBlobUrl_(res.base64, 'application/pdf');
-                openPreviewModal(blobUrl);
-              } else {
-                openPreviewModal(res.previewUrl);
-              }
-            } else {
-              showToast('error', res.message);
-            }
-          })
-          .withFailureHandler(err => {
-            if (previewBtn) setBtnLoading(previewBtn, false, 'Preview');
-            showToast('error', 'Gagal preview Kontrak: ' + (err.message || err));
-          })
-          .previewKontrakDocument(SESSION.token, payload);
-      } else {
-        if (previewBtn) setBtnLoading(previewBtn, false, 'Preview');
-        showToast('error', 'Gagal preview Kontrak: ' + (rpcErr.message || rpcErr));
-      }
-    }
-    return;
-  }
-
   const btn = document.getElementById('kontrak_generateBtn');
   setBtnLoading(btn, true, 'Memproses...');
   try {
     const res = await rpc('generateKontrakDocument', [SESSION.token, payload]);
     setBtnLoading(btn, false, 'Generate');
     if (res && res.success) {
+      setGeneratedPreviewReady_('kontrak_admin', 'kontrak_previewBtn', res, { readyTitle: 'Buka preview dokumen Perjanjian Kerja hasil generate' });
       showToast('success', res.message || 'Dokumen Kontrak berhasil dibuat.');
       const genNip = String(payload.formData?.nip || payload.targetNip || '').trim();
       if (genNip && typeof POPUP1_DRAFT_NIP_CACHE !== 'undefined' && Array.isArray(POPUP1_DRAFT_NIP_CACHE)) {
@@ -13633,6 +13475,7 @@ async function runKontrakPreviewGenerate(mode) {
         .withSuccessHandler(res => {
           setBtnLoading(btn, false, 'Generate');
           if (!res.success) { showToast('error', res.message); return; }
+          setGeneratedPreviewReady_('kontrak_admin', 'kontrak_previewBtn', res, { readyTitle: 'Buka preview dokumen Perjanjian Kerja hasil generate' });
           showToast('success', res.message);
           const genNip = String(payload.formData?.nip || payload.targetNip || '').trim();
           if (genNip && typeof POPUP1_DRAFT_NIP_CACHE !== 'undefined' && Array.isArray(POPUP1_DRAFT_NIP_CACHE)) {
@@ -16817,7 +16660,10 @@ function handleUsulanKontrakSayaResult(res) {
             </div>
 
             <div class="actions-bar" style="display:flex; justify-content:flex-end; gap:12px; margin-top:20px; border-top:1px solid var(--border); padding-top:16px;">
-              <button type="button" class="btn btn-outline" style="padding:10px 20px; font-weight:600;" onclick="previewKontrakUserSelf('${u.id}')">ðŸ‘ï¸ Preview</button>
+              ${(() => {
+                const hasCachedSelfDoc = Boolean(window._GENERATED_PREVIEW_CACHE && window._GENERATED_PREVIEW_CACHE['kontrak_self_' + u.id]);
+                return `<button type="button" id="usulan_previewBtn_${u.id}" class="btn btn-outline${hasCachedSelfDoc ? '' : ' btn-preview-locked'}" ${hasCachedSelfDoc ? '' : 'disabled aria-disabled="true"'} title="${hasCachedSelfDoc ? 'Buka preview dokumen Perjanjian Kerja hasil generate' : 'Klik Buat Dokumen Perjanjian Kerja terlebih dahulu untuk membuka Preview'}" style="padding:10px 20px; font-weight:600;" onclick="previewKontrakUserSelf('${u.id}')">👁️ Preview</button>`;
+              })()}
               <button type="button" class="btn btn-primary" id="usulan_genBtn_${u.id}" style="padding:10px 24px; font-weight:600;" onclick="generateKontrakUserSelf('${u.id}')">${genBtnText}</button>
             </div>
           </div>
@@ -16944,45 +16790,23 @@ function handleUsulanKontrakSayaResult(res) {
 
     if (isApprovedByAdmin) {
       renderTemplateSelectorForUsulan(u.layanan, u.sub_menu, 'usulan_tplSelectorWrap_' + u.id, null, null, u.id);
+      const resetSelfPreview = () => resetGeneratedPreview_('kontrak_self_' + u.id, 'usulan_previewBtn_' + u.id, {
+        lockedTitle: 'Klik Buat Dokumen Perjanjian Kerja terlebih dahulu untuk membuka Preview'
+      });
+      ['usulan_alamat_', 'usulan_nomorTelepon_', 'usulan_email_', 'usulan_nomorSurat_', 'usulan_tplSelectorWrap_'].forEach(prefix => {
+        const fieldEl = document.getElementById(prefix + u.id);
+        if (fieldEl) bindPreviewInvalidationOnContainer_(fieldEl, resetSelfPreview);
+      });
     }
   }
 }
 
 async function previewKontrakUserSelf(usulanId) {
-  const selectEl = document.getElementById(`usulan_templateSelect_${usulanId}`);
-  const templateRef = selectEl ? selectEl.value : '';
-  if (!templateRef) { showToast('error', 'Pilih template terlebih dahulu.'); return; }
-
-  const customFormData = {
-    alamat: (document.getElementById(`usulan_alamat_${usulanId}`)?.value || '').trim(),
-    nomor_telepon: (document.getElementById(`usulan_nomorTelepon_${usulanId}`)?.value || '').trim(),
-    email: (document.getElementById(`usulan_email_${usulanId}`)?.value || '').trim(),
-    nomor_surat_perjanjian: (document.getElementById(`usulan_nomorSurat_${usulanId}`)?.value || '').trim()
-  };
-
-  showToast('info', 'Membuat preview Dokumen Perjanjian Kerja...');
-  
-  try {
-    const res = await rpc('generateKontrakFromUsulanVercel', [SESSION.token, templateRef, usulanId, customFormData]);
-    if (res && res.success) {
-      showToast('success', res.message || 'Preview dokumen berhasil dibuat.');
-      const viewUrl = res.pdfUrl || res.pdfViewUrl || res.viewUrl || res.docViewUrl;
-      if (res.base64) {
-        const blobUrl = convertBase64ToBlobUrl_(res.base64, 'application/pdf');
-        openPreviewModal(blobUrl);
-      } else if (viewUrl) {
-        openPreviewModal(viewUrl);
-      } else {
-        showToast('error', 'URL preview dokumen tidak ditemukan.');
-      }
-      return;
-    } else if (res && res.success === false) {
-      showToast('error', res.message || 'Gagal preview Kontrak.');
-      return;
-    }
-  } catch (err) {
-    showToast('error', 'Gagal membuat preview: ' + (err.message || err));
-  }
+  openGeneratedPreviewFromCache_('kontrak_self_' + usulanId, {
+    title: 'Preview Dokumen Perjanjian Kerja',
+    defaultFileName: 'Perjanjian_Kerja.pdf',
+    emptyMessage: 'Silakan klik Buat Dokumen Perjanjian Kerja terlebih dahulu sebelum membuka Preview.'
+  });
 }
 
 /* ------------------------- ATASAN LANGSUNG REVIEW & EVALUASI TKK ------------------------- */
@@ -18990,6 +18814,9 @@ async function generateKontrakUserSelf(usulanId) {
     if (btn) setBtnLoading(btn, false, '🚀 Buat Dokumen Perjanjian Kerja Final');
     _isGeneratingKontrakSelf = false;
     if (res && res.success) {
+      setGeneratedPreviewReady_('kontrak_self_' + usulanId, 'usulan_previewBtn_' + usulanId, res, {
+        readyTitle: 'Buka preview dokumen Perjanjian Kerja hasil generate'
+      });
       showToast('success', res.message || 'Dokumen kontrak berhasil dibuat.');
       loadUsulanKontrakSaya();
       if (res.outputType === 'pdf') {
@@ -24866,6 +24693,10 @@ function findTemplateForJenis(jenis, targetTipe = null) {
 }
 
 async function buatSkInitForm() {
+  resetGeneratedPreview_('buat_sk', 'buatSk_btnPreview', { lockedTitle: 'Klik Buat SK terlebih dahulu untuk membuka Preview' });
+  bindPreviewInvalidationOnContainer_('buatSkTab-buat-sk', () => {
+    resetGeneratedPreview_('buat_sk', 'buatSk_btnPreview', { lockedTitle: 'Klik Buat SK terlebih dahulu untuk membuka Preview' });
+  });
   // 1. Load unit list untuk dropdown dengan fallback lengkap
   try {
     const res = await rpc('getUnitList', [SESSION.token]);
@@ -25695,6 +25526,7 @@ function buatSkAutoFillFormFromEmp(emp) {
 }
 
 async function buatSkSelectEmployee(nip) {
+  resetGeneratedPreview_('buat_sk', 'buatSk_btnPreview', { lockedTitle: 'Klik Buat SK terlebih dahulu untuk membuka Preview' });
   document.getElementById('buatSk_searchDropdown').style.display = 'none';
   document.getElementById('buatSk_searchEmp').value = '';
   try {
@@ -26074,6 +25906,13 @@ async function buatSkGenerate(btnEl) {
         gdocsUrl = `https://docs.google.com/document/d/${m[1]}/edit`;
       }
       window.open(gdocsUrl, '_blank');
+      setGeneratedPreviewReady_('buat_sk', 'buatSk_btnPreview', Object.assign({}, res, {
+        success: true,
+        outputType: 'gdocs',
+        gdocsUrl: gdocsUrl,
+        viewUrl: gdocsUrl,
+        fileName: res.fileName || jenisSk
+      }), { readyTitle: 'Buka preview SK hasil generate' });
 
       // Simpan ke riwayat
       try {
@@ -26098,6 +25937,11 @@ async function buatSkGenerate(btnEl) {
       const url  = URL.createObjectURL(blob);
       const a = document.createElement('a'); a.href = url; a.download = res.fileName || `${jenisSk}.docx`; a.click();
       URL.revokeObjectURL(url);
+      setGeneratedPreviewReady_('buat_sk', 'buatSk_btnPreview', Object.assign({}, res, {
+        success: true,
+        outputType: 'docx',
+        fileName: res.fileName || `${jenisSk}.docx`
+      }), { readyTitle: 'Buka preview SK hasil generate' });
 
       // Simpan ke riwayat
       try {
@@ -26123,89 +25967,16 @@ async function buatSkGenerate(btnEl) {
   }
 }
 
-// Preview SK
-async function buatSkPreview(btnEl) {
-  const btn = btnEl || document.getElementById('buatSk_btnPreview');
-  const jenisSk   = BUAT_SK.jenisSk || document.getElementById('buatSk_jenisSk')?.value || '';
-  if (!jenisSk) return showToast('error', 'Silakan pilih Jenis SK / Surat terlebih dahulu.');
-  const templateId = BUAT_SK.templateId || document.getElementById('buatSk_template')?.value || ('default_' + jenisSk.toLowerCase().replace(/[^a-z0-9]/g, '_'));
-  BUAT_SK.jenisSk = jenisSk;
-  BUAT_SK.templateId = templateId;
-
-  // Kumpulkan form_data dari seluruh elemen bsk_field_ di DOM
-  const form_data = {};
-  document.querySelectorAll('[id^="bsk_field_"]').forEach(el => {
-    const key = el.id.replace('bsk_field_', '');
-    if (key) form_data[key] = el.value;
+// Preview SK (membuka langsung berkas hasil Buat SK tanpa generate ulang)
+async function buatSkPreview() {
+  openGeneratedPreviewFromCache_('buat_sk', {
+    title: 'Preview SK',
+    defaultFileName: `${BUAT_SK.jenisSk || 'SK'}.docx`,
+    emptyMessage: 'Silakan klik Buat SK terlebih dahulu sebelum membuka Preview.'
   });
-
-  const mkgThnEl = document.getElementById('bsk_field_mkg_tahun');
-  const mkgBlnEl = document.getElementById('bsk_field_mkg_bulan');
-  if (mkgThnEl || mkgBlnEl) {
-    const thn = parseInt(mkgThnEl?.value || '0', 10) || 0;
-    const bln = parseInt(mkgBlnEl?.value || '0', 10) || 0;
-    const formattedMkg = `${thn} Tahun ${bln} Bulan`;
-    form_data.masa_kerja_gol = formattedMkg;
-    form_data.mkg = formattedMkg;
-    form_data.mkg_tahun = thn;
-    form_data.mkg_bulan = bln;
-    form_data.mk_tahun = thn;
-    form_data.mk_bulan = bln;
-  }
-
-  if (BUAT_SK.unitEsIi) {
-    form_data.unit_es_ii = BUAT_SK.unitEsIi;
-  } else if (!form_data.unit_es_ii && BUAT_SK.selectedEmpUnit) {
-    form_data.unit_es_ii = BUAT_SK.selectedEmpUnit;
-  }
-  if (!form_data.nip && BUAT_SK.selectedEmpNip) {
-    form_data.nip = BUAT_SK.selectedEmpNip;
-  }
-  const isTutamJenisPreview = /sk\s*tutam/i.test(jenisSk || '');
-  if (BUAT_SK.pimpinanInfo && isTutamJenisPreview) {
-    form_data.pimpinan      = BUAT_SK.pimpinanInfo.pimpinan_resolved || '';
-    form_data.nama_pimpinan = BUAT_SK.pimpinanInfo.nama_pimpinan || '';
-  }
-  if (BUAT_SK.jenisTutamStruktural) {
-    form_data.jenis_tutam_struktural = BUAT_SK.jenisTutamStruktural;
-    form_data.jenis_tutam            = BUAT_SK.jenisTutamStruktural;
-    form_data.tugas_tambahan         = BUAT_SK.jenisTutamStruktural;
-  }
-
-  const tipeTemplate = BUAT_SK.tipeTemplate || document.getElementById('buatSk_tipeTemplate')?.value || 'docx';
-  if (btn) setBtnLoading(btn, true, 'Membuat Preview...');
-  showLoadingOverlay('Membuat Preview SK...');
-  try {
-    const res = await rpc('previewSkBaru', [SESSION.token, {
-      jenis_sk: jenisSk, template_id: templateId, tipe_template: tipeTemplate, tipe: tipeTemplate, form_data,
-      pejabat_dilantik: BUAT_SK.pejabatDilantik,
-      pejabat_diberhentikan: BUAT_SK.pejabatDiberhentikan
-    }]);
-    hideLoadingOverlay();
-    if (btn) setBtnLoading(btn, false, '👁️ Preview SK');
-
-    if (res.success && (res.previewUrl || res.pdfUrl)) {
-      openPreviewModal(res.previewUrl || res.pdfUrl);
-      showToast('success', '👁️ Preview SK berhasil dibuka.');
-    } else if (res.success && res.base64 && res.outputType === 'gdocs') {
-      const blobUrl = convertBase64ToBlobUrl_(res.base64, 'application/pdf');
-      openPreviewModal(blobUrl);
-      showToast('success', '👁️ Preview SK (Google Docs) berhasil ditampilkan.');
-    } else if (res.success && res.base64) {
-      openDocxPreviewModal(res.base64, res.fileName || `Preview_${jenisSk}.docx`);
-      showToast('success', '👁️ Preview SK berhasil ditampilkan.');
-    } else if (res.needsGas) {
-      showToast('info', res.message || 'Template GDocs memerlukan Google Apps Script.');
-    } else {
-      showToast('error', res.message || 'Gagal membuat Preview SK.');
-    }
-  } catch(e) {
-    hideLoadingOverlay();
-    if (btn) setBtnLoading(btn, false, '👁️ Preview SK');
-    showToast('error', 'Error Preview: ' + (e.message || e));
-  }
 }
 function buatSkReset() {
+  resetGeneratedPreview_('buat_sk', 'buatSk_btnPreview', { lockedTitle: 'Klik Buat SK terlebih dahulu untuk membuka Preview' });
   BUAT_SK.jenisSk = null; BUAT_SK.templateId = null; BUAT_SK.unitEsIi = null;
   BUAT_SK.selectedEmpUnit = null; BUAT_SK.selectedEmpNip = null;
   BUAT_SK.pimpinanInfo = null; BUAT_SK.placeholders = [];

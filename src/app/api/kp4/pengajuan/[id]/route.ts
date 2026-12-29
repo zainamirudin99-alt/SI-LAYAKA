@@ -10,6 +10,7 @@ import { classifyKp4TemplateCategory, type Kp4Status } from "@/lib/kp4/constants
 import { getKp4Supabase, logKp4Activity, logKp4StatusChange } from "@/lib/kp4/db";
 import {
   buildKp4ExtraProfile,
+  buildKp4StagedStoragePath,
   generateAndStoreKp4Document,
   type Kp4PengajuanDocRecord,
 } from "@/lib/kp4/document";
@@ -290,6 +291,8 @@ export async function PATCH(
           template: activeTemplate,
           extraProfile: buildKp4ExtraProfile(employee),
           createGdocsCopy: true,
+          preserveSignatureAnchors: true,
+          reuseExistingDocument: false,
           actor: { nip: user.nip, nama: updated.nama_lengkap || user.nama || user.nip },
         });
         const genAt = new Date().toISOString();
@@ -302,6 +305,12 @@ export async function PATCH(
             dokumen_gdocs_id: gen.gdocsId,
             dokumen_sha256: gen.sha256,
             dokumen_generated_at: genAt,
+            atasan_resolution_meta: {
+              ...nextResolutionMeta,
+              docx_used_custom_template: Boolean(gen.usedCustomTemplate),
+              gdocs_has_pengusul_sig: false,
+              gdocs_has_atasan_sig: false,
+            },
             updated_at: genAt,
           })
           .eq("id", id)
@@ -404,10 +413,12 @@ export async function DELETE(
       return kp4Json({ success: false, message: "Pengajuan KP4 tidak ditemukan." }, 404);
     }
 
-    // Hapus berkas biner DOCX/PDF di storage bucket kp4-dokumen secara best-effort
-    const storagePaths = [existing.dokumen_docx_path, existing.dokumen_pdf_path].filter(
-      (p): p is string => typeof p === "string" && p.trim().length > 0
-    );
+    // Hapus berkas biner DOCX/staged/PDF di storage bucket kp4-dokumen secara best-effort
+    const storagePaths = [
+      existing.dokumen_docx_path,
+      existing.dokumen_docx_path ? buildKp4StagedStoragePath(existing.dokumen_docx_path) : null,
+      existing.dokumen_pdf_path,
+    ].filter((p): p is string => typeof p === "string" && p.trim().length > 0);
     if (storagePaths.length > 0) {
       try {
         await db.storage.from("kp4-dokumen").remove(storagePaths);

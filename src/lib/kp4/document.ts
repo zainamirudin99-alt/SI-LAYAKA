@@ -1453,6 +1453,67 @@ const KP4_ATASAN_SIG_PLACEHOLDER_KEYS = [
   "tanda_tangan_pimpinan",
 ] as const;
 
+export const KP4_SIG_ANCHOR_PENGUSUL = "[[KP4_SIG_ANCHOR_PENGUSUL]]";
+export const KP4_SIG_ANCHOR_ATASAN = "[[KP4_SIG_ANCHOR_ATASAN]]";
+
+function buildSignatureTokenRegex(keys: readonly string[], anchorToken?: string): RegExp {
+  const escapedKeys = keys.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  const anchorPart = anchorToken
+    ? `|${anchorToken.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`
+    : "";
+  return new RegExp(
+    `(?:\\{\\{\\s*(?:${escapedKeys})\\s*\\}\\}|\\{\\s*(?:${escapedKeys})\\s*\\}|\\[\\s*(?:${escapedKeys})\\s*\\]${anchorPart})`,
+    "gi"
+  );
+}
+
+/**
+ * Mengganti placeholder tanda tangan yang BELUM terisi dengan token anchor aman
+ * ([[KP4_SIG_ANCHOR_*]]) sebelum Docxtemplater dijalankan, sehingga berkas staged DOCX
+ * tetap menyimpan posisi TTD untuk disuntikkan langsung saat tahap TTD Pengusul / Atasan.
+ */
+function preserveUnfilledSignatureAnchorsInZip(
+  zip: PizZip,
+  signatures: { pengusulDataUrl?: string | null; atasanDataUrl?: string | null }
+): void {
+  const docFile = zip.file("word/document.xml");
+  if (!docFile) return;
+  let xml = docFile.asText();
+  const hasPengusul = validateSignatureDataUrl(signatures.pengusulDataUrl).valid;
+  const hasAtasan = validateSignatureDataUrl(signatures.atasanDataUrl).valid;
+
+  if (!hasPengusul) {
+    const rePengusul = buildSignatureTokenRegex(KP4_PENGUSUL_SIG_PLACEHOLDER_KEYS);
+    xml = xml.replace(rePengusul, KP4_SIG_ANCHOR_PENGUSUL);
+  }
+  if (!hasAtasan) {
+    const reAtasan = buildSignatureTokenRegex(KP4_ATASAN_SIG_PLACEHOLDER_KEYS);
+    xml = xml.replace(reAtasan, KP4_SIG_ANCHOR_ATASAN);
+  }
+  zip.file("word/document.xml", xml);
+}
+
+function stripSignatureAnchorsFromZip(zip: PizZip): void {
+  const docFile = zip.file("word/document.xml");
+  if (!docFile) return;
+  let xml = docFile.asText();
+  const reAny = new RegExp(
+    `(?:${KP4_SIG_ANCHOR_PENGUSUL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}|${KP4_SIG_ANCHOR_ATASAN.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`,
+    "g"
+  );
+  if (reAny.test(xml)) {
+    reAny.lastIndex = 0;
+    xml = xml.replace(reAny, "");
+    zip.file("word/document.xml", xml);
+  }
+}
+
+export function buildKp4StagedStoragePath(docxPath: string): string {
+  if (/\.staged\.docx$/i.test(docxPath)) return docxPath;
+  if (/\.docx$/i.test(docxPath)) return docxPath.replace(/\.docx$/i, ".staged.docx");
+  return `${docxPath}.staged.docx`;
+}
+
 /**
  * Menghitung jumlah berkas gambar di dalam folder `word/media/` sebuah buffer DOCX.
  * Digunakan untuk memverifikasi apakah file Google Docs hasil generate benar-benar
@@ -1533,16 +1594,17 @@ export function docxContainsAtasanSignatureImage(
 function injectKp4SignaturesIntoZip(
   zip: PizZip,
   signatures: { pengusulDataUrl?: string | null; atasanDataUrl?: string | null }
-): void {
+): { injectedPengusul: boolean; injectedAtasan: boolean } {
   const embedOne = (
     dataUrl: string | null | undefined,
     relId: string,
     fileName: string,
     docPrId: number,
-    keys: readonly string[]
-  ) => {
+    keys: readonly string[],
+    anchorToken: string
+  ): boolean => {
     const validated = validateSignatureDataUrl(dataUrl);
-    if (!validated.valid || !validated.buffer) return;
+    if (!validated.valid || !validated.buffer) return false;
 
     zip.file(`word/media/${fileName}`, validated.buffer);
 
@@ -1570,35 +1632,83 @@ function injectKp4SignaturesIntoZip(
     const docFile = zip.file("word/document.xml");
     if (docFile) {
       let xml = docFile.asText();
+      // Jika gambar dengan relId ini sudah pernah disematkan (mis. Ubah TTD),
+      // pembaruan biner word/media/${fileName} di atas otomatis mengganti gambarnya in-place.
+      const alreadyEmbedded = xml.includes(`r:embed="${relId}"`);
       // 186x86 px = rasio tepat 465:216 agar tanda tangan besar, jelas, dan proporsional di DOCX
       const drawingXml = createDocxInlinePngXml(relId, docPrId, 186, 86, fileName);
-      const escapedKeys = keys.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-      const tokenRe = new RegExp(
-        `(?:\\{\\{\\s*(?:${escapedKeys})\\s*\\}\\}|\\{\\s*(?:${escapedKeys})\\s*\\}|\\[\\s*(?:${escapedKeys})\\s*\\])`,
-        "gi"
-      );
+      const tokenRe = buildSignatureTokenRegex(keys, anchorToken);
       if (tokenRe.test(xml)) {
         tokenRe.lastIndex = 0;
         xml = xml.replace(tokenRe, `</w:t>${drawingXml}<w:t>`);
+        zip.file("word/document.xml", xml);
+        return true;
       }
-      zip.file("word/document.xml", xml);
+      return alreadyEmbedded;
     }
+    return false;
   };
 
-  embedOne(
+  const injectedPengusul = embedOne(
     signatures.pengusulDataUrl,
     "rIdKp4TtdPengusul",
     "kp4_ttd_pengusul.png",
     901,
-    KP4_PENGUSUL_SIG_PLACEHOLDER_KEYS
+    KP4_PENGUSUL_SIG_PLACEHOLDER_KEYS,
+    KP4_SIG_ANCHOR_PENGUSUL
   );
-  embedOne(
+  const injectedAtasan = embedOne(
     signatures.atasanDataUrl,
     "rIdKp4TtdAtasan",
     "kp4_ttd_atasan.png",
     902,
-    KP4_ATASAN_SIG_PLACEHOLDER_KEYS
+    KP4_ATASAN_SIG_PLACEHOLDER_KEYS,
+    KP4_SIG_ANCHOR_ATASAN
   );
+  return { injectedPengusul, injectedAtasan };
+}
+
+/**
+ * Menyuntikkan TTD Pengusul dan/atau Atasan Langsung secara IN-PLACE ke berkas
+ * staged DOCX yang sudah digenerate sebelumnya, tanpa mengunduh atau merender ulang template.
+ */
+export function patchKp4StagedDocxWithSignatures(
+  stagedBuffer: Buffer,
+  signatures: { pengusulDataUrl?: string | null; atasanDataUrl?: string | null }
+): {
+  publishedBuffer: Buffer;
+  nextStagedBuffer: Buffer;
+  injectedPengusul: boolean;
+  injectedAtasan: boolean;
+} {
+  const normalizedSignatures = {
+    pengusulDataUrl: normalizeSignaturePngDataUrl(signatures.pengusulDataUrl),
+    atasanDataUrl: normalizeSignaturePngDataUrl(signatures.atasanDataUrl),
+  };
+  const stagedZip = new PizZip(stagedBuffer);
+  cleanKp4WordXmlBraces(stagedZip);
+  const { injectedPengusul, injectedAtasan } = injectKp4SignaturesIntoZip(
+    stagedZip,
+    normalizedSignatures
+  );
+  const nextStagedBuffer = stagedZip.generate({
+    type: "nodebuffer",
+    compression: "DEFLATE",
+  });
+
+  const pubZip = new PizZip(nextStagedBuffer);
+  stripSignatureAnchorsFromZip(pubZip);
+  const publishedBuffer = pubZip.generate({
+    type: "nodebuffer",
+    compression: "DEFLATE",
+  });
+
+  return {
+    publishedBuffer,
+    nextStagedBuffer,
+    injectedPengusul,
+    injectedAtasan,
+  };
 }
 
 function buildBuiltinKp4DocxBuffer(
@@ -2007,7 +2117,13 @@ export async function generateKp4DocxBuffer(params: {
   extraProfile?: Kp4EmployeeExtraProfile;
   templatePlaceholderKeys?: string[];
   templateLoopNames?: string[];
-}): Promise<{ buffer: Buffer; filename: string; usedCustomTemplate: boolean }> {
+  keepStagedBuffer?: boolean;
+}): Promise<{
+  buffer: Buffer;
+  stagedBuffer: Buffer | null;
+  filename: string;
+  usedCustomTemplate: boolean;
+}> {
   const normalizedSignatures = {
     pengusulDataUrl: normalizeSignaturePngDataUrl(params.signatures.pengusulDataUrl),
     atasanDataUrl: normalizeSignaturePngDataUrl(params.signatures.atasanDataUrl),
@@ -2028,6 +2144,9 @@ export async function generateKp4DocxBuffer(params: {
     try {
       const zip = new PizZip(customBuf);
       cleanKp4WordXmlBraces(zip);
+      if (params.keepStagedBuffer) {
+        preserveUnfilledSignatureAnchorsInZip(zip, normalizedSignatures);
+      }
       injectKp4SignaturesIntoZip(zip, normalizedSignatures);
       replaceKnownBracketTagsInZip(zip, placeholders);
       const doc = new Docxtemplater(zip, {
@@ -2040,15 +2159,34 @@ export async function generateKp4DocxBuffer(params: {
         },
       });
       doc.render(placeholders);
-      const rendered = doc.getZip().generate({ type: "nodebuffer", compression: "DEFLATE" });
-      return { buffer: rendered, filename, usedCustomTemplate: true };
+      const renderedWithAnchors = doc.getZip().generate({
+        type: "nodebuffer",
+        compression: "DEFLATE",
+      });
+      if (params.keepStagedBuffer) {
+        const cleanZip = new PizZip(renderedWithAnchors);
+        stripSignatureAnchorsFromZip(cleanZip);
+        const cleanBuf = cleanZip.generate({ type: "nodebuffer", compression: "DEFLATE" });
+        return {
+          buffer: cleanBuf,
+          stagedBuffer: renderedWithAnchors,
+          filename,
+          usedCustomTemplate: true,
+        };
+      }
+      return {
+        buffer: renderedWithAnchors,
+        stagedBuffer: null,
+        filename,
+        usedCustomTemplate: true,
+      };
     } catch (err) {
       console.warn("[kp4/document] Custom template render fallback to built-in:", err);
     }
   }
 
   const builtin = buildBuiltinKp4DocxBuffer(pdfInput, normalizedSignatures);
-  return { buffer: builtin, filename, usedCustomTemplate: false };
+  return { buffer: builtin, stagedBuffer: null, filename, usedCustomTemplate: false };
 }
 
 export function generateKp4PdfDocument(params: {
@@ -2085,6 +2223,10 @@ export async function generateAndStoreKp4Document(params: {
   allowGdocsRetry?: boolean;
   skipTemplateScan?: boolean;
   skipRemoteTemplateFallback?: boolean;
+  existingGdocsId?: string | null;
+  existingDocxPath?: string | null;
+  reuseExistingDocument?: boolean;
+  preserveSignatureAnchors?: boolean;
 }): Promise<{
   docxPath: string | null;
   pdfPath: string | null;
@@ -2093,6 +2235,7 @@ export async function generateAndStoreKp4Document(params: {
   usedCustomTemplate: boolean;
   gdocsUrl: string | null;
   gdocsId: string | null;
+  reusedInPlace?: boolean;
 }> {
   const normalizedSignatures = {
     pengusulDataUrl: normalizeSignaturePngDataUrl(params.signatures.pengusulDataUrl),
@@ -2118,43 +2261,79 @@ export async function generateAndStoreKp4Document(params: {
     }
   );
 
-  // 1. Jika template aktif berupa Google Docs (dari Menu Template), generate salinan Google Docs asli via GAS
-  //    lalu ekspor PDF & DOCX langsung dari Google Docs hasil generate agar layout 100% sesuai template.
+  // 1. Jika template aktif berupa Google Docs (dari Menu Template):
+  //    - Jika reuseExistingDocument=true dan sudah ada file Google Docs awal (existingGdocsId),
+  //      sisipkan TTD secara IN-PLACE ke file Google Docs yang SAMA lewat GAS `updateDocumentSignatures`.
+  //    - Bila belum ada file awal (Tahap 2) atau file lama belum memiliki NamedRange anchor,
+  //      buat salinan Google Docs baru dengan `preserveSignatureAnchors: true` agar tahap TTD berikutnya in-place.
   let gdocsUrl: string | null = null;
   let gdocsId: string | null = null;
+  let reusedInPlace = false;
   const shouldUseGdocs =
     params.template?.tipe === "gdocs" &&
     Boolean(params.template.file_id) &&
     params.createGdocsCopy !== false;
 
-  if (shouldUseGdocs) {
-    // Kirim HANYA 2 key base64 (ttd_pengusul & ttd_atasan_langsung) agar payload ke GAS tetap ringan;
-    // TemplateEngine.gs otomatis memetakan kedua key tersebut ke seluruh alias tag TTD di template.
-    const pengusulSig = normalizedSignatures.pengusulDataUrl || "";
-    const atasanSig = normalizedSignatures.atasanDataUrl || "";
+  const pengusulSig = normalizedSignatures.pengusulDataUrl || "";
+  const atasanSig = normalizedSignatures.atasanDataUrl || "";
+  const keepAnchors = params.preserveSignatureAnchors !== false;
+  const cleanExistingGdocsId = extractCleanGoogleFileId(params.existingGdocsId);
 
-    const gdocsRes = await tryCreateGoogleDocsCopy({
-      template: params.template,
-      placeholders: {
-        ...placeholders,
-        ttd_pengusul: pengusulSig,
-        ttd_atasan_langsung: atasanSig,
-      },
-      filenameBase,
-      actor: params.actor || {
-        nip: params.record.nip,
-        nama: params.record.nama_lengkap,
-      },
-      timeoutMs: params.gdocsTimeoutMs,
-      allowRetry: params.allowGdocsRetry,
-    });
-    gdocsUrl = gdocsRes.gdocsUrl;
-    gdocsId = gdocsRes.gdocsId;
+  if (shouldUseGdocs) {
+    let needCreateNewGdocs = true;
+    if (params.reuseExistingDocument && cleanExistingGdocsId && (pengusulSig || atasanSig)) {
+      const inPlaceRes = await tryUpdateGoogleDocsSignaturesInPlace({
+        fileId: cleanExistingGdocsId,
+        ttdPengusul: pengusulSig || undefined,
+        ttdAtasan: atasanSig || undefined,
+        actor: params.actor || {
+          nip: params.record.nip,
+          nama: params.record.nama_lengkap,
+        },
+        timeoutMs: params.gdocsTimeoutMs,
+      });
+      if (inPlaceRes.updatedInPlace && inPlaceRes.gdocsId) {
+        gdocsId = inPlaceRes.gdocsId;
+        gdocsUrl = inPlaceRes.gdocsUrl;
+        reusedInPlace = true;
+        needCreateNewGdocs = false;
+      } else if (!inPlaceRes.needsRegenerate) {
+        needCreateNewGdocs = false;
+      }
+    }
+
+    if (needCreateNewGdocs) {
+      // Kirim HANYA 2 key base64 (ttd_pengusul & ttd_atasan_langsung) agar payload ke GAS tetap ringan;
+      // TemplateEngine.gs otomatis memetakan kedua key tersebut ke seluruh alias tag TTD di template.
+      const gdocsRes = await tryCreateGoogleDocsCopy({
+        template: params.template,
+        placeholders: {
+          ...placeholders,
+          ttd_pengusul: pengusulSig,
+          ttd_atasan_langsung: atasanSig,
+        },
+        filenameBase,
+        actor: params.actor || {
+          nip: params.record.nip,
+          nama: params.record.nama_lengkap,
+        },
+        timeoutMs: params.gdocsTimeoutMs,
+        allowRetry: params.allowGdocsRetry,
+        preserveSignatureAnchors: keepAnchors,
+      });
+      gdocsUrl = gdocsRes.gdocsUrl;
+      gdocsId = gdocsRes.gdocsId;
+    }
   }
 
   let docxBuffer: Buffer | null = null;
+  let stagedDocxBuffer: Buffer | null = null;
   let pdfBuffer: Buffer | null = null;
   let usedCustomTemplate = false;
+
+  const docxStoragePath = `pengajuan/${params.record.tahun}/${params.record.nip}/${params.record.id}/${filenameBase}.docx`;
+  const stagedStoragePath = buildKp4StagedStoragePath(params.existingDocxPath || docxStoragePath);
+  const pdfStoragePath = `pengajuan/${params.record.tahun}/${params.record.nip}/${params.record.id}/${filenameBase}.pdf`;
 
   if (gdocsId) {
     const [gdocsDocx, gdocsPdf] = await Promise.all([
@@ -2183,6 +2362,38 @@ export async function generateAndStoreKp4Document(params: {
     }
   }
 
+  // 2. Reuse berkas staged DOCX yang sudah digenerate sebelumnya (suntik TTD langsung ~20ms
+  //    tanpa mengunduh / merender ulang master template) bila belum memakai ekspor GDocs.
+  if (!docxBuffer && params.reuseExistingDocument) {
+    try {
+      const { data: stagedBlob, error: dlErr } = await params.db.storage
+        .from("kp4-dokumen")
+        .download(stagedStoragePath);
+      if (!dlErr && stagedBlob) {
+        const existingStagedBuf = Buffer.from(await stagedBlob.arrayBuffer());
+        if (
+          existingStagedBuf.length > 500 &&
+          existingStagedBuf[0] === 0x50 &&
+          existingStagedBuf[1] === 0x4b
+        ) {
+          const patched = patchKp4StagedDocxWithSignatures(existingStagedBuf, normalizedSignatures);
+          const wantPengusul = Boolean(pengusulSig);
+          const wantAtasan = Boolean(atasanSig);
+          const pengusulOk = !wantPengusul || patched.injectedPengusul;
+          const atasanOk = !wantAtasan || patched.injectedAtasan;
+          if (pengusulOk && atasanOk) {
+            docxBuffer = patched.publishedBuffer;
+            stagedDocxBuffer = patched.nextStagedBuffer;
+            usedCustomTemplate = true;
+            reusedInPlace = true;
+          }
+        }
+      }
+    } catch {
+      // Fall through to fresh template render
+    }
+  }
+
   if (!docxBuffer) {
     const templateForFallback =
       params.skipRemoteTemplateFallback && params.template?.tipe === "gdocs"
@@ -2196,8 +2407,10 @@ export async function generateAndStoreKp4Document(params: {
       extraProfile: params.extraProfile,
       templatePlaceholderKeys: scanned.allKeys,
       templateLoopNames: scanned.loopNames,
+      keepStagedBuffer: keepAnchors,
     });
     docxBuffer = docxResult.buffer;
+    stagedDocxBuffer = docxResult.stagedBuffer;
     usedCustomTemplate = usedCustomTemplate || docxResult.usedCustomTemplate;
   }
 
@@ -2211,13 +2424,11 @@ export async function generateAndStoreKp4Document(params: {
   }
 
   const sha256 = computeDocumentHash(docxBuffer);
-  const docxStoragePath = `pengajuan/${params.record.tahun}/${params.record.nip}/${params.record.id}/${filenameBase}.docx`;
-  const pdfStoragePath = `pengajuan/${params.record.tahun}/${params.record.nip}/${params.record.id}/${filenameBase}.pdf`;
 
   let docxPath: string | null = null;
   let pdfPath: string | null = null;
   try {
-    const [upDocx, upPdf] = await Promise.all([
+    const uploads: Array<Promise<{ error: unknown }>> = [
       params.db.storage.from("kp4-dokumen").upload(docxStoragePath, docxBuffer, {
         contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         upsert: true,
@@ -2226,7 +2437,18 @@ export async function generateAndStoreKp4Document(params: {
         contentType: "application/pdf",
         upsert: true,
       }),
-    ]);
+    ];
+    if (stagedDocxBuffer) {
+      uploads.push(
+        params.db.storage
+          .from("kp4-dokumen")
+          .upload(buildKp4StagedStoragePath(docxStoragePath), stagedDocxBuffer, {
+            contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            upsert: true,
+          })
+      );
+    }
+    const [upDocx, upPdf] = await Promise.all(uploads);
     if (!upDocx.error) docxPath = docxStoragePath;
     if (!upPdf.error) pdfPath = pdfStoragePath;
   } catch (storageErr) {
@@ -2241,6 +2463,7 @@ export async function generateAndStoreKp4Document(params: {
     usedCustomTemplate,
     gdocsUrl,
     gdocsId,
+    reusedInPlace,
   };
 }
 
@@ -2404,6 +2627,116 @@ function signaturesSafe(url: string | null | undefined): string {
 }
 
 /**
+ * Memperbarui tanda tangan secara IN-PLACE pada file Google Docs yang sudah ada
+ * via GAS `updateDocumentSignatures` (memakai NamedRange SILAYAKA_SIG_PENGUSUL / SILAYAKA_SIG_ATASAN).
+ * Jika GAS belum memiliki fungsi tersebut atau dokumen lama belum punya NamedRange,
+ * mengembalikan `needsRegenerate: true` agar caller otomatis fallback dengan aman.
+ */
+export async function tryUpdateGoogleDocsSignaturesInPlace(params: {
+  fileId: string;
+  ttdPengusul?: string;
+  ttdAtasan?: string;
+  actor: { nip: string; nama: string };
+  timeoutMs?: number;
+}): Promise<{
+  updatedInPlace: boolean;
+  gdocsId: string | null;
+  gdocsUrl: string | null;
+  needsRegenerate: boolean;
+}> {
+  const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+  const cleanFileId = extractCleanGoogleFileId(params.fileId);
+  if (!gasUrl || !cleanFileId || (!params.ttdPengusul && !params.ttdAtasan)) {
+    return { updatedInPlace: false, gdocsId: null, gdocsUrl: null, needsRegenerate: true };
+  }
+
+  const timeoutMs = Math.min(24000, Math.max(5000, params.timeoutMs ?? 20000));
+  const ctrl = new AbortController();
+  const timeout = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const shortId = crypto.randomUUID();
+    const res = await fetch(gasUrl, {
+      method: "POST",
+      redirect: "follow",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        method: "updateDocumentSignatures",
+        params: [
+          shortId,
+          {
+            fileId: cleanFileId,
+            ttd_pengusul: params.ttdPengusul || "",
+            ttd_atasan_langsung: params.ttdAtasan || "",
+          },
+        ],
+        remoteSession: {
+          id: shortId,
+          data: {
+            nip: params.actor.nip || "admin",
+            nama_lengkap: params.actor.nama || "Admin",
+            nama: params.actor.nama || "Admin",
+            role: "admin",
+          },
+        },
+      }),
+      signal: ctrl.signal,
+    });
+    clearTimeout(timeout);
+    if (!res.ok) {
+      return { updatedInPlace: false, gdocsId: null, gdocsUrl: null, needsRegenerate: true };
+    }
+    const rawText = await res.text();
+    let json: {
+      success?: boolean;
+      updatedInPlace?: boolean;
+      needsRegenerate?: boolean;
+      fileId?: string;
+      gdocsUrl?: string;
+      viewUrl?: string;
+      message?: string;
+    };
+    try {
+      json = JSON.parse(rawText);
+    } catch {
+      return { updatedInPlace: false, gdocsId: null, gdocsUrl: null, needsRegenerate: true };
+    }
+    if (json?.success && json.updatedInPlace) {
+      const resolvedId = extractCleanGoogleFileId(json.fileId || cleanFileId) || cleanFileId;
+      const gdocsUrl =
+        json.gdocsUrl ||
+        json.viewUrl ||
+        `https://docs.google.com/document/d/${resolvedId}/edit`;
+      return {
+        updatedInPlace: true,
+        gdocsId: resolvedId,
+        gdocsUrl,
+        needsRegenerate: false,
+      };
+    }
+    return {
+      updatedInPlace: false,
+      gdocsId: null,
+      gdocsUrl: null,
+      needsRegenerate: json?.needsRegenerate !== false,
+    };
+  } catch (err) {
+    clearTimeout(timeout);
+    const isAbort = err instanceof Error && err.name === "AbortError";
+    console.warn(
+      "[kp4/document] GAS updateDocumentSignatures error:",
+      err instanceof Error ? err.message : err
+    );
+    // Bila request in-place sudah timeout (AbortError), jangan tambah 22 detik lagi untuk generate ulang
+    return {
+      updatedInPlace: false,
+      gdocsId: null,
+      gdocsUrl: null,
+      needsRegenerate: !isAbort,
+    };
+  }
+}
+
+/**
  * Integrasi GAS bridge (`generateDocument`) untuk menghasilkan salinan Google Docs asli
  * dari template yang diunggah admin di Menu Template SI-LAYAKA (layanan KP4: PNS / PTU),
  * lengkap dengan penggantian seluruh placeholder dan penyematan gambar tanda tangan PNG.
@@ -2415,6 +2748,7 @@ export async function tryCreateGoogleDocsCopy(params: {
   actor: { nip: string; nama: string };
   timeoutMs?: number;
   allowRetry?: boolean;
+  preserveSignatureAnchors?: boolean;
 }): Promise<{ gdocsUrl: string | null; gdocsId: string | null; previewUrl: string | null }> {
   const gasUrl = process.env.GOOGLE_SCRIPT_URL;
   const cleanTemplateId = extractCleanGoogleFileId(params.template?.file_id);
@@ -2433,6 +2767,7 @@ export async function tryCreateGoogleDocsCopy(params: {
   const dataCtx: Record<string, unknown> = {
     ...params.placeholders,
     fileName: params.filenameBase,
+    ...(params.preserveSignatureAnchors ? { _preserveSignatureAnchors: true } : {}),
   };
 
   // Ringankan payload: jangan menduplikasi string base64 tanda tangan ke employeeObj / formData top-level
@@ -2483,6 +2818,7 @@ export async function tryCreateGoogleDocsCopy(params: {
               tipeTemplate: "gdocs",
               outputType: "gdocs",
               fileName: params.filenameBase,
+              preserveSignatureAnchors: params.preserveSignatureAnchors === true,
             },
           ],
           remoteSession: {
