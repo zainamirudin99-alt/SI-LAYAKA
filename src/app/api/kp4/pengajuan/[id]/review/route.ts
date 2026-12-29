@@ -323,10 +323,10 @@ export async function POST(
         extraProfile,
         createGdocsCopy: true,
         actor: { nip: user.nip, nama: user.nama || user.nip },
-        gdocsTimeoutMs: 14000,
+        gdocsTimeoutMs: 22000,
         allowGdocsRetry: false,
         skipTemplateScan: true,
-        skipRemoteTemplateFallback: true,
+        skipRemoteTemplateFallback: false,
       });
     } catch (genErr) {
       console.warn(
@@ -353,6 +353,7 @@ export async function POST(
       gdocs_has_atasan_sig: Boolean(generated.gdocsId),
       gdocs_atasan_sig_hash: generated.gdocsId ? atasanSigHash : null,
       gdocs_synced_at: generated.gdocsId ? nowIso : null,
+      docx_used_custom_template: Boolean(generated.usedCustomTemplate),
     };
 
     const { data: approvedRow, error: appErr } = await db

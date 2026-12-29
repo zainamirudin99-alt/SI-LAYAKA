@@ -2128,27 +2128,17 @@ export async function generateAndStoreKp4Document(params: {
     params.createGdocsCopy !== false;
 
   if (shouldUseGdocs) {
+    // Kirim HANYA 2 key base64 (ttd_pengusul & ttd_atasan_langsung) agar payload ke GAS tetap ringan;
+    // TemplateEngine.gs otomatis memetakan kedua key tersebut ke seluruh alias tag TTD di template.
     const pengusulSig = normalizedSignatures.pengusulDataUrl || "";
     const atasanSig = normalizedSignatures.atasanDataUrl || "";
-    const sigAliases: Record<string, string> = {};
-    for (const k of KP4_PENGUSUL_SIG_PLACEHOLDER_KEYS) {
-      sigAliases[k] = pengusulSig;
-    }
-    for (const k of KP4_ATASAN_SIG_PLACEHOLDER_KEYS) {
-      sigAliases[k] = atasanSig;
-    }
-    // Pastikan {{ttd}} / {{signature}} juga memakai TTD atasan bila tersedia
-    if (atasanSig) {
-      sigAliases.ttd = atasanSig;
-      sigAliases.ttd_base64 = atasanSig;
-      sigAliases.signature = atasanSig;
-    }
 
     const gdocsRes = await tryCreateGoogleDocsCopy({
       template: params.template,
       placeholders: {
         ...placeholders,
-        ...sigAliases,
+        ttd_pengusul: pengusulSig,
+        ttd_atasan_langsung: atasanSig,
       },
       filenameBase,
       actor: params.actor || {
@@ -2432,7 +2422,7 @@ export async function tryCreateGoogleDocsCopy(params: {
     return { gdocsUrl: null, gdocsId: null, previewUrl: null };
   }
 
-  const attemptTimeoutMs = Math.min(24000, Math.max(5000, params.timeoutMs ?? 18000));
+  const attemptTimeoutMs = Math.min(26000, Math.max(5000, params.timeoutMs ?? 22000));
   const allowRetry = params.allowRetry === true;
 
   const empNama = String(params.placeholders.nama_lengkap || params.actor.nama || "pegawai").trim();
@@ -2485,6 +2475,7 @@ export async function tryCreateGoogleDocsCopy(params: {
                   formData: dataCtx,
                 },
               ],
+              formData: dataCtx,
               targetNip: empNip,
               employee: lightContext,
               layanan: "KP4",

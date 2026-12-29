@@ -91,16 +91,22 @@ describe("KP4 Deep Audit — Server Resilience, Pagination, Stale GDocs & UI Int
 
   it("review approve membatasi budget timeout GDocs, punya fallback non-fatal, dan UI modal menampilkan inline error + client timeout", () => {
     const reviewRouteSrc = readRel("src/app/api/kp4/pengajuan/[id]/review/route.ts");
-    assert.match(reviewRouteSrc, /gdocsTimeoutMs:\s*14000/);
+    assert.match(reviewRouteSrc, /gdocsTimeoutMs:\s*22000/);
     assert.match(reviewRouteSrc, /allowGdocsRetry:\s*false/);
     assert.match(reviewRouteSrc, /skipTemplateScan:\s*true/);
-    assert.match(reviewRouteSrc, /skipRemoteTemplateFallback:\s*true/);
+    assert.match(reviewRouteSrc, /skipRemoteTemplateFallback:\s*false/);
     assert.match(reviewRouteSrc, /non-fatal document generate fallback/);
 
     const docLibSrc = readRel("src/lib/kp4/document.ts");
     assert.match(docLibSrc, /timeoutMs\?:\s*number/);
     assert.match(docLibSrc, /allowRetry\?:\s*boolean/);
     assert.match(docLibSrc, /!allowRetry \|\| !first\.retryable/);
+    assert.match(docLibSrc, /ttd_pengusul:\s*pengusulSig/);
+    assert.match(docLibSrc, /ttd_atasan_langsung:\s*atasanSig/);
+
+    const docRouteSrc = readRel("src/app/api/kp4/pengajuan/[id]/document/route.ts");
+    assert.match(docRouteSrc, /docxUsedCustomTemplate/);
+    assert.match(docRouteSrc, /template\.tipe === "docx" \|\| docxUsedCustomTemplate/);
 
     const clientSrc = readRel("src/components/kp4/kp4-client.ts");
     assert.match(clientSrc, /timeoutMs\?:\s*number/);
