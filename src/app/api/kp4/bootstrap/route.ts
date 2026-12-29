@@ -62,7 +62,7 @@ export async function GET(req: NextRequest) {
         : db
             .from("kp4_pengajuan")
             .select(
-              "id, tahun, status, kategori_template, ada_perubahan_data, link_kp4_lama, perempuan_tanggung_suami_ortu, link_cortex_pajak, dokumen_pendukung, data_tambahan, template_id, template_nama, template_tipe, atasan_nip, atasan_nama, atasan_jabatan, atasan_unit, catatan_perbaikan, dokumen_filename_base, dokumen_gdocs_url, dokumen_generated_at, submitted_at, approved_at, completed_at, created_at, updated_at"
+              "id, tahun, status, kategori_template, ada_perubahan_data, link_kp4_lama, perempuan_tanggung_suami_ortu, link_cortex_pajak, dokumen_pendukung, data_tambahan, template_id, template_nama, template_tipe, atasan_nip, atasan_nama, atasan_jabatan, atasan_unit, atasan_resolution_meta, catatan_perbaikan, dokumen_filename_base, dokumen_gdocs_url, dokumen_generated_at, submitted_at, approved_at, completed_at, created_at, updated_at"
             )
             .eq("nip", user.nip)
             .order("created_at", { ascending: false })

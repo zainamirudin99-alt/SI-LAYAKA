@@ -13,6 +13,7 @@ import {
   generateAndStoreKp4Document,
   type Kp4PengajuanDocRecord,
 } from "@/lib/kp4/document";
+import { resolveEffectiveKp4Signer } from "@/lib/kp4/atasan-change";
 import { resolveKp4SignerFromDb } from "@/lib/kp4/signer";
 import {
   fetchActiveKp4Template,
@@ -153,10 +154,13 @@ export async function PATCH(
       return kp4Json({ success: false, message: validated.error }, 400);
     }
 
-    const signerRes = await resolveKp4SignerFromDb(db, employee, {
-      logFailure: !isDraft,
+    const autoSignerRes = await resolveKp4SignerFromDb(db, employee, {
+      logFailure: false,
       actorRole: user.roleNormalized,
     });
+    const signerRes = isRemake
+      ? autoSignerRes
+      : resolveEffectiveKp4Signer(autoSignerRes, existing.atasan_resolution_meta);
     if (!isDraft && (!signerRes.ok || !signerRes.signer)) {
       return kp4Json(
         {
@@ -180,7 +184,7 @@ export async function PATCH(
       existing.atasan_resolution_meta && typeof existing.atasan_resolution_meta === "object"
         ? (existing.atasan_resolution_meta as Record<string, unknown>)
         : {};
-    const nextResolutionMeta = {
+    const nextResolutionMeta: Record<string, unknown> = {
       ...existingResolutionMeta,
       employeeCategory: signerRes.employeeCategory,
       employeeTier: signerRes.employeeTier,
@@ -188,6 +192,9 @@ export async function PATCH(
       resolvedCode: signerRes.code,
       atasanTutam: resolvedAtasanTutam,
     };
+    if (isRemake) {
+      delete nextResolutionMeta.ubah_atasan;
+    }
 
     const updatePayload: Record<string, unknown> = {
       tahun: validated.data.tahun,

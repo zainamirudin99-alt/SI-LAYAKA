@@ -1292,3 +1292,174 @@ export async function resolveKp4SignerFromDb(
 
   return result;
 }
+
+/**
+ * Mengambil seluruh daftar kandidat Atasan Langsung aktif (Tendik, Dosen, & Pimpinan)
+ * di dalam Unit Kerja Es. II pengusul (mengecualikan NIP pengusul sendiri).
+ * Dipakai pada fitur "Ubah Atasan Langsung" di Menu KP4 setelah izin disetujui Admin.
+ */
+export function listKp4AtasanCandidatesInUnitEs2FromData(
+  emp: DataUtamaEmployee,
+  datasets: SignerMasterDatasets
+): Kp4SignerInfo[] {
+  const selfNip = cleanNipKey(emp.nip);
+  const empEs2 = String(emp.unit_es_ii || "").trim();
+  if (!empEs2) return [];
+
+  const collected: Kp4SignerInfo[] = [];
+
+  for (const r of datasets.tendikRows || []) {
+    if (r.aktif === false) continue;
+    const nip = cleanNipKey(r.nip);
+    if (!nip || nip === selfNip) continue;
+    if (!unitEs2MatchesStrict(String(r.unit_es_ii || ""), empEs2)) continue;
+    const unitKerja = String(r.unit_kerja || r.unit_es_ii || empEs2).trim();
+    const tutamLabel = resolveAtasanTutamLabel({
+      detailTutam: r.detail_tutam,
+      jabatan: r.jabatan,
+      unitContext: unitKerja,
+      fallback: String(r.jabatan_level || "Atasan Langsung").trim() || "Atasan Langsung",
+    });
+    collected.push({
+      nip,
+      nama_lengkap: String(r.nama_lengkap || "").trim() || nip,
+      jabatan: tutamLabel,
+      tutam: tutamLabel,
+      unit_kerja: unitKerja,
+      unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
+      level: String(r.jabatan_level || "TENDIK").trim().toUpperCase() || "TENDIK",
+      source: "atasan_langsung_tendik",
+    });
+  }
+
+  for (const r of datasets.dosenRows || []) {
+    if (r.aktif === false) continue;
+    const nip = cleanNipKey(r.nip);
+    if (!nip || nip === selfNip) continue;
+    if (!unitEs2MatchesStrict(String(r.unit_es_ii || ""), empEs2)) continue;
+    const unitKerja = String(r.prodi || r.unit_es_ii || empEs2).trim();
+    const tutamLabel = resolveAtasanTutamLabel({
+      detailTutam: r.detail_tutam,
+      jabatan: r.jabatan,
+      unitContext: unitKerja,
+      fallback: String(r.jabatan_level || "Atasan Dosen").trim() || "Atasan Dosen",
+    });
+    collected.push({
+      nip,
+      nama_lengkap: String(r.nama_lengkap || "").trim() || nip,
+      jabatan: tutamLabel,
+      tutam: tutamLabel,
+      unit_kerja: unitKerja,
+      unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
+      level: String(r.jabatan_level || "DOSEN").trim().toUpperCase() || "DOSEN",
+      source: "atasan_langsung_dosen",
+    });
+  }
+
+  for (const r of datasets.atasanRows || []) {
+    if (r.aktif === false) continue;
+    const nip = cleanNipKey(r.nip);
+    if (!nip || nip === selfNip) continue;
+    if (!unitEs2MatchesStrict(String(r.unit_es_ii_norm || r.unit_es_ii || ""), empEs2)) continue;
+    const unitKerja = String(r.prodi || r.unit_es_iii || r.unit_es_ii || empEs2).trim();
+    const tutamLabel = resolveAtasanTutamLabel({
+      detailTutam: r.detail_tutam,
+      jabatan: r.jabatan,
+      unitContext: unitKerja,
+      fallback: "Atasan Langsung",
+    });
+    collected.push({
+      nip,
+      nama_lengkap: String(r.nama_lengkap || "").trim() || nip,
+      jabatan: tutamLabel,
+      tutam: tutamLabel,
+      unit_kerja: unitKerja,
+      unit_es_ii: String(r.unit_es_ii || empEs2).trim(),
+      level: "ATASAN_UNIT",
+      source: "atasan_langsung",
+    });
+  }
+
+  for (const p of datasets.pimpinanRows || []) {
+    if (!unitEs2MatchesStrict(String(p.unit_es_ii || ""), empEs2)) continue;
+    const resolved = resolvePimpinanCandidateWithNip(
+      p,
+      datasets,
+      empEs2,
+      String(p.kategori_pimpinan || "PIMPINAN").trim().toUpperCase() || "PIMPINAN"
+    );
+    if (resolved && cleanNipKey(resolved.nip) !== selfNip) {
+      collected.push(resolved);
+    }
+  }
+
+  return dedupeCandidates(collected).sort((a, b) =>
+    a.nama_lengkap.localeCompare(b.nama_lengkap, "id", { sensitivity: "base" })
+  );
+}
+
+export async function listKp4AtasanCandidatesInUnitEs2FromDb(
+  db: SupabaseClient,
+  emp: DataUtamaEmployee
+): Promise<Kp4SignerInfo[]> {
+  let tendikRows: AtasanTendikRow[];
+  let dosenRows: AtasanDosenRow[];
+  let atasanRows: AtasanLangsungRow[];
+  let pimpinanRows: PimpinanRow[];
+
+  if (_signerMasterCache && Date.now() - _signerMasterCache.ts < SIGNER_MASTER_CACHE_TTL_MS) {
+    ({ tendikRows, dosenRows, atasanRows, pimpinanRows } = _signerMasterCache);
+  } else {
+    [tendikRows, dosenRows, atasanRows, pimpinanRows] = await Promise.all([
+      fetchAllTableRows<AtasanTendikRow>(
+        db,
+        "atasan_langsung_tendik",
+        "nip, nama_lengkap, jabatan, jabatan_level, unit_es_ii, unit_kerja, unit_norm, detail_tutam, aktif"
+      ),
+      fetchAllTableRows<AtasanDosenRow>(
+        db,
+        "atasan_langsung_dosen",
+        "nip, nama_lengkap, jabatan, jabatan_level, unit_es_ii, prodi, prodi_norm, detail_tutam, aktif"
+      ),
+      fetchAllTableRows<AtasanLangsungRow>(
+        db,
+        "atasan_langsung",
+        "nip, nama_lengkap, jenis_peg, jabatan, unit_es_ii, unit_es_ii_norm, unit_es_iii, unit_es_iii_norm, prodi, prodi_norm, detail_tutam, aktif"
+      ),
+      fetchAllTableRows<PimpinanRow>(
+        db,
+        "pimpinan",
+        "nama_pimpinan, kategori_pimpinan, unit_es_ii"
+      ),
+    ]);
+    _signerMasterCache = {
+      ts: Date.now(),
+      tendikRows,
+      dosenRows,
+      atasanRows,
+      pimpinanRows,
+    };
+  }
+
+  let dataUtamaLookup: SignerMasterDatasets["dataUtamaLookup"] = [];
+  if (pimpinanRows.length > 0 && emp.unit_es_ii) {
+    try {
+      const { data: duRows } = await db
+        .from("data_utama")
+        .select("nip, nama_lengkap, nama, jabatan, unit_es_ii")
+        .eq("unit_es_ii", emp.unit_es_ii)
+        .limit(500);
+      if (Array.isArray(duRows)) dataUtamaLookup = duRows;
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  return listKp4AtasanCandidatesInUnitEs2FromData(emp, {
+    tendikRows,
+    dosenRows,
+    atasanRows,
+    pimpinanRows,
+    dataUtamaLookup,
+  });
+}

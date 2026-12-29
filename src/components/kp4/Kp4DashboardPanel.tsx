@@ -22,6 +22,7 @@ import {
   type Kp4DashboardAnalytics,
   type Kp4DashboardRow,
 } from "@/lib/kp4/dashboard";
+import { Kp4AtasanRequestsPanel } from "./Kp4AtasanRequestsPanel";
 import { Kp4DonutChart, Kp4HorizontalBarChart } from "./Kp4Charts";
 import { Kp4DocumentPreviewModal } from "./Kp4DocumentPreviewModal";
 import {
@@ -310,6 +311,12 @@ export function Kp4DashboardPanel({
           </div>
         </section>
       ) : null}
+
+      {/* Permohonan Izin & Validasi Ubah Atasan Langsung KP4 (Admin & Super Admin) */}
+      <Kp4AtasanRequestsPanel
+        migrationPending={migrationPending}
+        onDecisionApplied={() => void loadDashboard(false)}
+      />
 
       {/* Filter & Export Toolbar */}
       <section className="kp4-card">

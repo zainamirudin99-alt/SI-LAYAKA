@@ -1687,6 +1687,275 @@ body.theme-dark .kp4-change-pill.is-changed {
   font-family: system-ui, sans-serif;
 }
 
+/* ---------- Ubah Atasan Langsung (Toggle di Step 3 & Panel Validasi Admin di Dashboard KP4) ---------- */
+.kp4-ubah-atasan-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--kp4-border-strong);
+  background: var(--kp4-well-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kp4-ubah-atasan-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.kp4-ubah-atasan-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--kp4-heading);
+}
+
+.kp4-ubah-atasan-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  font-size: 12.2px;
+  line-height: 1.5;
+  border: 1px solid var(--kp4-border);
+}
+
+.kp4-ubah-atasan-note.is-success {
+  background: rgba(16, 185, 129, 0.11);
+  border-color: rgba(16, 185, 129, 0.34);
+  color: var(--text);
+}
+
+.kp4-ubah-atasan-note.is-danger {
+  background: rgba(220, 38, 38, 0.1);
+  border-color: rgba(220, 38, 38, 0.32);
+  color: var(--text);
+}
+
+.kp4-ubah-atasan-body {
+  padding-top: 10px;
+  border-top: 1px dashed var(--kp4-border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kp4-ubah-atasan-step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: var(--kp4-primary-soft);
+  color: var(--kp4-primary);
+  border: 1px solid var(--kp4-primary-border);
+}
+
+.kp4-ubah-atasan-step-pill.is-warning {
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+  border-color: rgba(245, 158, 11, 0.34);
+}
+
+body.theme-dark .kp4-ubah-atasan-step-pill.is-warning {
+  color: #fcd34d;
+}
+
+.kp4-ubah-atasan-step-pill.is-success {
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+  border-color: rgba(16, 185, 129, 0.34);
+}
+
+body.theme-dark .kp4-ubah-atasan-step-pill.is-success {
+  color: #6ee7b7;
+}
+
+.kp4-ubah-atasan-proposed {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--kp4-primary-border);
+  background: var(--kp4-card-bg);
+}
+
+.kp4-ubah-atasan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.kp4-candidate-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--kp4-border-strong);
+  background: var(--kp4-card-bg);
+}
+
+.kp4-candidate-item {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--kp4-border);
+  background: var(--kp4-well-bg);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.kp4-candidate-item:hover {
+  border-color: var(--kp4-primary-border);
+  background: var(--kp4-well-hover);
+}
+
+.kp4-candidate-item:focus-visible {
+  outline: none;
+  border-color: var(--kp4-primary);
+  box-shadow: 0 0 0 3px var(--kp4-ring);
+}
+
+.kp4-candidate-item.is-selected {
+  border-color: var(--kp4-primary);
+  background: var(--kp4-primary-soft);
+}
+
+.kp4-candidate-check {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 1.5px solid var(--kp4-border-strong);
+  background: var(--kp4-card-bg);
+  color: var(--kp4-primary-fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 18px;
+  margin-top: 2px;
+}
+
+.kp4-candidate-item.is-selected .kp4-candidate-check {
+  border-color: var(--kp4-primary);
+  background: var(--kp4-primary);
+}
+
+.kp4-candidate-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.kp4-candidate-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--kp4-heading);
+  line-height: 1.3;
+}
+
+.kp4-candidate-sub,
+.kp4-candidate-unit {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.kp4-atasan-panel-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.kp4-atasan-empty {
+  padding: 16px 18px;
+  border-radius: 12px;
+  border: 1px dashed var(--kp4-border-strong);
+  background: var(--kp4-well-bg);
+  font-size: 13px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.kp4-atasan-req-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.kp4-atasan-req-card {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--kp4-border-strong);
+  background: var(--kp4-well-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kp4-atasan-req-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.kp4-atasan-req-reason {
+  padding: 8px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--kp4-border);
+  background: var(--kp4-card-bg);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.kp4-atasan-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.kp4-atasan-compare-grid .kp4-kv-box.is-highlight {
+  border-color: var(--kp4-primary-border);
+  background: var(--kp4-primary-soft);
+}
+
+.kp4-atasan-req-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.kp4-atasan-req-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--kp4-border);
+}
+
 /* Main Dashboard KP4 Section divider */
 .kp4-main-dash-section {
   margin-top: 28px;
@@ -1725,7 +1994,8 @@ body.theme-dark .kp4-change-pill.is-changed {
     padding: 16px;
   }
   .kp4-form-grid,
-  .kp4-choice-row {
+  .kp4-choice-row,
+  .kp4-atasan-compare-grid {
     grid-template-columns: 1fr;
   }
   .kp4-stepper {
@@ -1752,7 +2022,8 @@ body.theme-dark .kp4-change-pill.is-changed {
   .kp4-form-grid,
   .kp4-choice-row,
   .kp4-stepper,
-  .kp4-doc-signatures {
+  .kp4-doc-signatures,
+  .kp4-atasan-compare-grid {
     grid-template-columns: 1fr;
   }
   .kp4-card {

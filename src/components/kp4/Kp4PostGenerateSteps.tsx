@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
+  Check,
   CheckCircle2,
   Clock,
   Download,
@@ -17,15 +18,26 @@ import {
   PenTool,
   Plus,
   RefreshCw,
+  Search,
   Send,
   UserCheck,
+  UserCog,
+  XCircle,
 } from "lucide-react";
 import {
   KP4_DRIVE_HELPER_TEXT,
   type Kp4ExtraFormData,
   type Kp4SupportingLinks,
 } from "@/lib/kp4/constants";
-import type { Kp4SignerResolution } from "@/lib/kp4/signer";
+import {
+  canRequestKp4AtasanChange,
+  extractKp4AtasanChangeRequest,
+  getApprovedKp4AtasanOverride,
+  isKp4AtasanChangeInProgress,
+  resolveEffectiveKp4Signer,
+  type Kp4AtasanChangeRequest,
+} from "@/lib/kp4/atasan-change";
+import type { Kp4SignerInfo, Kp4SignerResolution } from "@/lib/kp4/signer";
 import { Kp4SignaturePad, type Kp4SignatureResult } from "./Kp4SignaturePad";
 import {
   downloadKp4BinaryFile,
@@ -51,6 +63,7 @@ export interface Kp4SubmissionRow {
   atasan_nama: string | null;
   atasan_jabatan: string | null;
   atasan_unit: string | null;
+  atasan_resolution_meta?: Record<string, unknown> | null;
   catatan_perbaikan: string | null;
   dokumen_filename_base: string | null;
   dokumen_gdocs_url?: string | null;
@@ -91,6 +104,7 @@ interface Kp4Step3PostGenerateProps {
   onSubmitHardfile: () => Promise<void>;
   onOpenPreview: (id: string) => void;
   onBackToStep2: () => void;
+  onPengajuanUpdated?: (updated: Kp4SubmissionRow) => void;
 }
 
 export function Kp4Step3PostGenerate({
@@ -114,9 +128,196 @@ export function Kp4Step3PostGenerate({
   onSubmitHardfile,
   onOpenPreview,
   onBackToStep2,
+  onPengajuanUpdated,
 }: Kp4Step3PostGenerateProps) {
   const [downloading, setDownloading] = useState<"pdf" | "docx" | "gdocs" | null>(null);
   const [editingSig, setEditingSig] = useState(false);
+
+  // State alur Ubah Atasan Langsung (2 tahap validasi Admin di Dashboard & Pengaturan KP4)
+  const [toggleManualOpen, setToggleManualOpen] = useState(false);
+  const [alasanInput, setAlasanInput] = useState("");
+  const [busyAtasanAction, setBusyAtasanAction] = useState<
+    null | "request_permission" | "select_candidate" | "cancel" | "refresh"
+  >(null);
+  const [candidates, setCandidates] = useState<Kp4SignerInfo[]>([]);
+  const [loadingCandidates, setLoadingCandidates] = useState(false);
+  const [candidateSearch, setCandidateSearch] = useState("");
+  const [selectedCandidateNip, setSelectedCandidateNip] = useState("");
+
+  const ubahAtasan = useMemo(
+    () => extractKp4AtasanChangeRequest(pengajuan.atasan_resolution_meta),
+    [pengajuan.atasan_resolution_meta]
+  );
+  const approvedOverride = useMemo(
+    () => getApprovedKp4AtasanOverride(pengajuan.atasan_resolution_meta),
+    [pengajuan.atasan_resolution_meta]
+  );
+  const effectiveSignerRes = useMemo(
+    () =>
+      signerRes
+        ? resolveEffectiveKp4Signer(signerRes, pengajuan.atasan_resolution_meta)
+        : undefined,
+    [signerRes, pengajuan.atasan_resolution_meta]
+  );
+  const atasanChangeInProgress = isKp4AtasanChangeInProgress(ubahAtasan);
+  const canRequestChange =
+    canRequestKp4AtasanChange(pengajuan.status) && !Boolean(migrationPending);
+  const isToggleOn = atasanChangeInProgress || toggleManualOpen;
+
+  useEffect(() => {
+    if (ubahAtasan?.status !== "edit_permitted") return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setLoadingCandidates(true);
+      const res = await kp4FetchJson<{
+        candidates?: Kp4SignerInfo[];
+        ubahAtasan?: Kp4AtasanChangeRequest | null;
+      }>(
+        `/api/kp4/pengajuan/${encodeURIComponent(pengajuan.id)}/atasan-change?includeCandidates=1`,
+        { signal: controller.signal }
+      );
+      if (controller.signal.aborted) return;
+      setLoadingCandidates(false);
+      if (res.ok && Array.isArray(res.data.candidates)) {
+        setCandidates(res.data.candidates);
+      }
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [pengajuan.id, ubahAtasan?.status]);
+
+  const filteredCandidates = useMemo(() => {
+    const q = candidateSearch.trim().toLowerCase();
+    if (!q) return candidates;
+    return candidates.filter((c) => {
+      return (
+        c.nama_lengkap.toLowerCase().includes(q) ||
+        c.nip.toLowerCase().includes(q) ||
+        (c.tutam || c.jabatan || "").toLowerCase().includes(q) ||
+        (c.unit_kerja || "").toLowerCase().includes(q)
+      );
+    });
+  }, [candidates, candidateSearch]);
+
+  const handleRequestPermission = async () => {
+    setBusyAtasanAction("request_permission");
+    const res = await kp4FetchJson<{
+      pengajuan?: Kp4SubmissionRow;
+      ubahAtasan?: Kp4AtasanChangeRequest | null;
+    }>(`/api/kp4/pengajuan/${encodeURIComponent(pengajuan.id)}/atasan-change`, {
+      method: "POST",
+      body: JSON.stringify({
+        action: "request_permission",
+        alasan: alasanInput.trim(),
+      }),
+    });
+    setBusyAtasanAction(null);
+    if (!res.ok || !res.data.pengajuan) {
+      kp4Notify("error", res.data.message || "Gagal mengajukan izin ubah Atasan Langsung.");
+      return;
+    }
+    setAlasanInput("");
+    setToggleManualOpen(false);
+    onPengajuanUpdated?.(res.data.pengajuan);
+    kp4Notify(
+      "success",
+      res.data.message || "Permohonan izin ubah Atasan Langsung berhasil dikirim ke Admin."
+    );
+  };
+
+  const handleSubmitCandidate = async () => {
+    if (!selectedCandidateNip) {
+      kp4Notify("warning", "Pilih salah satu nama Atasan Langsung baru terlebih dahulu.");
+      return;
+    }
+    setBusyAtasanAction("select_candidate");
+    const res = await kp4FetchJson<{
+      pengajuan?: Kp4SubmissionRow;
+      ubahAtasan?: Kp4AtasanChangeRequest | null;
+    }>(`/api/kp4/pengajuan/${encodeURIComponent(pengajuan.id)}/atasan-change`, {
+      method: "POST",
+      body: JSON.stringify({
+        action: "select_candidate",
+        atasan_baru_nip: selectedCandidateNip,
+      }),
+    });
+    setBusyAtasanAction(null);
+    if (!res.ok || !res.data.pengajuan) {
+      kp4Notify("error", res.data.message || "Gagal mengajukan nama Atasan Langsung baru.");
+      return;
+    }
+    setSelectedCandidateNip("");
+    setCandidateSearch("");
+    onPengajuanUpdated?.(res.data.pengajuan);
+    kp4Notify(
+      "success",
+      res.data.message || "Usulan Atasan Langsung baru telah dikirim ke Admin untuk divalidasi."
+    );
+  };
+
+  const handleCancelAtasanChange = async () => {
+    setBusyAtasanAction("cancel");
+    const res = await kp4FetchJson<{
+      pengajuan?: Kp4SubmissionRow;
+      ubahAtasan?: Kp4AtasanChangeRequest | null;
+    }>(`/api/kp4/pengajuan/${encodeURIComponent(pengajuan.id)}/atasan-change`, {
+      method: "POST",
+      body: JSON.stringify({ action: "cancel" }),
+    });
+    setBusyAtasanAction(null);
+    if (!res.ok || !res.data.pengajuan) {
+      kp4Notify("error", res.data.message || "Gagal membatalkan permohonan ubah atasan.");
+      return;
+    }
+    setToggleManualOpen(false);
+    setSelectedCandidateNip("");
+    setCandidateSearch("");
+    onPengajuanUpdated?.(res.data.pengajuan);
+    kp4Notify("info", res.data.message || "Permohonan ubah Atasan Langsung dibatalkan.");
+  };
+
+  const handleRefreshAtasanStatus = async () => {
+    setBusyAtasanAction("refresh");
+    const res = await kp4FetchJson<{
+      pengajuan?: Kp4SubmissionRow;
+      ubahAtasan?: Kp4AtasanChangeRequest | null;
+      candidates?: Kp4SignerInfo[];
+    }>(
+      `/api/kp4/pengajuan/${encodeURIComponent(pengajuan.id)}/atasan-change?includeCandidates=1`
+    );
+    setBusyAtasanAction(null);
+    if (!res.ok || !res.data.pengajuan) {
+      kp4Notify("error", res.data.message || "Gagal memeriksa status perubahan atasan.");
+      return;
+    }
+    if (Array.isArray(res.data.candidates)) {
+      setCandidates(res.data.candidates);
+    }
+    onPengajuanUpdated?.(res.data.pengajuan);
+    const nextStatus = res.data.ubahAtasan?.status;
+    if (nextStatus === "edit_permitted") {
+      kp4Notify(
+        "success",
+        "Izin disetujui Admin! Silakan pilih nama Atasan Langsung baru di bawah ini."
+      );
+    } else if (nextStatus === "approved") {
+      kp4Notify(
+        "success",
+        `Atasan Langsung baru (${res.data.ubahAtasan?.atasan_baru_nama || "-"}) telah disetujui Admin. Anda dapat langsung mengirim berkas KP4.`
+      );
+    } else if (nextStatus === "rejected") {
+      kp4Notify(
+        "warning",
+        res.data.ubahAtasan?.catatan_admin
+          ? `Permohonan ditolak Admin: ${res.data.ubahAtasan.catatan_admin}`
+          : "Permohonan perubahan Atasan Langsung ditolak oleh Admin."
+      );
+    } else {
+      kp4Notify("info", "Permohonan masih menunggu validasi Admin / Super Admin.");
+    }
+  };
 
   const filenameBase = pengajuan.dokumen_filename_base || `KP4-${employeeNip}-${pengajuan.tahun}`;
   const docVersionTs = pengajuan.dokumen_generated_at || pengajuan.updated_at || pengajuan.created_at;
@@ -153,16 +354,29 @@ export function Kp4Step3PostGenerate({
   };
 
   const showPad = !pengusulSigned || editingSig;
-  const resolvedAtasanNama = signerRes?.signer?.nama_lengkap || pengajuan.atasan_nama;
-  const resolvedAtasanNip = signerRes?.signer?.nip || pengajuan.atasan_nip;
+  const resolvedAtasanNama =
+    approvedOverride?.nama_lengkap ||
+    effectiveSignerRes?.signer?.nama_lengkap ||
+    pengajuan.atasan_nama;
+  const resolvedAtasanNip =
+    approvedOverride?.nip || effectiveSignerRes?.signer?.nip || pengajuan.atasan_nip;
   const resolvedAtasanJabatan =
-    signerRes?.signer?.tutam || signerRes?.signer?.jabatan || pengajuan.atasan_jabatan;
-  const resolvedAtasanUnit = signerRes?.signer?.unit_kerja || pengajuan.atasan_unit;
-  const canForwardAtasan = Boolean(signerRes?.ok && signerRes.signer);
+    approvedOverride?.tutam ||
+    effectiveSignerRes?.signer?.tutam ||
+    effectiveSignerRes?.signer?.jabatan ||
+    pengajuan.atasan_jabatan;
+  const resolvedAtasanUnit =
+    approvedOverride?.unit_kerja ||
+    effectiveSignerRes?.signer?.unit_kerja ||
+    pengajuan.atasan_unit;
+  const hasResolvedAtasan = Boolean(
+    approvedOverride || (effectiveSignerRes?.ok && effectiveSignerRes.signer)
+  );
+  const canForwardAtasan = hasResolvedAtasan && !atasanChangeInProgress;
   const jenisLabel =
-    signerRes?.employeeCategory === "DOSEN"
+    effectiveSignerRes?.employeeCategory === "DOSEN"
       ? "Dosen"
-      : signerRes?.employeeCategory === "TENDIK"
+      : effectiveSignerRes?.employeeCategory === "TENDIK"
         ? "Tenaga Kependidikan (Tendik)"
         : employeeJenisPeg || "-";
   const statusKepLabel =
@@ -371,7 +585,12 @@ export function Kp4Step3PostGenerate({
               {/* PILIHAN 1: Lanjut TTD Atasan Langsung */}
               <div className="kp4-path-card">
                 <div className="kp4-path-head">
-                  <span className="kp4-path-tag is-digital">Jalur A · Digital</span>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <span className="kp4-path-tag is-digital">Jalur A · Digital</span>
+                    {approvedOverride ? (
+                      <span className="kp4-badge-done">Atasan Baru Disetujui Admin ✓</span>
+                    ) : null}
+                  </div>
                   <h4 className="kp4-path-title">Tanda Tangan Atasan Langsung</h4>
                   <p className="kp4-helper">
                     Teruskan dokumen KP4 yang sudah ditandatangani pengusul kepada atasan langsung
@@ -379,11 +598,11 @@ export function Kp4Step3PostGenerate({
                   </p>
                 </div>
 
-                {canForwardAtasan && resolvedAtasanNama ? (
+                {hasResolvedAtasan && resolvedAtasanNama ? (
                   <div className="kp4-atasan-mini-grid">
                     <div className="kp4-kv-box">
                       <div className="kp4-kv-label">
-                        Atasan Langsung ({signerRes?.targetRoleLabel || "Penandatangan"})
+                        Atasan Langsung ({effectiveSignerRes?.targetRoleLabel || "Penandatangan"})
                       </div>
                       <div className="kp4-kv-value">{resolvedAtasanNama}</div>
                     </div>
@@ -405,12 +624,353 @@ export function Kp4Step3PostGenerate({
                     <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: 2 }} />
                     <div>
                       <strong>Atasan Langsung Belum Terdeteksi:</strong>{" "}
-                      {signerRes?.message || "Hubungi Admin Kepegawaian untuk pemetaan atasan."}
+                      {effectiveSignerRes?.message ||
+                        "Hubungi Admin Kepegawaian atau ajukan perubahan atasan langsung di bawah ini."}
                     </div>
                   </div>
                 )}
 
+                {/* Toggle & Alur Ubah Atasan Langsung */}
+                {canRequestChange ? (
+                  <div className="kp4-ubah-atasan-box">
+                    <div className="kp4-ubah-atasan-toggle-row">
+                      <div style={{ minWidth: 0 }}>
+                        <div className="kp4-ubah-atasan-title">
+                          <UserCog size={14} aria-hidden="true" />
+                          <span>Ubah Atasan Langsung</span>
+                        </div>
+                        <p className="kp4-helper" style={{ marginTop: 2 }}>
+                          Aktifkan jika atasan langsung yang tampil berbeda dengan atasan langsung
+                          Anda sebenarnya.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={isToggleOn}
+                        aria-label="Aktifkan pengajuan ubah Atasan Langsung KP4"
+                        disabled={submitting || busyAtasanAction !== null || atasanChangeInProgress}
+                        className={`kp4-switch${isToggleOn ? " is-on" : ""}`}
+                        onClick={() => {
+                          if (!atasanChangeInProgress) {
+                            setToggleManualOpen((prev) => !prev);
+                          }
+                        }}
+                      >
+                        <span className="kp4-switch-knob" />
+                      </button>
+                    </div>
+
+                    {/* Ringkasan jika baru saja disetujui dan tidak sedang membuka permintaan baru */}
+                    {ubahAtasan?.status === "approved" && !toggleManualOpen ? (
+                      <div className="kp4-ubah-atasan-note is-success">
+                        <CheckCircle2 size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+                        <div>
+                          <strong>Atasan Langsung baru telah disetujui Admin.</strong> Dokumen KP4
+                          sudah disesuaikan — Anda dapat langsung menekan{" "}
+                          <strong>Lanjut TTD Atasan Langsung</strong> di bawah ini.
+                          {ubahAtasan.catatan_admin ? (
+                            <div style={{ marginTop: 4 }}>
+                              Catatan Admin: <em>{ubahAtasan.catatan_admin}</em>
+                            </div>
+                          ) : null}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {/* Pemberitahuan jika permohonan sebelumnya ditolak */}
+                    {ubahAtasan?.status === "rejected" && !toggleManualOpen ? (
+                      <div className="kp4-ubah-atasan-note is-danger">
+                        <XCircle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+                        <div>
+                          <strong>Permohonan ubah Atasan Langsung sebelumnya ditolak Admin.</strong>
+                          {ubahAtasan.catatan_admin ? (
+                            <span> Catatan: {ubahAtasan.catatan_admin}</span>
+                          ) : null}{" "}
+                          Anda dapat melanjutkan ke atasan semula atau aktifkan kembali toggle di
+                          atas untuk mengajukan ulang.
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {/* Form Ajukan Izin (Tahap 1) */}
+                    {!atasanChangeInProgress && toggleManualOpen ? (
+                      <div className="kp4-ubah-atasan-body">
+                        <div className="kp4-ubah-atasan-step-pill">
+                          Tahap 1 dari 2 · Ajukan Izin Perubahan ke Admin / Super Admin
+                        </div>
+                        <p className="kp4-helper">
+                          Alur: ajukan izin &rarr; validasi Admin di Dashboard &amp; Pengaturan KP4
+                          &rarr; pilih nama atasan baru &rarr; validasi Admin &rarr; langsung kirim
+                          berkas KP4 ke atasan baru.
+                        </p>
+                        <div className="kp4-field">
+                          <label className="kp4-label" htmlFor="kp4AlasanUbahAtasan">
+                            Alasan Perubahan Atasan Langsung (Opsional)
+                          </label>
+                          <input
+                            id="kp4AlasanUbahAtasan"
+                            type="text"
+                            maxLength={400}
+                            className="kp4-input"
+                            placeholder="Contoh: Mutasi bagian / atasan langsung saat ini adalah Kepala Bagian X"
+                            value={alasanInput}
+                            onChange={(e) => setAlasanInput(e.target.value)}
+                            disabled={busyAtasanAction !== null}
+                          />
+                        </div>
+                        <div className="kp4-ubah-atasan-actions">
+                          <button
+                            type="button"
+                            className="kp4-btn kp4-btn-sm kp4-btn-primary"
+                            disabled={busyAtasanAction !== null}
+                            onClick={() => void handleRequestPermission()}
+                          >
+                            {busyAtasanAction === "request_permission" ? (
+                              <Loader2 size={14} className="animate-spin" />
+                            ) : (
+                              <Send size={13} />
+                            )}
+                            <span>Ajukan Izin Ubah Atasan Langsung</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="kp4-btn kp4-btn-sm"
+                            disabled={busyAtasanAction !== null}
+                            onClick={() => setToggleManualOpen(false)}
+                          >
+                            Tutup
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {/* Menunggu Validasi Izin Admin (Tahap 1 Pending) */}
+                    {ubahAtasan?.status === "pending_edit_permission" ? (
+                      <div className="kp4-ubah-atasan-body is-warning">
+                        <div className="kp4-ubah-atasan-step-pill is-warning">
+                          <Clock size={13} />
+                          <span>Tahap 1 · Menunggu Validasi Izin Admin / Super Admin</span>
+                        </div>
+                        <p className="kp4-helper">
+                          Permohonan izin ubah Atasan Langsung Anda telah dikirim ke Admin / Super
+                          Admin pada sub-menu <strong>Dashboard &amp; Pengaturan KP4</strong>.
+                          Setelah izin disetujui, daftar nama atasan langsung akan terbuka di sini.
+                        </p>
+                        {ubahAtasan.alasan ? (
+                          <div className="kp4-helper">
+                            Alasan Anda: <strong>{ubahAtasan.alasan}</strong>
+                          </div>
+                        ) : null}
+                        <div className="kp4-ubah-atasan-actions">
+                          <button
+                            type="button"
+                            className="kp4-btn kp4-btn-sm kp4-btn-primary"
+                            disabled={busyAtasanAction !== null}
+                            onClick={() => void handleRefreshAtasanStatus()}
+                          >
+                            <RefreshCw
+                              size={13}
+                              className={busyAtasanAction === "refresh" ? "animate-spin" : ""}
+                            />
+                            <span>Cek Status Validasi</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="kp4-btn kp4-btn-sm"
+                            disabled={busyAtasanAction !== null}
+                            onClick={() => void handleCancelAtasanChange()}
+                          >
+                            {busyAtasanAction === "cancel" ? (
+                              <Loader2 size={13} className="animate-spin" />
+                            ) : null}
+                            <span>Batalkan Permohonan</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {/* Izin Disetujui -> Pengusul Memilih Nama Atasan Baru */}
+                    {ubahAtasan?.status === "edit_permitted" ? (
+                      <div className="kp4-ubah-atasan-body is-permitted">
+                        <div className="kp4-ubah-atasan-step-pill is-success">
+                          <CheckCircle2 size={13} />
+                          <span>Izin Disetujui Admin · Pilih Nama Atasan Langsung Baru</span>
+                        </div>
+                        <p className="kp4-helper">
+                          Pilih Atasan Langsung aktif pada Unit Kerja Es. II Anda, lalu kirim untuk
+                          divalidasi oleh Admin / Super Admin.
+                        </p>
+                        {ubahAtasan.catatan_admin ? (
+                          <div className="kp4-helper">
+                            Catatan Admin: <strong>{ubahAtasan.catatan_admin}</strong>
+                          </div>
+                        ) : null}
+
+                        <div style={{ position: "relative" }}>
+                          <Search
+                            size={14}
+                            aria-hidden="true"
+                            style={{
+                              position: "absolute",
+                              left: 11,
+                              top: "50%",
+                              transform: "translateY(-50%)",
+                              color: "var(--text-muted)",
+                              pointerEvents: "none",
+                            }}
+                          />
+                          <input
+                            type="search"
+                            className="kp4-input"
+                            style={{ paddingLeft: 32 }}
+                            placeholder="Cari nama, NIP, atau jabatan atasan di unit kerja Anda..."
+                            value={candidateSearch}
+                            onChange={(e) => setCandidateSearch(e.target.value)}
+                            disabled={loadingCandidates || busyAtasanAction !== null}
+                            aria-label="Cari nama Atasan Langsung baru"
+                          />
+                        </div>
+
+                        {loadingCandidates ? (
+                          <div
+                            className="kp4-helper"
+                            style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 0" }}
+                          >
+                            <Loader2 size={14} className="animate-spin" />
+                            <span>Memuat daftar Atasan Langsung di Unit Kerja Es. II Anda...</span>
+                          </div>
+                        ) : filteredCandidates.length === 0 ? (
+                          <div className="kp4-helper" style={{ padding: "8px 0" }}>
+                            {candidates.length === 0
+                              ? "Belum ada daftar Atasan Langsung aktif yang ditemukan di Unit Kerja Es. II Anda. Hubungi Admin Kepegawaian."
+                              : "Tidak ada atasan yang cocok dengan kata kunci pencarian."}
+                          </div>
+                        ) : (
+                          <>
+                            <div
+                              className="kp4-candidate-list"
+                              role="radiogroup"
+                              aria-label="Daftar kandidat Atasan Langsung baru"
+                            >
+                              {filteredCandidates.map((cand) => {
+                                const isSel = selectedCandidateNip === cand.nip;
+                                return (
+                                  <button
+                                    key={cand.nip}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={isSel}
+                                    className={`kp4-candidate-item${isSel ? " is-selected" : ""}`}
+                                    onClick={() => setSelectedCandidateNip(cand.nip)}
+                                    disabled={busyAtasanAction !== null}
+                                  >
+                                    <span className="kp4-candidate-check" aria-hidden="true">
+                                      {isSel ? <Check size={12} /> : null}
+                                    </span>
+                                    <span className="kp4-candidate-meta">
+                                      <span className="kp4-candidate-name">{cand.nama_lengkap}</span>
+                                      <span className="kp4-candidate-sub">
+                                        {cand.tutam || cand.jabatan} &bull; NIP: {cand.nip}
+                                      </span>
+                                      <span className="kp4-candidate-unit">
+                                        {cand.unit_kerja || cand.unit_es_ii}
+                                      </span>
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <div className="kp4-helper">
+                              Menampilkan {filteredCandidates.length} dari {candidates.length}{" "}
+                              atasan aktif pada Unit Kerja Es. II Anda.
+                            </div>
+                          </>
+                        )}
+
+                        <div className="kp4-ubah-atasan-actions">
+                          <button
+                            type="button"
+                            className="kp4-btn kp4-btn-sm kp4-btn-primary"
+                            disabled={!selectedCandidateNip || busyAtasanAction !== null}
+                            onClick={() => void handleSubmitCandidate()}
+                          >
+                            {busyAtasanAction === "select_candidate" ? (
+                              <Loader2 size={14} className="animate-spin" />
+                            ) : (
+                              <Send size={13} />
+                            )}
+                            <span>Ajukan Atasan Langsung Baru</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="kp4-btn kp4-btn-sm"
+                            disabled={busyAtasanAction !== null}
+                            onClick={() => void handleCancelAtasanChange()}
+                          >
+                            Batalkan
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {/* Menunggu Validasi Nama Atasan Baru oleh Admin (Tahap 2 Pending) */}
+                    {ubahAtasan?.status === "pending_change_approval" ? (
+                      <div className="kp4-ubah-atasan-body is-warning">
+                        <div className="kp4-ubah-atasan-step-pill is-warning">
+                          <Clock size={13} />
+                          <span>Tahap 2 · Menunggu Validasi Atasan Langsung Baru</span>
+                        </div>
+                        <p className="kp4-helper">
+                          Usulan Atasan Langsung baru Anda sedang menunggu validasi Admin / Super
+                          Admin di sub-menu <strong>Dashboard &amp; Pengaturan KP4</strong>.
+                        </p>
+                        <div className="kp4-ubah-atasan-proposed">
+                          <div className="kp4-kv-label">Usulan Atasan Langsung Baru</div>
+                          <div className="kp4-kv-value">{ubahAtasan.atasan_baru_nama}</div>
+                          <div className="kp4-helper" style={{ marginTop: 2 }}>
+                            {ubahAtasan.atasan_baru_tutam || ubahAtasan.atasan_baru_jabatan} &bull;
+                            NIP: {ubahAtasan.atasan_baru_nip}
+                          </div>
+                          <div className="kp4-helper">{ubahAtasan.atasan_baru_unit}</div>
+                        </div>
+                        <div className="kp4-ubah-atasan-actions">
+                          <button
+                            type="button"
+                            className="kp4-btn kp4-btn-sm kp4-btn-primary"
+                            disabled={busyAtasanAction !== null}
+                            onClick={() => void handleRefreshAtasanStatus()}
+                          >
+                            <RefreshCw
+                              size={13}
+                              className={busyAtasanAction === "refresh" ? "animate-spin" : ""}
+                            />
+                            <span>Cek Status Validasi</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="kp4-btn kp4-btn-sm"
+                            disabled={busyAtasanAction !== null}
+                            onClick={() => void handleCancelAtasanChange()}
+                          >
+                            {busyAtasanAction === "cancel" ? (
+                              <Loader2 size={13} className="animate-spin" />
+                            ) : null}
+                            <span>Batalkan Permohonan</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
                 <div className="kp4-path-foot">
+                  {atasanChangeInProgress ? (
+                    <p className="kp4-helper" style={{ marginBottom: 8 }}>
+                      Tombol kirim berkas ke atasan dikunci sementara hingga perubahan Atasan
+                      Langsung selesai divalidasi Admin atau dibatalkan.
+                    </p>
+                  ) : null}
                   <button
                     type="button"
                     className="kp4-btn kp4-btn-success"

@@ -1349,7 +1349,7 @@ describe("KP4 — Audit Keamanan Migration RLS & Perlindungan Endpoint API", () 
     assert.match(sql, /VALUES \('kp4-dokumen', 'kp4-dokumen', FALSE\)/);
   });
 
-  it("seluruh 13 route handler API KP4 menegakkan autentikasi server-side", () => {
+  it("seluruh 15 route handler API KP4 menegakkan autentikasi server-side", () => {
     const apiRoot = path.resolve(__dirname, "..", "src", "app", "api", "kp4");
     const routeFiles = [];
     const walk = (dir) => {
@@ -1360,7 +1360,7 @@ describe("KP4 — Audit Keamanan Migration RLS & Perlindungan Endpoint API", () 
       }
     };
     walk(apiRoot);
-    assert.strictEqual(routeFiles.length, 13);
+    assert.strictEqual(routeFiles.length, 15);
     for (const file of routeFiles) {
       const src = fs.readFileSync(file, "utf8");
       assert.match(src, /getKp4AuthenticatedUser/, `${file} wajib memverifikasi autentikasi`);

@@ -34,6 +34,11 @@ import {
   hasPositiveRupiahAmount,
   parseRupiahDigits,
 } from "@/lib/kp4/currency";
+import {
+  extractKp4AtasanChangeRequest,
+  isKp4AtasanChangeInProgress,
+  resolveEffectiveKp4Signer,
+} from "@/lib/kp4/atasan-change";
 import { extractKp4CollectedDriveLinks } from "@/lib/kp4/dashboard";
 import type { ScannedKp4TemplateInfo } from "@/lib/kp4/document";
 import type { Kp4SignerResolution } from "@/lib/kp4/signer";
@@ -177,6 +182,17 @@ export function Kp4BuatWizard({
     }
     setError(null);
     setBoot(res.data);
+    const refreshedSubs = res.data.submissions || [];
+    setActivePengajuan((prev) => {
+      if (!prev?.id) return prev;
+      const fresh = refreshedSubs.find((s) => s.id === prev.id);
+      if (!fresh) return prev;
+      return {
+        ...prev,
+        ...fresh,
+        has_pengusul_signature: fresh.has_pengusul_signature ?? prev.has_pengusul_signature,
+      };
+    });
     if (res.data.employee) {
       setAlamat((prev) => prev || String(res.data.employee?.alamat || ""));
       setStatusPerkawinan((prev) => prev || String(res.data.employee?.status_menikah || ""));
@@ -577,10 +593,24 @@ export function Kp4BuatWizard({
       kp4Notify("error", "Simpan tanda tangan pengusul terlebih dahulu.");
       return;
     }
-    if (!boot?.signerResolution?.ok || !boot.signerResolution.signer) {
+    const activeChangeReq = extractKp4AtasanChangeRequest(
+      activePengajuan.atasan_resolution_meta
+    );
+    if (isKp4AtasanChangeInProgress(activeChangeReq)) {
+      kp4Notify(
+        "warning",
+        "Permohonan ubah Atasan Langsung masih menunggu validasi Admin. Tunggu hingga disetujui atau batalkan permohonan terlebih dahulu."
+      );
+      return;
+    }
+    const effectiveSigner = boot?.signerResolution
+      ? resolveEffectiveKp4Signer(boot.signerResolution, activePengajuan.atasan_resolution_meta)
+      : null;
+    if (!effectiveSigner?.ok || !effectiveSigner.signer) {
       kp4Notify(
         "error",
-        boot?.signerResolution?.message ||
+        effectiveSigner?.message ||
+          boot?.signerResolution?.message ||
           "Atasan langsung penandatangan belum dapat ditentukan secara otomatis."
       );
       return;
@@ -2174,6 +2204,22 @@ export function Kp4BuatWizard({
             setPreviewDocId(docId);
           }}
           onBackToStep2={() => setStep(2)}
+          onPengajuanUpdated={(updated) => {
+            setActivePengajuan((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    ...updated,
+                    has_pengusul_signature:
+                      updated.has_pengusul_signature ?? prev.has_pengusul_signature,
+                  }
+                : updated
+            );
+            setPreviewCacheKey(
+              updated.dokumen_generated_at || updated.updated_at || String(Date.now())
+            );
+            void loadBootstrap(false);
+          }}
         />
       ) : null}
 

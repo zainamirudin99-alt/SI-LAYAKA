@@ -11,6 +11,11 @@ import {
   type Kp4TemplateRecord,
 } from "@/lib/kp4/document";
 import { checkGoogleDriveAccessibility, validateGoogleDriveFileUrl } from "@/lib/kp4/drive";
+import {
+  extractKp4AtasanChangeRequest,
+  isKp4AtasanChangeInProgress,
+  resolveEffectiveKp4Signer,
+} from "@/lib/kp4/atasan-change";
 import { resolveKp4SignerFromDb } from "@/lib/kp4/signer";
 import {
   fetchActiveKp4Template,
@@ -325,11 +330,25 @@ export async function POST(
       });
     }
 
-    // Re-verifikasi penandatangan menggunakan mekanisme existing sistem
-    const signerRes = await resolveKp4SignerFromDb(db, employee, {
-      logFailure: action !== "sign_only",
+    // Cegah pengiriman ke atasan jika permohonan ubah Atasan Langsung masih dalam proses validasi Admin
+    const activeChangeReq = extractKp4AtasanChangeRequest(existing.atasan_resolution_meta);
+    if (action !== "sign_only" && isKp4AtasanChangeInProgress(activeChangeReq)) {
+      return kp4Json(
+        {
+          success: false,
+          message:
+            "Permohonan perubahan Atasan Langsung sedang diproses. Tunggu persetujuan Admin atau batalkan permohonan perubahan sebelum mengirim KP4 ke atasan.",
+        },
+        409
+      );
+    }
+
+    // Re-verifikasi penandatangan menggunakan mekanisme existing sistem (hormati atasan baru yang sudah disetujui Admin)
+    const autoSignerRes = await resolveKp4SignerFromDb(db, employee, {
+      logFailure: false,
       actorRole: user.roleNormalized,
     });
+    const signerRes = resolveEffectiveKp4Signer(autoSignerRes, existing.atasan_resolution_meta);
     if (action !== "sign_only" && (!signerRes.ok || !signerRes.signer)) {
       return kp4Json(
         {
@@ -381,10 +400,19 @@ export async function POST(
       atasan_resolution_meta: nextResolutionMeta,
     };
 
+    const overrideDecidedAfterDoc = Boolean(
+      activeChangeReq?.status === "approved" &&
+        activeChangeReq.final_decided_at &&
+        (!existing.dokumen_generated_at ||
+          new Date(activeChangeReq.final_decided_at).getTime() >
+            new Date(existing.dokumen_generated_at).getTime())
+    );
     const needsRegenerate =
       action !== "submit_atasan" ||
       Boolean(typeof rawSigInput === "string" && rawSigInput.trim()) ||
       !existing.dokumen_sha256 ||
+      (signerRes.signer?.nip && existing.atasan_nip !== signerRes.signer.nip) ||
+      overrideDecidedAfterDoc ||
       (template?.tipe === "gdocs" && !existing.dokumen_gdocs_id);
 
     const generated = needsRegenerate
