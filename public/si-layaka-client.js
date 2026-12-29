@@ -4717,7 +4717,7 @@ function openDocxPreviewModal(base64Data, fileName, options) {
       <span style="font-size:13px; color:var(--text-muted);">${isGenerated ? 'Pratinjau dokumen hasil generate (siap diunduh)' : 'Hasil preview dokumen sementara (belum disimpan)'}</span>
       <button class="btn btn-secondary" id="docxPreviewDownloadBtn" style="font-size:12px; padding:6px 14px; display:inline-flex; align-items:center; gap:6px; font-weight:600;">📥 Unduh File (.docx)</button>
     </div>
-    <div id="docxPreviewContainer" style="width:100%; height:550px; overflow:auto; padding:20px; background:#f8fafc; color:#334155; border:1px solid var(--border,#cbd5e1); border-radius:8px; box-shadow:inset 0 0 6px rgba(0,0,0,0.06);"></div>
+    <div id="docxPreviewContainer" style="width:100%; height:min(70vh, 550px); overflow:auto; padding:20px; background:#f8fafc; color:#334155; border:1px solid var(--border,#cbd5e1); border-radius:8px; box-shadow:inset 0 0 6px rgba(0,0,0,0.06);"></div>
   `;
   document.getElementById('modalOverlay').style.display = 'flex';
 
@@ -4739,7 +4739,7 @@ function openDocxPreviewModal(base64Data, fileName, options) {
   docx.renderAsync(blob, container)
     .then(x => console.log("docx rendered"))
     .catch(err => {
-      container.innerHTML = `<div class="alert error" style="padding:12px; background:#fee2e2; color:#991b1b; border-radius:6px;">Gagal merender preview: ${err.message || err}</div>`;
+      container.innerHTML = `<div class="alert error" style="padding:12px; background:#fee2e2; color:#991b1b; border-radius:6px;">Gagal merender preview: ${escapeHtml(err.message || err)}</div>`;
     });
 }
 
@@ -4755,7 +4755,7 @@ function openDownloadModalVercel(res) {
         <div style="font-size:40px; margin-bottom:12px;">🎉</div>
         <p style="margin-bottom:18px;">File <strong>${escapeHtml(res.fileName || 'Dokumen')}</strong> berhasil dibuat sebagai PDF.</p>
         <div style="display:flex; justify-content:center; gap:10px;">
-          <a class="btn btn-primary" style="text-decoration:none; padding:10px 20px; font-size:14px; font-weight:600;" href="${pdfUrl}" target="_blank" rel="noopener">📄 Buka PDF di Tab Baru ↗</a>
+          <a class="btn btn-primary" style="text-decoration:none; padding:10px 20px; font-size:14px; font-weight:600;" href="${escapeHtml(pdfUrl || '')}" target="_blank" rel="noopener">📄 Buka PDF di Tab Baru ↗</a>
         </div>
       </div>`;
   } else {
@@ -4778,7 +4778,7 @@ function openDownloadModalVercel(res) {
         <p style="margin-bottom:18px;">File <strong>${escapeHtml(fileName)}</strong> berhasil dibuat sebagai Word (.docx).</p>
         <p style="font-size:12.5px; color:var(--text-muted); margin-bottom:20px;">Unduhan berkas otomatis dimulai. Jika belum terunduh, klik tombol di bawah:</p>
         <div style="display:flex; justify-content:center; gap:10px;">
-          <a class="btn btn-primary" style="text-decoration:none; padding:10px 20px; font-size:14px; font-weight:600;" href="${url}" download="${fileName}">⬇ Unduh Dokumen (.docx)</a>
+          <a class="btn btn-primary" style="text-decoration:none; padding:10px 20px; font-size:14px; font-weight:600;" href="${url}" download="${escapeHtml(fileName)}">⬇ Unduh Dokumen (.docx)</a>
         </div>
       </div>`;
   }
@@ -9235,7 +9235,7 @@ function showUsulanMasukLevel2(unit) {
         return;
       }
       listEl.innerHTML = res.daftar.map(u => `
-        <div class="ce-dashboard-list-item" onclick="onSelectUsulanMasukEmployee('${escapeHtml(u.nip)}','${escapeHtml(u.nama).replace(/'/g, "\\'")}')">
+        <div class="ce-dashboard-list-item" onclick="prosesUsulanKeOpsi('${escapeHtml(u.nip)}','${escapeHtml(u.nama).replace(/'/g, "\\'")}','A')">
           <div>
             <div class="cdli-name">${escapeHtml(u.nama)}</div>
             <div class="cdli-meta">${escapeHtml(u.jabatan || '-')} &middot; NIP/NPPU/NUPK ${escapeHtml(u.nip)} &middot; ${escapeHtml(u.tanggalDiajukan)}</div>
@@ -9509,7 +9509,7 @@ function showUsulanMasukLevel2(unit) {
             <div class="cdli-meta" style="margin-top:2px;">Status akhir baru muncul setelah Opsi A DAN Opsi B sama-sama diproses.</div>
           </div>
           <div style="display:flex; gap:8px; align-items:center;">
-            ${u.fileUrl ? `<a href="${u.fileUrl}" target="_blank" rel="noopener" class="btn btn-outline kp-small-btn">Lihat Surat</a>` : ''}
+            ${u.fileUrl ? `<a href="${escapeHtml(u.fileUrl)}" target="_blank" rel="noopener" class="btn btn-outline kp-small-btn">Lihat Surat</a>` : ''}
             <button type="button" class="btn btn-outline kp-small-btn" data-nip="${escapeHtml(u.nip)}" data-nama="${escapeHtml(u.nama).replace(/"/g, '&quot;')}" data-action="proses-a">Proses Opsi A</button>
             <button type="button" class="btn btn-primary kp-small-btn" data-nip="${escapeHtml(u.nip)}" data-nama="${escapeHtml(u.nama).replace(/"/g, '&quot;')}" data-action="proses-b">Proses Opsi B</button>
           </div>
@@ -25575,11 +25575,14 @@ function buatSkSearchRowEmployee(tableType, rowIdx, q) {
 
       const results = await rpc('searchEmployees', [SESSION.token, q.trim()]);
       if (results && results.length > 0) {
-        dropdown.innerHTML = results.map(e => `
-          <div class="autocomplete-item" onclick="buatSkSelectRowEmployee('${tableType}', ${rowIdx}, '${e.nip}')" style="padding:8px 12px;cursor:pointer;font-size:12px;border-bottom:1px solid var(--border);" onmouseover="this.style.background='var(--surface-alt)'" onmouseout="this.style.background='transparent'">
+        dropdown.innerHTML = results.map(e => {
+          const safeNipArg = escHtml(e.nip || '').replace(/'/g, "\\'");
+          return `
+          <div class="autocomplete-item" onclick="buatSkSelectRowEmployee('${tableType}', ${rowIdx}, '${safeNipArg}')" style="padding:8px 12px;cursor:pointer;font-size:12px;border-bottom:1px solid var(--border);" onmouseover="this.style.background='var(--surface-alt)'" onmouseout="this.style.background='transparent'">
             <div style="font-weight:600;color:var(--text-main);">${escHtml(e.nama)}</div>
             <div style="font-size:10px;color:var(--text-muted);">NIP/NPPU/NUPK: ${escHtml(e.nip)}</div>
-          </div>`).join('');
+          </div>`;
+        }).join('');
       } else {
         dropdown.innerHTML = '<div style="padding:8px;font-size:12px;color:var(--text-muted);text-align:center;">Tidak ditemukan</div>';
       }
@@ -25780,6 +25783,81 @@ function buatSkAddRowDiberhentikan() {
 function buatSkRemoveRow(tipe, idx) {
   if (tipe === 'dilantik') { BUAT_SK.pejabatDilantik.splice(idx,1); buatSkRenderTabelDilantik(); }
   else { BUAT_SK.pejabatDiberhentikan.splice(idx,1); buatSkRenderTabelDiberhentikan(); }
+}
+
+// Modal Cari & Tambah Pegawai untuk Tabel Pejabat Dilantik / Diberhentikan
+let _bskSearchLoopTimer = null;
+function buatSkOpenSearchLoopModal(tipe) {
+  const safeTipe = tipe === 'diberhentikan' ? 'diberhentikan' : 'dilantik';
+  BUAT_SK.activeLoopTarget = safeTipe;
+  const label = safeTipe === 'diberhentikan' ? 'Pejabat yang Diberhentikan' : 'Pejabat yang Dilantik';
+  const titleEl = document.getElementById('modalTitle');
+  const bodyEl = document.getElementById('modalBody');
+  const overlayEl = document.getElementById('modalOverlay');
+  if (!titleEl || !bodyEl || !overlayEl) return;
+
+  titleEl.textContent = `Cari & Tambah ${label}`;
+  bodyEl.innerHTML = `
+    <div style="padding:18px; display:flex; flex-direction:column; gap:12px;">
+      <div style="font-size:13px; color:var(--text-muted);">
+        Ketik minimal 2 karakter Nama atau NIP/NPPU/NUPK, lalu klik pegawai untuk menambahkannya ke tabel <strong>${escapeHtml(label)}</strong>.
+      </div>
+      <input type="text" id="buatSk_loopModalSearchInput" class="field-input" placeholder="Cari Nama atau NIP/NPPU/NUPK..." autocomplete="off" />
+      <div id="buatSk_loopModalSearchResults" style="max-height:320px; overflow-y:auto; border:1px solid var(--border); border-radius:8px; background:var(--surface);">
+        <div style="padding:14px; text-align:center; font-size:12.5px; color:var(--text-muted);">Mulai mengetik untuk mencari pegawai...</div>
+      </div>
+    </div>
+  `;
+  overlayEl.style.display = 'flex';
+
+  const inputEl = document.getElementById('buatSk_loopModalSearchInput');
+  const resultsEl = document.getElementById('buatSk_loopModalSearchResults');
+  if (!inputEl || !resultsEl) return;
+  inputEl.focus();
+
+  inputEl.addEventListener('input', () => {
+    const q = inputEl.value.trim();
+    clearTimeout(_bskSearchLoopTimer);
+    if (q.length < 2) {
+      resultsEl.innerHTML = '<div style="padding:14px; text-align:center; font-size:12.5px; color:var(--text-muted);">Ketik minimal 2 karakter...</div>';
+      return;
+    }
+    _bskSearchLoopTimer = setTimeout(async () => {
+      resultsEl.innerHTML = '<div style="padding:14px; text-align:center; font-size:12.5px; color:var(--text-muted);">🔍 Mencari pegawai...</div>';
+      try {
+        const res = await rpc('searchEmployees', [SESSION.token, q]);
+        const list = Array.isArray(res) ? res : (res?.data || []);
+        if (!list.length) {
+          resultsEl.innerHTML = '<div style="padding:14px; text-align:center; font-size:12.5px; color:var(--text-muted);">Pegawai tidak ditemukan.</div>';
+          return;
+        }
+        resultsEl.innerHTML = '';
+        list.forEach(emp => {
+          const item = document.createElement('button');
+          item.type = 'button';
+          item.className = 'autocomplete-item';
+          item.style.cssText = 'display:block; width:100%; text-align:left; background:transparent; border:none; border-bottom:1px solid var(--border); padding:10px 12px; cursor:pointer;';
+          item.innerHTML = `<div style="font-weight:600; font-size:13px; color:var(--text-main);">${escapeHtml(emp.nama || emp.nama_lengkap || '')}</div><div style="font-size:11.5px; color:var(--text-muted);">NIP/NPPU/NUPK: ${escapeHtml(emp.nip || '')}${emp.unit_es_ii ? ' · ' + escapeHtml(emp.unit_es_ii) : ''}</div>`;
+          item.addEventListener('click', () => buatSkAddSearchedLoopEmployee(safeTipe, emp.nip));
+          resultsEl.appendChild(item);
+        });
+      } catch (err) {
+        resultsEl.innerHTML = `<div style="padding:14px; font-size:12.5px; color:#ef4444;">Gagal mencari: ${escapeHtml(err.message || err)}</div>`;
+      }
+    }, 250);
+  });
+}
+
+async function buatSkAddSearchedLoopEmployee(tipe, nip) {
+  if (!nip) return;
+  const cols = buatSkGetLoopCols(tipe);
+  const row = {};
+  cols.forEach(c => { row[c] = ''; });
+  const targetList = tipe === 'diberhentikan' ? BUAT_SK.pejabatDiberhentikan : BUAT_SK.pejabatDilantik;
+  targetList.push(row);
+  const rowIdx = targetList.length - 1;
+  await buatSkSelectRowEmployee(tipe, rowIdx, nip);
+  closeModal();
 }
 
 // Import Excel

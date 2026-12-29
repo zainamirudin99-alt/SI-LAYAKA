@@ -8,7 +8,14 @@ const crypto = require('crypto');
 const STATE_TTL_MS = 15 * 60 * 1000; // 15 minutes
 
 function deriveKey(secret) {
-  return crypto.createHash('sha256').update(String(secret || 'simpeg-secret-change-me-in-env')).digest();
+  const effective = String(secret || process.env.JWT_SECRET || process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || '');
+  if (!effective) {
+    if (process.env.NODE_ENV === 'production' && process.env.NEXT_PHASE !== 'phase-production-build') {
+      throw new Error('Konfigurasi server tidak lengkap: JWT_SECRET wajib diset di environment produksi.');
+    }
+    return crypto.createHash('sha256').update('simpeg-secret-change-me-in-env').digest();
+  }
+  return crypto.createHash('sha256').update(effective).digest();
 }
 
 function sealOAuthState(payload, secret) {

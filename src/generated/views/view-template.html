@@ -66,12 +66,14 @@
                 <button type="button" class="btn btn-outline kp-small-btn" onclick="loadTemplateList()">🔄 Refresh</button>
               </div>
             </div>
-            <table class="table-list">
-              <thead>
-                <tr><th>Judul</th><th>Tipe</th><th>Layanan</th><th>Sub-menu</th><th></th></tr>
-              </thead>
-              <tbody id="templateListBody"></tbody>
-            </table>
+            <div class="table-scroll-wrap" style="overflow-x:auto;">
+              <table class="table-list">
+                <thead>
+                  <tr><th>Judul</th><th>Tipe</th><th>Layanan</th><th>Sub-menu</th><th></th></tr>
+                </thead>
+                <tbody id="templateListBody"></tbody>
+              </table>
+            </div>
           </div>
 
           <!-- ============ PEMBACA RUMUS TEMPLATE ============ -->
@@ -119,12 +121,14 @@
 
           <h4 class="glossary-section-title">Advanced Logic &amp; Formulas</h4>
           <div class="card">
-            <table class="table-list">
-              <thead>
-                <tr><th>Kegunaan</th><th>Contoh</th></tr>
-              </thead>
-              <tbody id="glosariumFormulaList"></tbody>
-            </table>
+            <div class="table-scroll-wrap" style="overflow-x:auto;">
+              <table class="table-list">
+                <thead>
+                  <tr><th>Kegunaan</th><th>Contoh</th></tr>
+                </thead>
+                <tbody id="glosariumFormulaList"></tbody>
+              </table>
+            </div>
             <p class="helper-text" id="glosariumCatatan" style="margin-top:10px; margin-bottom:0;"></p>
           </div>
         </div>

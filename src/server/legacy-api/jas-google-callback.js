@@ -45,8 +45,11 @@ module.exports = async function handler(req, res) {
     return res.status(400).send('<h3>400 Bad Request: Parameter code atau state tidak ditemukan.</h3>');
   }
 
-  const jwtSecret = process.env.JWT_SECRET || 'simpeg-secret-change-me-in-env';
-  const stateData = openOAuthState(String(state), jwtSecret);
+  const jwtSecret = process.env.JWT_SECRET || process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || '';
+  if (!jwtSecret && process.env.NODE_ENV === 'production' && process.env.NEXT_PHASE !== 'phase-production-build') {
+    return res.status(500).send('<h3>500 Server Error: JWT_SECRET belum dikonfigurasi di environment produksi.</h3>');
+  }
+  const stateData = openOAuthState(String(state), jwtSecret || 'simpeg-secret-change-me-in-env');
   if (!stateData) {
     return res.status(400).send('<h3>400 Bad Request: State parameter tidak valid atau telah kedaluwarsa.</h3>');
   }

@@ -15,6 +15,20 @@ function isJasRole(role) {
   return role === 'admin' || role === 'super_admin';
 }
 
+function resolveJasJwtSecret() {
+  const secret = process.env.JWT_SECRET || process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || '';
+  if (secret) return secret;
+  const isProdRuntime =
+    process.env.NODE_ENV === 'production' &&
+    process.env.NEXT_PHASE !== 'phase-production-build';
+  if (isProdRuntime) {
+    const err = new Error('Konfigurasi server tidak lengkap: JWT_SECRET wajib diset di environment produksi.');
+    err.statusCode = 500;
+    throw err;
+  }
+  return 'simpeg-secret-change-me-in-env';
+}
+
 /**
  * Server guard untuk memeriksa autentikasi dan otorisasi menu JAS.
  * @param {string} token JWT dari client
@@ -34,7 +48,7 @@ function verifyJasGuard(token, verifyTokenFn) {
   } else {
     // Fallback dekripsi/verifikasi JWT standar
     const jwt = require('jsonwebtoken');
-    const secret = process.env.JWT_SECRET || 'simpeg-secret-change-me-in-env';
+    const secret = resolveJasJwtSecret();
     try {
       decoded = jwt.verify(token, secret);
     } catch (e) {

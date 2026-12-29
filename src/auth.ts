@@ -59,11 +59,27 @@ function normalizeUser(raw: Partial<SilayakaSessionUser> | undefined): SilayakaS
   };
 }
 
-export const authSecret =
-  process.env.AUTH_SECRET ||
-  process.env.NEXTAUTH_SECRET ||
-  process.env.JWT_SECRET ||
-  "simpeg-secret-change-me-in-env";
+function resolveAuthSecret(): string {
+  const configured =
+    process.env.AUTH_SECRET ||
+    process.env.NEXTAUTH_SECRET ||
+    process.env.JWT_SECRET ||
+    "";
+  if (configured) return configured;
+
+  const isProdRuntime =
+    process.env.NODE_ENV === "production" &&
+    process.env.NEXT_PHASE !== "phase-production-build" &&
+    !String(process.env.npm_lifecycle_event || "").includes("build");
+  if (isProdRuntime) {
+    throw new Error(
+      "Konfigurasi server tidak lengkap: AUTH_SECRET, NEXTAUTH_SECRET, atau JWT_SECRET wajib diset di environment produksi."
+    );
+  }
+  return "simpeg-secret-change-me-in-env";
+}
+
+export const authSecret = resolveAuthSecret();
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   trustHost: true,

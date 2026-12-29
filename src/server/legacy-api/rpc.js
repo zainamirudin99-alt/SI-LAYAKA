@@ -26,6 +26,36 @@ function uuidv4() {
   });
 }
 
+async function fetchWithTimeout(url, options = {}, timeoutMs = 45000) {
+  if (options && options.signal) {
+    return fetch(url, options);
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...(options || {}), signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchAllPaginated(queryFactory, pageSize = 1000, maxPages = 50) {
+  const allRows = [];
+  for (let page = 0; page < maxPages; page++) {
+    const baseQuery = queryFactory();
+    const pagedQuery =
+      baseQuery && typeof baseQuery.range === 'function'
+        ? baseQuery.range(page * pageSize, (page + 1) * pageSize - 1)
+        : baseQuery;
+    const { data, error } = await pagedQuery;
+    if (error) return { data: allRows.length ? allRows : null, error };
+    if (!Array.isArray(data) || data.length === 0) break;
+    allRows.push(...data);
+    if (!baseQuery || typeof baseQuery.range !== 'function' || data.length < pageSize) break;
+  }
+  return { data: allRows, error: null };
+}
+
 // ----------------------------------------------------------------
 // SUPABASE CLIENT
 // ----------------------------------------------------------------
@@ -161,7 +191,7 @@ async function sendEmailNotificationSafe(toEmail, recipientName, subject, body, 
   if (resendKey) {
     try {
       const fromAddr = String(process.env.EMAIL_FROM || 'SI-LAYAKA UNDIP <onboarding@resend.dev>').trim();
-      const resp = await fetch('https://api.resend.com/emails', {
+      const resp = await fetchWithTimeout('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${resendKey}`,
@@ -174,7 +204,7 @@ async function sendEmailNotificationSafe(toEmail, recipientName, subject, body, 
           text: body,
           ...(htmlBody ? { html: htmlBody } : {})
         })
-      });
+      }, 15000);
       if (resp && resp.ok) return;
     } catch (err) {
       console.warn('[sendEmailNotificationSafe] Resend error:', err.message);
@@ -184,7 +214,7 @@ async function sendEmailNotificationSafe(toEmail, recipientName, subject, body, 
   if (!gasUrl) return;
   try {
     const shortId = uuidv4();
-    await fetch(gasUrl, {
+    await fetchWithTimeout(gasUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -192,7 +222,7 @@ async function sendEmailNotificationSafe(toEmail, recipientName, subject, body, 
         params: htmlBody ? [toEmail, recipientName, subject, body, htmlBody] : [toEmail, recipientName, subject, body],
         remoteSession: { id: shortId, data: { email: toEmail, nama: recipientName, role: 'admin' } }
       })
-    });
+    }, 15000);
   } catch (err) {
     console.warn('[sendEmailNotificationSafe] Error:', err.message);
   }
@@ -3397,7 +3427,17 @@ const CONFIG = {
 };
 
 const BULAN_ID = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
-const JWT_SECRET = process.env.JWT_SECRET || 'simpeg-secret-change-me-in-env';
+function getJwtSecret() {
+  const configured = process.env.JWT_SECRET || process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || '';
+  if (configured) return configured;
+  const isProdRuntime =
+    process.env.NODE_ENV === 'production' &&
+    process.env.NEXT_PHASE !== 'phase-production-build';
+  if (isProdRuntime) {
+    throw new Error('Konfigurasi server tidak lengkap: JWT_SECRET wajib diset di environment produksi.');
+  }
+  return 'simpeg-secret-change-me-in-env';
+}
 
 // ================================================================
 // UTILITY FUNCTIONS (dari Utils.gs)
@@ -5866,10 +5906,11 @@ function normalizeNipForMatch(nip, statusKepegawaian) {
 
 function signToken(employee, role, sub_role) {
   if (jwt && typeof jwt.sign === 'function') {
+    const secret = getJwtSecret();
     try {
       return jwt.sign(
         { nip: employee.nip, nama: employee.nama_lengkap||employee.nama||'', jabatan: employee.jabatan||'', status_kepegawaian: employee.status_kepegawaian||'', unit_es_ii: employee.unit_es_ii||'', role, sub_role },
-        JWT_SECRET,
+        secret,
         { expiresIn: CONFIG.SESSION_TTL_SECONDS }
       );
     } catch (_) {}
@@ -5884,8 +5925,9 @@ function verifyToken(token) {
   if (!jwt || typeof jwt.verify !== 'function') {
     throw new Error('Modul autentikasi server tidak tersedia.');
   }
+  const secret = getJwtSecret();
   try {
-    return jwt.verify(token, JWT_SECRET);
+    return jwt.verify(token, secret);
   } catch (_) {
     throw new Error('Sesi telah berakhir. Silakan login kembali.');
   }
@@ -9545,12 +9587,12 @@ async function downloadTemplateBuffer(fileIdOrUrl, options = {}) {
     ];
     for (const url of exportUrls) {
       try {
-        const res = await fetch(url, {
+        const res = await fetchWithTimeout(url, {
           redirect: 'follow',
           headers: {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
           }
-        });
+        }, 30000);
         if (res.ok) {
           const arrayBuffer = await res.arrayBuffer();
           const buf = Buffer.from(arrayBuffer);
@@ -9615,11 +9657,11 @@ async function downloadTemplateBuffer(fileIdOrUrl, options = {}) {
 
   if (!buf && (fileIdOrUrl.startsWith('http://') || fileIdOrUrl.startsWith('https://'))) {
     try {
-      const fetchResp = await fetch(fileIdOrUrl, {
+      const fetchResp = await fetchWithTimeout(fileIdOrUrl, {
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
         }
-      });
+      }, 30000);
       if (fetchResp.ok) {
         const arrayBuf = await fetchResp.arrayBuffer();
         buf = Buffer.from(arrayBuf);
@@ -9664,11 +9706,8 @@ const methods = {
   async pingKeepAlive(args) {
     const db = getDb();
     try {
-      const { data, error } = await db.from('users').select('id').limit(1);
-      if (error) {
-        const { data: d2, error: e2 } = await db.from('usulan_kontrak').select('id').limit(1);
-        if (e2) return { success: false, error: e2.message, timestamp: new Date().toISOString() };
-      }
+      const { error } = await db.from('usulan_kontrak').select('id').limit(1);
+      if (error) return { success: false, error: error.message, timestamp: new Date().toISOString() };
       return {
         success: true,
         message: 'Supabase keep-alive ping successful. Project is active.',
@@ -9761,14 +9800,14 @@ const methods = {
       const gasUrl = process.env.GOOGLE_SCRIPT_URL;
       if (gasUrl) {
         try {
-          const response = await fetch(gasUrl, {
+          const response = await fetchWithTimeout(gasUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               method: 'login',
               params: [nip, password]
             })
-          });
+          }, 20000);
           const gasRes = await parseGasResponse(response, 'login-proxy-GAS');
           if (gasRes && gasRes.success) return gasRes;
         } catch (gasErr) {
@@ -11595,8 +11634,10 @@ const methods = {
     verifyToken(token);
     const db = getDb();
 
-    // 1. Ambil unit dari data_utama
-    const { data: dMain } = await db.from('data_utama').select('unit_es_ii').not('unit_es_ii', 'is', null);
+    // 1. Ambil unit dari data_utama (dipaginasi agar tidak terpotong di batas 1.000 baris PostgREST)
+    const { data: dMain } = await fetchAllPaginated(() =>
+      db.from('data_utama').select('unit_es_ii').not('unit_es_ii', 'is', null)
+    );
     // 2. Ambil unit dari pimpinan
     const { data: dPimp } = await db.from('pimpinan').select('unit_es_ii').not('unit_es_ii', 'is', null);
 
@@ -12579,7 +12620,7 @@ const methods = {
       if (!sheetId) throw new Error('URL Google Spreadsheet tidak valid.');
 
       const csvUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&id=${sheetId}`;
-      const csvRes = await fetch(csvUrl);
+      const csvRes = await fetchWithTimeout(csvUrl, {}, 25000);
       if (!csvRes.ok) throw new Error(`Gagal mengakses spreadsheet: HTTP ${csvRes.status}. Pastikan spreadsheet dapat diakses publik.`);
 
       const csvText = await csvRes.text();
@@ -12664,7 +12705,7 @@ const methods = {
 
       if (XLSX) {
         const xlsxUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=xlsx&id=${sheetId}`;
-        const xlsxRes = await fetch(xlsxUrl);
+        const xlsxRes = await fetchWithTimeout(xlsxUrl, {}, 25000);
         if (xlsxRes.ok) {
           const ab = await xlsxRes.arrayBuffer();
           const buffer = Buffer.from(ab);
@@ -12684,7 +12725,7 @@ const methods = {
 
     // 2. Fallback ke CSV jika xlsx tidak berhasil
     const csvUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&id=${sheetId}`;
-    const csvRes = await fetch(csvUrl);
+    const csvRes = await fetchWithTimeout(csvUrl, {}, 25000);
     if (!csvRes.ok) throw new Error(`Gagal mengakses spreadsheet: HTTP ${csvRes.status}. Pastikan spreadsheet dapat diakses publik ("Anyone with the link").`);
 
     const csvText = await csvRes.text();
@@ -12994,10 +13035,10 @@ const methods = {
     const words = safeQ.split(/\s+/).filter(Boolean);
     if (words.length > 1) {
       words.forEach(w => {
-        qBuilder = qBuilder.or(`nama_lengkap.ilike.%${w}%,nama.ilike.%${w}%,nip.ilike.%${w}%`);
+        qBuilder = qBuilder.or(`nama_lengkap.ilike."%${w}%",nama.ilike."%${w}%",nip.ilike."%${w}%"`);
       });
     } else {
-      qBuilder = qBuilder.or(`nama_lengkap.ilike.%${safeQ}%,nama.ilike.%${safeQ}%,nip.ilike.%${safeQ}%`);
+      qBuilder = qBuilder.or(`nama_lengkap.ilike."%${safeQ}%",nama.ilike."%${safeQ}%",nip.ilike."%${safeQ}%"`);
     }
     const { data: emps, error } = await qBuilder.limit(20);
     if (error) throw error;
@@ -13661,7 +13702,7 @@ const methods = {
     let usulanRows = [];
     const latestUsulanTmtMap = {};
     try {
-      const { data: uData, error: uErr } = await db.from('usulan_kp').select('*');
+      const { data: uData, error: uErr } = await fetchAllPaginated(() => db.from('usulan_kp').select('*'));
       if (uErr) {
         console.warn('[rpc] getPromosiDashboardSummary usulan_kp query error:', uErr.message);
       }
@@ -13885,7 +13926,9 @@ const methods = {
       if (callerUnit) targetUnit = callerUnit;
     }
 
-    const {data:emps, error} = await db.from('data_utama').select('nip,nama_lengkap,nama,jabatan,tmt_pensiun_bup,unit_es_ii').eq('unit_es_ii', targetUnit);
+    const {data:emps, error} = await fetchAllPaginated(() =>
+      db.from('data_utama').select('nip,nama_lengkap,nama,jabatan,tmt_pensiun_bup,unit_es_ii').eq('unit_es_ii', targetUnit)
+    );
     if (error) throw error;
     const ambangHari=CONFIG.PENSIUN_DASHBOARD_AMBANG_TAHUN*365;
     const daftar=(emps||[])
@@ -13925,13 +13968,15 @@ const methods = {
 
     const latestUsulanTmtMap = {};
     try {
-      let query = db.from('usulan_kp').select('*');
-      if (callerUnit) {
-        const safeUnit = sanitizePostgrestValue(callerUnit);
-        const safeNip = sanitizePostgrestValue(decoded.nip);
-        query = query.or(`unit.eq."${safeUnit}",diajukan_oleh_nip.eq."${safeNip}"`);
-      }
-      const { data: uData } = await query;
+      const safeUnit = callerUnit ? sanitizePostgrestValue(callerUnit) : '';
+      const safeNip = callerUnit ? sanitizePostgrestValue(decoded.nip) : '';
+      const { data: uData } = await fetchAllPaginated(() => {
+        let query = db.from('usulan_kp').select('*');
+        if (callerUnit) {
+          query = query.or(`unit.eq."${safeUnit}",diajukan_oleh_nip.eq."${safeNip}"`);
+        }
+        return query;
+      });
       const rows = uData || [];
       usulanKpStats.total = rows.length;
       rows.forEach(r => {
@@ -14339,10 +14384,12 @@ const methods = {
     } catch (_) {}
 
     const db = getDb();
-    let { data, error } = await db.from('usulan_kp').select('*').order('tanggal_diajukan', { ascending: false });
+    let { data, error } = await fetchAllPaginated(() =>
+      db.from('usulan_kp').select('*').order('tanggal_diajukan', { ascending: false })
+    );
     if (error) {
       console.warn('[getUsulanMasukTmtGrouped] First query failed, fallback query without order:', error.message);
-      const resFallback = await db.from('usulan_kp').select('*');
+      const resFallback = await fetchAllPaginated(() => db.from('usulan_kp').select('*'));
       data = resFallback.data;
       error = resFallback.error;
     }
@@ -14440,10 +14487,12 @@ const methods = {
     requireRole(token, ['admin', 'super_admin']);
 
     const db = getDb();
-    let { data, error } = await db.from('usulan_kp').select('*').order('tanggal_diajukan', { ascending: false });
+    let { data, error } = await fetchAllPaginated(() =>
+      db.from('usulan_kp').select('*').order('tanggal_diajukan', { ascending: false })
+    );
     if (error) {
       console.warn('[getCheckKgbList] Query failed, fallback:', error.message);
-      const resFallback = await db.from('usulan_kp').select('*');
+      const resFallback = await fetchAllPaginated(() => db.from('usulan_kp').select('*'));
       data = resFallback.data;
       error = resFallback.error;
     }
@@ -15133,9 +15182,10 @@ const methods = {
     const decoded = requireRole(token, ['normal', 'user', 'admin', 'super_admin']);
     const db = getDb();
     // Ambil yang diajukan oleh user ini ATAU yang NIP-nya adalah user ini
+    const safeNip = sanitizePostgrestValue(decoded.nip);
     const { data: rows } = await db.from('usulan_kp')
       .select('id,nip,nama,status,sk_approval_step,sk_approval_log,sk_pdf_signed_url,sk_selesai_pada,tmt_kp_baru,gol_baru,pangkat_baru,gaji_pokok_baru_kp,nomor_sk,tanggal_diajukan')
-      .or(`diajukan_oleh_nip.eq.${decoded.nip},nip.eq.${decoded.nip}`)
+      .or(`diajukan_oleh_nip.eq."${safeNip}",nip.eq."${safeNip}"`)
       .order('tanggal_diajukan', { ascending: false });
 
     const daftar = (rows || [])
@@ -15429,9 +15479,11 @@ const methods = {
     requireRole(token, ['admin', 'super_admin']);
     const db = getDb();
 
-    const { data: rows, error } = await db.from('usulan_pensiun')
-      .select('*')
-      .order('tanggal_diajukan', { ascending: false });
+    const { data: rows, error } = await fetchAllPaginated(() =>
+      db.from('usulan_pensiun')
+        .select('*')
+        .order('tanggal_diajukan', { ascending: false })
+    );
 
     if (error) {
       console.warn('[getUsulanPensiunNonAsnList] Error query usulan_pensiun:', error.message);
@@ -16542,7 +16594,7 @@ const methods = {
     if (gasUrl && tipe === 'gdocs' && finalFileId) {
       try {
         const shortId = uuidv4();
-        await fetch(gasUrl, {
+        await fetchWithTimeout(gasUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -16555,7 +16607,7 @@ const methods = {
             }],
             remoteSession: { id: shortId, data: { role: 'admin' } }
           })
-        });
+        }, 20000);
       } catch (gasSyncErr) {
         console.warn('[addTemplate] auto-sync to GAS warning:', gasSyncErr.message);
       }
@@ -16787,7 +16839,7 @@ const methods = {
     if (tmpl.file_id && tmpl.tipe !== 'docx') {
       const cleanFileId = extractDriveFileId(tmpl.file_id) || tmpl.file_id;
       try {
-        const txtRes = await fetch(`https://docs.google.com/document/d/${cleanFileId}/export?format=txt`);
+        const txtRes = await fetchWithTimeout(`https://docs.google.com/document/d/${cleanFileId}/export?format=txt`, {}, 20000);
         if (txtRes.ok) {
           const docText = await txtRes.text();
           const rawTags = docText.match(/\{+[^{}]+\}+/g) || [];
@@ -16814,7 +16866,7 @@ const methods = {
 
         const cleanFileId = extractDriveFileId(tmpl.file_id) || tmpl.file_id;
 
-        const response = await fetch(gasUrl, {
+        const response = await fetchWithTimeout(gasUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -16822,7 +16874,7 @@ const methods = {
             params: [shortId, { sourceType: 'gdrive', driveUrl: cleanFileId }],
             remoteSession
           })
-        });
+        }, 35000);
 
         const gasRes = await response.json();
         if (gasRes) {
@@ -16874,7 +16926,7 @@ const methods = {
         }
       };
 
-      const response = await fetch(gasUrl, {
+      const response = await fetchWithTimeout(gasUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -16882,7 +16934,7 @@ const methods = {
           params: [shortId, payload],
           remoteSession
         })
-      });
+      }, 35000);
       return await response.json();
     }
 
@@ -17109,7 +17161,7 @@ const methods = {
       const shortId = uuidv4();
       const remoteSession = { id: shortId, data: { nip: decoded.nip, nama_lengkap: decoded.nama, nama: decoded.nama, role } };
 
-      const response = await fetch(gasUrl, {
+      const response = await fetchWithTimeout(gasUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -17117,7 +17169,7 @@ const methods = {
           params: [shortId, renderedBuffer.toString('base64'), `${tmpl.judul}.docx`],
           remoteSession
         })
-      });
+      }, 45000);
       const gasResult = await response.json();
       if (!gasResult.success) return gasResult;
       return { success: true, outputType: 'pdf', pdfUrl: gasResult.pdfUrl, fileName: gasResult.fileName };
@@ -17350,7 +17402,7 @@ const methods = {
     };
 
     try {
-      const response = await fetch(gasUrl, {
+      const response = await fetchWithTimeout(gasUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -17358,7 +17410,7 @@ const methods = {
           params: [shortId, payload],
           remoteSession
         })
-      });
+      }, 35000);
       const gasResult = await response.json();
       if (!gasResult.success) return gasResult;
 
@@ -17601,16 +17653,18 @@ const methods = {
     // Hanya ambil kolom metadata ringan tanpa blob tanda tangan base64 (ttd_pegawai/evaluasi_data/skp_data)
     const lightSelect = 'nip,unit,tahun,layanan,sub_menu,status,diajukan_oleh_nip,diproses_oleh_nip,nama_pengaju,tanggal_diajukan,perjanjian_dibuat,fd_tahun:form_data->>tahun,fd_tahun_evaluasi:form_data->>tahun_evaluasi,fd_jenis_pegawai:form_data->>jenis_pegawai,fd_status_kepegawaian:form_data->>status_kepegawaian';
     const [summaryQueryRes, batasWaktu] = await Promise.all([
-      db.from('usulan_kontrak').select(lightSelect).neq('status','Ditolak'),
+      fetchAllPaginated(() => db.from('usulan_kontrak').select(lightSelect).neq('status','Ditolak')),
       getSystemSetting('BATAS_WAKTU_EVALUASI_ATASAN', '')
     ]);
     let data = summaryQueryRes ? summaryQueryRes.data : null;
     let error = summaryQueryRes ? summaryQueryRes.error : null;
     if (error) {
       // Fallback aman apabila driver/versi PostgREST menolak proyeksi arrow JSONB
-      const fallbackRes = await db.from('usulan_kontrak')
-        .select('nip,unit,tahun,layanan,sub_menu,status,diajukan_oleh_nip,diproses_oleh_nip,nama_pengaju,tanggal_diajukan,perjanjian_dibuat,form_data')
-        .neq('status','Ditolak');
+      const fallbackRes = await fetchAllPaginated(() =>
+        db.from('usulan_kontrak')
+          .select('nip,unit,tahun,layanan,sub_menu,status,diajukan_oleh_nip,diproses_oleh_nip,nama_pengaju,tanggal_diajukan,perjanjian_dibuat,form_data')
+          .neq('status','Ditolak')
+      );
       data = fallbackRes ? fallbackRes.data : null;
       error = fallbackRes ? fallbackRes.error : null;
       if (error) {
@@ -18355,7 +18409,7 @@ const methods = {
     // Pencarian global data_utama (dipertahankan untuk Admin Buat Kontrak & fallback mode legacy)
     const { data, error } = await db.from('data_utama')
       .select('nip, nama_lengkap, nama, jabatan, unit_es_ii')
-      .or(`nip.ilike.%${q}%,nama_lengkap.ilike.%${q}%,nama.ilike.%${q}%`)
+      .or(`nip.ilike."%${q}%",nama_lengkap.ilike."%${q}%",nama.ilike."%${q}%"`)
       .limit(20);
     if (error) throw error;
 
@@ -18373,6 +18427,7 @@ const methods = {
     const decoded = verifyToken(token);
     const db = getDb();
     const cleanNip = String(decoded.nip || '').trim();
+    const safeNip = sanitizePostgrestValue(cleanNip);
 
     // Jalankan seluruh lookup independen secara paralel (1 RTT alih-alih 6 RTT berantai)
     const [
@@ -18387,11 +18442,11 @@ const methods = {
     ] = await Promise.all([
       getUserRole(cleanNip),
       findEmployeeByNip(cleanNip),
-      cleanNip
+      safeNip
         ? Promise.resolve(
             db.from('usulan_kontrak')
               .select('id', { count: 'exact', head: true })
-              .or(`atasan_nip.eq.${cleanNip},atasan_nip.ilike.%${cleanNip}%`)
+              .or(`atasan_nip.eq."${safeNip}",atasan_nip.ilike."%${safeNip}%"`)
           ).catch(() => ({ count: 0, error: null }))
         : Promise.resolve({ count: 0, error: null }),
       cleanNip
@@ -18647,7 +18702,7 @@ const methods = {
     const gasUrl = process.env.GOOGLE_SCRIPT_URL;
     if (gasUrl) {
       try {
-        fetch(gasUrl, {
+        fetchWithTimeout(gasUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -18655,7 +18710,7 @@ const methods = {
             params: [shortId, Object.assign({}, payload, { atasan_nip: atasanNip, atasan_nama: atasanNama, hasil_kerja_url: hasilKerjaUrl, surat_lamaran_url: lamaranUrl, ttd_pegawai: ttdPegawaiSig })],
             remoteSession: { id: shortId, data: { nip: targetNip, nama: targetNama } }
           })
-        }).catch(e => console.warn('[GAS Bridge] Notice:', e.message));
+        }, 30000).catch(e => console.warn('[GAS Bridge] Notice:', e.message));
       } catch (_) {}
     }
 
@@ -18755,9 +18810,10 @@ const methods = {
     const db = getDb();
 
     const cleanNip = String(decoded.nip || '').trim();
+    const safeNip = sanitizePostgrestValue(cleanNip);
     let query = db.from('usulan_kontrak').select('*');
     if (!['admin', 'super_admin'].includes(decoded.role)) {
-      query = query.or(`atasan_nip.eq.${cleanNip},atasan_nip.ilike.%${cleanNip}%`);
+      query = query.or(`atasan_nip.eq."${safeNip}",atasan_nip.ilike."%${safeNip}%"`);
     } else {
       query = query.not('atasan_nip', 'is', null).neq('atasan_nip', '');
     }
@@ -20251,24 +20307,32 @@ const methods = {
 
     await setSystemSetting('BATAS_WAKTU_EVALUASI_ATASAN', val, decoded.nip);
 
-    // Sinkronkan ke usulan-usulan kontrak aktif agar melekat di data usulan
+    // Sinkronkan ke seluruh usulan kontrak aktif secara batch paralel agar cepat & tidak terpotong di 200 baris
     try {
-      const { data: usulans } = await db.from('usulan_kontrak')
-        .select('id, form_data')
-        .not('status', 'in', '("Selesai","Ditolak")')
-        .limit(200);
+      const { data: usulans } = await fetchAllPaginated(() =>
+        db.from('usulan_kontrak')
+          .select('id, form_data')
+          .not('status', 'in', '("Selesai","Ditolak")')
+      );
 
       if (usulans && usulans.length > 0) {
-        for (const u of usulans) {
-          const fd = (typeof u.form_data === 'object' && u.form_data !== null) ? { ...u.form_data } : {};
-          fd.batas_waktu_evaluasi = val;
-          await db.from('usulan_kontrak').update({
-            form_data: fd,
-            batas_waktu_evaluasi: val
-          }).eq('id', u.id).catch(async () => {
-            // Fallback jika kolom batas_waktu_evaluasi belum ada di skema
-            await db.from('usulan_kontrak').update({ form_data: fd }).eq('id', u.id).catch(() => {});
-          });
+        const BATCH_SIZE = 20;
+        for (let i = 0; i < usulans.length; i += BATCH_SIZE) {
+          const chunk = usulans.slice(i, i + BATCH_SIZE);
+          await Promise.allSettled(
+            chunk.map(async (u) => {
+              const fd = (typeof u.form_data === 'object' && u.form_data !== null) ? { ...u.form_data } : {};
+              fd.batas_waktu_evaluasi = val;
+              const { error: updErr } = await db.from('usulan_kontrak').update({
+                form_data: fd,
+                batas_waktu_evaluasi: val
+              }).eq('id', u.id);
+              if (updErr) {
+                // Fallback jika kolom batas_waktu_evaluasi belum ada di skema
+                await db.from('usulan_kontrak').update({ form_data: fd }).eq('id', u.id);
+              }
+            })
+          );
         }
       }
     } catch (e) {
@@ -21405,7 +21469,7 @@ const methods = {
 
     if (isDocxTemplate) {
       // === JALUR DOCX ===
-      const fetchResp = await fetch(tmplRow.file_id);
+      const fetchResp = await fetchWithTimeout(tmplRow.file_id, {}, 25000);
       if (!fetchResp.ok) return { success: false, message: 'Gagal mengunduh file template DOCX dari storage.' };
       const arrayBuf = await fetchResp.arrayBuffer();
       const templateBuffer = Buffer.from(arrayBuf);
@@ -23430,7 +23494,7 @@ const methods = {
       const shortId = uuidv4();
       const remoteSession = { id: shortId, data: { nip: decoded.nip, role: decoded.role } };
       
-      const response = await fetch(gasUrl, {
+      const response = await fetchWithTimeout(gasUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -23438,7 +23502,7 @@ const methods = {
           params: [shortId, renderedBuffer.toString('base64'), `${tmpl.judul}.docx`],
           remoteSession
         })
-      });
+      }, 45000);
       const gasResult = await response.json();
       if (!gasResult.success) return gasResult;
       return { success: true, outputType: 'pdf', pdfUrl: gasResult.pdfUrl, fileName: gasResult.fileName };
@@ -25152,7 +25216,24 @@ module.exports = async function handler(req, res) {
   try {
     if (!res || typeof res.status !== 'function') return;
     if (typeof res.setHeader === 'function') {
-      res.setHeader('Access-Control-Allow-Origin', '*');
+      const reqOrigin = req && req.headers && req.headers.origin ? String(req.headers.origin).trim() : '';
+      if (reqOrigin) {
+        const reqHost = req.headers['x-forwarded-host'] || req.headers.host || '';
+        const allowedList = String(process.env.ALLOWED_ORIGINS || '')
+          .split(',')
+          .map(s => s.trim())
+          .filter(Boolean);
+        let isAllowedOrigin = allowedList.includes(reqOrigin);
+        if (!isAllowedOrigin && reqHost) {
+          try {
+            isAllowedOrigin = new URL(reqOrigin).host.toLowerCase() === String(reqHost).toLowerCase();
+          } catch (_) {}
+        }
+        if (isAllowedOrigin) {
+          res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+          res.setHeader('Vary', 'Origin');
+        }
+      }
       res.setHeader('Access-Control-Allow-Methods', 'POST,OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     }
@@ -25252,11 +25333,11 @@ module.exports = async function handler(req, res) {
           }
         }
 
-        const response = await fetch(gasUrl, {
+        const response = await fetchWithTimeout(gasUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ method, params: proxiedParams, remoteSession })
-        });
+        }, 45000);
 
         const rawText = await response.text();
         let result;
@@ -25450,6 +25531,8 @@ module.exports._internals = {
   normalizePmkDashboardRow,
   computePmkDashboardSummary,
   filterAndSortPmkDashboardItems,
+  fetchWithTimeout,
+  fetchAllPaginated,
   gantiPasswordProfil: (token, oldPass, newPass) => methods.gantiPasswordProfil([token, oldPass, newPass]),
   signToken,
   verifyToken,

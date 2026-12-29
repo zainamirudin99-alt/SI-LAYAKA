@@ -1,4 +1,4 @@
-import { NextRequest } from "next/server";
+import { after, NextRequest } from "next/server";
 import rpcHandler from "@/server/legacy-api/rpc.js";
 import { runLegacyApiHandler } from "@/server/vercel-adapter";
 import { getServerSilayakaSession } from "@/server/auth-session";
@@ -31,10 +31,10 @@ function logTrackedRpcResponse(params: {
   const descriptor = TRACKED_RPC_METHODS[params.method];
   if (!descriptor || params.response.status >= 400) return;
 
-  void params.response
-    .clone()
-    .json()
-    .then(async (payload: Record<string, unknown> | null) => {
+  const clonedResponse = params.response.clone();
+  const persistActivity = async () => {
+    try {
+      const payload = (await clonedResponse.json()) as Record<string, unknown> | null;
       if (!payload || payload.success === false) return;
 
       let actor = params.sessionUser;
@@ -90,10 +90,16 @@ function logTrackedRpcResponse(params: {
         summary: descriptor.summary,
         details: { rpcMethod: params.method },
       });
-    })
-    .catch(() => {
+    } catch {
       // Non-blocking: kegagalan logging tidak pernah mengganggu alur RPC utama
-    });
+    }
+  };
+
+  try {
+    after(persistActivity);
+  } catch {
+    void persistActivity();
+  }
 }
 
 export async function POST(req: NextRequest) {

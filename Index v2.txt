@@ -26,9 +26,7 @@
   <script src="https://cdn.jsdelivr.net/npm/docx-preview@0.3.3/dist/docx-preview.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <?!= include('Stylesheet'); ?>
-  <!-- Libraries for Word template previewing & Excel/Spreadsheet parsing -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/docx-preview@0.1.15/dist/docx-preview.min.js"></script>
+  <!-- Library for Excel/Spreadsheet parsing -->
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body class="theme-light">
@@ -2153,7 +2151,7 @@
               <div id="skKp_usulanWrap" class="stack-field" style="margin-bottom:16px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:4px;">
                   <label class="kp-label" style="margin:0;">Pilih Pegawai dari Daftar Siap SK</label>
-                  <button type="button" class="btn btn-outline kp-small-btn" onclick="loadSkKpUsulanList()">🔄 Refresh</button>
+                  <button type="button" class="btn btn-outline kp-small-btn" onclick="loadSkKpSiapList()">🔄 Refresh</button>
                 </div>
                 <select id="skKp_usulanSelect" class="field-input" onchange="onSelectSkKpUsulan()">
                   <option value="">Memuat daftar pegawai siap SK...</option>
@@ -4119,7 +4117,6 @@
                         <p style="font-size:11px; color:var(--text-muted); margin:0 0 10px 0;">Unggah berkas spreadsheet dari komputer Anda.</p>
                         <div style="display:flex; gap:8px; align-items:center;">
                           <input type="file" id="cptu_batchFileInput" accept=".xlsx,.xls,.csv" style="display:none;" onchange="cptuHandleBatchFileUpload(event)" />
-... [truncated for diff preview]
                           <button type="button" class="btn btn-secondary btn-sm" style="font-size:12px; display:flex; align-items:center; gap:6px;" onclick="document.getElementById('cptu_batchFileInput').click()">
                             <span>📂 Pilih File Excel</span>
                           </button>
@@ -4450,12 +4447,14 @@
                 <button type="button" class="btn btn-outline kp-small-btn" onclick="loadTemplateList()">🔄 Refresh</button>
               </div>
             </div>
-            <table class="table-list">
-              <thead>
-                <tr><th>Judul</th><th>Tipe</th><th>Layanan</th><th>Sub-menu</th><th></th></tr>
-              </thead>
-              <tbody id="templateListBody"></tbody>
-            </table>
+            <div class="table-scroll-wrap" style="overflow-x:auto;">
+              <table class="table-list">
+                <thead>
+                  <tr><th>Judul</th><th>Tipe</th><th>Layanan</th><th>Sub-menu</th><th></th></tr>
+                </thead>
+                <tbody id="templateListBody"></tbody>
+              </table>
+            </div>
           </div>
 
           <!-- ============ PEMBACA RUMUS TEMPLATE ============ -->
@@ -4503,12 +4502,14 @@
 
           <h4 class="glossary-section-title">Advanced Logic &amp; Formulas</h4>
           <div class="card">
-            <table class="table-list">
-              <thead>
-                <tr><th>Kegunaan</th><th>Contoh</th></tr>
-              </thead>
-              <tbody id="glosariumFormulaList"></tbody>
-            </table>
+            <div class="table-scroll-wrap" style="overflow-x:auto;">
+              <table class="table-list">
+                <thead>
+                  <tr><th>Kegunaan</th><th>Contoh</th></tr>
+                </thead>
+                <tbody id="glosariumFormulaList"></tbody>
+              </table>
+            </div>
             <p class="helper-text" id="glosariumCatatan" style="margin-top:10px; margin-bottom:0;"></p>
           </div>
         </div>
