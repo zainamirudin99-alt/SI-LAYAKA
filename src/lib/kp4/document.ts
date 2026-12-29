@@ -1862,14 +1862,15 @@ export function extractCleanGoogleFileId(raw: string | null | undefined): string
  */
 export async function exportGoogleDocBinary(
   rawFileId: string | null | undefined,
-  format: "pdf" | "docx"
+  format: "pdf" | "docx",
+  timeoutMs = 9000
 ): Promise<Buffer | null> {
   const cleanId = extractCleanGoogleFileId(rawFileId);
   if (!cleanId) return null;
 
   const url = `https://docs.google.com/document/d/${encodeURIComponent(cleanId)}/export?format=${format}`;
   const ctrl = new AbortController();
-  const timeout = setTimeout(() => ctrl.abort(), 15000);
+  const timeout = setTimeout(() => ctrl.abort(), Math.max(3000, timeoutMs));
   try {
     const res = await fetch(url, {
       redirect: "follow",
@@ -2080,6 +2081,10 @@ export async function generateAndStoreKp4Document(params: {
   extraProfile?: Kp4EmployeeExtraProfile;
   createGdocsCopy?: boolean;
   actor?: { nip: string; nama: string };
+  gdocsTimeoutMs?: number;
+  allowGdocsRetry?: boolean;
+  skipTemplateScan?: boolean;
+  skipRemoteTemplateFallback?: boolean;
 }): Promise<{
   docxPath: string | null;
   pdfPath: string | null;
@@ -2093,7 +2098,16 @@ export async function generateAndStoreKp4Document(params: {
     pengusulDataUrl: normalizeSignaturePngDataUrl(params.signatures.pengusulDataUrl),
     atasanDataUrl: normalizeSignaturePngDataUrl(params.signatures.atasanDataUrl),
   };
-  const scanned = await scanKp4TemplatePlaceholders(params.db, params.template);
+  const scanned = params.skipTemplateScan
+    ? {
+        allKeys: [],
+        loopNames: [],
+        bracketWarnings: [],
+        extraInputFields: [],
+        matchedFieldTags: {},
+        source: "none" as const,
+      }
+    : await scanKp4TemplatePlaceholders(params.db, params.template);
   const { placeholders, filenameBase } = buildKp4DocumentModel(
     params.record,
     normalizedSignatures,
@@ -2141,6 +2155,8 @@ export async function generateAndStoreKp4Document(params: {
         nip: params.record.nip,
         nama: params.record.nama_lengkap,
       },
+      timeoutMs: params.gdocsTimeoutMs,
+      allowRetry: params.allowGdocsRetry,
     });
     gdocsUrl = gdocsRes.gdocsUrl;
     gdocsId = gdocsRes.gdocsId;
@@ -2152,8 +2168,8 @@ export async function generateAndStoreKp4Document(params: {
 
   if (gdocsId) {
     const [gdocsDocx, gdocsPdf] = await Promise.all([
-      exportGoogleDocBinary(gdocsId, "docx"),
-      exportGoogleDocBinary(gdocsId, "pdf"),
+      exportGoogleDocBinary(gdocsId, "docx", 8000),
+      exportGoogleDocBinary(gdocsId, "pdf", 8000),
     ]);
     if (gdocsDocx) {
       // Bila template Google Docs masih menyisakan tag kurung siku seperti [pimpinan_unit_kerja],
@@ -2178,10 +2194,14 @@ export async function generateAndStoreKp4Document(params: {
   }
 
   if (!docxBuffer) {
+    const templateForFallback =
+      params.skipRemoteTemplateFallback && params.template?.tipe === "gdocs"
+        ? null
+        : params.template;
     const docxResult = await generateKp4DocxBuffer({
       record: params.record,
       signatures: normalizedSignatures,
-      template: params.template,
+      template: templateForFallback,
       db: params.db,
       extraProfile: params.extraProfile,
       templatePlaceholderKeys: scanned.allKeys,
@@ -2403,12 +2423,17 @@ export async function tryCreateGoogleDocsCopy(params: {
   placeholders: Record<string, unknown>;
   filenameBase: string;
   actor: { nip: string; nama: string };
+  timeoutMs?: number;
+  allowRetry?: boolean;
 }): Promise<{ gdocsUrl: string | null; gdocsId: string | null; previewUrl: string | null }> {
   const gasUrl = process.env.GOOGLE_SCRIPT_URL;
   const cleanTemplateId = extractCleanGoogleFileId(params.template?.file_id);
   if (!gasUrl || !params.template || params.template.tipe !== "gdocs" || !cleanTemplateId) {
     return { gdocsUrl: null, gdocsId: null, previewUrl: null };
   }
+
+  const attemptTimeoutMs = Math.min(24000, Math.max(5000, params.timeoutMs ?? 18000));
+  const allowRetry = params.allowRetry === true;
 
   const empNama = String(params.placeholders.nama_lengkap || params.actor.nama || "pegawai").trim();
   const empNip = String(params.placeholders.nip || params.actor.nip || "").trim();
@@ -2431,14 +2456,16 @@ export async function tryCreateGoogleDocsCopy(params: {
     lightContext[k] = v;
   }
 
-  const sendAttempt = async (): Promise<{
+  const sendAttempt = async (ms: number): Promise<{
     gdocsUrl: string | null;
     gdocsId: string | null;
     previewUrl: string | null;
     retryable: boolean;
+    elapsedMs: number;
   }> => {
+    const startedAt = Date.now();
     const ctrl = new AbortController();
-    const timeout = setTimeout(() => ctrl.abort(), 30000);
+    const timeout = setTimeout(() => ctrl.abort(), ms);
     try {
       const shortId = crypto.randomUUID();
       const res = await fetch(gasUrl, {
@@ -2480,6 +2507,7 @@ export async function tryCreateGoogleDocsCopy(params: {
         signal: ctrl.signal,
       });
       clearTimeout(timeout);
+      const elapsedMs = Date.now() - startedAt;
       if (!res.ok) {
         console.warn(`[kp4/document] GAS generateDocument HTTP ${res.status}`);
         return {
@@ -2487,6 +2515,7 @@ export async function tryCreateGoogleDocsCopy(params: {
           gdocsId: null,
           previewUrl: null,
           retryable: res.status >= 500 || res.status === 429,
+          elapsedMs,
         };
       }
       const rawText = await res.text();
@@ -2504,11 +2533,11 @@ export async function tryCreateGoogleDocsCopy(params: {
         json = JSON.parse(rawText);
       } catch {
         console.warn("[kp4/document] GAS generateDocument returned non-JSON response");
-        return { gdocsUrl: null, gdocsId: null, previewUrl: null, retryable: true };
+        return { gdocsUrl: null, gdocsId: null, previewUrl: null, retryable: true, elapsedMs };
       }
       if (!json?.success) {
         console.warn("[kp4/document] GAS generateDocument failed:", json?.message || "unknown error");
-        return { gdocsUrl: null, gdocsId: null, previewUrl: null, retryable: false };
+        return { gdocsUrl: null, gdocsId: null, previewUrl: null, retryable: false, elapsedMs };
       }
       const fileId =
         extractCleanGoogleFileId(json.docFileId || json.fileId || json.gdocsUrl || json.viewUrl) ||
@@ -2520,21 +2549,30 @@ export async function tryCreateGoogleDocsCopy(params: {
         json.viewUrl ||
         (fileId ? `https://docs.google.com/document/d/${fileId}/edit` : null);
       const previewUrl = fileId ? `https://docs.google.com/document/d/${fileId}/preview` : null;
-      return { gdocsUrl, gdocsId: fileId, previewUrl, retryable: false };
+      return { gdocsUrl, gdocsId: fileId, previewUrl, retryable: false, elapsedMs };
     } catch (err) {
       clearTimeout(timeout);
+      const elapsedMs = Date.now() - startedAt;
+      const isAbort = err instanceof Error && err.name === "AbortError";
       console.warn(
         "[kp4/document] GAS generateDocument error:",
         err instanceof Error ? err.message : err
       );
-      return { gdocsUrl: null, gdocsId: null, previewUrl: null, retryable: true };
+      // Jangan retry jika percobaan pertama sudah melebihi timeout (cegah Vercel 504)
+      return {
+        gdocsUrl: null,
+        gdocsId: null,
+        previewUrl: null,
+        retryable: !isAbort,
+        elapsedMs,
+      };
     }
   };
 
-  const first = await sendAttempt();
-  if (first.gdocsId || !first.retryable) {
+  const first = await sendAttempt(attemptTimeoutMs);
+  if (first.gdocsId || !allowRetry || !first.retryable || first.elapsedMs > 5000) {
     return { gdocsUrl: first.gdocsUrl, gdocsId: first.gdocsId, previewUrl: first.previewUrl };
   }
-  const second = await sendAttempt();
+  const second = await sendAttempt(Math.min(10000, attemptTimeoutMs));
   return { gdocsUrl: second.gdocsUrl, gdocsId: second.gdocsId, previewUrl: second.previewUrl };
 }

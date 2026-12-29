@@ -86,5 +86,30 @@ describe("KP4 Deep Audit — Server Resilience, Pagination, Stale GDocs & UI Int
 
     const cssSrc = readRel("src/components/kp4/kp4.css");
     assert.match(cssSrc, /@container workspace-main \(max-width: 820px\)/);
+    assert.match(cssSrc, /\.toast-container\s*\{[\s\S]*?z-index:\s*10050/);
+  });
+
+  it("review approve membatasi budget timeout GDocs, punya fallback non-fatal, dan UI modal menampilkan inline error + client timeout", () => {
+    const reviewRouteSrc = readRel("src/app/api/kp4/pengajuan/[id]/review/route.ts");
+    assert.match(reviewRouteSrc, /gdocsTimeoutMs:\s*14000/);
+    assert.match(reviewRouteSrc, /allowGdocsRetry:\s*false/);
+    assert.match(reviewRouteSrc, /skipTemplateScan:\s*true/);
+    assert.match(reviewRouteSrc, /skipRemoteTemplateFallback:\s*true/);
+    assert.match(reviewRouteSrc, /non-fatal document generate fallback/);
+
+    const docLibSrc = readRel("src/lib/kp4/document.ts");
+    assert.match(docLibSrc, /timeoutMs\?:\s*number/);
+    assert.match(docLibSrc, /allowRetry\?:\s*boolean/);
+    assert.match(docLibSrc, /!allowRetry \|\| !first\.retryable/);
+
+    const clientSrc = readRel("src/components/kp4/kp4-client.ts");
+    assert.match(clientSrc, /timeoutMs\?:\s*number/);
+    assert.match(clientSrc, /res\.status === 504/);
+
+    const reviewPanelSrc = readRel("src/components/kp4/Kp4ReviewPanel.tsx");
+    assert.match(reviewPanelSrc, /actionError/);
+    assert.match(reviewPanelSrc, /timeoutMs:\s*45000/);
+    assert.match(reviewPanelSrc, /role="alert"/);
+    assert.match(reviewPanelSrc, /finally\s*\{\s*setProcessing\(false\)/);
   });
 });

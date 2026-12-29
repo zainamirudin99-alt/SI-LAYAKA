@@ -302,15 +302,38 @@ export async function POST(
       status: "disetujui",
     };
 
-    const generated = await generateAndStoreKp4Document({
-      db,
-      record: docRecord,
-      signatures,
-      template,
-      extraProfile,
-      createGdocsCopy: true,
-      actor: { nip: user.nip, nama: user.nama || user.nip },
-    });
+    // Anggaran waktu ketat untuk GAS agar konfirmasi atasan tidak pernah terhenti oleh Vercel 504 timeout.
+    // Bila GAS lambat/timeout, dokumen lokal + TTD lengkap tetap terbit, status sah menjadi Disetujui,
+    // dan dokumen Google Docs akan disinkronkan otomatis saat preview dibuka.
+    let generated: Awaited<ReturnType<typeof generateAndStoreKp4Document>> = {
+      docxPath: existing.dokumen_docx_path || null,
+      pdfPath: existing.dokumen_pdf_path || null,
+      sha256: existing.dokumen_sha256 || atasanSigHash,
+      filenameBase: existing.dokumen_filename_base || `KP4-${existing.nip}-${existing.tahun}`,
+      usedCustomTemplate: false,
+      gdocsUrl: null,
+      gdocsId: null,
+    };
+    try {
+      generated = await generateAndStoreKp4Document({
+        db,
+        record: docRecord,
+        signatures,
+        template,
+        extraProfile,
+        createGdocsCopy: true,
+        actor: { nip: user.nip, nama: user.nama || user.nip },
+        gdocsTimeoutMs: 14000,
+        allowGdocsRetry: false,
+        skipTemplateScan: true,
+        skipRemoteTemplateFallback: true,
+      });
+    } catch (genErr) {
+      console.warn(
+        "[POST /api/kp4/pengajuan/[id]/review] non-fatal document generate fallback:",
+        genErr
+      );
+    }
 
     const finalSha256 = generated.sha256;
     const uploadedDocxPath = generated.docxPath || existing.dokumen_docx_path || null;

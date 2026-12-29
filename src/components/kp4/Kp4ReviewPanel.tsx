@@ -82,6 +82,7 @@ export function Kp4ReviewPanel({
   const [reviewAction, setReviewAction] = useState<"approve" | "return" | null>(null);
   const [atasanSig, setAtasanSig] = useState<Kp4SignatureResult | null>(null);
   const [returnNote, setReturnNote] = useState("");
+  const [actionError, setActionError] = useState<string | null>(null);
   const [processing, setProcessing] = useState(false);
   const [previewDocId, setPreviewDocId] = useState<string | null>(null);
   const [previewCacheKey, setPreviewCacheKey] = useState<string>("");
@@ -139,6 +140,7 @@ export function Kp4ReviewPanel({
     setReviewAction(null);
     setAtasanSig(null);
     setReturnNote("");
+    setActionError(null);
     setDetailSigs([]);
     setDetailLoading(true);
 
@@ -152,77 +154,115 @@ export function Kp4ReviewPanel({
   };
 
   const handleApproveAndSign = async () => {
-    if (!selected) return;
+    if (!selected || processing) return;
     if (!atasanSig?.dataUrl) {
-      kp4Notify("error", "Bubuhkan tanda tangan digital atasan terlebih dahulu.");
+      const msg = "Bubuhkan tanda tangan digital atasan terlebih dahulu.";
+      setActionError(msg);
+      kp4Notify("error", msg);
       return;
     }
+    setActionError(null);
     setProcessing(true);
-    const res = await kp4FetchJson(`/api/kp4/pengajuan/${encodeURIComponent(selected.id)}/review`, {
-      method: "POST",
-      body: JSON.stringify({
-        action: "approve_and_sign",
-        signature_data_url: atasanSig.dataUrl,
-        ink_color: atasanSig.inkColor,
-        stroke_width: atasanSig.strokeWidth,
-      }),
-    });
-    setProcessing(false);
+    try {
+      const res = await kp4FetchJson(
+        `/api/kp4/pengajuan/${encodeURIComponent(selected.id)}/review`,
+        {
+          method: "POST",
+          timeoutMs: 45000,
+          body: JSON.stringify({
+            action: "approve_and_sign",
+            signature_data_url: atasanSig.dataUrl,
+            ink_color: atasanSig.inkColor,
+            stroke_width: atasanSig.strokeWidth,
+          }),
+        }
+      );
 
-    if (!res.ok) {
-      kp4Notify("error", res.data.message || "Gagal menyetujui dan menandatangani KP4.");
-      return;
+      if (!res.ok) {
+        const msg = res.data.message || "Gagal menyetujui dan menandatangani KP4.";
+        setActionError(msg);
+        kp4Notify("error", msg);
+        return;
+      }
+
+      kp4Notify(
+        "success",
+        res.data.message || "Pengajuan KP4 disetujui dan dokumen final telah dibuat."
+      );
+      setPreviewCacheKey(String(Date.now()));
+      setSelected(null);
+      void loadList();
+      onReviewed?.();
+    } finally {
+      setProcessing(false);
     }
-
-    kp4Notify("success", res.data.message || "Pengajuan KP4 disetujui dan dokumen final telah dibuat.");
-    setPreviewCacheKey(String(Date.now()));
-    setSelected(null);
-    void loadList();
-    onReviewed?.();
   };
 
   const handleReturnRevision = async () => {
-    if (!selected) return;
+    if (!selected || processing) return;
     if (returnNote.trim().length < 5) {
-      kp4Notify("error", "Catatan perbaikan wajib diisi minimal 5 karakter.");
+      const msg = "Catatan perbaikan wajib diisi minimal 5 karakter.";
+      setActionError(msg);
+      kp4Notify("error", msg);
       return;
     }
+    setActionError(null);
     setProcessing(true);
-    const res = await kp4FetchJson(`/api/kp4/pengajuan/${encodeURIComponent(selected.id)}/review`, {
-      method: "POST",
-      body: JSON.stringify({
-        action: "return_for_revision",
-        catatan: returnNote.trim(),
-      }),
-    });
-    setProcessing(false);
+    try {
+      const res = await kp4FetchJson(
+        `/api/kp4/pengajuan/${encodeURIComponent(selected.id)}/review`,
+        {
+          method: "POST",
+          timeoutMs: 30000,
+          body: JSON.stringify({
+            action: "return_for_revision",
+            catatan: returnNote.trim(),
+          }),
+        }
+      );
 
-    if (!res.ok) {
-      kp4Notify("error", res.data.message || "Gagal mengembalikan pengajuan KP4.");
-      return;
+      if (!res.ok) {
+        const msg = res.data.message || "Gagal mengembalikan pengajuan KP4.";
+        setActionError(msg);
+        kp4Notify("error", msg);
+        return;
+      }
+
+      kp4Notify(
+        "success",
+        res.data.message || "Pengajuan dikembalikan kepada pengusul untuk perbaikan."
+      );
+      setSelected(null);
+      void loadList();
+      onReviewed?.();
+    } finally {
+      setProcessing(false);
     }
-
-    kp4Notify("success", res.data.message || "Pengajuan dikembalikan kepada pengusul untuk perbaikan.");
-    setSelected(null);
-    void loadList();
-    onReviewed?.();
   };
 
   const handleMarkCompleted = async (id: string) => {
+    if (processing) return;
+    setActionError(null);
     setProcessing(true);
-    const res = await kp4FetchJson(`/api/kp4/pengajuan/${encodeURIComponent(id)}/review`, {
-      method: "POST",
-      body: JSON.stringify({ action: "mark_completed" }),
-    });
-    setProcessing(false);
-    if (!res.ok) {
-      kp4Notify("error", res.data.message || "Gagal menandai selesai.");
-      return;
+    try {
+      const res = await kp4FetchJson(`/api/kp4/pengajuan/${encodeURIComponent(id)}/review`, {
+        method: "POST",
+        timeoutMs: 30000,
+        body: JSON.stringify({ action: "mark_completed" }),
+      });
+      if (!res.ok) {
+        const msg = res.data.message || "Gagal menandai selesai.";
+        setActionError(msg);
+        kp4Notify("error", msg);
+        return;
+      }
+      kp4Notify("success", res.data.message || "Pengajuan ditandai Selesai.");
+      setSelected(null);
+      void loadList();
+      onReviewed?.();
+    } finally {
+      setProcessing(false);
     }
-    kp4Notify("success", res.data.message || "Pengajuan ditandai Selesai.");
-    setSelected(null);
-    void loadList();
-    onReviewed?.();
   };
 
   return (
@@ -541,7 +581,11 @@ export function Kp4ReviewPanel({
                       className={`kp4-btn ${
                         reviewAction === "approve" ? "kp4-btn-success" : ""
                       }`}
-                      onClick={() => setReviewAction("approve")}
+                      disabled={processing}
+                      onClick={() => {
+                        setActionError(null);
+                        setReviewAction("approve");
+                      }}
                     >
                       <CheckCircle2 size={15} />
                       <span>Setujui dan Tandatangani</span>
@@ -551,12 +595,26 @@ export function Kp4ReviewPanel({
                       className={`kp4-btn ${
                         reviewAction === "return" ? "kp4-btn-danger" : ""
                       }`}
-                      onClick={() => setReviewAction("return")}
+                      disabled={processing}
+                      onClick={() => {
+                        setActionError(null);
+                        setReviewAction("return");
+                      }}
                     >
                       <RotateCcw size={15} />
                       <span>Kembalikan untuk Perbaikan</span>
                     </button>
                   </div>
+
+                  {actionError ? (
+                    <div
+                      className="kp4-alert kp4-alert-danger"
+                      role="alert"
+                      style={{ marginBottom: 12 }}
+                    >
+                      <span>{actionError}</span>
+                    </div>
+                  ) : null}
 
                   {reviewAction === "approve" ? (
                     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -564,7 +622,10 @@ export function Kp4ReviewPanel({
                         signerLabel="Atasan Penandatangan"
                         signerName={selected.atasan_nama || "Atasan Langsung"}
                         signerNip={selected.atasan_nip || "-"}
-                        onChange={setAtasanSig}
+                        onChange={(sig) => {
+                          setActionError(null);
+                          setAtasanSig(sig);
+                        }}
                         disabled={processing}
                       />
                       <button
@@ -578,7 +639,11 @@ export function Kp4ReviewPanel({
                         ) : (
                           <CheckCircle2 size={15} />
                         )}
-                        <span>Konfirmasi Setujui, Tandatangani &amp; Hasilkan Dokumen Final</span>
+                        <span>
+                          {processing
+                            ? "Menyimpan TTD & menyusun dokumen final..."
+                            : "Konfirmasi Setujui, Tandatangani & Hasilkan Dokumen Final"}
+                        </span>
                       </button>
                     </div>
                   ) : null}
