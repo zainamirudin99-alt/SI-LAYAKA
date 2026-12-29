@@ -14,7 +14,9 @@ import {
 } from "@/lib/kp4/atasan-change";
 import { getKp4Supabase, logKp4Activity } from "@/lib/kp4/db";
 import {
+  isGenericAtasanRoleLabel,
   listKp4AtasanCandidatesInUnitEs2FromDb,
+  lookupBestDetailTutamByNipsFromDb,
   resolveKp4SignerFromDb,
 } from "@/lib/kp4/signer";
 import {
@@ -70,7 +72,26 @@ export async function GET(
       );
     }
 
-    const changeReq = extractKp4AtasanChangeRequest(existing.atasan_resolution_meta);
+    let changeReq = extractKp4AtasanChangeRequest(existing.atasan_resolution_meta);
+    if (
+      changeReq &&
+      changeReq.atasan_baru_nip &&
+      isGenericAtasanRoleLabel(changeReq.atasan_baru_tutam)
+    ) {
+      const detailMap = await lookupBestDetailTutamByNipsFromDb(
+        db,
+        [changeReq.atasan_baru_nip],
+        existing.unit_es_ii
+      );
+      const enrichedTutam = detailMap.get(cleanNip(changeReq.atasan_baru_nip));
+      if (enrichedTutam && !isGenericAtasanRoleLabel(enrichedTutam)) {
+        changeReq = {
+          ...changeReq,
+          atasan_baru_tutam: enrichedTutam,
+          atasan_baru_jabatan: enrichedTutam,
+        };
+      }
+    }
     const includeCandidates =
       req.nextUrl.searchParams.get("includeCandidates") === "1" ||
       changeReq?.status === "edit_permitted";

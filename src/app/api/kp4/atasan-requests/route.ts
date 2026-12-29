@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { getKp4AuthenticatedUser } from "@/lib/kp4/auth";
+import { getKp4AuthenticatedUser, cleanNip } from "@/lib/kp4/auth";
 import {
   buildNextResolutionMetaWithAtasanChange,
   extractKp4AtasanChangeRequest,
@@ -14,6 +14,10 @@ import {
   type Kp4PengajuanDocRecord,
   type Kp4TemplateRecord,
 } from "@/lib/kp4/document";
+import {
+  isGenericAtasanRoleLabel,
+  lookupBestDetailTutamByNipsFromDb,
+} from "@/lib/kp4/signer";
 import {
   fetchActiveKp4Template,
   fetchEmployeeFromDataUtama,
@@ -96,6 +100,30 @@ export async function GET(req: NextRequest) {
         unit_es_ii: row.unit_es_ii ? String(row.unit_es_ii) : null,
         request: parsed,
       });
+    }
+
+    const nipsNeedDetailTutam = items
+      .filter(
+        (it) =>
+          it.request.atasan_baru_nip &&
+          isGenericAtasanRoleLabel(it.request.atasan_baru_tutam)
+      )
+      .map((it) => it.request.atasan_baru_nip);
+    if (nipsNeedDetailTutam.length > 0) {
+      const detailMap = await lookupBestDetailTutamByNipsFromDb(db, nipsNeedDetailTutam);
+      for (const it of items) {
+        if (!it.request.atasan_baru_nip || !isGenericAtasanRoleLabel(it.request.atasan_baru_tutam)) {
+          continue;
+        }
+        const enriched = detailMap.get(cleanNip(it.request.atasan_baru_nip));
+        if (enriched && !isGenericAtasanRoleLabel(enriched)) {
+          it.request = {
+            ...it.request,
+            atasan_baru_tutam: enriched,
+            atasan_baru_jabatan: enriched,
+          };
+        }
+      }
     }
 
     items.sort((a, b) => {
@@ -314,11 +342,23 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const newTutam =
+    let newTutam =
       currentReq.atasan_baru_tutam || currentReq.atasan_baru_jabatan || "Atasan Langsung";
+    if (isGenericAtasanRoleLabel(newTutam)) {
+      const detailMap = await lookupBestDetailTutamByNipsFromDb(
+        db,
+        [currentReq.atasan_baru_nip],
+        existing.unit_es_ii
+      );
+      const enriched = detailMap.get(cleanNip(currentReq.atasan_baru_nip));
+      if (enriched && !isGenericAtasanRoleLabel(enriched)) {
+        newTutam = enriched;
+      }
+    }
     const nextReq: Kp4AtasanChangeRequest = {
       ...currentReq,
       status: "approved",
+      atasan_baru_jabatan: newTutam,
       atasan_baru_tutam: newTutam,
       catatan_admin: catatanAdmin,
       final_decided_at: nowIso,
@@ -395,13 +435,20 @@ export async function POST(req: NextRequest) {
           actor: { nip: user.nip, nama: adminName },
         });
         updateFields.dokumen_docx_path = gen.docxPath;
-        updateFields.dokumen_pdf_path = gen.pdfPath;
+        updateFields.dokumen_pdf_path = gen.pdfFromTemplate ? gen.pdfPath : null;
         updateFields.dokumen_gdocs_url =
           gen.gdocsUrl || (template?.tipe === "gdocs" ? null : existing.dokumen_gdocs_url || null);
         updateFields.dokumen_gdocs_id =
           gen.gdocsId || (template?.tipe === "gdocs" ? null : existing.dokumen_gdocs_id || null);
         updateFields.dokumen_sha256 = gen.sha256;
         updateFields.dokumen_generated_at = nowIso;
+        updateFields.atasan_resolution_meta = {
+          ...nextMeta,
+          docx_used_custom_template: Boolean(gen.usedCustomTemplate),
+          pdf_from_template: Boolean(gen.pdfFromTemplate && gen.pdfPath),
+          gdocs_has_pengusul_sig: Boolean(gen.gdocsId && activeSigRes.data?.signature_data_url),
+          gdocs_has_atasan_sig: false,
+        };
       }
     } catch (regenErr) {
       console.warn("[POST /api/kp4/atasan-requests] doc regenerate notice:", regenErr);

@@ -295,6 +295,59 @@ describe("KP4 Ubah Atasan Langsung — Unit Es. II Candidate Filtering", () => {
       ]
     );
   });
+
+  it("memprioritaskan kolom detail_tutam lengkap dari atasan_langsung saat atasan_langsung_tendik hanya menyimpan teks generik 'Manajer'", () => {
+    const emp = {
+      nip: "H.7.199803202024051001",
+      nama_lengkap: "Rifki Rokhanudin, S.Si.",
+      jenis_peg: "Tenaga Kependidikan",
+      unit_es_ii: "Direktorat Organisasi dan Sumber Daya Manusia",
+    };
+
+    const datasets = {
+      tendikRows: [
+        {
+          nip: "197610251999031004",
+          nama_lengkap: "Srianto, S.H., M.Si.",
+          jabatan: "Manajer",
+          detail_tutam: "Manajer",
+          jabatan_level: "MANAJER",
+          unit_es_ii: "Direktorat Organisasi dan Sumber Daya Manusia",
+          unit_kerja: "Direktorat Organisasi dan Sumber Daya Manusia",
+          aktif: true,
+        },
+      ],
+      dosenRows: [],
+      atasanRows: [
+        {
+          nip: "197610251999031004",
+          nama_lengkap: "Srianto, S.H., M.Si.",
+          jabatan: "Manajer",
+          detail_tutam: "Manajer Bagian Organisasi, Perencanaan dan Layanan Kepegawaian",
+          unit_es_ii: "Direktorat Organisasi dan Sumber Daya Manusia",
+          unit_es_iii: "Organisasi, Perencanaan dan Layanan Kepegawaian",
+          aktif: true,
+        },
+      ],
+      pimpinanRows: [],
+    };
+
+    const result = signer.listKp4AtasanCandidatesInUnitEs2FromData(emp, datasets);
+    assert.strictEqual(result.length, 1);
+    assert.strictEqual(
+      result[0].tutam,
+      "Manajer Bagian Organisasi, Perencanaan dan Layanan Kepegawaian"
+    );
+    assert.strictEqual(
+      result[0].jabatan,
+      "Manajer Bagian Organisasi, Perencanaan dan Layanan Kepegawaian"
+    );
+    assert.strictEqual(signer.isGenericAtasanRoleLabel("Manajer"), true);
+    assert.strictEqual(
+      signer.isGenericAtasanRoleLabel("Manajer Bagian Organisasi, Perencanaan dan Layanan Kepegawaian"),
+      false
+    );
+  });
 });
 
 describe("KP4 Ubah Atasan Langsung — API Routes & UI Contract", () => {

@@ -219,11 +219,90 @@ function isValidOrgValue(raw: string): boolean {
   return Boolean(s && s !== "tidak ada" && s !== "belum diisi" && s !== "kosong");
 }
 
+export function isGenericAtasanRoleLabel(raw: unknown): boolean {
+  const s = normalizeExactText(raw);
+  if (!s) return true;
+  return (
+    s === "supervisor" ||
+    s === "manajer" ||
+    s === "ketua program studi" ||
+    s === "ketua prodi" ||
+    s === "kaprodi" ||
+    s === "dekan" ||
+    s === "wakil dekan" ||
+    s === "direktur" ||
+    s === "wakil direktur" ||
+    s === "kepala" ||
+    s === "atasan langsung" ||
+    s === "atasan dosen" ||
+    s === "pimpinan" ||
+    s === "tendik" ||
+    s === "dosen"
+  );
+}
+
+function pickMoreSpecificDetailTutam(current: string, incoming: string): string {
+  const cur = String(current || "").trim();
+  const inc = String(incoming || "").trim();
+  if (!inc || !isValidOrgValue(inc)) return cur;
+  if (!cur || !isValidOrgValue(cur)) return inc;
+  const curGeneric = isGenericAtasanRoleLabel(cur);
+  const incGeneric = isGenericAtasanRoleLabel(inc);
+  if (curGeneric && !incGeneric) return inc;
+  if (!curGeneric && incGeneric) return cur;
+  return inc.length > cur.length ? inc : cur;
+}
+
+function buildBestDetailTutamByNipMap(
+  datasets: Pick<SignerMasterDatasets, "tendikRows" | "dosenRows" | "atasanRows">,
+  preferredUnitEs2?: string | null
+): Map<string, string> {
+  const sameUnitMap = new Map<string, string>();
+  const globalMap = new Map<string, string>();
+
+  const register = (
+    rawNip: unknown,
+    rawDetail: unknown,
+    rowUnitEs2: unknown,
+    aktif?: boolean | null
+  ) => {
+    if (aktif === false) return;
+    const nip = cleanNipKey(rawNip);
+    const detail = String(rawDetail || "").trim();
+    if (!nip || !detail || !isValidOrgValue(detail)) return;
+
+    globalMap.set(nip, pickMoreSpecificDetailTutam(globalMap.get(nip) || "", detail));
+    if (preferredUnitEs2 && unitEs2MatchesStrict(String(rowUnitEs2 || ""), preferredUnitEs2)) {
+      sameUnitMap.set(nip, pickMoreSpecificDetailTutam(sameUnitMap.get(nip) || "", detail));
+    }
+  };
+
+  // Prioritaskan kolom detail_tutam dari tabel master atasan_langsung, lalu tendik & dosen
+  for (const r of datasets.atasanRows || []) {
+    register(r.nip, r.detail_tutam, r.unit_es_ii_norm || r.unit_es_ii, r.aktif);
+  }
+  for (const r of datasets.tendikRows || []) {
+    register(r.nip, r.detail_tutam, r.unit_es_ii, r.aktif);
+  }
+  for (const r of datasets.dosenRows || []) {
+    register(r.nip, r.detail_tutam, r.unit_es_ii, r.aktif);
+  }
+
+  const merged = new Map<string, string>(globalMap);
+  for (const [nip, sameUnitDetail] of sameUnitMap.entries()) {
+    const existing = merged.get(nip) || "";
+    if (!isGenericAtasanRoleLabel(sameUnitDetail) || isGenericAtasanRoleLabel(existing)) {
+      merged.set(nip, sameUnitDetail);
+    }
+  }
+  return merged;
+}
+
 /**
  * Menentukan Nama Tugas Tambahan (Tutam) resmi atasan langsung untuk mengisi
  * placeholder {{pimpinan_unit_kerja}} pada dokumen KP4.
- * Prioritas: detail_tutam (nama tutam lengkap) -> jabatan tutam (digabung unit
- * bila masih generik seperti "Supervisor"/"Manajer"/"Ketua Program Studi") -> fallback.
+ * Prioritas: detail_tutam spesifik (nama tutam lengkap) -> detail_tutam/jabatan generik
+ * digabung unit kerja -> fallback.
  */
 function resolveAtasanTutamLabel(params: {
   detailTutam?: string | null;
@@ -232,24 +311,16 @@ function resolveAtasanTutamLabel(params: {
   fallback: string;
 }): string {
   const detail = String(params.detailTutam || "").trim();
+  const unit = String(params.unitContext || "").trim();
   if (detail && isValidOrgValue(detail)) {
+    if (isGenericAtasanRoleLabel(detail) && unit && isValidOrgValue(unit)) {
+      return `${detail} ${unit}`.trim();
+    }
     return detail;
   }
   const jab = String(params.jabatan || "").trim();
-  const unit = String(params.unitContext || "").trim();
   if (jab && isValidOrgValue(jab)) {
-    const jabNorm = normalizeExactText(jab);
-    const isGenericRoleOnly =
-      jabNorm === "supervisor" ||
-      jabNorm === "manajer" ||
-      jabNorm === "ketua program studi" ||
-      jabNorm === "ketua prodi" ||
-      jabNorm === "kaprodi" ||
-      jabNorm === "dekan" ||
-      jabNorm === "direktur" ||
-      jabNorm === "wakil direktur" ||
-      jabNorm === "kepala";
-    if (isGenericRoleOnly && unit && isValidOrgValue(unit)) {
+    if (isGenericAtasanRoleLabel(jab) && unit && isValidOrgValue(unit)) {
       return `${jab} ${unit}`.trim();
     }
     return jab;
@@ -290,8 +361,25 @@ function dedupeCandidates(list: Kp4SignerInfo[]): Kp4SignerInfo[] {
   for (const item of list) {
     const key = cleanNipKey(item.nip);
     if (!key) continue;
-    if (!map.has(key)) {
-      map.set(key, { ...item, nip: key });
+    const normalizedItem: Kp4SignerInfo = { ...item, nip: key };
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, normalizedItem);
+      continue;
+    }
+    const existingTutam = String(existing.tutam || existing.jabatan || "").trim();
+    const incomingTutam = String(normalizedItem.tutam || normalizedItem.jabatan || "").trim();
+    const bestTutam = pickMoreSpecificDetailTutam(existingTutam, incomingTutam);
+    if (bestTutam !== existingTutam) {
+      map.set(key, {
+        ...existing,
+        jabatan: bestTutam,
+        tutam: bestTutam,
+        unit_kerja:
+          normalizedItem.unit_kerja && normalizedItem.unit_kerja !== "-"
+            ? normalizedItem.unit_kerja
+            : existing.unit_kerja,
+      });
     }
   }
   return Array.from(map.values());
@@ -1307,6 +1395,7 @@ export function listKp4AtasanCandidatesInUnitEs2FromData(
   if (!empEs2) return [];
 
   const collected: Kp4SignerInfo[] = [];
+  const bestDetailTutamByNip = buildBestDetailTutamByNipMap(datasets, empEs2);
 
   for (const r of datasets.tendikRows || []) {
     if (r.aktif === false) continue;
@@ -1314,8 +1403,12 @@ export function listKp4AtasanCandidatesInUnitEs2FromData(
     if (!nip || nip === selfNip) continue;
     if (!unitEs2MatchesStrict(String(r.unit_es_ii || ""), empEs2)) continue;
     const unitKerja = String(r.unit_kerja || r.unit_es_ii || empEs2).trim();
+    const preferredDetail = pickMoreSpecificDetailTutam(
+      String(r.detail_tutam || "").trim(),
+      bestDetailTutamByNip.get(nip) || ""
+    );
     const tutamLabel = resolveAtasanTutamLabel({
-      detailTutam: r.detail_tutam,
+      detailTutam: preferredDetail,
       jabatan: r.jabatan,
       unitContext: unitKerja,
       fallback: String(r.jabatan_level || "Atasan Langsung").trim() || "Atasan Langsung",
@@ -1338,8 +1431,12 @@ export function listKp4AtasanCandidatesInUnitEs2FromData(
     if (!nip || nip === selfNip) continue;
     if (!unitEs2MatchesStrict(String(r.unit_es_ii || ""), empEs2)) continue;
     const unitKerja = String(r.prodi || r.unit_es_ii || empEs2).trim();
+    const preferredDetail = pickMoreSpecificDetailTutam(
+      String(r.detail_tutam || "").trim(),
+      bestDetailTutamByNip.get(nip) || ""
+    );
     const tutamLabel = resolveAtasanTutamLabel({
-      detailTutam: r.detail_tutam,
+      detailTutam: preferredDetail,
       jabatan: r.jabatan,
       unitContext: unitKerja,
       fallback: String(r.jabatan_level || "Atasan Dosen").trim() || "Atasan Dosen",
@@ -1362,8 +1459,12 @@ export function listKp4AtasanCandidatesInUnitEs2FromData(
     if (!nip || nip === selfNip) continue;
     if (!unitEs2MatchesStrict(String(r.unit_es_ii_norm || r.unit_es_ii || ""), empEs2)) continue;
     const unitKerja = String(r.prodi || r.unit_es_iii || r.unit_es_ii || empEs2).trim();
+    const preferredDetail = pickMoreSpecificDetailTutam(
+      String(r.detail_tutam || "").trim(),
+      bestDetailTutamByNip.get(nip) || ""
+    );
     const tutamLabel = resolveAtasanTutamLabel({
-      detailTutam: r.detail_tutam,
+      detailTutam: preferredDetail,
       jabatan: r.jabatan,
       unitContext: unitKerja,
       fallback: "Atasan Langsung",
@@ -1389,7 +1490,16 @@ export function listKp4AtasanCandidatesInUnitEs2FromData(
       String(p.kategori_pimpinan || "PIMPINAN").trim().toUpperCase() || "PIMPINAN"
     );
     if (resolved && cleanNipKey(resolved.nip) !== selfNip) {
-      collected.push(resolved);
+      const pNip = cleanNipKey(resolved.nip);
+      const preferredDetail = pickMoreSpecificDetailTutam(
+        resolved.tutam || resolved.jabatan,
+        bestDetailTutamByNip.get(pNip) || ""
+      );
+      collected.push({
+        ...resolved,
+        jabatan: preferredDetail || resolved.jabatan,
+        tutam: preferredDetail || resolved.tutam,
+      });
     }
   }
 
@@ -1462,4 +1572,56 @@ export async function listKp4AtasanCandidatesInUnitEs2FromDb(
     pimpinanRows,
     dataUtamaLookup,
   });
+}
+
+/**
+ * Mengambil nilai kolom `detail_tutam` paling spesifik berdasarkan daftar NIP
+ * dari tabel master `atasan_langsung`, `atasan_langsung_tendik`, dan `atasan_langsung_dosen`.
+ * Dipakai untuk memperkaya tampilan/penyimpanan ubah atasan yang sempat menyimpan teks generik.
+ */
+export async function lookupBestDetailTutamByNipsFromDb(
+  db: SupabaseClient,
+  nips: string[],
+  preferredUnitEs2?: string | null
+): Promise<Map<string, string>> {
+  const uniqueNips = Array.from(new Set(nips.map((n) => cleanNipKey(n)).filter(Boolean)));
+  if (uniqueNips.length === 0) return new Map<string, string>();
+
+  if (_signerMasterCache && Date.now() - _signerMasterCache.ts < SIGNER_MASTER_CACHE_TTL_MS) {
+    const fullMap = buildBestDetailTutamByNipMap(_signerMasterCache, preferredUnitEs2);
+    const out = new Map<string, string>();
+    for (const nip of uniqueNips) {
+      const val = fullMap.get(nip);
+      if (val) out.set(nip, val);
+    }
+    return out;
+  }
+
+  try {
+    const [atasanRes, tendikRes, dosenRes] = await Promise.all([
+      db
+        .from("atasan_langsung")
+        .select("nip, detail_tutam, unit_es_ii, unit_es_ii_norm, aktif")
+        .in("nip", uniqueNips),
+      db
+        .from("atasan_langsung_tendik")
+        .select("nip, detail_tutam, unit_es_ii, aktif")
+        .in("nip", uniqueNips),
+      db
+        .from("atasan_langsung_dosen")
+        .select("nip, detail_tutam, unit_es_ii, aktif")
+        .in("nip", uniqueNips),
+    ]);
+
+    return buildBestDetailTutamByNipMap(
+      {
+        atasanRows: ((atasanRes.data || []) as AtasanLangsungRow[]),
+        tendikRows: ((tendikRes.data || []) as AtasanTendikRow[]),
+        dosenRows: ((dosenRes.data || []) as AtasanDosenRow[]),
+      },
+      preferredUnitEs2
+    );
+  } catch {
+    return new Map<string, string>();
+  }
 }
