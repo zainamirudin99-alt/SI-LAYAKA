@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, Download, ExternalLink, FileText, Loader2, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, Download, ExternalLink, FileText, Info, Loader2, ShieldCheck, X } from "lucide-react";
 import { downloadKp4BinaryFile, kp4FetchJson, kp4Notify } from "./kp4-client";
+import { Kp4GdocsLinkDialog, type Kp4GdocsLinkInfo } from "./Kp4GdocsLinkDialog";
 
 interface Kp4DocumentPreviewModalProps {
   pengajuanId: string | null;
@@ -20,12 +21,15 @@ interface PreviewMeta {
   hardfileSignedUrl?: string | null;
   generatedAt?: string | null;
   filenameBase: string | null;
+  displayFilename?: string;
   docxFilename: string;
   pdfFilename: string;
   gdocsUrl: string | null;
   gdocsPreviewUrl?: string | null;
   officePreviewUrl?: string | null;
   previewMode?: "gdocs_iframe" | "office_iframe" | "html";
+  hasTemplateDocument?: boolean;
+  pdfFromTemplate?: boolean;
   usedCustomTemplate?: boolean;
   gdocsMissingAtasanWarning?: boolean;
   templateTipe?: string;
@@ -45,14 +49,26 @@ export function Kp4DocumentPreviewModal({
   const [meta, setMeta] = useState<PreviewMeta | null>(null);
   const [viewMode, setViewMode] = useState<"template" | "summary">("template");
   const [downloading, setDownloading] = useState<"pdf" | "docx" | "gdocs" | null>(null);
+  const [gdocsLinkInfo, setGdocsLinkInfo] = useState<Kp4GdocsLinkInfo | null>(null);
+
+  useEffect(() => {
+    if (!pengajuanId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (gdocsLinkInfo) return;
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [pengajuanId, onClose, gdocsLinkInfo]);
 
   useEffect(() => {
     if (!pengajuanId) return;
     let cancelled = false;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
 
     const timer = window.setTimeout(() => {
       setLoading(true);
@@ -60,6 +76,7 @@ export function Kp4DocumentPreviewModal({
       setHtml("");
       setMeta(null);
       setViewMode("template");
+      setGdocsLinkInfo(null);
 
       const vParam = cacheKey ? `&v=${encodeURIComponent(cacheKey)}` : "";
       void kp4FetchJson<{ html?: string; meta?: PreviewMeta }>(
@@ -79,9 +96,8 @@ export function Kp4DocumentPreviewModal({
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
-      window.removeEventListener("keydown", onKeyDown);
     };
-  }, [pengajuanId, cacheKey, onClose]);
+  }, [pengajuanId, cacheKey]);
 
   if (!pengajuanId) return null;
 
@@ -105,20 +121,47 @@ export function Kp4DocumentPreviewModal({
 
   const handleOpenGdocs = async () => {
     setDownloading("gdocs");
-    const res = await kp4FetchJson<{ url?: string; mode?: string; message?: string }>(
-      `/api/kp4/pengajuan/${encodeURIComponent(pengajuanId)}/document?format=gdocs${vSuffix}`
-    );
+    const res = await kp4FetchJson<{
+      url?: string;
+      previewUrl?: string | null;
+      filename?: string;
+      mode?: string;
+      message?: string;
+    }>(`/api/kp4/pengajuan/${encodeURIComponent(pengajuanId)}/document?format=gdocs${vSuffix}`);
     setDownloading(null);
     if (!res.ok || !res.data.url) {
-      kp4Notify("error", res.data.message || "Gagal membuka dokumen di Google Docs.");
+      kp4Notify("error", res.data.message || "Gagal menyiapkan tautan Google Docs.");
       return;
     }
-    if (res.data.message) kp4Notify("info", res.data.message);
-    window.open(res.data.url, "_blank", "noopener,noreferrer");
+    const gdocsUrl = res.data.url;
+    const gdocsPreviewUrl = res.data.previewUrl || null;
+    if (gdocsPreviewUrl) {
+      setMeta((prev) =>
+        prev
+          ? {
+              ...prev,
+              gdocsUrl,
+              gdocsPreviewUrl,
+              previewMode: "gdocs_iframe",
+              hasTemplateDocument: true,
+              usedCustomTemplate: true,
+              displayFilename: prev.filenameBase ? `${prev.filenameBase} (Google Docs)` : prev.displayFilename,
+            }
+          : prev
+      );
+    }
+    setGdocsLinkInfo({
+      url: gdocsUrl,
+      filename: res.data.filename || meta?.filenameBase || meta?.templateNama || "Dokumen KP4",
+      message: res.data.message || "Salin tautan di bawah atau klik Buka Tautan Google Docs.",
+    });
   };
 
   const embedUrl = meta?.gdocsPreviewUrl || meta?.officePreviewUrl || null;
+  const hasTemplateDocument = Boolean(meta?.hasTemplateDocument || embedUrl);
   const showTemplateEmbed = Boolean(embedUrl && viewMode === "template");
+  const isSummaryView = !showTemplateEmbed;
+  const canDownloadTemplate = Boolean(hasTemplateDocument && !isSummaryView);
   const isCustomFallbackNotice = Boolean(
     meta &&
       meta.templateTipe &&
@@ -144,7 +187,8 @@ export function Kp4DocumentPreviewModal({
             </h3>
             {meta ? (
               <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
-                {meta.docxFilename} &bull; Template: {meta.templateNama || meta.kategoriTemplate}
+                {meta.displayFilename || meta.docxFilename} &bull; Template:{" "}
+                {meta.templateNama || meta.kategoriTemplate}
               </div>
             ) : null}
           </div>
@@ -242,17 +286,16 @@ export function Kp4DocumentPreviewModal({
                     {meta?.gdocsMissingAtasanWarning ? (
                       <>
                         <strong>Tanda Tangan Atasan Belum Tampil di Google Docs:</strong> Preview
-                        dialihkan ke ringkasan dokumen resmi yang sudah memuat{" "}
-                        <strong>TTD Pengusul &amp; TTD Atasan lengkap</strong>. Pastikan template{" "}
-                        <strong>{meta?.templateNama}</strong> menggunakan tag{" "}
+                        dialihkan ke ringkasan data karena salinan Google Docs belum tersinkron.
+                        Pastikan template <strong>{meta?.templateNama}</strong> menggunakan tag{" "}
                         <code>{"{{ttd_atasan}}"}</code> / <code>{"{{ttd_atasan_langsung}}"}</code>{" "}
                         dan layanan <code>GOOGLE_SCRIPT_URL</code> aktif.
                       </>
                     ) : (
                       <>
                         <strong>Preview Template Google Docs Belum Terjangkau:</strong> Menampilkan
-                        ringkasan bawaan karena salinan Google Docs dari template{" "}
-                        <strong>{meta?.templateNama}</strong> gagal terbentuk. Pastikan layanan{" "}
+                        ringkasan data sementara karena berkas template{" "}
+                        <strong>{meta?.templateNama}</strong> belum terbentuk. Pastikan layanan{" "}
                         <code>GOOGLE_SCRIPT_URL</code> aktif dan akses file template Google Docs
                         terbuka bagi akun Google Apps Script.
                       </>
@@ -279,50 +322,78 @@ export function Kp4DocumentPreviewModal({
         </div>
 
         <div className="kp4-modal-foot">
-          <button
-            type="button"
-            className="kp4-btn kp4-btn-primary"
-            disabled={loading || Boolean(error) || downloading !== null}
-            onClick={() => void handleDownload("pdf")}
-          >
-            {downloading === "pdf" ? (
-              <Loader2 size={15} className="animate-spin" />
-            ) : (
-              <Download size={15} />
-            )}
-            <span>Download PDF</span>
-          </button>
-          <button
-            type="button"
-            className="kp4-btn kp4-btn-success"
-            disabled={loading || Boolean(error) || downloading !== null}
-            onClick={() => void handleDownload("docx")}
-          >
-            {downloading === "docx" ? (
-              <Loader2 size={15} className="animate-spin" />
-            ) : (
-              <FileText size={15} />
-            )}
-            <span>Download DOCX</span>
-          </button>
-          <button
-            type="button"
-            className="kp4-btn"
-            disabled={loading || Boolean(error) || downloading !== null}
-            onClick={() => void handleOpenGdocs()}
-          >
-            {downloading === "gdocs" ? (
-              <Loader2 size={15} className="animate-spin" />
-            ) : (
-              <ExternalLink size={15} />
-            )}
-            <span>Buka di Google Docs</span>
-          </button>
-          <button type="button" className="kp4-btn" onClick={onClose}>
-            Tutup
-          </button>
+          {!loading && !error && !canDownloadTemplate ? (
+            <>
+              <div className="kp4-summary-foot-note">
+                <Info size={15} style={{ flexShrink: 0 }} />
+                <span>
+                  Ringkasan Data hanya untuk pratinjau cepat dan tidak dapat diunduh.
+                </span>
+              </div>
+              {embedUrl ? (
+                <button
+                  type="button"
+                  className="kp4-btn kp4-btn-primary"
+                  onClick={() => setViewMode("template")}
+                >
+                  <FileText size={15} />
+                  <span>Lihat Template Asli</span>
+                </button>
+              ) : null}
+              <button type="button" className="kp4-btn" onClick={onClose}>
+                Tutup
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="kp4-btn kp4-btn-primary"
+                disabled={loading || Boolean(error) || downloading !== null}
+                onClick={() => void handleDownload("pdf")}
+              >
+                {downloading === "pdf" ? (
+                  <Loader2 size={15} className="animate-spin" />
+                ) : (
+                  <Download size={15} />
+                )}
+                <span>Download PDF</span>
+              </button>
+              <button
+                type="button"
+                className="kp4-btn kp4-btn-success"
+                disabled={loading || Boolean(error) || downloading !== null}
+                onClick={() => void handleDownload("docx")}
+              >
+                {downloading === "docx" ? (
+                  <Loader2 size={15} className="animate-spin" />
+                ) : (
+                  <FileText size={15} />
+                )}
+                <span>Download DOCX</span>
+              </button>
+              <button
+                type="button"
+                className="kp4-btn"
+                disabled={loading || Boolean(error) || downloading !== null}
+                onClick={() => void handleOpenGdocs()}
+              >
+                {downloading === "gdocs" ? (
+                  <Loader2 size={15} className="animate-spin" />
+                ) : (
+                  <ExternalLink size={15} />
+                )}
+                <span>Buka di Google Docs</span>
+              </button>
+              <button type="button" className="kp4-btn" onClick={onClose}>
+                Tutup
+              </button>
+            </>
+          )}
         </div>
       </div>
+
+      <Kp4GdocsLinkDialog info={gdocsLinkInfo} onClose={() => setGdocsLinkInfo(null)} />
     </div>
   );
 }

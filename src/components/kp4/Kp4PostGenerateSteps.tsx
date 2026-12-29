@@ -39,6 +39,7 @@ import {
 } from "@/lib/kp4/atasan-change";
 import type { Kp4SignerInfo, Kp4SignerResolution } from "@/lib/kp4/signer";
 import { Kp4SignaturePad, type Kp4SignatureResult } from "./Kp4SignaturePad";
+import { Kp4GdocsLinkDialog, type Kp4GdocsLinkInfo } from "./Kp4GdocsLinkDialog";
 import {
   downloadKp4BinaryFile,
   formatIdDateTime,
@@ -134,6 +135,7 @@ export function Kp4Step3PostGenerate({
   onPengajuanUpdated,
 }: Kp4Step3PostGenerateProps) {
   const [downloading, setDownloading] = useState<"pdf" | "docx" | "gdocs" | null>(null);
+  const [gdocsLinkInfo, setGdocsLinkInfo] = useState<Kp4GdocsLinkInfo | null>(null);
   const [editingSig, setEditingSig] = useState(false);
 
   // State alur Ubah Atasan Langsung (2 tahap validasi Admin di Dashboard & Pengaturan KP4)
@@ -352,16 +354,19 @@ export function Kp4Step3PostGenerate({
   const handleOpenGdocs = async () => {
     setDownloading("gdocs");
     const cacheBust = encodeURIComponent(docVersionTs || String(Date.now()));
-    const res = await kp4FetchJson<{ url?: string; message?: string }>(
+    const res = await kp4FetchJson<{ url?: string; filename?: string; message?: string }>(
       `/api/kp4/pengajuan/${encodeURIComponent(pengajuan.id)}/document?format=gdocs&v=${cacheBust}`
     );
     setDownloading(null);
     if (!res.ok || !res.data.url) {
-      kp4Notify("error", res.data.message || "Gagal membuka dokumen di Google Docs.");
+      kp4Notify("error", res.data.message || "Gagal menyiapkan tautan Google Docs.");
       return;
     }
-    if (res.data.message) kp4Notify("info", res.data.message);
-    window.open(res.data.url, "_blank", "noopener,noreferrer");
+    setGdocsLinkInfo({
+      url: res.data.url,
+      filename: res.data.filename || filenameBase,
+      message: res.data.message || "Salin tautan di bawah atau klik Buka Tautan Google Docs.",
+    });
   };
 
   const showPad = !pengusulSigned || editingSig;
@@ -1082,6 +1087,7 @@ export function Kp4Step3PostGenerate({
           </div>
         ) : null}
       </div>
+      <Kp4GdocsLinkDialog info={gdocsLinkInfo} onClose={() => setGdocsLinkInfo(null)} />
     </section>
   );
 }

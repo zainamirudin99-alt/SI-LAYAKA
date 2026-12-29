@@ -446,6 +446,7 @@ export async function POST(
           usedCustomTemplate: Boolean(
             existing.dokumen_gdocs_id || existingResolutionMeta.docx_used_custom_template === true
           ),
+          pdfFromTemplate: Boolean(existingResolutionMeta.pdf_from_template === true && existing.dokumen_pdf_path),
           gdocsUrl: existing.dokumen_gdocs_url || null,
           gdocsId: existing.dokumen_gdocs_id || null,
           reusedInPlace: true,
@@ -468,6 +469,7 @@ export async function POST(
       docx_used_custom_template: Boolean(
         generated.usedCustomTemplate || existingResolutionMeta.docx_used_custom_template === true
       ),
+      pdf_from_template: Boolean(generated.pdfFromTemplate && generated.pdfPath),
     };
 
     // =========================================================================

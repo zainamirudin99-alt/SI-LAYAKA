@@ -99,8 +99,13 @@ function processPhotoPlaceholderInBody_(container, dataContext) {
 
   for (const tagText of tagsToSearch) {
     try {
-      let found = container.findText(tagText);
-      while (found) {
+      const safePattern = typeof escapeRegex_ === 'function'
+        ? escapeRegex_(tagText)
+        : String(tagText).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      let found = container.findText(safePattern);
+      let guard = 0;
+      while (found && guard < 10) {
+        guard++;
         const textObj = found.getElement();
         const parentParagraph = textObj.getParent().asParagraph();
         if (photoBase64) {
@@ -126,7 +131,7 @@ function processPhotoPlaceholderInBody_(container, dataContext) {
         } else {
           textObj.setText(' ');
         }
-        found = container.findText(tagText);
+        found = container.findText(safePattern);
       }
     } catch (e) {
       Logger.log('Photo insert err for ' + tagText + ': ' + e.message);
@@ -212,8 +217,16 @@ function processSignaturePlaceholderInBody_(container, dataContext, doc) {
     let injectedCount = 0;
     for (const tagText of tags) {
       try {
-        let found = container.findText(tagText);
-        while (found) {
+        // Escape regex wajib karena Body.findText() memakai RE2 regex;
+        // tanpa escape, tag seperti "[ttd_pegawai]" dibaca sebagai character class
+        // yang mencocokkan ratusan huruf satuan dan menyebabkan timeout GAS.
+        const safePattern = typeof escapeRegex_ === 'function'
+          ? escapeRegex_(tagText)
+          : String(tagText).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        let found = container.findText(safePattern);
+        let guard = 0;
+        while (found && guard < 10) {
+          guard++;
           const textObj = found.getElement();
           const asText = textObj.asText ? textObj.asText() : null;
           const startOff = found.getStartOffset ? found.getStartOffset() : 0;
@@ -302,7 +315,7 @@ function processSignaturePlaceholderInBody_(container, dataContext, doc) {
               textObj.setText(' ');
             }
           }
-          found = container.findText(tagText);
+          found = container.findText(safePattern);
         }
       } catch (e) {
         Logger.log('Signature insert err for ' + tagText + ': ' + e.message);

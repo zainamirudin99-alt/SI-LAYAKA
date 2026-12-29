@@ -1973,7 +1973,7 @@ export function extractCleanGoogleFileId(raw: string | null | undefined): string
 export async function exportGoogleDocBinary(
   rawFileId: string | null | undefined,
   format: "pdf" | "docx",
-  timeoutMs = 9000
+  timeoutMs = 12000
 ): Promise<Buffer | null> {
   const cleanId = extractCleanGoogleFileId(rawFileId);
   if (!cleanId) return null;
@@ -2233,6 +2233,7 @@ export async function generateAndStoreKp4Document(params: {
   sha256: string;
   filenameBase: string;
   usedCustomTemplate: boolean;
+  pdfFromTemplate: boolean;
   gdocsUrl: string | null;
   gdocsId: string | null;
   reusedInPlace?: boolean;
@@ -2330,6 +2331,7 @@ export async function generateAndStoreKp4Document(params: {
   let stagedDocxBuffer: Buffer | null = null;
   let pdfBuffer: Buffer | null = null;
   let usedCustomTemplate = false;
+  let pdfFromTemplate = false;
 
   const docxStoragePath = `pengajuan/${params.record.tahun}/${params.record.nip}/${params.record.id}/${filenameBase}.docx`;
   const stagedStoragePath = buildKp4StagedStoragePath(params.existingDocxPath || docxStoragePath);
@@ -2358,6 +2360,7 @@ export async function generateAndStoreKp4Document(params: {
     }
     if (gdocsPdf) {
       pdfBuffer = gdocsPdf;
+      pdfFromTemplate = true;
       usedCustomTemplate = true;
     }
   }
@@ -2414,43 +2417,63 @@ export async function generateAndStoreKp4Document(params: {
     usedCustomTemplate = usedCustomTemplate || docxResult.usedCustomTemplate;
   }
 
-  if (!pdfBuffer) {
-    const pdfResult = generateKp4PdfDocument({
-      record: params.record,
-      signatures: normalizedSignatures,
-      extraProfile: params.extraProfile,
+  // 3. Lapis 2 (Khusus Template Google Docs): bila GAS generateDocument gagal/timeout
+  //    namun berkas DOCX Template Asli (lengkap dengan TTD) sudah ter-render, konversi
+  //    langsung DOCX tersebut menjadi Google Docs asli (~1-2 detik via Drive API di GAS)
+  //    lalu ekspor PDF asli dari Google Docs tersebut.
+  if (shouldUseGdocs && !gdocsId && docxBuffer && usedCustomTemplate) {
+    const convertedGdoc = await convertKp4DocxBufferToGoogleDoc({
+      docxBuffer,
+      filenameBase,
+      timeoutMs: Math.min(18000, params.gdocsTimeoutMs ?? 18000),
     });
-    pdfBuffer = pdfResult.buffer;
+    if (convertedGdoc.gdocsId && convertedGdoc.gdocsUrl) {
+      gdocsId = convertedGdoc.gdocsId;
+      gdocsUrl = convertedGdoc.gdocsUrl;
+      const exportedPdf = await exportGoogleDocBinary(gdocsId, "pdf", 9000);
+      if (exportedPdf) {
+        pdfBuffer = exportedPdf;
+        pdfFromTemplate = true;
+      }
+    }
   }
 
+  // Jangan pernah menyimpan PDF Ringkasan bawaan (generateKp4PdfDocument) sebagai
+  // dokumen_pdf_path saat template asli dipakai; unduh PDF wajib berasal dari template asli.
   const sha256 = computeDocumentHash(docxBuffer);
 
   let docxPath: string | null = null;
   let pdfPath: string | null = null;
   try {
-    const uploads: Array<Promise<{ error: unknown }>> = [
-      params.db.storage.from("kp4-dokumen").upload(docxStoragePath, docxBuffer, {
+    const uploadDocxPromise = params.db.storage
+      .from("kp4-dokumen")
+      .upload(docxStoragePath, docxBuffer, {
         contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         upsert: true,
-      }),
-      params.db.storage.from("kp4-dokumen").upload(pdfStoragePath, pdfBuffer, {
-        contentType: "application/pdf",
-        upsert: true,
-      }),
-    ];
-    if (stagedDocxBuffer) {
-      uploads.push(
-        params.db.storage
+      });
+    const uploadPdfPromise =
+      pdfBuffer && pdfFromTemplate
+        ? params.db.storage.from("kp4-dokumen").upload(pdfStoragePath, pdfBuffer, {
+            contentType: "application/pdf",
+            upsert: true,
+          })
+        : Promise.resolve({ error: new Error("skip_non_template_pdf") as unknown });
+    const uploadStagedPromise = stagedDocxBuffer
+      ? params.db.storage
           .from("kp4-dokumen")
           .upload(buildKp4StagedStoragePath(docxStoragePath), stagedDocxBuffer, {
             contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             upsert: true,
           })
-      );
-    }
-    const [upDocx, upPdf] = await Promise.all(uploads);
+      : Promise.resolve({ error: null as unknown });
+
+    const [upDocx, upPdf] = await Promise.all([
+      uploadDocxPromise,
+      uploadPdfPromise,
+      uploadStagedPromise,
+    ]);
     if (!upDocx.error) docxPath = docxStoragePath;
-    if (!upPdf.error) pdfPath = pdfStoragePath;
+    if (pdfBuffer && pdfFromTemplate && !upPdf.error) pdfPath = pdfStoragePath;
   } catch (storageErr) {
     console.warn("[kp4/document] storage upload warning:", storageErr);
   }
@@ -2461,6 +2484,7 @@ export async function generateAndStoreKp4Document(params: {
     sha256,
     filenameBase,
     usedCustomTemplate,
+    pdfFromTemplate: Boolean(pdfFromTemplate && pdfPath),
     gdocsUrl,
     gdocsId,
     reusedInPlace,
@@ -2902,4 +2926,284 @@ export async function tryCreateGoogleDocsCopy(params: {
   }
   const second = await sendAttempt(Math.min(10000, attemptTimeoutMs));
   return { gdocsUrl: second.gdocsUrl, gdocsId: second.gdocsId, previewUrl: second.previewUrl };
+}
+
+/**
+ * Mengonversi berkas DOCX Template Asli (yang sudah selesai dirender & memuat TTD)
+ * menjadi Google Docs asli melalui GAS `convertDocxBase64ToGoogleDoc` (~1-2 detik,
+ * tanpa me-render ulang master template).
+ */
+export async function convertKp4DocxBufferToGoogleDoc(params: {
+  docxBuffer: Buffer;
+  filenameBase: string;
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}): Promise<{
+  gdocsId: string | null;
+  gdocsUrl: string | null;
+  previewUrl: string | null;
+  error?: string;
+}> {
+  const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+  if (!gasUrl) {
+    return {
+      gdocsId: null,
+      gdocsUrl: null,
+      previewUrl: null,
+      error: "GOOGLE_SCRIPT_URL belum dikonfigurasi.",
+    };
+  }
+  if (
+    !params.docxBuffer ||
+    params.docxBuffer.length < 100 ||
+    params.docxBuffer[0] !== 0x50 ||
+    params.docxBuffer[1] !== 0x4b
+  ) {
+    return {
+      gdocsId: null,
+      gdocsUrl: null,
+      previewUrl: null,
+      error: "Berkas DOCX template asli tidak valid.",
+    };
+  }
+
+  const fetchFn = params.fetchImpl || fetch;
+  const timeoutMs = Math.min(25000, Math.max(5000, params.timeoutMs ?? 18000));
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const cleanName = String(params.filenameBase || "KP4_Dokumen").replace(/\.docx$/i, "").trim();
+    const res = await fetchFn(gasUrl, {
+      method: "POST",
+      redirect: "follow",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        method: "convertDocxBase64ToGoogleDoc",
+        params: [cleanName, params.docxBuffer.toString("base64"), "kp"],
+      }),
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) {
+      return {
+        gdocsId: null,
+        gdocsUrl: null,
+        previewUrl: null,
+        error: `Google Apps Script HTTP ${res.status}`,
+      };
+    }
+    const rawText = await res.text();
+    let json: {
+      success?: boolean;
+      message?: string;
+      fileId?: string;
+      gdocsUrl?: string;
+      viewUrl?: string;
+      url?: string;
+    };
+    try {
+      json = JSON.parse(rawText);
+    } catch {
+      return {
+        gdocsId: null,
+        gdocsUrl: null,
+        previewUrl: null,
+        error: "Respons Google Apps Script tidak valid.",
+      };
+    }
+    if (!json?.success) {
+      return {
+        gdocsId: null,
+        gdocsUrl: null,
+        previewUrl: null,
+        error: json?.message || "Gagal mengonversi dokumen ke Google Docs.",
+      };
+    }
+    const fileId = extractCleanGoogleFileId(
+      json.fileId || json.gdocsUrl || json.viewUrl || json.url
+    );
+    if (!fileId) {
+      return {
+        gdocsId: null,
+        gdocsUrl: null,
+        previewUrl: null,
+        error: "ID file Google Docs tidak ditemukan dalam respons GAS.",
+      };
+    }
+    return {
+      gdocsId: fileId,
+      gdocsUrl: `https://docs.google.com/document/d/${fileId}/edit`,
+      previewUrl: `https://docs.google.com/document/d/${fileId}/preview`,
+    };
+  } catch (err) {
+    clearTimeout(timer);
+    const isAbort = err instanceof Error && err.name === "AbortError";
+    return {
+      gdocsId: null,
+      gdocsUrl: null,
+      previewUrl: null,
+      error: isAbort
+        ? "Konversi Google Docs melebihi batas waktu."
+        : err instanceof Error
+          ? err.message
+          : String(err),
+    };
+  }
+}
+
+/**
+ * Mengonversi berkas DOCX Template Asli (sudah memuat TTD) menjadi biner PDF asli
+ * tanpa pernah jatuh ke generator PDF Ringkasan bawaan.
+ * Jalur 1: konversi ke Google Docs asli via `convertDocxBase64ToGoogleDoc` lalu ekspor PDF.
+ * Jalur 2 (fallback): konversi langsung via GAS `convertDocxToPdf` (tanpa Advanced Drive Service).
+ */
+export async function convertKp4DocxBufferToPdf(params: {
+  docxBuffer: Buffer;
+  filenameBase: string;
+  actor?: { nip: string; nama: string };
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}): Promise<{
+  pdfBuffer: Buffer | null;
+  gdocsId: string | null;
+  gdocsUrl: string | null;
+  source: "gas_gdocs_export" | "gas_convert_pdf" | "none";
+  error?: string;
+}> {
+  const fetchFn = params.fetchImpl || fetch;
+  const timeoutMs = Math.min(28000, Math.max(6000, params.timeoutMs ?? 20000));
+
+  // Jalur 1: konversi DOCX -> Google Docs asli, lalu ekspor PDF (sekaligus menghasilkan link GDocs asli)
+  const gdocRes = await convertKp4DocxBufferToGoogleDoc({
+    docxBuffer: params.docxBuffer,
+    filenameBase: params.filenameBase,
+    timeoutMs: Math.min(18000, timeoutMs),
+    fetchImpl: fetchFn,
+  });
+  if (gdocRes.gdocsId) {
+    const exportedPdf = await exportGoogleDocBinary(gdocRes.gdocsId, "pdf", 12000);
+    if (exportedPdf) {
+      return {
+        pdfBuffer: exportedPdf,
+        gdocsId: gdocRes.gdocsId,
+        gdocsUrl: gdocRes.gdocsUrl,
+        source: "gas_gdocs_export",
+      };
+    }
+  }
+
+  // Jalur 2: fallback langsung ke GAS `convertDocxToPdf` (DriveApp murni)
+  const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+  if (!gasUrl) {
+    return {
+      pdfBuffer: null,
+      gdocsId: gdocRes.gdocsId,
+      gdocsUrl: gdocRes.gdocsUrl,
+      source: "none",
+      error: gdocRes.error || "GOOGLE_SCRIPT_URL belum dikonfigurasi.",
+    };
+  }
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const shortId = crypto.randomUUID();
+    const cleanName = `${String(params.filenameBase || "KP4_Dokumen").replace(/\.docx$/i, "").trim()}.docx`;
+    const res = await fetchFn(gasUrl, {
+      method: "POST",
+      redirect: "follow",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        method: "convertDocxToPdf",
+        params: [shortId, params.docxBuffer.toString("base64"), cleanName],
+        remoteSession: {
+          id: shortId,
+          data: {
+            nip: params.actor?.nip || "admin",
+            nama_lengkap: params.actor?.nama || "Admin",
+            nama: params.actor?.nama || "Admin",
+            role: "admin",
+          },
+        },
+      }),
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) {
+      return {
+        pdfBuffer: null,
+        gdocsId: gdocRes.gdocsId,
+        gdocsUrl: gdocRes.gdocsUrl,
+        source: "none",
+        error: `Konversi PDF GAS gagal (HTTP ${res.status}).`,
+      };
+    }
+    const rawText = await res.text();
+    let json: { success?: boolean; message?: string; fileId?: string; pdfUrl?: string };
+    try {
+      json = JSON.parse(rawText);
+    } catch {
+      return {
+        pdfBuffer: null,
+        gdocsId: gdocRes.gdocsId,
+        gdocsUrl: gdocRes.gdocsUrl,
+        source: "none",
+        error: "Respons konversi PDF GAS tidak valid.",
+      };
+    }
+    const pdfFileId = extractCleanGoogleFileId(json?.fileId || json?.pdfUrl);
+    if (!json?.success || !pdfFileId) {
+      return {
+        pdfBuffer: null,
+        gdocsId: gdocRes.gdocsId,
+        gdocsUrl: gdocRes.gdocsUrl,
+        source: "none",
+        error: json?.message || gdocRes.error || "Gagal mengonversi DOCX template asli ke PDF.",
+      };
+    }
+
+    const dlCtrl = new AbortController();
+    const dlTimer = setTimeout(() => dlCtrl.abort(), 12000);
+    try {
+      const dlRes = await fetchFn(
+        `https://drive.google.com/uc?export=download&id=${encodeURIComponent(pdfFileId)}`,
+        {
+          redirect: "follow",
+          signal: dlCtrl.signal,
+          headers: { "User-Agent": BROWSER_USER_AGENT },
+        }
+      );
+      clearTimeout(dlTimer);
+      if (dlRes.ok) {
+        const buf = Buffer.from(await dlRes.arrayBuffer());
+        if (buf.length > 500 && buf.subarray(0, 5).toString("ascii") === "%PDF-") {
+          return {
+            pdfBuffer: buf,
+            gdocsId: gdocRes.gdocsId,
+            gdocsUrl: gdocRes.gdocsUrl,
+            source: "gas_convert_pdf",
+          };
+        }
+      }
+    } catch {
+      clearTimeout(dlTimer);
+    }
+
+    return {
+      pdfBuffer: null,
+      gdocsId: gdocRes.gdocsId,
+      gdocsUrl: gdocRes.gdocsUrl,
+      source: "none",
+      error: "File PDF hasil konversi tidak dapat diunduh dari Google Drive.",
+    };
+  } catch (err) {
+    clearTimeout(timer);
+    return {
+      pdfBuffer: null,
+      gdocsId: gdocRes.gdocsId,
+      gdocsUrl: gdocRes.gdocsUrl,
+      source: "none",
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
 }

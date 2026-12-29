@@ -311,6 +311,7 @@ export async function POST(
       sha256: existing.dokumen_sha256 || atasanSigHash,
       filenameBase: existing.dokumen_filename_base || `KP4-${existing.nip}-${existing.tahun}`,
       usedCustomTemplate: false,
+      pdfFromTemplate: false,
       gdocsUrl: null,
       gdocsId: null,
     };
@@ -341,7 +342,7 @@ export async function POST(
 
     const finalSha256 = generated.sha256;
     const uploadedDocxPath = generated.docxPath || existing.dokumen_docx_path || null;
-    const uploadedPdfPath = generated.pdfPath || existing.dokumen_pdf_path || null;
+    const uploadedPdfPath = generated.pdfFromTemplate ? generated.pdfPath : null;
     const isGdocsTemplate = template?.tipe === "gdocs";
     // Jangan fallback diam-diam ke dokumen_gdocs_id lama (milik pengusul tanpa TTD atasan)
     // apabila pembuatan salinan Google Docs final gagal.
@@ -358,6 +359,7 @@ export async function POST(
       gdocs_atasan_sig_hash: generated.gdocsId ? atasanSigHash : null,
       gdocs_synced_at: generated.gdocsId ? nowIso : null,
       docx_used_custom_template: Boolean(generated.usedCustomTemplate),
+      pdf_from_template: Boolean(generated.pdfFromTemplate && uploadedPdfPath),
     };
 
     const { data: approvedRow, error: appErr } = await db

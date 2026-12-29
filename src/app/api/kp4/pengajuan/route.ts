@@ -240,6 +240,7 @@ export async function POST(req: NextRequest) {
             atasan_resolution_meta: {
               ...createdMeta,
               docx_used_custom_template: Boolean(gen.usedCustomTemplate),
+              pdf_from_template: Boolean(gen.pdfFromTemplate && gen.pdfPath),
               gdocs_has_pengusul_sig: false,
               gdocs_has_atasan_sig: false,
             },

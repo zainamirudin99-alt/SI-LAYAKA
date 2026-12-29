@@ -201,6 +201,7 @@ export async function PATCH(
       delete nextResolutionMeta.gdocs_pengusul_sig_hash;
       delete nextResolutionMeta.gdocs_has_atasan_sig;
       delete nextResolutionMeta.gdocs_atasan_sig_hash;
+      delete nextResolutionMeta.pdf_from_template;
     }
 
     const updatePayload: Record<string, unknown> = {
@@ -308,6 +309,7 @@ export async function PATCH(
             atasan_resolution_meta: {
               ...nextResolutionMeta,
               docx_used_custom_template: Boolean(gen.usedCustomTemplate),
+              pdf_from_template: Boolean(gen.pdfFromTemplate && gen.pdfPath),
               gdocs_has_pengusul_sig: false,
               gdocs_has_atasan_sig: false,
             },
