@@ -4,6 +4,7 @@ import { KP4_FINAL_DOC_STATUSES, isKp4Status } from "@/lib/kp4/constants";
 import { getKp4Supabase, logKp4Activity } from "@/lib/kp4/db";
 import {
   buildKp4ExtraProfile,
+  docxContainsAtasanSignatureImage,
   exportGoogleDocBinary,
   extractCleanGoogleFileId,
   generateAndStoreKp4Document,
@@ -112,37 +113,125 @@ export async function GET(
     let activeDocxPath: string | null = record.dokumen_docx_path || null;
     let activePdfPath: string | null = record.dokumen_pdf_path || null;
     let activeSha256: string | null = record.dokumen_sha256 || null;
+    let gdocsMissingAtasanWarning = false;
 
-    if (template?.tipe === "gdocs" && template.file_id && !activeGdocsId) {
-      const synced = await generateAndStoreKp4Document({
-        db,
-        record: docRecord,
-        signatures,
-        template,
-        extraProfile,
-        createGdocsCopy: true,
-        actor: { nip: user.nip, nama: user.nama || record.nama_lengkap || user.nip },
-      });
-      if (synced.gdocsId) {
-        activeGdocsId = synced.gdocsId;
-        activeGdocsUrl =
-          synced.gdocsUrl || `https://docs.google.com/document/d/${synced.gdocsId}/edit`;
-        activeDocxPath = synced.docxPath || activeDocxPath;
-        activePdfPath = synced.pdfPath || activePdfPath;
-        activeSha256 = synced.sha256 || activeSha256;
+    const existingMeta =
+      record.atasan_resolution_meta && typeof record.atasan_resolution_meta === "object"
+        ? (record.atasan_resolution_meta as Record<string, unknown>)
+        : {};
+    const hasAtasanSig = Boolean(signatures.atasanDataUrl);
+    const metaSyncedWithCurrentAtasanSig = Boolean(
+      hasAtasanSig &&
+        existingMeta.gdocs_has_atasan_sig === true &&
+        (!atasanSig?.signature_hash ||
+          existingMeta.gdocs_atasan_sig_hash === atasanSig.signature_hash)
+    );
+    const atasanSignedAfterDocGen = Boolean(
+      hasAtasanSig &&
+        atasanSig?.signed_at &&
+        (!record.dokumen_generated_at ||
+          new Date(atasanSig.signed_at).getTime() >
+            new Date(record.dokumen_generated_at).getTime() + 5000)
+    );
 
-        const nowIso = new Date().toISOString();
+    const persistMetaUpdate = async (patch: Record<string, unknown>) => {
+      try {
         await db
           .from("kp4_pengajuan")
-          .update({
+          .update(patch)
+          .eq("id", id);
+      } catch {
+        // Non-fatal
+      }
+    };
+
+    if (template?.tipe === "gdocs" && template.file_id) {
+      let shouldRegenerateGdocs = !activeGdocsId;
+
+      // Pastikan dokumen Google Docs sudah benar-benar menyertakan TTD Atasan Langsung
+      // (menangani kasus GAS timeout saat approve sebelumnya atau record lama sebelum fix).
+      if (hasAtasanSig && activeGdocsId && !metaSyncedWithCurrentAtasanSig) {
+        if (atasanSignedAfterDocGen) {
+          shouldRegenerateGdocs = true;
+        } else {
+          const currentExportedDocx = await exportGoogleDocBinary(activeGdocsId, "docx");
+          if (
+            currentExportedDocx &&
+            docxContainsAtasanSignatureImage(currentExportedDocx, record.atasan_nama)
+          ) {
+            await persistMetaUpdate({
+              atasan_resolution_meta: {
+                ...existingMeta,
+                gdocs_has_atasan_sig: true,
+                gdocs_atasan_sig_hash: atasanSig?.signature_hash || null,
+                gdocs_synced_at: new Date().toISOString(),
+              },
+            });
+          } else {
+            shouldRegenerateGdocs = true;
+          }
+        }
+      }
+
+      if (shouldRegenerateGdocs) {
+        const prevGdocsId = activeGdocsId;
+        const synced = await generateAndStoreKp4Document({
+          db,
+          record: docRecord,
+          signatures,
+          template,
+          extraProfile,
+          createGdocsCopy: true,
+          actor: { nip: user.nip, nama: user.nama || record.nama_lengkap || user.nip },
+        });
+        if (synced.gdocsId) {
+          let newDocHasAtasan = true;
+          if (hasAtasanSig) {
+            const exportedNew = await exportGoogleDocBinary(synced.gdocsId, "docx");
+            if (exportedNew) {
+              newDocHasAtasan = docxContainsAtasanSignatureImage(
+                exportedNew,
+                record.atasan_nama
+              );
+            }
+          }
+
+          activeGdocsId = synced.gdocsId;
+          activeGdocsUrl =
+            synced.gdocsUrl || `https://docs.google.com/document/d/${synced.gdocsId}/edit`;
+          activeDocxPath = synced.docxPath || activeDocxPath;
+          activePdfPath = synced.pdfPath || activePdfPath;
+          activeSha256 = synced.sha256 || activeSha256;
+
+          const nowIso = new Date().toISOString();
+          await persistMetaUpdate({
             dokumen_gdocs_id: activeGdocsId,
             dokumen_gdocs_url: activeGdocsUrl,
             dokumen_docx_path: activeDocxPath,
             dokumen_pdf_path: activePdfPath,
             dokumen_sha256: activeSha256,
             dokumen_generated_at: nowIso,
-          })
-          .eq("id", id);
+            atasan_resolution_meta: {
+              ...existingMeta,
+              gdocs_has_atasan_sig: hasAtasanSig ? newDocHasAtasan : false,
+              gdocs_atasan_sig_hash:
+                hasAtasanSig && newDocHasAtasan ? atasanSig?.signature_hash || null : null,
+              gdocs_synced_at: nowIso,
+            },
+          });
+
+          if (hasAtasanSig && !newDocHasAtasan) {
+            // Template GDocs tidak memiliki placeholder TTD atasan yang dikenali GAS
+            // -> jangan tampilkan iframe GDocs yang kosong TTD atasan.
+            gdocsMissingAtasanWarning = true;
+            activeGdocsId = null;
+          }
+        } else if (hasAtasanSig && prevGdocsId) {
+          // Gagal membuat GDocs baru sementara file lama belum memuat TTD atasan
+          // -> sembunyikan iframe GDocs lama agar user tidak melihat dokumen tanpa TTD atasan.
+          gdocsMissingAtasanWarning = true;
+          activeGdocsId = null;
+        }
       }
     }
 
@@ -195,6 +284,7 @@ export async function GET(
           usedCustomTemplate: Boolean(
             gdocsPreviewUrl || officePreviewUrl || (template?.tipe === "docx" && activeDocxPath)
           ),
+          gdocsMissingAtasanWarning,
           templateTipe: template?.tipe || record.template_tipe || "builtin",
           sha256: activeSha256,
           templateNama: template?.nama || record.template_nama || null,
@@ -248,7 +338,8 @@ export async function GET(
       }
 
       // Prioritas 2: Gunakan PDF hasil generate template yang tersimpan di bucket private
-      if (!pdfBuffer && activePdfPath && template?.tipe === "gdocs") {
+      // (kecuali saat terdeteksi GDocs belum memuat TTD atasan)
+      if (!pdfBuffer && !gdocsMissingAtasanWarning && activePdfPath && template?.tipe === "gdocs") {
         try {
           const { data: storedPdf, error: dlErr } = await db.storage
             .from("kp4-dokumen")

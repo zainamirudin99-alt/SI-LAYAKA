@@ -27,6 +27,7 @@ interface PreviewMeta {
   officePreviewUrl?: string | null;
   previewMode?: "gdocs_iframe" | "office_iframe" | "html";
   usedCustomTemplate?: boolean;
+  gdocsMissingAtasanWarning?: boolean;
   templateTipe?: string;
   sha256: string | null;
   templateNama: string | null;
@@ -238,11 +239,24 @@ export function Kp4DocumentPreviewModal({
                 <div className="kp4-alert kp4-alert-warning" style={{ marginBottom: 14 }}>
                   <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 1 }} />
                   <div>
-                    <strong>Preview Template Google Docs Belum Terjangkau:</strong> Menampilkan
-                    ringkasan bawaan karena salinan Google Docs dari template{" "}
-                    <strong>{meta?.templateNama}</strong> gagal terbentuk. Pastikan layanan{" "}
-                    <code>GOOGLE_SCRIPT_URL</code> aktif dan akses file template Google Docs terbuka
-                    bagi akun Google Apps Script.
+                    {meta?.gdocsMissingAtasanWarning ? (
+                      <>
+                        <strong>Tanda Tangan Atasan Belum Tampil di Google Docs:</strong> Preview
+                        dialihkan ke ringkasan dokumen resmi yang sudah memuat{" "}
+                        <strong>TTD Pengusul &amp; TTD Atasan lengkap</strong>. Pastikan template{" "}
+                        <strong>{meta?.templateNama}</strong> menggunakan tag{" "}
+                        <code>{"{{ttd_atasan}}"}</code> / <code>{"{{ttd_atasan_langsung}}"}</code>{" "}
+                        dan layanan <code>GOOGLE_SCRIPT_URL</code> aktif.
+                      </>
+                    ) : (
+                      <>
+                        <strong>Preview Template Google Docs Belum Terjangkau:</strong> Menampilkan
+                        ringkasan bawaan karena salinan Google Docs dari template{" "}
+                        <strong>{meta?.templateNama}</strong> gagal terbentuk. Pastikan layanan{" "}
+                        <code>GOOGLE_SCRIPT_URL</code> aktif dan akses file template Google Docs
+                        terbuka bagi akun Google Apps Script.
+                      </>
+                    )}
                   </div>
                 </div>
               ) : null}

@@ -84,6 +84,7 @@ export function Kp4ReviewPanel({
   const [returnNote, setReturnNote] = useState("");
   const [processing, setProcessing] = useState(false);
   const [previewDocId, setPreviewDocId] = useState<string | null>(null);
+  const [previewCacheKey, setPreviewCacheKey] = useState<string>("");
 
   const loadList = useCallback(async (showSpinner = false, signal?: AbortSignal) => {
     if (showSpinner) setLoading(true);
@@ -174,6 +175,7 @@ export function Kp4ReviewPanel({
     }
 
     kp4Notify("success", res.data.message || "Pengajuan KP4 disetujui dan dokumen final telah dibuat.");
+    setPreviewCacheKey(String(Date.now()));
     setSelected(null);
     void loadList();
     onReviewed?.();
@@ -639,7 +641,11 @@ export function Kp4ReviewPanel({
         </div>
       ) : null}
 
-      <Kp4DocumentPreviewModal pengajuanId={previewDocId} onClose={() => setPreviewDocId(null)} />
+      <Kp4DocumentPreviewModal
+        pengajuanId={previewDocId}
+        cacheKey={previewCacheKey}
+        onClose={() => setPreviewDocId(null)}
+      />
     </div>
   );
 }

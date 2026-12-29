@@ -153,9 +153,10 @@ function processSignaturePlaceholderInBody_(container, dataContext) {
 
   // 2. Ambil & bersihkan tanda tangan Atasan Langsung
   const ttdAtasanKeys = [
-    'ttd_atasan_langsung', 'ttd_atasan', 'ttd_penilai', 'ttd', 'ttd_base64',
-    'tanda_tangan', 'signature',
-    'TTD_ATASAN_LANGSUNG', 'TTD_ATASAN', 'TTD', 'TANDA_TANGAN', 'SIGNATURE'
+    'ttd_atasan_langsung', 'ttd_atasan', 'ttd_penilai', 'ttd_pimpinan',
+    'tanda_tangan_atasan_langsung', 'tanda_tangan_atasan', 'tanda_tangan_pimpinan',
+    'ttd', 'ttd_base64', 'tanda_tangan', 'signature',
+    'TTD_ATASAN_LANGSUNG', 'TTD_ATASAN', 'TTD_PIMPINAN', 'TTD', 'TANDA_TANGAN', 'SIGNATURE'
   ];
   let ttdAtasanBase64 = '';
   for (const k of ttdAtasanKeys) {
@@ -172,31 +173,67 @@ function processSignaturePlaceholderInBody_(container, dataContext) {
         let found = container.findText(tagText);
         while (found) {
           const textObj = found.getElement();
+          const asText = textObj.asText ? textObj.asText() : null;
+          const startOff = found.getStartOffset ? found.getStartOffset() : 0;
+          const endOff = found.getEndOffsetInclusive ? found.getEndOffsetInclusive() : -1;
           const parentEl = textObj.getParent();
           const parentParagraph = parentEl.asParagraph ? parentEl.asParagraph() : (parentEl.getParent && parentEl.getParent().asParagraph ? parentEl.getParent().asParagraph() : null);
-          if (sigBase64 && parentParagraph) {
-            let cleanBase64 = sigBase64.trim().replace(/[\r\n\s]+/g, '');
-            let contentType = 'image/png';
-            if (cleanBase64.startsWith('data:')) {
-              const matches = cleanBase64.match(/^data:([^;]+);base64,(.+)$/);
-              if (matches) {
-                contentType = matches[1];
-                cleanBase64 = matches[2];
-              } else {
-                cleanBase64 = cleanBase64.replace(/^data:[^;]+;base64,/, '');
-              }
-            }
+          const fullText = asText ? asText.getText() : '';
+          const isOnlyTag = fullText && endOff >= startOff && startOff === 0 && endOff === fullText.length - 1;
 
-            const imageBlob = Utilities.newBlob(Utilities.base64Decode(cleanBase64), contentType, docName || 'tanda_tangan.png');
-            let childIdx = parentParagraph.getChildIndex(textObj);
-            if (childIdx < 0) childIdx = 0;
-            const inlineImage = parentParagraph.insertInlineImage(childIdx, imageBlob);
-            inlineImage.setWidth(155);
-            inlineImage.setHeight(72);
-            try {
-              textObj.removeFromParent();
-            } catch (_) {
-              textObj.setText(' ');
+          // Hapus HANYA rentang teks placeholder agar teks lain (nama/NIP) dalam paragraf sama tidak ikut hilang
+          if (asText && endOff >= startOff && endOff < fullText.length) {
+            if (sigBase64 && parentParagraph) {
+              let cleanBase64 = sigBase64.trim().replace(/[\r\n\s]+/g, '');
+              let contentType = 'image/png';
+              if (cleanBase64.startsWith('data:')) {
+                const matches = cleanBase64.match(/^data:([^;]+);base64,(.+)$/);
+                if (matches) {
+                  contentType = matches[1];
+                  cleanBase64 = matches[2];
+                } else {
+                  cleanBase64 = cleanBase64.replace(/^data:[^;]+;base64,/, '');
+                }
+              }
+              const imageBlob = Utilities.newBlob(Utilities.base64Decode(cleanBase64), contentType, docName || 'tanda_tangan.png');
+              let childIdx = parentParagraph.getChildIndex(textObj);
+              if (childIdx < 0) childIdx = 0;
+
+              if (isOnlyTag) {
+                const inlineImage = parentParagraph.insertInlineImage(childIdx, imageBlob);
+                inlineImage.setWidth(155);
+                inlineImage.setHeight(72);
+                try {
+                  textObj.removeFromParent();
+                } catch (_) {
+                  asText.setText(' ');
+                }
+              } else {
+                const beforeText = fullText.substring(0, startOff);
+                const afterText = fullText.substring(endOff + 1);
+                if (afterText) {
+                  asText.deleteText(startOff, fullText.length - 1);
+                  const inlineImage = parentParagraph.insertInlineImage(childIdx + 1, imageBlob);
+                  inlineImage.setWidth(155);
+                  inlineImage.setHeight(72);
+                  parentParagraph.insertText(childIdx + 2, afterText);
+                } else {
+                  asText.deleteText(startOff, endOff);
+                  const inlineImage = parentParagraph.insertInlineImage(beforeText ? childIdx + 1 : childIdx, imageBlob);
+                  inlineImage.setWidth(155);
+                  inlineImage.setHeight(72);
+                }
+              }
+            } else {
+              if (isOnlyTag) {
+                try {
+                  textObj.removeFromParent();
+                } catch (_) {
+                  asText.setText(' ');
+                }
+              } else {
+                asText.deleteText(startOff, endOff);
+              }
             }
           } else {
             try {
@@ -215,20 +252,26 @@ function processSignaturePlaceholderInBody_(container, dataContext) {
 
   // Sisipkan Tanda Tangan Pegawai
   const tagsPegawai = [
-    '{{ttd_pegawai}}', '{{ ttd_pegawai }}', '{ttd_pegawai}', '{ ttd_pegawai }',
+    '{{ttd_pegawai}}', '{{ ttd_pegawai }}', '{ttd_pegawai}', '{ ttd_pegawai }', '[ttd_pegawai]',
     '{{TTD_PEGAWAI}}', '{{ TTD_PEGAWAI }}',
     '{{tanda_tangan_pegawai}}', '{{ tanda_tangan_pegawai }}', '{tanda_tangan_pegawai}',
-    '{{ttd_pengusul}}', '{{ ttd_pengusul }}', '{ttd_pengusul}',
-    '{{TTD_PENGUSUL}}', '{{ TTD_PENGUSUL }}'
+    '{{ttd_pengusul}}', '{{ ttd_pengusul }}', '{ttd_pengusul}', '[ttd_pengusul]',
+    '{{TTD_PENGUSUL}}', '{{ TTD_PENGUSUL }}',
+    '{{tanda_tangan_pengusul}}', '{{ tanda_tangan_pengusul }}'
   ];
   insertSignatureImage_(tagsPegawai, ttdPegawaiBase64, 'ttd_pegawai.png');
 
   // Sisipkan Tanda Tangan Atasan Langsung
   const tagsAtasan = [
-    '{{ttd_atasan_langsung}}', '{{ ttd_atasan_langsung }}', '{ttd_atasan_langsung}', '{ ttd_atasan_langsung }',
+    '{{ttd_atasan_langsung}}', '{{ ttd_atasan_langsung }}', '{ttd_atasan_langsung}', '{ ttd_atasan_langsung }', '[ttd_atasan_langsung]',
     '{{TTD_ATASAN_LANGSUNG}}', '{{ TTD_ATASAN_LANGSUNG }}',
-    '{{ttd_atasan}}', '{{ ttd_atasan }}', '{ttd_atasan}', '{ ttd_atasan }',
+    '{{ttd_atasan}}', '{{ ttd_atasan }}', '{ttd_atasan}', '{ ttd_atasan }', '[ttd_atasan]',
     '{{TTD_ATASAN}}', '{{ TTD_ATASAN }}',
+    '{{tanda_tangan_atasan_langsung}}', '{{ tanda_tangan_atasan_langsung }}',
+    '{{tanda_tangan_atasan}}', '{{ tanda_tangan_atasan }}',
+    '{{ttd_pimpinan}}', '{{ ttd_pimpinan }}', '{ttd_pimpinan}', '[ttd_pimpinan]',
+    '{{TTD_PIMPINAN}}', '{{ TTD_PIMPINAN }}',
+    '{{tanda_tangan_pimpinan}}', '{{ tanda_tangan_pimpinan }}',
     '{{ttd_penilai}}', '{{ ttd_penilai }}', '{ttd_penilai}',
     '{{TTD_PENILAI}}', '{{ TTD_PENILAI }}',
     '{{ttd}}', '{{ ttd }}', '{ttd}', '{ ttd }',

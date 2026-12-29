@@ -1436,6 +1436,100 @@ function replaceKnownBracketTagsInZip(
   return modified;
 }
 
+const KP4_PENGUSUL_SIG_PLACEHOLDER_KEYS = [
+  "ttd_pengusul",
+  "ttd_pegawai",
+  "tanda_tangan_pegawai",
+  "tanda_tangan_pengusul",
+] as const;
+
+const KP4_ATASAN_SIG_PLACEHOLDER_KEYS = [
+  "ttd_atasan",
+  "ttd_atasan_langsung",
+  "ttd_penilai",
+  "ttd_pimpinan",
+  "tanda_tangan_atasan",
+  "tanda_tangan_atasan_langsung",
+  "tanda_tangan_pimpinan",
+] as const;
+
+/**
+ * Menghitung jumlah berkas gambar di dalam folder `word/media/` sebuah buffer DOCX.
+ * Digunakan untuk memverifikasi apakah file Google Docs hasil generate benar-benar
+ * sudah menyematkan gambar tanda tangan (bukan salinan lama sebelum TTD atasan).
+ */
+export function countDocxMediaImages(docxBuffer: Buffer | null | undefined): number {
+  if (!docxBuffer || docxBuffer.length < 100 || docxBuffer[0] !== 0x50 || docxBuffer[1] !== 0x4b) {
+    return 0;
+  }
+  try {
+    const zip = new PizZip(docxBuffer);
+    return Object.keys(zip.files).filter(
+      (name) =>
+        /^word\/media\/.+\.(png|jpe?g|gif|webp|bmp)$/i.test(name) && !zip.files[name].dir
+    ).length;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Mengecek apakah di dalam DOCX terdapat gambar tanda tangan (di dalam <w:drawing> /
+ * <w:pict> / <v:imagedata>) pada bagian blok tanda tangan atasan (atau minimal >= expectedMin).
+ */
+export function docxContainsAtasanSignatureImage(
+  docxBuffer: Buffer | null | undefined,
+  atasanNameHint?: string | null
+): boolean {
+  if (!docxBuffer || docxBuffer.length < 100 || docxBuffer[0] !== 0x50 || docxBuffer[1] !== 0x4b) {
+    return false;
+  }
+  try {
+    const zip = new PizZip(docxBuffer);
+    const mediaFiles = Object.keys(zip.files).filter(
+      (name) =>
+        /^word\/media\/.+\.(png|jpe?g|gif|webp|bmp)$/i.test(name) && !zip.files[name].dir
+    );
+    if (mediaFiles.length === 0) return false;
+    // Minimal 2 gambar tanda tangan biasanya berarti pengusul + atasan;
+    // jika hanya 1 gambar, cek apakah gambar tersebut berada pada kolom/blok atasan.
+    if (mediaFiles.some((m) => /atasan/i.test(m))) return true;
+    const docXml = zip.file("word/document.xml")?.asText() || "";
+    if (!docXml) return mediaFiles.length >= 2;
+    const hasDrawing = (s: string) => /<w:drawing\b|<w:pict\b|<v:imagedata\b/i.test(s);
+    const rows = docXml.match(/<w:tr\b[\s\S]*?<\/w:tr>/gi) || [];
+    const hint = String(atasanNameHint || "")
+      .trim()
+      .toLowerCase()
+      .split(/[,\s]+/)
+      .filter((t) => t.length >= 4)[0];
+    for (const row of rows) {
+      const textOnly = row.replace(/<[^>]+>/g, " ").toLowerCase();
+      const cells = row.match(/<w:tc\b[\s\S]*?<\/w:tc>/gi) || [];
+      if (cells.length >= 2) {
+        for (const cell of cells) {
+          const cellText = cell.replace(/<[^>]+>/g, " ").toLowerCase();
+          if (
+            (hint && cellText.includes(hint)) ||
+            cellText.includes("mengetahui") ||
+            cellText.includes("atasan langsung")
+          ) {
+            if (hasDrawing(cell)) return true;
+          }
+        }
+      } else if ((hint && textOnly.includes(hint)) || textOnly.includes("mengetahui")) {
+        if (hasDrawing(row)) return true;
+      }
+    }
+    // Cek total <w:drawing> di bagian akhir dokumen (blok tanda tangan)
+    const tailXml = docXml.slice(Math.floor(docXml.length * 0.55));
+    const tailDrawings = (tailXml.match(/<w:drawing\b|<v:imagedata\b/gi) || []).length;
+    return tailDrawings >= 2;
+  } catch {
+    return false;
+  }
+}
+
 function injectKp4SignaturesIntoZip(
   zip: PizZip,
   signatures: { pengusulDataUrl?: string | null; atasanDataUrl?: string | null }
@@ -1445,7 +1539,7 @@ function injectKp4SignaturesIntoZip(
     relId: string,
     fileName: string,
     docPrId: number,
-    tokens: string[]
+    keys: readonly string[]
   ) => {
     const validated = validateSignatureDataUrl(dataUrl);
     if (!validated.valid || !validated.buffer) return;
@@ -1478,27 +1572,33 @@ function injectKp4SignaturesIntoZip(
       let xml = docFile.asText();
       // 186x86 px = rasio tepat 465:216 agar tanda tangan besar, jelas, dan proporsional di DOCX
       const drawingXml = createDocxInlinePngXml(relId, docPrId, 186, 86, fileName);
-      for (const token of tokens) {
-        if (xml.includes(token)) {
-          xml = xml.split(token).join(`</w:t>${drawingXml}<w:t>`);
-        }
+      const escapedKeys = keys.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+      const tokenRe = new RegExp(
+        `(?:\\{\\{\\s*(?:${escapedKeys})\\s*\\}\\}|\\{\\s*(?:${escapedKeys})\\s*\\}|\\[\\s*(?:${escapedKeys})\\s*\\])`,
+        "gi"
+      );
+      if (tokenRe.test(xml)) {
+        tokenRe.lastIndex = 0;
+        xml = xml.replace(tokenRe, `</w:t>${drawingXml}<w:t>`);
       }
       zip.file("word/document.xml", xml);
     }
   };
 
-  embedOne(signatures.pengusulDataUrl, "rIdKp4TtdPengusul", "kp4_ttd_pengusul.png", 901, [
-    "{{ttd_pengusul}}",
-    "{ttd_pengusul}",
-    "{{ttd_pegawai}}",
-    "{ttd_pegawai}",
-  ]);
-  embedOne(signatures.atasanDataUrl, "rIdKp4TtdAtasan", "kp4_ttd_atasan.png", 902, [
-    "{{ttd_atasan}}",
-    "{ttd_atasan}",
-    "{{ttd_atasan_langsung}}",
-    "{ttd_atasan_langsung}",
-  ]);
+  embedOne(
+    signatures.pengusulDataUrl,
+    "rIdKp4TtdPengusul",
+    "kp4_ttd_pengusul.png",
+    901,
+    KP4_PENGUSUL_SIG_PLACEHOLDER_KEYS
+  );
+  embedOne(
+    signatures.atasanDataUrl,
+    "rIdKp4TtdAtasan",
+    "kp4_ttd_atasan.png",
+    902,
+    KP4_ATASAN_SIG_PLACEHOLDER_KEYS
+  );
 }
 
 function buildBuiltinKp4DocxBuffer(
@@ -2014,14 +2114,27 @@ export async function generateAndStoreKp4Document(params: {
     params.createGdocsCopy !== false;
 
   if (shouldUseGdocs) {
+    const pengusulSig = normalizedSignatures.pengusulDataUrl || "";
+    const atasanSig = normalizedSignatures.atasanDataUrl || "";
+    const sigAliases: Record<string, string> = {};
+    for (const k of KP4_PENGUSUL_SIG_PLACEHOLDER_KEYS) {
+      sigAliases[k] = pengusulSig;
+    }
+    for (const k of KP4_ATASAN_SIG_PLACEHOLDER_KEYS) {
+      sigAliases[k] = atasanSig;
+    }
+    // Pastikan {{ttd}} / {{signature}} juga memakai TTD atasan bila tersedia
+    if (atasanSig) {
+      sigAliases.ttd = atasanSig;
+      sigAliases.ttd_base64 = atasanSig;
+      sigAliases.signature = atasanSig;
+    }
+
     const gdocsRes = await tryCreateGoogleDocsCopy({
       template: params.template,
       placeholders: {
         ...placeholders,
-        ttd_pengusul: normalizedSignatures.pengusulDataUrl || "",
-        ttd_pegawai: normalizedSignatures.pengusulDataUrl || "",
-        ttd_atasan: normalizedSignatures.atasanDataUrl || "",
-        ttd_atasan_langsung: normalizedSignatures.atasanDataUrl || "",
+        ...sigAliases,
       },
       filenameBase,
       actor: params.actor || {
@@ -2297,108 +2410,131 @@ export async function tryCreateGoogleDocsCopy(params: {
     return { gdocsUrl: null, gdocsId: null, previewUrl: null };
   }
 
-  const ctrl = new AbortController();
-  const timeout = setTimeout(() => ctrl.abort(), 28000);
-  try {
-    const shortId = crypto.randomUUID();
-    const empNama = String(params.placeholders.nama_lengkap || params.actor.nama || "pegawai").trim();
-    const empNip = String(params.placeholders.nip || params.actor.nip || "").trim();
-    const subLayanan =
-      params.template.kategori === "PNS" ? "PNS" : "Pegawai Tetap Undip Non ASN";
+  const empNama = String(params.placeholders.nama_lengkap || params.actor.nama || "pegawai").trim();
+  const empNip = String(params.placeholders.nip || params.actor.nip || "").trim();
+  const subLayanan =
+    params.template.kategori === "PNS" ? "PNS" : "Pegawai Tetap Undip Non ASN";
 
-    const dataCtx: Record<string, unknown> = {
-      ...params.placeholders,
-      fileName: params.filenameBase,
-    };
+  const dataCtx: Record<string, unknown> = {
+    ...params.placeholders,
+    fileName: params.filenameBase,
+  };
 
-    const employeeObj: Record<string, unknown> = {
-      ...dataCtx,
-      nama_lengkap: empNama,
-      nama: empNama,
-      nip: empNip,
-    };
-
-    const res = await fetch(gasUrl, {
-      method: "POST",
-      redirect: "follow",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        method: "generateDocument",
-        params: [
-          shortId,
-          {
-            templateFileId: cleanTemplateId,
-            entries: [
-              {
-                targetNip: empNip,
-                employee: employeeObj,
-                formData: dataCtx,
-                dataCtx,
-              },
-            ],
-            formData: dataCtx,
-            dataCtx,
-            targetNip: empNip,
-            employee: employeeObj,
-            layanan: "KP4",
-            subLayanan,
-            tipeTemplate: "gdocs",
-            outputType: "gdocs",
-            fileName: params.filenameBase,
-          },
-        ],
-        remoteSession: {
-          id: shortId,
-          data: {
-            nip: params.actor.nip || empNip || "admin",
-            nama_lengkap: params.actor.nama || empNama || "Admin",
-            nama: params.actor.nama || empNama || "Admin",
-            role: "admin",
-          },
-        },
-      }),
-      signal: ctrl.signal,
-    });
-    clearTimeout(timeout);
-    if (!res.ok) {
-      console.warn(`[kp4/document] GAS generateDocument HTTP ${res.status}`);
-      return { gdocsUrl: null, gdocsId: null, previewUrl: null };
-    }
-    const rawText = await res.text();
-    let json: {
-      success?: boolean;
-      message?: string;
-      fileId?: string;
-      docFileId?: string;
-      viewUrl?: string;
-      docViewUrl?: string;
-      docUrl?: string;
-      gdocsUrl?: string;
-    };
-    try {
-      json = JSON.parse(rawText);
-    } catch {
-      console.warn("[kp4/document] GAS generateDocument returned non-JSON response");
-      return { gdocsUrl: null, gdocsId: null, previewUrl: null };
-    }
-    if (!json?.success) {
-      console.warn("[kp4/document] GAS generateDocument failed:", json?.message || "unknown error");
-      return { gdocsUrl: null, gdocsId: null, previewUrl: null };
-    }
-    const fileId =
-      extractCleanGoogleFileId(json.docFileId || json.fileId || json.gdocsUrl || json.viewUrl) ||
-      null;
-    const gdocsUrl =
-      json.gdocsUrl ||
-      json.docUrl ||
-      json.docViewUrl ||
-      json.viewUrl ||
-      (fileId ? `https://docs.google.com/document/d/${fileId}/edit` : null);
-    const previewUrl = fileId ? `https://docs.google.com/document/d/${fileId}/preview` : null;
-    return { gdocsUrl, gdocsId: fileId, previewUrl };
-  } catch (err) {
-    clearTimeout(timeout);
-    console.warn("[kp4/document] GAS generateDocument error:", err instanceof Error ? err.message : err);
-    return { gdocsUrl: null, gdocsId: null, previewUrl: null };
+  // Ringankan payload: jangan menduplikasi string base64 tanda tangan ke employeeObj / formData top-level
+  const lightContext: Record<string, unknown> = {
+    nama_lengkap: empNama,
+    nama: empNama,
+    nip: empNip,
+  };
+  for (const [k, v] of Object.entries(dataCtx)) {
+    if (typeof v === "string" && v.startsWith("data:image/")) continue;
+    lightContext[k] = v;
   }
+
+  const sendAttempt = async (): Promise<{
+    gdocsUrl: string | null;
+    gdocsId: string | null;
+    previewUrl: string | null;
+    retryable: boolean;
+  }> => {
+    const ctrl = new AbortController();
+    const timeout = setTimeout(() => ctrl.abort(), 30000);
+    try {
+      const shortId = crypto.randomUUID();
+      const res = await fetch(gasUrl, {
+        method: "POST",
+        redirect: "follow",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          method: "generateDocument",
+          params: [
+            shortId,
+            {
+              templateFileId: cleanTemplateId,
+              entries: [
+                {
+                  targetNip: empNip,
+                  employee: lightContext,
+                  formData: dataCtx,
+                },
+              ],
+              targetNip: empNip,
+              employee: lightContext,
+              layanan: "KP4",
+              subLayanan,
+              tipeTemplate: "gdocs",
+              outputType: "gdocs",
+              fileName: params.filenameBase,
+            },
+          ],
+          remoteSession: {
+            id: shortId,
+            data: {
+              nip: params.actor.nip || empNip || "admin",
+              nama_lengkap: params.actor.nama || empNama || "Admin",
+              nama: params.actor.nama || empNama || "Admin",
+              role: "admin",
+            },
+          },
+        }),
+        signal: ctrl.signal,
+      });
+      clearTimeout(timeout);
+      if (!res.ok) {
+        console.warn(`[kp4/document] GAS generateDocument HTTP ${res.status}`);
+        return {
+          gdocsUrl: null,
+          gdocsId: null,
+          previewUrl: null,
+          retryable: res.status >= 500 || res.status === 429,
+        };
+      }
+      const rawText = await res.text();
+      let json: {
+        success?: boolean;
+        message?: string;
+        fileId?: string;
+        docFileId?: string;
+        viewUrl?: string;
+        docViewUrl?: string;
+        docUrl?: string;
+        gdocsUrl?: string;
+      };
+      try {
+        json = JSON.parse(rawText);
+      } catch {
+        console.warn("[kp4/document] GAS generateDocument returned non-JSON response");
+        return { gdocsUrl: null, gdocsId: null, previewUrl: null, retryable: true };
+      }
+      if (!json?.success) {
+        console.warn("[kp4/document] GAS generateDocument failed:", json?.message || "unknown error");
+        return { gdocsUrl: null, gdocsId: null, previewUrl: null, retryable: false };
+      }
+      const fileId =
+        extractCleanGoogleFileId(json.docFileId || json.fileId || json.gdocsUrl || json.viewUrl) ||
+        null;
+      const gdocsUrl =
+        json.gdocsUrl ||
+        json.docUrl ||
+        json.docViewUrl ||
+        json.viewUrl ||
+        (fileId ? `https://docs.google.com/document/d/${fileId}/edit` : null);
+      const previewUrl = fileId ? `https://docs.google.com/document/d/${fileId}/preview` : null;
+      return { gdocsUrl, gdocsId: fileId, previewUrl, retryable: false };
+    } catch (err) {
+      clearTimeout(timeout);
+      console.warn(
+        "[kp4/document] GAS generateDocument error:",
+        err instanceof Error ? err.message : err
+      );
+      return { gdocsUrl: null, gdocsId: null, previewUrl: null, retryable: true };
+    }
+  };
+
+  const first = await sendAttempt();
+  if (first.gdocsId || !first.retryable) {
+    return { gdocsUrl: first.gdocsUrl, gdocsId: first.gdocsId, previewUrl: first.previewUrl };
+  }
+  const second = await sendAttempt();
+  return { gdocsUrl: second.gdocsUrl, gdocsId: second.gdocsId, previewUrl: second.previewUrl };
 }

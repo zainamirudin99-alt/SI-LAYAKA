@@ -315,6 +315,22 @@ export async function POST(
     const finalSha256 = generated.sha256;
     const uploadedDocxPath = generated.docxPath || existing.dokumen_docx_path || null;
     const uploadedPdfPath = generated.pdfPath || existing.dokumen_pdf_path || null;
+    const isGdocsTemplate = template?.tipe === "gdocs";
+    // Jangan fallback diam-diam ke dokumen_gdocs_id lama (milik pengusul tanpa TTD atasan)
+    // apabila pembuatan salinan Google Docs final gagal.
+    const nextGdocsId = generated.gdocsId || (isGdocsTemplate ? null : existing.dokumen_gdocs_id || null);
+    const nextGdocsUrl =
+      generated.gdocsUrl || (isGdocsTemplate ? null : existing.dokumen_gdocs_url || null);
+    const existingMeta =
+      existing.atasan_resolution_meta && typeof existing.atasan_resolution_meta === "object"
+        ? (existing.atasan_resolution_meta as Record<string, unknown>)
+        : {};
+    const nextResolutionMeta: Record<string, unknown> = {
+      ...existingMeta,
+      gdocs_has_atasan_sig: Boolean(generated.gdocsId),
+      gdocs_atasan_sig_hash: generated.gdocsId ? atasanSigHash : null,
+      gdocs_synced_at: generated.gdocsId ? nowIso : null,
+    };
 
     const { data: approvedRow, error: appErr } = await db
       .from("kp4_pengajuan")
@@ -324,10 +340,11 @@ export async function POST(
         catatan_perbaikan: null,
         dokumen_docx_path: uploadedDocxPath,
         dokumen_pdf_path: uploadedPdfPath,
-        dokumen_gdocs_url: generated.gdocsUrl || existing.dokumen_gdocs_url || null,
-        dokumen_gdocs_id: generated.gdocsId || existing.dokumen_gdocs_id || null,
+        dokumen_gdocs_url: nextGdocsUrl,
+        dokumen_gdocs_id: nextGdocsId,
         dokumen_sha256: finalSha256,
         dokumen_generated_at: nowIso,
+        atasan_resolution_meta: nextResolutionMeta,
         updated_at: nowIso,
       })
       .eq("id", id)
