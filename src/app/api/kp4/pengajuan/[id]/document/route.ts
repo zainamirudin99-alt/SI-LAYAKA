@@ -331,6 +331,15 @@ export async function GET(
             gdocsId: converted.gdocsId,
             gdocsUrl: converted.gdocsUrl,
           });
+          await logKp4Activity(db, {
+            event_type: "document_generated",
+            actor_nip: user.nip,
+            actor_nama: user.nama || user.nip,
+            actor_role: user.roleNormalized,
+            target_id: id,
+            summary: `Siapkan tautan Google Docs ${filenameBase}`,
+            details: { format: "gdocs", source: "gas_convert_docx", gdocs_id: converted.gdocsId, status: record.status },
+          });
           return kp4Json({
             success: true,
             mode: "direct_gdocs",
@@ -363,6 +372,10 @@ export async function GET(
 
     if (format === "pdf") {
       // Download PDF WAJIB berasal dari Template Asli (TIDAK PERNAH fallback ke Ringkasan bawaan)
+      // Anggaran waktu terpadu <=44s agar selalu tuntas sebelum Vercel 60s maxDuration.
+      const pdfStartMs = Date.now();
+      const PDF_TOTAL_BUDGET_MS = 44000;
+      const pdfRemainingMs = () => Math.max(0, PDF_TOTAL_BUDGET_MS - (Date.now() - pdfStartMs));
       let pdfBuffer: Buffer | null = null;
       let pdfSource = "none";
 
@@ -385,8 +398,8 @@ export async function GET(
       }
 
       // Prioritas 2: Ekspor PDF langsung dari Google Docs hasil generate
-      if (!pdfBuffer && activeGdocsId) {
-        const exported = await exportGoogleDocBinary(activeGdocsId, "pdf");
+      if (!pdfBuffer && activeGdocsId && pdfRemainingMs() >= 6000) {
+        const exported = await exportGoogleDocBinary(activeGdocsId, "pdf", Math.min(10000, pdfRemainingMs()));
         if (exported) {
           pdfBuffer = exported;
           pdfSource = "gdocs_template";
@@ -395,14 +408,14 @@ export async function GET(
       }
 
       // Prioritas 3: Konversi berkas DOCX Template Asli yang sudah tersimpan (lengkap dengan TTD) ke PDF asli via GAS
-      if (!pdfBuffer) {
+      if (!pdfBuffer && pdfRemainingMs() >= 10000) {
         const storedDocxBuf = await downloadStoredDocxBuffer();
         if (storedDocxBuf) {
           const converted = await convertKp4DocxBufferToPdf({
             docxBuffer: storedDocxBuf,
             filenameBase,
             actor: { nip: user.nip, nama: user.nama || user.nip },
-            timeoutMs: 22000,
+            timeoutMs: Math.min(30000, pdfRemainingMs()),
           });
           if (converted.pdfBuffer) {
             pdfBuffer = converted.pdfBuffer;

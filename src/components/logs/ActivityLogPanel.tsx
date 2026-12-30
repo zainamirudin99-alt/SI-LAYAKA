@@ -27,6 +27,7 @@ import {
   type ActivityLogQueryResult,
 } from "@/lib/logs/activity-log";
 import { downloadKp4BinaryFile, kp4FetchJson, kp4Notify } from "@/components/kp4/kp4-client";
+import { Kp4GdocsLinkDialog, type Kp4GdocsLinkInfo } from "@/components/kp4/Kp4GdocsLinkDialog";
 import { PasswordMonitorPanel } from "@/components/logs/PasswordMonitorPanel";
 import "./activity-log.css";
 
@@ -44,6 +45,7 @@ export function ActivityLogPanel({
   const [activeSubTab, setActiveSubTab] = useState<LogSubTab>(
     initialSubTab === "password" ? "password" : "aktivitas"
   );
+  const [gdocsLinkInfo, setGdocsLinkInfo] = useState<Kp4GdocsLinkInfo | null>(null);
   const [loading, setLoading] = useState(false);
   const [forbidden, setForbidden] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -259,13 +261,15 @@ export function ActivityLogPanel({
 
     if (format === "gdocs") {
       const res = await kp4FetchJson<{
+        isNativeGoogleDoc?: boolean;
+        gdocsUrl?: string | null;
         viewerUrl?: string | null;
         signedDownloadUrl?: string | null;
         createDocsUrl?: string;
         htmlDocument?: string;
         filename?: string;
         total?: number;
-      }>(`/api/logs/export?${qs}`);
+      }>(`/api/logs/export?${qs}`, { timeoutMs: 32000 });
       setExporting(null);
 
       if (!res.ok) {
@@ -273,15 +277,20 @@ export function ActivityLogPanel({
         return;
       }
 
-      // Salin tabel HTML terformat ke clipboard bila browser mendukung agar mudah ditempel di Google Docs
+      // Salin tabel HTML terformat (plus teks ber-tab rapi) ke clipboard jika browser mendukung
       if (res.data.htmlDocument && typeof navigator !== "undefined" && navigator.clipboard) {
         try {
           if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
             const htmlBlob = new Blob([res.data.htmlDocument], { type: "text/html" });
-            const textBlob = new Blob(
-              [res.data.htmlDocument.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()],
-              { type: "text/plain" }
-            );
+            const plainRows = res.data.htmlDocument
+              .replace(/<\/tr>/gi, "\n")
+              .replace(/<\/t[dh]>/gi, "\t")
+              .replace(/<br\s*\/?>/gi, " ")
+              .replace(/<[^>]+>/g, "")
+              .replace(/[ \t]+\n/g, "\n")
+              .replace(/\n{2,}/g, "\n")
+              .trim();
+            const textBlob = new Blob([plainRows], { type: "text/plain" });
             await navigator.clipboard.write([
               new ClipboardItem({ "text/html": htmlBlob, "text/plain": textBlob }),
             ]);
@@ -291,26 +300,36 @@ export function ActivityLogPanel({
         }
       }
 
-      if (res.data.viewerUrl) {
-        window.open(res.data.viewerUrl, "_blank", "noopener,noreferrer");
+      const targetUrl = res.data.gdocsUrl || res.data.viewerUrl;
+      if (targetUrl) {
+        // Gunakan mini-dialog tautan agar bebas pemblokiran popup browser setelah async fetch
+        setGdocsLinkInfo({
+          url: targetUrl,
+          filename: res.data.filename || `LOG-AKTIVITAS-SI-LAYAKA-${stamp}`,
+          message: res.data.isNativeGoogleDoc
+            ? `Dokumen Google Docs asli (${res.data.total ?? 0} baris, A4 Landscape) siap dibuka atau disalin.`
+            : `Tautan Google Docs Viewer (${res.data.total ?? 0} baris) siap dibuka; tabel rapi juga disalin ke clipboard.`,
+        });
         kp4Notify(
           "success",
-          `Google Docs Viewer dibuka (${res.data.total ?? 0} baris). Tabel rapi juga disalin ke clipboard.`
+          res.data.isNativeGoogleDoc
+            ? `Google Docs asli siap (${res.data.total ?? 0} baris).`
+            : `Tautan Google Docs Viewer siap (${res.data.total ?? 0} baris).`
         );
       } else {
-        // Fallback: unduh DOCX & buka Google Docs baru
         const dl = await downloadKp4BinaryFile(
           `/api/logs/export?${buildFilterQuery({ format: "docx" })}`,
           res.data.filename || `LOG-AKTIVITAS-SI-LAYAKA-${stamp}.docx`
         );
-        window.open(
-          res.data.createDocsUrl || "https://docs.google.com/document/create",
-          "_blank",
-          "noopener,noreferrer"
-        );
+        setGdocsLinkInfo({
+          url: res.data.createDocsUrl || "https://docs.google.com/document/create",
+          filename: res.data.filename || `LOG-AKTIVITAS-SI-LAYAKA-${stamp}.docx`,
+          message:
+            "Tabel terformat sudah disalin ke clipboard dan berkas .DOCX diunduh. Buka Google Docs lalu tempel (Ctrl+V).",
+        });
         kp4Notify(
           dl.ok ? "success" : "info",
-          "Google Docs dibuka. Tempel (Ctrl+V) tabel yang sudah disalin atau unggah file DOCX yang baru diunduh."
+          "Tautan Google Docs siap. Tempel (Ctrl+V) tabel yang disalin atau unggah file DOCX."
         );
       }
       void loadLogs();
@@ -816,6 +835,7 @@ export function ActivityLogPanel({
       </section>
         </>
       )}
+      <Kp4GdocsLinkDialog info={gdocsLinkInfo} onClose={() => setGdocsLinkInfo(null)} />
     </div>
   );
 }

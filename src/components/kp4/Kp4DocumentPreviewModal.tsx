@@ -50,6 +50,11 @@ export function Kp4DocumentPreviewModal({
   const [viewMode, setViewMode] = useState<"template" | "summary">("template");
   const [downloading, setDownloading] = useState<"pdf" | "docx" | "gdocs" | null>(null);
   const [gdocsLinkInfo, setGdocsLinkInfo] = useState<Kp4GdocsLinkInfo | null>(null);
+  const [iframeLoadedUrl, setIframeLoadedUrl] = useState<string | null>(null);
+  const [iframeSlowUrl, setIframeSlowUrl] = useState<string | null>(null);
+
+  const embedUrl = meta?.gdocsPreviewUrl || meta?.officePreviewUrl || null;
+  const showTemplateEmbed = Boolean(embedUrl && viewMode === "template");
 
   useEffect(() => {
     if (!pengajuanId) return;
@@ -98,6 +103,14 @@ export function Kp4DocumentPreviewModal({
       window.clearTimeout(timer);
     };
   }, [pengajuanId, cacheKey]);
+
+  useEffect(() => {
+    if (!pengajuanId || !showTemplateEmbed || !embedUrl) return;
+    const watchdog = window.setTimeout(() => {
+      setIframeSlowUrl(embedUrl);
+    }, 12000);
+    return () => window.clearTimeout(watchdog);
+  }, [pengajuanId, showTemplateEmbed, embedUrl]);
 
   if (!pengajuanId) return null;
 
@@ -157,9 +170,7 @@ export function Kp4DocumentPreviewModal({
     });
   };
 
-  const embedUrl = meta?.gdocsPreviewUrl || meta?.officePreviewUrl || null;
   const hasTemplateDocument = Boolean(meta?.hasTemplateDocument || embedUrl);
-  const showTemplateEmbed = Boolean(embedUrl && viewMode === "template");
   const isSummaryView = !showTemplateEmbed;
   const canDownloadTemplate = Boolean(hasTemplateDocument && !isSummaryView);
   const isCustomFallbackNotice = Boolean(
@@ -168,8 +179,11 @@ export function Kp4DocumentPreviewModal({
       meta.templateTipe !== "builtin" &&
       !embedUrl
   );
+  const iframeLoaded = Boolean(embedUrl && iframeLoadedUrl === embedUrl);
+  const iframeSlowWarning = Boolean(embedUrl && iframeSlowUrl === embedUrl);
 
   return (
+    <>
     <div
       className="kp4-modal-backdrop"
       role="dialog"
@@ -228,12 +242,12 @@ export function Kp4DocumentPreviewModal({
 
         <div className="kp4-modal-body">
           {loading ? (
-            <div style={{ padding: 48, textAlign: "center", color: "var(--text-muted)" }}>
+            <div role="status" aria-live="polite" style={{ padding: 48, textAlign: "center", color: "var(--text-muted)" }}>
               <Loader2 size={24} className="animate-spin" style={{ margin: "0 auto 8px" }} />
               <div>Membuka preview dokumen KP4 hasil generate...</div>
             </div>
           ) : error ? (
-            <div className="kp4-alert kp4-alert-danger">{error}</div>
+            <div role="alert" className="kp4-alert kp4-alert-danger">{error}</div>
           ) : (
             <>
               {meta ? (
@@ -305,15 +319,30 @@ export function Kp4DocumentPreviewModal({
               ) : null}
 
               {showTemplateEmbed && embedUrl ? (
-                <div className="kp4-doc-iframe-wrap">
-                  <iframe
-                    src={embedUrl}
-                    title={`Preview ${meta?.templateNama || "Dokumen KP4"}`}
-                    className="kp4-doc-iframe"
-                    sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
-                    referrerPolicy="no-referrer"
-                  />
-                </div>
+                <>
+                  {!iframeLoaded && iframeSlowWarning ? (
+                    <div role="status" className="kp4-alert kp4-alert-warning" style={{ marginBottom: 10 }}>
+                      <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                      <div>
+                        Pratinjau embed membutuhkan waktu lebih lama atau diblokir kebijakan browser. Anda tetap dapat mengklik{" "}
+                        <strong>Buka di Google Docs</strong> atau <strong>Download PDF / DOCX</strong> di bawah.
+                      </div>
+                    </div>
+                  ) : null}
+                  <div className="kp4-doc-iframe-wrap">
+                    <iframe
+                      src={embedUrl}
+                      title={`Preview ${meta?.templateNama || "Dokumen KP4"}`}
+                      className="kp4-doc-iframe"
+                      sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
+                      referrerPolicy="no-referrer"
+                      onLoad={() => {
+                        setIframeLoadedUrl(embedUrl);
+                        setIframeSlowUrl((prev) => (prev === embedUrl ? null : prev));
+                      }}
+                    />
+                  </div>
+                </>
               ) : (
                 <div dangerouslySetInnerHTML={{ __html: html }} />
               )}
@@ -392,8 +421,9 @@ export function Kp4DocumentPreviewModal({
           )}
         </div>
       </div>
-
-      <Kp4GdocsLinkDialog info={gdocsLinkInfo} onClose={() => setGdocsLinkInfo(null)} />
     </div>
+
+    <Kp4GdocsLinkDialog info={gdocsLinkInfo} onClose={() => setGdocsLinkInfo(null)} />
+    </>
   );
 }

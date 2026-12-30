@@ -1142,8 +1142,8 @@ describe("KP4 — Dokumen DOCX, PDF, Tanda Tangan PNG, Anti-XSS Preview & Nama F
     assert.match(docLibSrc, /exportGoogleDocBinary/);
     assert.match(pengajuanRouteSrc, /dokumen_gdocs_id/);
     assert.match(docRouteSrc, /gdocsPreviewUrl/);
-    assert.match(docRouteSrc, /exportGoogleDocBinary\(activeGdocsId,\s*"pdf"\)/);
-    assert.match(docRouteSrc, /exportGoogleDocBinary\(activeGdocsId,\s*"docx"\)/);
+    assert.match(docRouteSrc, /exportGoogleDocBinary\(activeGdocsId,\s*"pdf"(?:,|\))/);
+    assert.match(docRouteSrc, /exportGoogleDocBinary\(activeGdocsId,\s*"docx"(?:,|\))/);
     assert.match(previewModalSrc, /kp4-doc-iframe/);
     assert.match(previewModalSrc, /gdocsPreviewUrl/);
   });

@@ -329,6 +329,7 @@ export async function POST(
         preserveSignatureAnchors: true,
         actor: { nip: user.nip, nama: user.nama || user.nip },
         gdocsTimeoutMs: 22000,
+        totalBudgetMs: 40000,
         allowGdocsRetry: false,
         skipTemplateScan: true,
         skipRemoteTemplateFallback: false,

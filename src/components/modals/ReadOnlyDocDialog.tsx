@@ -154,9 +154,9 @@ export function ReadOnlyDocDialog() {
               <Lock size={13} strokeWidth={2.2} aria-hidden="true" />
               Hanya Lihat
             </span>
-            <h1 id="roDocViewerTitle" className="guide-header-title ro-doc-title">
+            <h2 id="roDocViewerTitle" className="guide-header-title ro-doc-title">
               {doc.title || "Pratinjau Dokumen"}
-            </h1>
+            </h2>
           </div>
           <div className="ro-doc-header-actions">
             {doc.pdfUrl ? (

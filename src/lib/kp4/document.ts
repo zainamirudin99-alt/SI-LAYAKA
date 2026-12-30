@@ -123,7 +123,7 @@ const STEP2_STANDARD_FIELD_TAG_GROUPS: Readonly<Record<string, readonly string[]
   gaji_pensiun: ["gaji_pensiun", "penghasilan_pensiun", "pensiun", "pensiun_janda"],
   kota_ttd: ["kota", "kota_ttd", "kota_surat", "tempat", "tempat_ttd", "tempat_surat", "lokasi"],
   alamat: ["alamat", "alamat_lengkap", "alamat_tempat_tinggal", "tempat_tinggal"],
-  pimpinan_unit_kerja: ["pimpinan_unit_kerja", "tutam_atasan", "tutam_atasan_langsung", "nama_tutam_atasan", "detail_tutam_atasan", "jabatan_pimpinan", "jabatan_pimpinan_unit_kerja", "atasan_jabatan", "jabatan_atasan", "jabatan_atasan_langsung"],
+  pimpinan_unit_kerja: ["pimpinan_unit_kerja", "detail_tutam", "atasan_tutam", "tutam_atasan", "tutam_atasan_langsung", "nama_tutam_atasan", "detail_tutam_atasan", "jabatan_pimpinan", "jabatan_pimpinan_unit_kerja", "atasan_jabatan", "jabatan_atasan", "jabatan_atasan_langsung"],
 };
 
 const KP4_SIGNATURE_OR_MEDIA_KEY_RE =
@@ -300,6 +300,8 @@ const KNOWN_KP4_AUTO_OR_STANDARD_KEYS: ReadonlySet<string> = new Set([
   "tanggal_buat",
   "today",
   "pimpinan_unit_kerja",
+  "detail_tutam",
+  "atasan_tutam",
   "tutam_atasan",
   "tutam_atasan_langsung",
   "nama_tutam_atasan",
@@ -698,6 +700,15 @@ function nonEmptyOrDash(val: unknown): string {
   return s;
 }
 
+function formatKp4JenisKelamin(val: unknown): string {
+  const s = nonEmptyOrDash(val);
+  if (s === "-") return "-";
+  const up = s.toUpperCase();
+  if (up === "L" || up.includes("LAKI") || up.includes("PRIA")) return "Laki-laki";
+  if (up === "P" || up.includes("PEREMPUAN") || up.includes("WANITA")) return "Perempuan";
+  return s;
+}
+
 function computeAgeYears(dateInput?: string | null): number | null {
   const trimmed = String(dateInput || "").trim();
   if (!trimmed) return null;
@@ -1069,8 +1080,8 @@ export function buildKp4DocumentModel(
     tanggal_lahir: tglLhr || "-",
     tempat_tanggal_lahir: ttl,
     ttl,
-    jns_kel: nonEmptyOrDash(record.jns_kel),
-    jenis_kelamin: nonEmptyOrDash(record.jns_kel),
+    jns_kel: formatKp4JenisKelamin(record.jns_kel),
+    jenis_kelamin: formatKp4JenisKelamin(record.jns_kel),
     agama,
     jenis_peg: nonEmptyOrDash(record.jenis_peg),
     jenis_pegawai: nonEmptyOrDash(record.jenis_peg),
@@ -1205,6 +1216,8 @@ export function buildKp4DocumentModel(
     today: tanggalSurat,
     pimpinan_unit_kerja: atasanTutam,
     PIMPINAN_UNIT_KERJA: atasanTutam,
+    detail_tutam: atasanTutam,
+    atasan_tutam: atasanTutam,
     tutam_atasan: atasanTutam,
     tutam_atasan_langsung: atasanTutam,
     nama_tutam_atasan: atasanTutam,
@@ -1355,6 +1368,9 @@ function cleanKp4WordXmlBraces(zip: PizZip): void {
     const cleaned = rawXml.replace(/(<w:p\b[^>]*>)([\s\S]*?)(<\/w:p>)/gi, (pMatch, pOpen, pBody, pClose) => {
       if (!pBody.includes("{") && !pBody.includes("[")) return pMatch;
       let body = pBody.replace(/<w:proofErr[^>]*\/>|<w:noProof[^>]*\/>|<w:lang[^>]*\/>/gi, "");
+
+      // Satukan run XML yang terpecah (termasuk 3+ run dari ekspor Google Docs & teks sebelum tag)
+      // sambil mempertahankan seluruh properti font (<w:rPr>) tanpa memotong tag bookmark/hyperlink.
       if (body.includes("{") && body.includes("}")) {
         let prev = "";
         let guard = 0;
@@ -1362,19 +1378,24 @@ function cleanKp4WordXmlBraces(zip: PizZip): void {
           prev = body;
           guard += 1;
           body = body.replace(
-            /<w:r\b([^>]*)>(?:<w:rPr>([\s\S]*?)<\/w:rPr>)?(<w:t\b[^>]*>\{+[^{}]*?)<\/w:t>\s*<\/w:r><w:r\b[^>]*>(?:<w:rPr>([\s\S]*?)<\/w:rPr>)?\s*<w:t\b[^>]*>([^{}]*?\}+)/gi,
-            (_m: string, rAttrs: string, rPr1: string | undefined, t1: string, rPr2: string | undefined, t2: string) => {
+            /<w:r\b([^>]*)>(?:<w:rPr>([\s\S]*?)<\/w:rPr>)?<w:t\b([^>]*)>([^<]*\{[^{}<]*)<\/w:t>\s*<\/w:r>\s*<w:r\b[^>]*>(?:<w:rPr>([\s\S]*?)<\/w:rPr>)?\s*<w:t\b[^>]*>([^<]*)<\/w:t>\s*<\/w:r>/gi,
+            (
+              _m: string,
+              rAttrs: string,
+              rPr1: string | undefined,
+              tAttrs1: string,
+              t1: string,
+              rPr2: string | undefined,
+              t2: string
+            ) => {
               const rPr = mergeRunPropertiesPreservingFont(rPr1, rPr2);
               const rPrStr = rPr ? `<w:rPr>${rPr}</w:rPr>` : "";
-              return `<w:r${rAttrs}>${rPrStr}${t1}${t2}`;
+              const hasPreserve = /xml:space\s*=\s*"preserve"/i.test(tAttrs1);
+              const finalTAttrs = hasPreserve ? tAttrs1 : `${tAttrs1} xml:space="preserve"`;
+              return `<w:r${rAttrs}>${rPrStr}<w:t${finalTAttrs}>${t1}${t2}</w:t></w:r>`;
             }
           );
-        } while (body !== prev && guard < 12);
-
-        body = body.replace(/\{\{([^{}]+)\}\}/g, (_m: string, inner: string) => {
-          const cleanInner = inner.replace(/<[^>]+>/g, "").trim();
-          return `{{${cleanInner}}}`;
-        });
+        } while (body !== prev && guard < 18);
       }
 
       if (body.includes("[") && body.includes("]")) {
@@ -1384,14 +1405,24 @@ function cleanKp4WordXmlBraces(zip: PizZip): void {
           prevB = body;
           guardB += 1;
           body = body.replace(
-            /<w:r\b([^>]*)>(?:<w:rPr>([\s\S]*?)<\/w:rPr>)?(<w:t\b[^>]*>\[[^\[\]]*?)<\/w:t>\s*<\/w:r><w:r\b[^>]*>(?:<w:rPr>([\s\S]*?)<\/w:rPr>)?\s*<w:t\b[^>]*>([^\[\]]*?\])/gi,
-            (_m: string, rAttrs: string, rPr1: string | undefined, t1: string, rPr2: string | undefined, t2: string) => {
+            /<w:r\b([^>]*)>(?:<w:rPr>([\s\S]*?)<\/w:rPr>)?<w:t\b([^>]*)>([^<]*\[[^\[\]<]*)<\/w:t>\s*<\/w:r>\s*<w:r\b[^>]*>(?:<w:rPr>([\s\S]*?)<\/w:rPr>)?\s*<w:t\b[^>]*>([^<]*)<\/w:t>\s*<\/w:r>/gi,
+            (
+              _m: string,
+              rAttrs: string,
+              rPr1: string | undefined,
+              tAttrs1: string,
+              t1: string,
+              rPr2: string | undefined,
+              t2: string
+            ) => {
               const rPr = mergeRunPropertiesPreservingFont(rPr1, rPr2);
               const rPrStr = rPr ? `<w:rPr>${rPr}</w:rPr>` : "";
-              return `<w:r${rAttrs}>${rPrStr}${t1}${t2}`;
+              const hasPreserve = /xml:space\s*=\s*"preserve"/i.test(tAttrs1);
+              const finalTAttrs = hasPreserve ? tAttrs1 : `${tAttrs1} xml:space="preserve"`;
+              return `<w:r${rAttrs}>${rPrStr}<w:t${finalTAttrs}>${t1}${t2}</w:t></w:r>`;
             }
           );
-        } while (body !== prevB && guardB < 10);
+        } while (body !== prevB && guardB < 16);
       }
 
       return `${pOpen}${body}${pClose}`;
@@ -1635,12 +1666,12 @@ function injectKp4SignaturesIntoZip(
       // Jika gambar dengan relId ini sudah pernah disematkan (mis. Ubah TTD),
       // pembaruan biner word/media/${fileName} di atas otomatis mengganti gambarnya in-place.
       const alreadyEmbedded = xml.includes(`r:embed="${relId}"`);
-      // 186x86 px = rasio tepat 465:216 agar tanda tangan besar, jelas, dan proporsional di DOCX
-      const drawingXml = createDocxInlinePngXml(relId, docPrId, 186, 86, fileName);
+      // 155x72 px = rasio tepat 465:216 dan SAMA persis dengan dimensi Lapis 1 Google Docs (TemplateEngine.gs)
+      const drawingXml = createDocxInlinePngXml(relId, docPrId, 155, 72, fileName);
       const tokenRe = buildSignatureTokenRegex(keys, anchorToken);
       if (tokenRe.test(xml)) {
         tokenRe.lastIndex = 0;
-        xml = xml.replace(tokenRe, `</w:t>${drawingXml}<w:t>`);
+        xml = xml.replace(tokenRe, `</w:t>${drawingXml}<w:t xml:space="preserve">`);
         zip.file("word/document.xml", xml);
         return true;
       }
@@ -2220,6 +2251,7 @@ export async function generateAndStoreKp4Document(params: {
   createGdocsCopy?: boolean;
   actor?: { nip: string; nama: string };
   gdocsTimeoutMs?: number;
+  totalBudgetMs?: number;
   allowGdocsRetry?: boolean;
   skipTemplateScan?: boolean;
   skipRemoteTemplateFallback?: boolean;
@@ -2238,6 +2270,10 @@ export async function generateAndStoreKp4Document(params: {
   gdocsId: string | null;
   reusedInPlace?: boolean;
 }> {
+  const budgetStartMs = Date.now();
+  const totalBudgetMs = Math.min(50000, Math.max(18000, params.totalBudgetMs ?? 44000));
+  const remainingBudgetMs = () => Math.max(0, totalBudgetMs - (Date.now() - budgetStartMs));
+
   const normalizedSignatures = {
     pengusulDataUrl: normalizeSignaturePngDataUrl(params.signatures.pengusulDataUrl),
     atasanDataUrl: normalizeSignaturePngDataUrl(params.signatures.atasanDataUrl),
@@ -2282,7 +2318,8 @@ export async function generateAndStoreKp4Document(params: {
 
   if (shouldUseGdocs) {
     let needCreateNewGdocs = true;
-    if (params.reuseExistingDocument && cleanExistingGdocsId && (pengusulSig || atasanSig)) {
+    if (params.reuseExistingDocument && cleanExistingGdocsId && (pengusulSig || atasanSig) && remainingBudgetMs() >= 7000) {
+      const inPlaceTimeout = Math.min(params.gdocsTimeoutMs ?? 18000, Math.max(7000, remainingBudgetMs() - 6000));
       const inPlaceRes = await tryUpdateGoogleDocsSignaturesInPlace({
         fileId: cleanExistingGdocsId,
         ttdPengusul: pengusulSig || undefined,
@@ -2291,7 +2328,7 @@ export async function generateAndStoreKp4Document(params: {
           nip: params.record.nip,
           nama: params.record.nama_lengkap,
         },
-        timeoutMs: params.gdocsTimeoutMs,
+        timeoutMs: inPlaceTimeout,
       });
       if (inPlaceRes.updatedInPlace && inPlaceRes.gdocsId) {
         gdocsId = inPlaceRes.gdocsId;
@@ -2303,9 +2340,10 @@ export async function generateAndStoreKp4Document(params: {
       }
     }
 
-    if (needCreateNewGdocs) {
+    if (needCreateNewGdocs && remainingBudgetMs() >= 8000) {
       // Kirim HANYA 2 key base64 (ttd_pengusul & ttd_atasan_langsung) agar payload ke GAS tetap ringan;
       // TemplateEngine.gs otomatis memetakan kedua key tersebut ke seluruh alias tag TTD di template.
+      const createTimeout = Math.min(params.gdocsTimeoutMs ?? 18000, Math.max(8000, remainingBudgetMs() - 6000));
       const gdocsRes = await tryCreateGoogleDocsCopy({
         template: params.template,
         placeholders: {
@@ -2318,8 +2356,8 @@ export async function generateAndStoreKp4Document(params: {
           nip: params.record.nip,
           nama: params.record.nama_lengkap,
         },
-        timeoutMs: params.gdocsTimeoutMs,
-        allowRetry: params.allowGdocsRetry,
+        timeoutMs: createTimeout,
+        allowRetry: params.allowGdocsRetry && remainingBudgetMs() >= 22000,
         preserveSignatureAnchors: keepAnchors,
       });
       gdocsUrl = gdocsRes.gdocsUrl;
@@ -2421,19 +2459,22 @@ export async function generateAndStoreKp4Document(params: {
   //    namun berkas DOCX Template Asli (lengkap dengan TTD) sudah ter-render, konversi
   //    langsung DOCX tersebut menjadi Google Docs asli (~1-2 detik via Drive API di GAS)
   //    lalu ekspor PDF asli dari Google Docs tersebut.
-  if (shouldUseGdocs && !gdocsId && docxBuffer && usedCustomTemplate) {
+  if (shouldUseGdocs && !gdocsId && docxBuffer && usedCustomTemplate && remainingBudgetMs() >= 7000) {
+    const convertBudget = Math.min(16000, params.gdocsTimeoutMs ?? 16000, Math.max(7000, remainingBudgetMs() - 4000));
     const convertedGdoc = await convertKp4DocxBufferToGoogleDoc({
       docxBuffer,
       filenameBase,
-      timeoutMs: Math.min(18000, params.gdocsTimeoutMs ?? 18000),
+      timeoutMs: convertBudget,
     });
     if (convertedGdoc.gdocsId && convertedGdoc.gdocsUrl) {
       gdocsId = convertedGdoc.gdocsId;
       gdocsUrl = convertedGdoc.gdocsUrl;
-      const exportedPdf = await exportGoogleDocBinary(gdocsId, "pdf", 9000);
-      if (exportedPdf) {
-        pdfBuffer = exportedPdf;
-        pdfFromTemplate = true;
+      if (remainingBudgetMs() >= 4500) {
+        const exportedPdf = await exportGoogleDocBinary(gdocsId, "pdf", Math.min(8000, remainingBudgetMs()));
+        if (exportedPdf) {
+          pdfBuffer = exportedPdf;
+          pdfFromTemplate = true;
+        }
       }
     }
   }
@@ -3071,17 +3112,19 @@ export async function convertKp4DocxBufferToPdf(params: {
   error?: string;
 }> {
   const fetchFn = params.fetchImpl || fetch;
-  const timeoutMs = Math.min(28000, Math.max(6000, params.timeoutMs ?? 20000));
+  const pdfBudgetStart = Date.now();
+  const totalBudgetMs = Math.min(44000, Math.max(12000, params.timeoutMs ?? 24000));
+  const remMs = () => Math.max(0, totalBudgetMs - (Date.now() - pdfBudgetStart));
 
   // Jalur 1: konversi DOCX -> Google Docs asli, lalu ekspor PDF (sekaligus menghasilkan link GDocs asli)
   const gdocRes = await convertKp4DocxBufferToGoogleDoc({
     docxBuffer: params.docxBuffer,
     filenameBase: params.filenameBase,
-    timeoutMs: Math.min(18000, timeoutMs),
+    timeoutMs: Math.min(16000, Math.max(6000, Math.floor(totalBudgetMs * 0.55))),
     fetchImpl: fetchFn,
   });
-  if (gdocRes.gdocsId) {
-    const exportedPdf = await exportGoogleDocBinary(gdocRes.gdocsId, "pdf", 12000);
+  if (gdocRes.gdocsId && remMs() >= 5000) {
+    const exportedPdf = await exportGoogleDocBinary(gdocRes.gdocsId, "pdf", Math.min(10000, remMs()));
     if (exportedPdf) {
       return {
         pdfBuffer: exportedPdf,
@@ -3092,20 +3135,22 @@ export async function convertKp4DocxBufferToPdf(params: {
     }
   }
 
-  // Jalur 2: fallback langsung ke GAS `convertDocxToPdf` (DriveApp murni)
+  // Jalur 2: fallback langsung ke GAS `convertDocxToPdf` (DriveApp murni) dalam sisa budget
   const gasUrl = process.env.GOOGLE_SCRIPT_URL;
-  if (!gasUrl) {
+  if (!gasUrl || remMs() < 6000) {
     return {
       pdfBuffer: null,
       gdocsId: gdocRes.gdocsId,
       gdocsUrl: gdocRes.gdocsUrl,
       source: "none",
-      error: gdocRes.error || "GOOGLE_SCRIPT_URL belum dikonfigurasi.",
+      error: !gasUrl
+        ? (gdocRes.error || "GOOGLE_SCRIPT_URL belum dikonfigurasi.")
+        : (gdocRes.error || "Konversi PDF template asli melebihi batas waktu. Coba lagi sebentar."),
     };
   }
 
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const timer = setTimeout(() => ctrl.abort(), Math.min(18000, Math.max(6000, remMs() - 4000)));
   try {
     const shortId = crypto.randomUUID();
     const cleanName = `${String(params.filenameBase || "KP4_Dokumen").replace(/\.docx$/i, "").trim()}.docx`;

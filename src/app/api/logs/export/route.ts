@@ -165,50 +165,102 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // format === "gdocs": hasilkan DOCX rapi + signed URL privat (berlaku 10 menit)
-    // untuk dibuka langsung di Google Docs Viewer serta HTML terformat untuk tempel ke Google Docs.
+    // format === "gdocs": Prioritas 1 konversi langsung DOCX Landscape rapi -> Google Docs asli via GAS;
+    // Prioritas 2 (fallback) signed URL Viewer + HTML terformat untuk ditempel ke Google Docs.
     const docxBuf = buildActivityLogDocxBuffer(result.rows, { filterSummary, exportedBy });
     const htmlDocument = buildActivityLogHtmlDocument(result.rows, {
       filterSummary,
       exportedBy,
     });
-    const storagePath = `exports/activity-logs/${stamp}/${baseName}-${Date.now()}.docx`;
+    let gdocsUrl: string | null = null;
     let viewerUrl: string | null = null;
     let signedDownloadUrl: string | null = null;
 
-    try {
-      const up = await db.storage.from("kp4-dokumen").upload(storagePath, docxBuf, {
-        contentType:
-          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        upsert: true,
-      });
-      if (!up.error) {
-        const signed = await db.storage
-          .from("kp4-dokumen")
-          .createSignedUrl(storagePath, 600);
-        if (!signed.error && signed.data?.signedUrl) {
-          signedDownloadUrl = signed.data.signedUrl;
-          viewerUrl = `https://docs.google.com/viewer?url=${encodeURIComponent(
-            signed.data.signedUrl
-          )}`;
+    const rawGasUrl = String(process.env.GOOGLE_SCRIPT_URL || "").trim();
+    if (rawGasUrl) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 18000);
+      try {
+        const gasRes = await fetch(rawGasUrl, {
+          method: "POST",
+          redirect: "follow",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            method: "convertDocxBase64ToGoogleDoc",
+            params: [baseName, docxBuf.toString("base64"), "kp"],
+          }),
+          signal: ctrl.signal,
+        });
+        clearTimeout(timer);
+        if (gasRes.ok) {
+          const gasText = await gasRes.text();
+          try {
+            const gasJson = JSON.parse(gasText) as {
+              success?: boolean;
+              gdocsUrl?: string;
+              viewUrl?: string;
+              url?: string;
+              fileId?: string;
+            };
+            const candidate =
+              gasJson.gdocsUrl ||
+              gasJson.viewUrl ||
+              gasJson.url ||
+              (gasJson.fileId ? `https://docs.google.com/document/d/${gasJson.fileId}/edit` : "");
+            if (gasJson.success && candidate.includes("docs.google.com/document/d/")) {
+              gdocsUrl = candidate;
+              viewerUrl = candidate;
+            }
+          } catch {
+            // Non-JSON response -> fall through
+          }
         }
+      } catch (gasErr) {
+        clearTimeout(timer);
+        console.warn("[GET /api/logs/export?format=gdocs] GAS convert fallback:", gasErr);
       }
-    } catch (upErr) {
-      console.warn("[GET /api/logs/export?format=gdocs] storage signed url fallback:", upErr);
+    }
+
+    if (!gdocsUrl) {
+      const storagePath = `exports/activity-logs/${stamp}/${baseName}-${Date.now()}.docx`;
+      try {
+        const up = await db.storage.from("kp4-dokumen").upload(storagePath, docxBuf, {
+          contentType:
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          upsert: true,
+        });
+        if (!up.error) {
+          const signed = await db.storage
+            .from("kp4-dokumen")
+            .createSignedUrl(storagePath, 600);
+          if (!signed.error && signed.data?.signedUrl) {
+            signedDownloadUrl = signed.data.signedUrl;
+            viewerUrl = `https://docs.google.com/viewer?url=${encodeURIComponent(
+              signed.data.signedUrl
+            )}`;
+          }
+        }
+      } catch (upErr) {
+        console.warn("[GET /api/logs/export?format=gdocs] storage signed url fallback:", upErr);
+      }
     }
 
     return NextResponse.json(
       {
         success: true,
-        filename: `${baseName}.docx`,
+        filename: gdocsUrl ? baseName : `${baseName}.docx`,
         total: result.rows.length,
+        isNativeGoogleDoc: Boolean(gdocsUrl),
+        gdocsUrl,
         viewerUrl,
         signedDownloadUrl,
         createDocsUrl: "https://docs.google.com/document/create",
         htmlDocument,
-        message: viewerUrl
-          ? "Dokumen Google Docs siap dibuka."
-          : "Tabel terformat disalin untuk Google Docs dan berkas DOCX siap diunduh.",
+        message: gdocsUrl
+          ? "Dokumen Google Docs asli (A4 Landscape) berhasil dibuat dan siap dibuka."
+          : viewerUrl
+            ? "Google Docs Viewer siap dibuka dan tabel terformat telah disalin ke clipboard."
+            : "Tabel terformat disalin untuk Google Docs dan berkas DOCX siap diunduh.",
       },
       { status: 200, headers: NO_STORE_HEADERS }
     );

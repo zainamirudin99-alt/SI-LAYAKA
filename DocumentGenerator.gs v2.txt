@@ -49,28 +49,37 @@ function buildDataContext_(employee, formData, subLayanan) {
 
   const tglHariIni = formatTanggalIndonesia_(new Date());
 
-  // Susun nama lengkap dengan gelar jika ada gelar depan atau gelar belakang
+  // Susun nama lengkap dengan gelar jika ada gelar depan atau gelar belakang (abaikan "-")
   let rawNama = String(formData.nama_lengkap || formData.nama || employee.nama_lengkap || employee.nama || 'PEGAWAI').trim();
-  const gDepan = String(formData.gelar_depan || formData.glr_dpn || employee.gelar_depan || employee.glr_dpn || '').trim();
-  const gBelakang = String(formData.gelar_belakang || formData.glr_blk || employee.gelar_belakang || employee.glr_blk || '').trim();
+  const rawGDepan = String(formData.gelar_depan || formData.glr_dpn || employee.gelar_depan || employee.glr_dpn || '').trim();
+  const rawGBelakang = String(formData.gelar_belakang || formData.glr_blk || employee.gelar_belakang || employee.glr_blk || '').trim();
+  const gDepan = (rawGDepan && rawGDepan !== '-') ? rawGDepan : '';
+  const gBelakang = (rawGBelakang && rawGBelakang !== '-') ? rawGBelakang : '';
   if (gDepan && !rawNama.startsWith(gDepan)) rawNama = gDepan + ' ' + rawNama;
   if (gBelakang && !rawNama.includes(gBelakang)) rawNama = rawNama + ', ' + gBelakang;
 
+  const pickDateStr = function (preferred) {
+    const v = preferred !== undefined && preferred !== null ? String(preferred).trim() : '';
+    return v && v !== '-' ? v : tglHariIni;
+  };
+  const resolvedTglBuat = pickDateStr(formData.tgl_buat || formData.tanggal_buat || formData.tanggal_surat || formData.tanggal || formData.today);
+  const resolvedTglSk = pickDateStr(formData.tgl_sk || formData.tanggal_sk || resolvedTglBuat);
+
   const alias = {
-    tgl_buat: tglHariIni,
-    TGL_BUAT: tglHariIni,
-    tanggal_buat: tglHariIni,
-    TANGGAL_BUAT: tglHariIni,
-    today: tglHariIni,
-    TODAY: tglHariIni,
-    tgl_sk: tglHariIni,
-    TGL_SK: tglHariIni,
-    tanggal_sk: tglHariIni,
-    TANGGAL_SK: tglHariIni,
+    tgl_buat: resolvedTglBuat,
+    TGL_BUAT: resolvedTglBuat,
+    tanggal_buat: resolvedTglBuat,
+    TANGGAL_BUAT: resolvedTglBuat,
+    today: pickDateStr(formData.today || resolvedTglBuat),
+    TODAY: pickDateStr(formData.today || resolvedTglBuat),
+    tgl_sk: resolvedTglSk,
+    TGL_SK: resolvedTglSk,
+    tanggal_sk: resolvedTglSk,
+    TANGGAL_SK: resolvedTglSk,
     tgl_generate: tglHariIni,
     TGL_GENERATE: tglHariIni,
-    tanggal: tglHariIni,
-    TANGGAL: tglHariIni,
+    tanggal: pickDateStr(formData.tanggal || resolvedTglBuat),
+    TANGGAL: pickDateStr(formData.tanggal || resolvedTglBuat),
     nama_lengkap: rawNama,
     NAMA_LENGKAP: rawNama,
     nama: rawNama,
@@ -79,6 +88,10 @@ function buildDataContext_(employee, formData, subLayanan) {
     PIHAK_KEDUA: rawNama,
     pihak_kedua_nama: rawNama
   };
+  if (subLayanan && !formData.sub_layanan && !formData.subLayanan) {
+    alias.sub_layanan = subLayanan;
+    alias.subLayanan = subLayanan;
+  }
 
   if (formData.jumlah_angka_kredit_diperoleh !== undefined) {
     alias.jumlah_angka_kredit_yang_diperoleh_saat_integrasi = formData.jumlah_angka_kredit_diperoleh;
@@ -102,7 +115,7 @@ function buildDataContext_(employee, formData, subLayanan) {
     alias.HARI_AKHIR_PENILAIAN = String(hariAkhir);
   }
 
-  // Pemetaan alias untuk nama pendek/panjang (GDocs)
+  // Pemetaan alias untuk nama pendek/panjang (GDocs) — JANGAN menimpa nilai eksplisit dari formData (mis. unit_kerja hierarki KP4)
   const map = {
     tgl_lhr: 'tanggal_lahir',
     tmp_lhr: 'tempat_lahir',
@@ -112,12 +125,19 @@ function buildDataContext_(employee, formData, subLayanan) {
     unit_es_ii: 'unit_kerja',
     karpeg: 'kartu_pegawai'
   };
+  const hasNonEmpty = function (obj, k) {
+    return Boolean(obj && obj[k] !== undefined && obj[k] !== null && String(obj[k]).trim() !== '');
+  };
   for (const key in map) {
     const val = map[key];
-    if (employee && employee[key] !== undefined && alias[val] === undefined) alias[val] = employee[key];
-    if (employee && employee[val] !== undefined && alias[key] === undefined) alias[key] = employee[val];
-    if (formData && formData[key] !== undefined && alias[val] === undefined) alias[val] = formData[key];
-    if (formData && formData[val] !== undefined && alias[key] === undefined) alias[key] = formData[val];
+    if (!hasNonEmpty(formData, val)) {
+      if (hasNonEmpty(formData, key) && alias[val] === undefined) alias[val] = formData[key];
+      else if (hasNonEmpty(employee, key) && alias[val] === undefined) alias[val] = employee[key];
+    }
+    if (!hasNonEmpty(formData, key)) {
+      if (hasNonEmpty(formData, val) && alias[key] === undefined) alias[key] = formData[val];
+      else if (hasNonEmpty(employee, val) && alias[key] === undefined) alias[key] = employee[val];
+    }
   }
 
   const ctx = Object.assign({}, employee, formData, alias, derived);
@@ -131,12 +151,12 @@ function buildDataContext_(employee, formData, subLayanan) {
     ctx.jns_kel = formattedJnsKel;
     ctx.jenis_kelamin = formattedJnsKel;
   }
-  ctx.tgl_buat = tglHariIni;
-  ctx.TGL_BUAT = tglHariIni;
-  ctx.tanggal_buat = tglHariIni;
-  ctx.TANGGAL_BUAT = tglHariIni;
-  ctx.today = tglHariIni;
-  ctx.TODAY = tglHariIni;
+  ctx.tgl_buat = resolvedTglBuat;
+  ctx.TGL_BUAT = resolvedTglBuat;
+  ctx.tanggal_buat = resolvedTglBuat;
+  ctx.TANGGAL_BUAT = resolvedTglBuat;
+  ctx.today = alias.today;
+  ctx.TODAY = alias.TODAY;
   ctx.nama_lengkap = rawNama;
   ctx.NAMA_LENGKAP = rawNama;
   ctx.pihak_kedua = rawNama;
@@ -164,8 +184,15 @@ function formatJnsKel_(val) {
  *   pass evaluasi umum). Tidak dipakai oleh Kenaikan Pangkat -- default
  *   tanpa efek apa pun bila tidak diisi.
  */
+function sectionHasTemplateTokens_(section) {
+  if (!section || !section.getText) return false;
+  const t = String(section.getText() || '');
+  return t.indexOf('{') !== -1 || t.indexOf('[') !== -1;
+}
+
 function renderTemplateCopy_(templateFileId, dataContext, tempName, preProcessFn) {
-  const templateFile = DriveApp.getFileById(templateFileId);
+  const cleanId = (typeof extractDriveFileId_ === 'function' ? extractDriveFileId_(templateFileId) : null) || templateFileId;
+  const templateFile = DriveApp.getFileById(cleanId);
   const copy = templateFile.makeCopy(tempName);
   const doc = DocumentApp.openById(copy.getId());
   const body = doc.getBody();
@@ -173,11 +200,11 @@ function renderTemplateCopy_(templateFileId, dataContext, tempName, preProcessFn
   if (preProcessFn) preProcessFn(doc, dataContext);
 
   renderDocumentBody_(body, dataContext, doc);
-  // Proses juga header & footer bila ada tag di sana
+  // Proses juga header & footer bila ada tag {{...}}, {ttd}, [ttd_*], [key], atau {foto}
   const header = doc.getHeader();
-  if (header && header.getText().indexOf('{{') !== -1) renderDocumentBody_(header, dataContext, doc);
+  if (sectionHasTemplateTokens_(header)) renderDocumentBody_(header, dataContext, doc);
   const footer = doc.getFooter();
-  if (footer && footer.getText().indexOf('{{') !== -1) renderDocumentBody_(footer, dataContext, doc);
+  if (sectionHasTemplateTokens_(footer)) renderDocumentBody_(footer, dataContext, doc);
 
   doc.saveAndClose();
   return copy; // File Drive
@@ -241,16 +268,17 @@ function buildEntriesContexts_(sessionToken, employeeSession, payload) {
  * saja (konvensi surat yang dicetak berkelanjutan dalam satu file).
  */
 function renderMultiEntryDocument_(templateFileId, entries, tempName) {
-  const templateFile = DriveApp.getFileById(templateFileId);
+  const cleanId = (typeof extractDriveFileId_ === 'function' ? extractDriveFileId_(templateFileId) : null) || templateFileId;
+  const templateFile = DriveApp.getFileById(cleanId);
 
   // Entri pertama = dokumen utama yang menampung SEMUA entri.
   const mainCopy = templateFile.makeCopy(tempName);
   const mainDoc = DocumentApp.openById(mainCopy.getId());
   renderDocumentBody_(mainDoc.getBody(), entries[0].dataContext, mainDoc);
   const mainHeader = mainDoc.getHeader();
-  if (mainHeader && mainHeader.getText().indexOf('{{') !== -1) renderDocumentBody_(mainHeader, entries[0].dataContext, mainDoc);
+  if (sectionHasTemplateTokens_(mainHeader)) renderDocumentBody_(mainHeader, entries[0].dataContext, mainDoc);
   const mainFooter = mainDoc.getFooter();
-  if (mainFooter && mainFooter.getText().indexOf('{{') !== -1) renderDocumentBody_(mainFooter, entries[0].dataContext, mainDoc);
+  if (sectionHasTemplateTokens_(mainFooter)) renderDocumentBody_(mainFooter, entries[0].dataContext, mainDoc);
 
   // Entri ke-2 dst: render template SEKALI LAGI di salinan sementara
   // terpisah (supaya variabel "set" antar-entri tidak saling tertukar),
@@ -671,11 +699,11 @@ function generateKontrakFromUsulan(sessionToken, templateFileId, usulanData) {
       return { success: false, message: 'Anda hanya dapat membuat dokumen kontrak untuk usulan Anda sendiri.' };
     }
 
-    let fileId = templateFileId;
+    let fileId = (typeof extractDriveFileId_ === 'function' ? extractDriveFileId_(templateFileId) : null) || templateFileId;
     if (!fileId) {
       const templates = getTemplatesForService(sessionToken, usulanData.layanan, usulanData.sub_menu);
       if (!templates.length) return { success: false, message: `Template "${usulanData.sub_menu}" (${usulanData.layanan}) belum terdaftar.` };
-      fileId = templates[0].fileId;
+      fileId = (typeof extractDriveFileId_ === 'function' ? extractDriveFileId_(templates[0].fileId) : null) || templates[0].fileId;
     }
 
     // Ambil data pegawai dari sheet berdasarkan NIP
@@ -683,8 +711,10 @@ function generateKontrakFromUsulan(sessionToken, templateFileId, usulanData) {
     let employee = {};
     try { employee = getEmployeeFullData(sessionToken, nip) || {}; } catch (e) { /* best effort */ }
 
-    const formData = Object.assign({}, employee, usulanData.form_data || {}, usulanData, {
-      tahun_kontrak: usulanData.tahun,
+    // Urutan prioritas data: employee (terendah) < form_data < evaluasi_data < usulanData terbaru (tertinggi)
+    // sehingga data SKP/Evaluasi/Perjanjian terbaru TIDAK tertimpa oleh form_data/evaluasi_data lama!
+    const formData = Object.assign({}, employee, usulanData.form_data || {}, usulanData.evaluasi_data || {}, usulanData, {
+      tahun_kontrak: usulanData.tahun_kontrak || usulanData.tahun,
       jenis_usulan: usulanData.jenis_usulan,
       evaluasi_kinerja: usulanData.evaluasi_kinerja,
       layanan: usulanData.layanan,
@@ -693,23 +723,27 @@ function generateKontrakFromUsulan(sessionToken, templateFileId, usulanData) {
     const dataContext = buildDataContext_(employee, formData, usulanData.sub_menu);
     dataContext._preservePageLayout = true;
 
-    for (const k in usulanData) {
-      if (usulanData[k] !== undefined && usulanData[k] !== null && String(usulanData[k]).trim() !== '') {
-        dataContext[k] = usulanData[k];
-      }
-    }
+    // Lengkapi field kosong saja dari form_data & evaluasi_data, lalu prioritaskan field non-kosong dari usulanData terbaru
     if (usulanData.form_data) {
       for (const k in usulanData.form_data) {
-        if (usulanData.form_data[k] !== undefined && usulanData.form_data[k] !== null && String(usulanData.form_data[k]).trim() !== '') {
+        if ((dataContext[k] === undefined || dataContext[k] === null || String(dataContext[k]).trim() === '') &&
+            usulanData.form_data[k] !== undefined && usulanData.form_data[k] !== null && String(usulanData.form_data[k]).trim() !== '') {
           dataContext[k] = usulanData.form_data[k];
         }
       }
     }
     if (usulanData.evaluasi_data) {
       for (const k in usulanData.evaluasi_data) {
-        if (usulanData.evaluasi_data[k] !== undefined && usulanData.evaluasi_data[k] !== null && String(usulanData.evaluasi_data[k]).trim() !== '') {
+        if ((dataContext[k] === undefined || dataContext[k] === null || String(dataContext[k]).trim() === '') &&
+            usulanData.evaluasi_data[k] !== undefined && usulanData.evaluasi_data[k] !== null && String(usulanData.evaluasi_data[k]).trim() !== '') {
           dataContext[k] = usulanData.evaluasi_data[k];
         }
+      }
+    }
+    for (const k in usulanData) {
+      if (k === 'form_data' || k === 'evaluasi_data') continue;
+      if (usulanData[k] !== undefined && usulanData[k] !== null && String(usulanData[k]).trim() !== '') {
+        dataContext[k] = usulanData[k];
       }
     }
     if (usulanData.ttd_pegawai) dataContext.ttd_pegawai = usulanData.ttd_pegawai;
@@ -811,27 +845,23 @@ function convertDocxToPdf(sessionToken, docxBase64, fileName) {
  * Mengcopy template SK GDocs dan me-replace semua placeholder.
  */
 function generateSkFromUsulan(sessionToken, templateFileId, dataCtx) {
-  const employeeSession = requireRole_(sessionToken, ['admin', 'super_admin']);
+  requireRole_(sessionToken, ['admin', 'super_admin']);
   try {
-    const templateDoc = DriveApp.getFileById(templateFileId);
-    const fileName = sanitizeFileName_("SK_KP_Draft_" + dataCtx.nama);
-    const docCopyFile = templateDoc.makeCopy(fileName);
-    const docCopyId = docCopyFile.getId();
-    const docCopy = DocumentApp.openById(docCopyId);
-    const body = docCopy.getBody();
-
-    // Ganti placeholder manual
-    for (const [key, val] of Object.entries(dataCtx)) {
-      let replacement = val;
+    const cleanTemplateId = (typeof extractDriveFileId_ === 'function' ? extractDriveFileId_(templateFileId) : null) || templateFileId;
+    const rawCtx = Object.assign({}, dataCtx || {});
+    // Normalisasi nilai Date atau ISO string untuk field tanggal agar tidak keluar mentah ISO-8601
+    for (const key in rawCtx) {
+      const val = rawCtx[key];
       if (val instanceof Date) {
-        replacement = formatTanggalIndonesia_(val);
-      } else if (typeof val === 'number') {
-        replacement = String(val);
+        rawCtx[key] = formatTanggalIndonesia_(val);
+      } else if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(val)) {
+        rawCtx[key] = formatTanggalIndonesia_(val);
       }
-      body.replaceText(new RegExp('\{\{\\s*' + key + '\\s*\}\}', 'g'), replacement || '');
     }
-
-    docCopy.saveAndClose();
+    const preparedCtx = buildDataContext_(rawCtx, rawCtx, rawCtx.sub_layanan || 'Draft SK KP');
+    const fileName = sanitizeFileName_('SK_KP_Draft_' + (preparedCtx.nama_lengkap || preparedCtx.nama || 'Pegawai'));
+    const docCopyFile = renderTemplateCopy_(cleanTemplateId, preparedCtx, fileName);
+    const docCopyId = docCopyFile.getId();
 
     // Pindahkan ke folder output KP
     const outputFolder = DriveApp.getFolderById(CONFIG.FOLDER_KP_OUTPUT);
@@ -1103,8 +1133,9 @@ function polishNotaDinasGoogleDoc_(doc) {
         table.setAttributes(baseAttrs);
       } catch (_) {}
     }
-    // Untuk tabel besar (> 20 baris), format rinci hanya pada baris header agar bebas timeout Apps Script
-    const maxStyledRows = numRows > 20 ? (opts.hasHeader ? 1 : 0) : numRows;
+    // Untuk tabel besar (> 50 baris, mis. 210 baris), format rinci hanya pada baris header agar bebas timeout GAS
+    // (font level tabel sudah diterapkan di atas dalam 1 RPC); untuk <= 50 baris, format semua baris secara penuh.
+    const maxStyledRows = numRows > 50 ? (opts.hasHeader ? 1 : 0) : numRows;
     for (let r = 0; r < maxStyledRows; r++) {
       const row = table.getRow(r);
       const isHeader = !!opts.hasHeader && r === 0;
@@ -1154,7 +1185,7 @@ function polishNotaDinasGoogleDoc_(doc) {
     const plain = String(tbl.getText() || '').replace(/\s+/g, ' ');
     const cols = tbl.getRow(0).getNumCells();
 
-    if (/Jenis\s+Pegawai/i.test(plain) && /Rekomendasi/i.test(plain) && /Status\s+Kepegawaian/i.test(plain)) {
+    if (/Jenis\s+Pegawai/i.test(plain) && /Rekomendasi/i.test(plain)) {
       if (cols >= 7) {
         applyTableCellStyle_(tbl, scalePt([460, 1780, 1520, 1080, 1300, 1580, 1640]), {
           hasHeader: true,
@@ -1459,18 +1490,19 @@ function mergeEvaluasiKolektifGDocs(title, items) {
           '</tr>';
         }).join('');
 
-        const thStyle = 'background-color:#E2E8F0;border:1px solid #94A3B8;padding:5px 2px;font-size:8pt;font-weight:bold;text-align:center;vertical-align:middle;color:#0F172A;';
+        const thStyle = 'background-color:#E2E8F0;border:1px solid #94A3B8;padding:6px 4px;font-size:8.5pt;font-weight:bold;text-align:center;vertical-align:middle;color:#0F172A;';
         const htmlDoc = '<!DOCTYPE html><html><head><meta charset="utf-8"><style>' +
-          '@page{size:A4 portrait;margin:0.9cm;}' +
-          'body{font-family:"Times New Roman",serif;color:#0F172A;font-size:8pt;margin:0;}' +
+          '@page{size:A4 landscape;margin:1.0cm;}' +
+          'body{font-family:"Times New Roman",serif;color:#0F172A;font-size:8.5pt;margin:0;}' +
           'table{border-collapse:collapse;width:100%;table-layout:fixed;}' +
           'th{' + thStyle + '}' +
+          'td{word-wrap:break-word;overflow-wrap:break-word;}' +
           '</style></head><body>' +
           '<p style="text-align:center;font-size:13pt;font-weight:bold;margin:0 0 2pt 0;">REKAPITULASI EVALUASI KINERJA &amp; SKP KOLEKTIF PEGAWAI KONTRAK</p>' +
           '<p style="text-align:center;font-size:10.5pt;font-weight:bold;color:#1D4ED8;margin:0 0 3pt 0;">' + escHtml(title || 'UNIVERSITAS DIPONEGORO') + '</p>' +
           '<p style="text-align:center;font-size:9pt;color:#475569;margin:0 0 10pt 0;">Total: ' + list.length + ' Orang (Dosen: ' + dosenCount + ' &bull; Tenaga Kependidikan: ' + tendikCount + ') &bull; SKP Terisi: ' + skpCount + '</p>' +
           '<table>' +
-            '<colgroup><col style="width:4.0%;"><col style="width:18.5%;"><col style="width:9.5%;"><col style="width:11.5%;"><col style="width:14.5%;"><col style="width:6.5%;"><col style="width:23.5%;"><col style="width:12.0%;"></colgroup>' +
+            '<colgroup><col style="width:4.5%;"><col style="width:17.5%;"><col style="width:11.0%;"><col style="width:12.0%;"><col style="width:13.0%;"><col style="width:8.0%;"><col style="width:21.5%;"><col style="width:12.5%;"></colgroup>' +
             '<thead><tr>' +
               '<th style="' + thStyle + '">NO</th>' +
               '<th style="' + thStyle + '">NAMA &amp; NIP/NUPK</th>' +
@@ -1513,13 +1545,17 @@ function mergeEvaluasiKolektifGDocs(title, items) {
       Logger.log('mergeEvaluasiKolektifGDocs fast Drive HTML convert fallback: ' + fastErr.message);
     }
 
-    // Jalur 2 (Fallback batch): bangun seluruh matriks tabel dalam 1 panggilan body.appendTable(matrix)
+    // Jalur 2 (Fallback batch): bangun seluruh matriks tabel A4 Landscape dalam 1 panggilan body.appendTable(matrix)
     const doc = DocumentApp.create(safeTitle);
     const body = doc.getBody();
-    body.setMarginTop(36);
-    body.setMarginBottom(36);
-    body.setMarginLeft(26);
-    body.setMarginRight(26);
+    try {
+      if (typeof body.setPageWidth === 'function') body.setPageWidth(841.89);   // A4 Landscape
+      if (typeof body.setPageHeight === 'function') body.setPageHeight(595.28);
+    } catch (_) {}
+    body.setMarginTop(32);
+    body.setMarginBottom(32);
+    body.setMarginLeft(28);
+    body.setMarginRight(28);
 
     const pTitle = body.appendParagraph('REKAPITULASI EVALUASI KINERJA & SKP KOLEKTIF PEGAWAI KONTRAK');
     pTitle.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
@@ -1574,7 +1610,7 @@ function mergeEvaluasiKolektifGDocs(title, items) {
       baseStyle[DocumentApp.Attribute.BOLD] = false;
       table.setAttributes(baseStyle);
     } catch (_) {}
-    const colWidthsPt = [22, 100, 52, 62, 79, 36, 127, 65];
+    const colWidthsPt = [32, 145, 82, 94, 118, 62, 162, 90];
     for (let c = 0; c < colWidthsPt.length; c++) {
       try { table.setColumnWidth(c, colWidthsPt[c]); } catch (_) {}
     }
@@ -1586,13 +1622,21 @@ function mergeEvaluasiKolektifGDocs(title, items) {
       cell.setVerticalAlignment(DocumentApp.VerticalAlignment.CENTER);
       const p = cell.getChild(0).asParagraph();
       p.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
-      p.editAsText().setFontFamily('Times New Roman').setFontSize(8).setBold(true).setForegroundColor('#0F172A');
+      p.editAsText().setFontFamily('Times New Roman').setFontSize(8.5).setBold(true).setForegroundColor('#0F172A');
     }
 
-    // Beri tautan klik aktif & warna pada kolom Rekomendasi (indeks 6) tanpa styling ulang per-cell pada kolom polos
+    // Beri perataan rapi pada kolom pendek (NO, JENIS, SKOR, USIA) + tautan klik aktif & warna pada kolom Rekomendasi (indeks 6)
+    const centerCols = [0, 2, 5, 7];
     for (let i = 0; i < list.length; i++) {
       const it = list[i] || {};
       const row = table.getRow(i + 1);
+      if (list.length <= 120) {
+        for (let ci = 0; ci < centerCols.length; ci++) {
+          try {
+            row.getCell(centerCols[ci]).getChild(0).asParagraph().setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+          } catch (_) {}
+        }
+      }
       const evalUrl = String(it.doc_url || it.evaluasi_doc_url || '').trim();
       const skpUrl = String(it.skp_url || it.skp_file_url || '').trim();
       const rekText = String(it.rekomendasi || '-');

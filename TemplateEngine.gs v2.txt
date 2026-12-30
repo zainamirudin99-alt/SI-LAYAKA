@@ -78,6 +78,23 @@ const SET_EXPR_REGEX = /^set\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([\s\S]+)$/i;
  * @param {GoogleAppsScript.Document.Body} body
  * @param {Object} dataContext
  */
+function fitImageDimensions_(inlineImage, maxW, maxH) {
+  try {
+    const origW = typeof inlineImage.getWidth === 'function' ? Number(inlineImage.getWidth()) : 0;
+    const origH = typeof inlineImage.getHeight === 'function' ? Number(inlineImage.getHeight()) : 0;
+    if (origW > 0 && origH > 0) {
+      const ratio = Math.min(maxW / origW, maxH / origH);
+      const w = Math.max(24, Math.round(origW * ratio));
+      const h = Math.max(16, Math.round(origH * ratio));
+      inlineImage.setWidth(w);
+      inlineImage.setHeight(h);
+      return;
+    }
+  } catch (_) {}
+  inlineImage.setWidth(maxW);
+  inlineImage.setHeight(maxH);
+}
+
 function processPhotoPlaceholderInBody_(container, dataContext) {
   if (!container || !dataContext) return;
 
@@ -107,8 +124,17 @@ function processPhotoPlaceholderInBody_(container, dataContext) {
       while (found && guard < 10) {
         guard++;
         const textObj = found.getElement();
-        const parentParagraph = textObj.getParent().asParagraph();
-        if (photoBase64) {
+        const asText = textObj.asText ? textObj.asText() : null;
+        const startOff = found.getStartOffset ? found.getStartOffset() : 0;
+        const endOff = found.getEndOffsetInclusive ? found.getEndOffsetInclusive() : -1;
+        const parentEl = textObj.getParent();
+        const parentPara = (parentEl && parentEl.getType && parentEl.getType() === DocumentApp.ElementType.LIST_ITEM && parentEl.asListItem)
+          ? parentEl.asListItem()
+          : (parentEl && parentEl.asParagraph ? parentEl.asParagraph() : null);
+        const fullText = asText ? asText.getText() : '';
+        const isOnlyTag = Boolean(fullText && endOff >= startOff && startOff === 0 && endOff === fullText.length - 1);
+
+        if (photoBase64 && parentPara && asText && endOff >= startOff && endOff < fullText.length) {
           let cleanBase64 = photoBase64.trim();
           let contentType = 'image/jpeg';
           if (cleanBase64.startsWith('data:')) {
@@ -120,16 +146,39 @@ function processPhotoPlaceholderInBody_(container, dataContext) {
               cleanBase64 = cleanBase64.replace(/^data:[^;]+;base64,/, '');
             }
           }
-
           const imageBlob = Utilities.newBlob(Utilities.base64Decode(cleanBase64), contentType, 'foto_pegawai.jpg');
+          let childIdx = parentPara.getChildIndex ? parentPara.getChildIndex(textObj) : -1;
+          if (childIdx < 0) childIdx = 0;
+          let inlineImage = null;
 
-          const inlineImage = parentParagraph.appendInlineImage(imageBlob);
-          inlineImage.setWidth(120);
-          inlineImage.setHeight(160); // Rasio 3x4 (3 cm x 4 cm = 120px x 160px)
-
-          textObj.setText(' ');
-        } else {
-          textObj.setText(' ');
+          if (isOnlyTag && parentPara.insertInlineImage) {
+            inlineImage = parentPara.insertInlineImage(childIdx, imageBlob);
+            fitImageDimensions_(inlineImage, 120, 160);
+            try { textObj.removeFromParent(); } catch (_) { asText.setText(' '); }
+          } else if (parentPara.insertInlineImage) {
+            const beforeText = fullText.substring(0, startOff);
+            const afterText = fullText.substring(endOff + 1);
+            if (afterText) {
+              asText.deleteText(startOff, fullText.length - 1);
+              inlineImage = parentPara.insertInlineImage(childIdx + 1, imageBlob);
+              fitImageDimensions_(inlineImage, 120, 160);
+              if (parentPara.insertText) parentPara.insertText(childIdx + 2, afterText);
+            } else {
+              asText.deleteText(startOff, endOff);
+              inlineImage = parentPara.insertInlineImage(beforeText ? childIdx + 1 : childIdx, imageBlob);
+              fitImageDimensions_(inlineImage, 120, 160);
+            }
+          } else {
+            inlineImage = parentPara.appendInlineImage(imageBlob);
+            fitImageDimensions_(inlineImage, 120, 160);
+            if (isOnlyTag) asText.setText(' ');
+            else asText.deleteText(startOff, endOff);
+          }
+        } else if (asText && endOff >= startOff && endOff < fullText.length) {
+          if (isOnlyTag) asText.setText(' ');
+          else asText.deleteText(startOff, endOff);
+        } else if (asText) {
+          asText.setText(' ');
         }
         found = container.findText(safePattern);
       }
@@ -246,8 +295,7 @@ function processSignaturePlaceholderInBody_(container, dataContext, doc) {
 
               if (isOnlyTag) {
                 inlineImage = parentParagraph.insertInlineImage(childIdx, imageBlob);
-                inlineImage.setWidth(155);
-                inlineImage.setHeight(72);
+                fitImageDimensions_(inlineImage, 155, 72);
                 try {
                   textObj.removeFromParent();
                 } catch (_) {
@@ -259,14 +307,12 @@ function processSignaturePlaceholderInBody_(container, dataContext, doc) {
                 if (afterText) {
                   asText.deleteText(startOff, fullText.length - 1);
                   inlineImage = parentParagraph.insertInlineImage(childIdx + 1, imageBlob);
-                  inlineImage.setWidth(155);
-                  inlineImage.setHeight(72);
+                  fitImageDimensions_(inlineImage, 155, 72);
                   parentParagraph.insertText(childIdx + 2, afterText);
                 } else {
                   asText.deleteText(startOff, endOff);
                   inlineImage = parentParagraph.insertInlineImage(beforeText ? childIdx + 1 : childIdx, imageBlob);
-                  inlineImage.setWidth(155);
-                  inlineImage.setHeight(72);
+                  fitImageDimensions_(inlineImage, 155, 72);
                 }
               }
               if (inlineImage) {
@@ -419,8 +465,7 @@ function updateSignaturesInDoc_(doc, payload) {
 
           if (parentParagraph) {
             const inlineImage = parentParagraph.insertInlineImage(insertIdx, imageBlob);
-            inlineImage.setWidth(155);
-            inlineImage.setHeight(72);
+            fitImageDimensions_(inlineImage, 155, 72);
             if (elType === DocumentApp.ElementType.INLINE_IMAGE) {
               try { el.removeFromParent(); } catch (_) {}
             } else if (elType === DocumentApp.ElementType.TEXT) {
@@ -503,7 +548,8 @@ function renderDocumentBody_(body, dataContext, doc) {
     )
   );
   const tables = findAllTablesRecursive_(body);
-  tables.forEach(table => renderTableCellsInPlace_(table, dataContext, isOpsiB, isKontrakLayoutLocked));
+  const isKpKonversi = /konversi|tahunan|kumulatif/i.test(subRaw) || /kenaikan\s+pangkat/i.test(layananRaw);
+  tables.forEach(table => renderTableCellsInPlace_(table, dataContext, isOpsiB, isKontrakLayoutLocked, isKpKonversi));
 
   // 3) Sisa tag {{..}} pada PARAGRAF BIASA (luar tabel -- heading, baris tanda tangan, dst.)
   const remainingText = body.getText();
@@ -534,7 +580,11 @@ function renderDocumentBody_(body, dataContext, doc) {
     });
   }
 
-  // 4) Untuk dokumen non-kontrak (mis. KP Opsi A/B), rapikan paragraf kosong berlebih.
+  // 3b) Tag kurung siku [key] yang dikenal di dataContext (mis. [pimpinan_unit_kerja] pada template KP4)
+  replaceKnownBracketTagsInContainer_(body, dataContext);
+
+  // 4) Untuk dokumen non-kontrak (mis. KP Opsi A/B), rapikan paragraf kosong berlebih (>3 baris kosong)
+  //    sambil tetap menjaga ruang tanda tangan basah 2-3 baris.
   //    Untuk dokumen perjanjian kontrak dan dokumen ber-anchor TTD (KP4), JANGAN hapus paragraf kosong
   //    atau mengubah tinggi baris tabel agar posisi halaman & anchor TTD tetap utuh.
   if (!isKontrakLayoutLocked) {
@@ -543,8 +593,42 @@ function renderDocumentBody_(body, dataContext, doc) {
 }
 
 /**
- * Menghapus paragraf kosong berturut-turut di luar tabel (menyisakan maks 1 paragraf kosong untuk spasi wajar),
- * sehingga bagian tanda tangan, tanggal penetapan, dan tembusan tidak terlempar ke halaman baru.
+ * Mengganti placeholder kurung siku [nama_key] (mis. [pimpinan_unit_kerja])
+ * HANYA bila nama_key memang tersedia di dataContext (tidak menyentuh teks biasa
+ * seperti [1] atau [Opsional] atau [ERROR:...]).
+ */
+function replaceKnownBracketTagsInContainer_(container, dataContext) {
+  if (!container || !dataContext) return;
+  try {
+    const text = container.getText();
+    if (!text || text.indexOf('[') === -1 || text.indexOf(']') === -1) return;
+    const re = /\[\s*([A-Za-z_][A-Za-z0-9_]*)\s*\]/g;
+    const seen = {};
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const fullTag = m[0];
+      const key = m[1];
+      if (seen[fullTag]) continue;
+      seen[fullTag] = true;
+      const lower = key.toLowerCase();
+      if (lower.indexOf('error') === 0 || lower.indexOf('ttd') === 0 || lower.indexOf('tanda_tangan') === 0) continue;
+      let val = dataContext[key];
+      if (val === undefined) val = dataContext[lower];
+      if (val === undefined) val = dataContext[key.toUpperCase()];
+      if (val === undefined || val === null || typeof val === 'object') continue;
+      const pattern = escapeRegex_(fullTag);
+      const repVal = escapeReplacement_(String(val));
+      try {
+        container.replaceText(pattern, repVal);
+      } catch (_) {}
+    }
+  } catch (_) {}
+}
+
+/**
+ * Menghapus paragraf kosong berturut-turut yang sangat berlebih di luar tabel
+ * (menyisakan maks 3 paragraf kosong agar ruang tanda tangan basah/stempel 2-3 baris
+ * tetap utuh, namun mencegah halaman kosong melompat karena 4+ baris kosong).
  */
 function cleanExcessiveEmptyParagraphsInBody_(body) {
   try {
@@ -566,7 +650,7 @@ function cleanExcessiveEmptyParagraphsInBody_(body) {
         }
         if (text === '' && !hasMedia) {
           consecutiveEmpty++;
-          if (consecutiveEmpty > 1) {
+          if (consecutiveEmpty > 3) {
             try { p.removeFromParent(); } catch (_) {}
           }
         } else {
@@ -580,7 +664,16 @@ function cleanExcessiveEmptyParagraphsInBody_(body) {
 }
 
 /** Isi tag {{..}} di setiap sel sebuah tabel, sel per sel (lihat renderCellTextInPlace_). */
-function renderTableCellsInPlace_(table, dataContext, isOpsiB, isKontrakLayoutLocked) {
+function renderTableCellsInPlace_(table, dataContext, isOpsiB, isKontrakLayoutLocked, isKpKonversi) {
+  let isKpDataTable = false;
+  if (isKpKonversi && !isKontrakLayoutLocked) {
+    try {
+      const tblTxt = String(table.getText() || '');
+      isKpDataTable = /KETERANGAN\s+PERORANGAN|KONVERSI\s+PREDIKAT|PREDIKAT\s+KINERJA|KOEFISIEN|ANGKA\s+KREDIT/i.test(tblTxt) &&
+        !/MENGETAHUI|DITETAPKAN\s+DI/i.test(tblTxt.slice(0, 120));
+    } catch (_) {}
+  }
+
   for (let r = 0; r < table.getNumRows(); r++) {
     const row = table.getRow(r);
     let rowNeedsAutoFit = false;
@@ -590,9 +683,56 @@ function renderTableCellsInPlace_(table, dataContext, isOpsiB, isKontrakLayoutLo
       if (cellHasNestedTable_(cell)) continue;
       const collapsed = renderCellTextInPlace_(cell, dataContext, isOpsiB, isKontrakLayoutLocked);
       if (collapsed) rowNeedsAutoFit = true;
+
+      // Khusus tabel data KP Konversi (Opsi A AK Konversi Tahunan & Opsi B Kumulatif):
+      // rapikan paragraf kosong sisa rumus di tepi sel, padding sel seragam, vertical-align tengah,
+      // dan jarak paragraf rapat agar tabel tidak melar / berat sebelah.
+      if (isKpDataTable && !cellHasImage_(cell)) {
+        try {
+          // Hapus paragraf kosong berlebih di awal/akhir sel (tetap sisakan minimal 1 paragraf)
+          while (cell.getNumChildren() > 1) {
+            const firstCh = cell.getChild(0);
+            if (firstCh.getType() === DocumentApp.ElementType.PARAGRAPH && firstCh.asParagraph().getText().trim() === '') {
+              firstCh.removeFromParent();
+              rowNeedsAutoFit = true;
+            } else {
+              break;
+            }
+          }
+          while (cell.getNumChildren() > 1) {
+            const lastCh = cell.getChild(cell.getNumChildren() - 1);
+            if (lastCh.getType() === DocumentApp.ElementType.PARAGRAPH && lastCh.asParagraph().getText().trim() === '') {
+              lastCh.removeFromParent();
+              rowNeedsAutoFit = true;
+            } else {
+              break;
+            }
+          }
+          if (typeof cell.setVerticalAlignment === 'function') {
+            cell.setVerticalAlignment(DocumentApp.VerticalAlignment.CENTER);
+          }
+          if (typeof cell.setPaddingTop === 'function') {
+            cell.setPaddingTop(3);
+            cell.setPaddingBottom(3);
+            cell.setPaddingLeft(4);
+            cell.setPaddingRight(4);
+          }
+          const nCh = cell.getNumChildren();
+          for (let pIdx = 0; pIdx < nCh; pIdx++) {
+            const pCh = cell.getChild(pIdx);
+            if (pCh.getType() === DocumentApp.ElementType.PARAGRAPH) {
+              const p = pCh.asParagraph();
+              if (typeof p.setSpacingBefore === 'function') p.setSpacingBefore(1);
+              if (typeof p.setSpacingAfter === 'function') p.setSpacingAfter(1);
+              if (typeof p.setLineSpacing === 'function') p.setLineSpacing(1.1);
+            }
+          }
+          rowNeedsAutoFit = true;
+        } catch (_) {}
+      }
     }
     // Pertahankan tinggi baris asli template pada dokumen kontrak & baris non-formula;
-    // hanya set minimum height = 0 bila baris memang memiliki sel rumus multi-baris yang di-collapse.
+    // set minimum height = 0 pada baris formula / tabel data KP Konversi agar tinggi baris otomatis pas.
     if (!isKontrakLayoutLocked && rowNeedsAutoFit) {
       try {
         const rowText = row.getText();
@@ -642,6 +782,44 @@ function cellHasImage_(cell) {
  * - Sel biasa (label di satu baris, nilai di baris lain, blok tanda tangan, dsb.):
  *   tag diisi LANGSUNG DI DALAM paragraf masing-masing, menjaga integritas struktur dan gambar.
  */
+function captureParagraphStyle_(paragraph) {
+  const style = {};
+  if (!paragraph) return style;
+  try { style.alignment = typeof paragraph.getAlignment === 'function' ? paragraph.getAlignment() : null; } catch (_) {}
+  try { style.spacingBefore = typeof paragraph.getSpacingBefore === 'function' ? paragraph.getSpacingBefore() : null; } catch (_) {}
+  try { style.spacingAfter = typeof paragraph.getSpacingAfter === 'function' ? paragraph.getSpacingAfter() : null; } catch (_) {}
+  try { style.lineSpacing = typeof paragraph.getLineSpacing === 'function' ? paragraph.getLineSpacing() : null; } catch (_) {}
+  try {
+    const t = paragraph.editAsText && paragraph.editAsText();
+    if (t && t.getText && t.getText().length > 0) {
+      if (typeof t.getFontFamily === 'function') style.fontFamily = t.getFontFamily(0) || t.getFontFamily();
+      if (typeof t.getFontSize === 'function') style.fontSize = t.getFontSize(0) || t.getFontSize();
+      if (typeof t.isBold === 'function') style.bold = t.isBold(0);
+      if (typeof t.isItalic === 'function') style.italic = t.isItalic(0);
+      if (typeof t.getForegroundColor === 'function') style.color = t.getForegroundColor(0) || t.getForegroundColor();
+    }
+  } catch (_) {}
+  return style;
+}
+
+function applyParagraphStyle_(paragraph, style) {
+  if (!paragraph || !style) return;
+  try { if (style.alignment && paragraph.setAlignment) paragraph.setAlignment(style.alignment); } catch (_) {}
+  try { if (style.spacingBefore !== null && style.spacingBefore !== undefined && paragraph.setSpacingBefore) paragraph.setSpacingBefore(style.spacingBefore); } catch (_) {}
+  try { if (style.spacingAfter !== null && style.spacingAfter !== undefined && paragraph.setSpacingAfter) paragraph.setSpacingAfter(style.spacingAfter); } catch (_) {}
+  try { if (style.lineSpacing !== null && style.lineSpacing !== undefined && paragraph.setLineSpacing) paragraph.setLineSpacing(style.lineSpacing); } catch (_) {}
+  try {
+    const t = paragraph.editAsText && paragraph.editAsText();
+    if (t && t.getText && t.getText().length > 0) {
+      if (style.fontFamily && t.setFontFamily) t.setFontFamily(style.fontFamily);
+      if (style.fontSize && t.setFontSize) t.setFontSize(style.fontSize);
+      if (typeof style.bold === 'boolean' && t.setBold) t.setBold(style.bold);
+      if (typeof style.italic === 'boolean' && t.setItalic) t.setItalic(style.italic);
+      if (style.color && t.setForegroundColor) t.setForegroundColor(style.color);
+    }
+  } catch (_) {}
+}
+
 function renderCellTextInPlace_(cell, dataContext, isOpsiB, isKontrakLayoutLocked) {
   const originalText = cell.getText();
   if (originalText.indexOf('{{') === -1) {
@@ -685,11 +863,28 @@ function renderCellTextInPlace_(cell, dataContext, isOpsiB, isKontrakLayoutLocke
   const isFormulaCell = !isKontrakLayoutLocked && !hasImage && !isSignatureOrPhotoCell && (
     hasSplitTag ||
     (/\{\{[\s\S]*?\?[\s\S]*?:[\s\S]*?\}\}/.test(originalText) && !originalText.includes('{{nama')) ||
-    (/\{\{\s*(?:if|set|ak_|konversi|kumulatif|dpcp)\b/i.test(originalText) && hasSplitTag)
+    (/\{\{\s*(?:set|ak_|konversi|kumulatif|dpcp)\b/i.test(originalText) && hasSplitTag)
   );
 
   if (numAnak > 1 && isFormulaCell) {
-    // --- Sel rumus multi-baris: collapse ke SATU paragraf bersih tanpa baris kosong yang tersisa. ---
+    // --- Sel rumus multi-baris: simpan gaya paragraf asli (alignment, font, size, bold) SEBELUM collapse ---
+    let preservedStyle = null;
+    for (let sIdx = numAnak - 1; sIdx >= 0; sIdx--) {
+      const sCh = cell.getChild(sIdx);
+      if (sCh.getType() === DocumentApp.ElementType.PARAGRAPH) {
+        const sp = sCh.asParagraph();
+        const st = sp.getText().trim();
+        if (st && !/^\{\{\s*set\s+/i.test(st)) {
+          preservedStyle = captureParagraphStyle_(sp);
+          break;
+        }
+        if (!preservedStyle && st) preservedStyle = captureParagraphStyle_(sp);
+      }
+    }
+    if (!preservedStyle && cell.getChild(0).getType() === DocumentApp.ElementType.PARAGRAPH) {
+      preservedStyle = captureParagraphStyle_(cell.getChild(0).asParagraph());
+    }
+
     let newText = originalText;
     let m;
     TAG_REGEX.lastIndex = 0;
@@ -703,24 +898,38 @@ function renderCellTextInPlace_(cell, dataContext, isOpsiB, isKontrakLayoutLocke
       }
       newText = newText.split(m[0]).join(value);
     }
-    cell.setText(newText ? newText.trim() : ' ');
-    if (isOpsiB && cell.getNumChildren() > 0 && cell.getChild(0).getType() === DocumentApp.ElementType.PARAGRAPH) {
-      enforceMinFontSizeInParagraph_(cell.getChild(0).asParagraph(), 9);
+    // Bersihkan baris kosong sisa ekspresi {{set ...}} di dalam sel rumus
+    const cleanedLines = newText
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(line => line !== '');
+    const finalCellText = cleanedLines.length > 0 ? cleanedLines.join('\n') : ' ';
+    cell.setText(finalCellText);
+    if (cell.getNumChildren() > 0 && cell.getChild(0).getType() === DocumentApp.ElementType.PARAGRAPH) {
+      const p0 = cell.getChild(0).asParagraph();
+      applyParagraphStyle_(p0, preservedStyle);
+      if (isOpsiB) {
+        enforceMinFontSizeInParagraph_(p0, 9);
+      }
     }
     return true;
   }
 
-  // --- Sel biasa (label+nilai, paragraf tunggal, blok tanda tangan, dsb.): isi tag PER PARAGRAF ---
+  // --- Sel biasa (label+nilai, paragraf tunggal, blok tanda tangan, dsb.): isi tag PER PARAGRAF / LIST_ITEM ---
+  const emptySetParagraphsToRemove = [];
   for (let i = 0; i < numAnak; i++) {
     const child = cell.getChild(i);
-    if (child.getType() !== DocumentApp.ElementType.PARAGRAPH) continue;
-    const paragraph = child.asParagraph();
+    const cType = child.getType();
+    if (cType !== DocumentApp.ElementType.PARAGRAPH && cType !== DocumentApp.ElementType.LIST_ITEM) continue;
+    const paragraph = cType === DocumentApp.ElementType.LIST_ITEM ? child.asListItem() : child.asParagraph();
     const paraText = paragraph.getText();
+    let hadSetExpr = false;
     if (paraText.indexOf('{{') !== -1) {
       let m2;
       TAG_REGEX.lastIndex = 0;
       while ((m2 = TAG_REGEX.exec(paraText)) !== null) {
         const rawExpr = m2[1];
+        if (parseSetExpr_(normalizeSmartQuotes_(rawExpr).trim())) hadSetExpr = true;
         let value;
         try {
           value = evaluateAndFormat_(rawExpr, dataContext);
@@ -735,12 +944,31 @@ function renderCellTextInPlace_(cell, dataContext, isOpsiB, isKontrakLayoutLocke
           paragraph.replaceText(pattern, repVal === '' ? ' ' : repVal);
         }
       }
+      // Jika paragraf ini HANYA berisi tag {{set ...}} sehingga sekarang kosong total,
+      // tandai untuk dihapus agar baris tabel (mis. AK Konversi Tahunan) tidak membengkak oleh baris kosong!
+      if (!isKontrakLayoutLocked && !hasImage && hadSetExpr && cType === DocumentApp.ElementType.PARAGRAPH) {
+        if (paragraph.getText().trim() === '') {
+          emptySetParagraphsToRemove.push(paragraph);
+        }
+      }
     }
-    if (isOpsiB) {
+    if (isOpsiB && cType === DocumentApp.ElementType.PARAGRAPH) {
       enforceMinFontSizeInParagraph_(paragraph, 9);
     }
   }
-  return false;
+
+  let removedSetEmpty = false;
+  if (emptySetParagraphsToRemove.length > 0 && cell.getNumChildren() > 1) {
+    for (let k = emptySetParagraphsToRemove.length - 1; k >= 0; k--) {
+      if (cell.getNumChildren() <= 1) break;
+      try {
+        emptySetParagraphsToRemove[k].removeFromParent();
+        removedSetEmpty = true;
+      } catch (_) {}
+    }
+  }
+
+  return removedSetEmpty;
 }
 
 function enforceMinFontSizeInContainer_(container, targetSize) {
@@ -775,7 +1003,12 @@ function enforceMinFontSizeInParagraph_(paragraph, targetSize) {
   try {
     const textEl = paragraph.editAsText();
     if (textEl && textEl.getText().length > 0) {
-      textEl.setFontSize(targetSize);
+      // HANYA naikkan ukuran font bila benar-benar lebih kecil dari targetSize;
+      // JANGAN menimpa heading/label 10pt, 11pt, 12pt, 14pt menjadi 9pt!
+      const currentSize = typeof textEl.getFontSize === 'function' ? textEl.getFontSize() : null;
+      if (typeof currentSize === 'number' && currentSize > 0 && currentSize < targetSize) {
+        textEl.setFontSize(targetSize);
+      }
     }
   } catch (e) {
     try {
@@ -783,7 +1016,11 @@ function enforceMinFontSizeInParagraph_(paragraph, targetSize) {
       for (let i = 0; i < numChildren; i++) {
         const child = paragraph.getChild(i);
         if (child.getType() === DocumentApp.ElementType.TEXT) {
-          child.asText().setFontSize(targetSize);
+          const t = child.asText();
+          const cur = typeof t.getFontSize === 'function' ? t.getFontSize() : null;
+          if (typeof cur === 'number' && cur > 0 && cur < targetSize) {
+            t.setFontSize(targetSize);
+          }
         }
       }
     } catch (_) {}
@@ -841,6 +1078,9 @@ function evaluateAndFormat_(rawExpr, dataContext) {
     if (raw === undefined && mainExpr) {
       raw = dataContext[mainExpr.toLowerCase()] !== undefined ? dataContext[mainExpr.toLowerCase()] : dataContext[mainExpr.toUpperCase()];
     }
+    if (raw === undefined && mainExpr.toLowerCase() === 'today') {
+      raw = formatTanggalIndonesia_(new Date());
+    }
     if (raw === undefined && (mainExpr.toLowerCase() === 'hari_akhir_penilaian' || mainExpr.toLowerCase() === 'hari_terakhir_penilaian')) {
       const bulan = dataContext.bulan_selesai_penilaian || dataContext.BULAN_SELESAI_PENILAIAN;
       const tahun = dataContext.tahun_penilaian || dataContext.TAHUN_PENILAIAN;
@@ -849,9 +1089,23 @@ function evaluateAndFormat_(rawExpr, dataContext) {
       }
     }
     const isFamilyDateField = ['tgl_lahir_pasangan', 'tgl_kawin', 'tgl_cerai', 'tg_lahir_anak', 'tgl_lahir_anak'].indexOf(mainExpr.toLowerCase()) !== -1;
-    if (isFamilyDateField) return (typeof pensiunGen_formatTanggalSlash_ === 'function') ? pensiunGen_formatTanggalSlash_(raw) : (raw || '-');
-    const isDateField = CONFIG.DATE_TAG_PREFIXES.some(p => mainExpr.indexOf(p) === 0);
-    if (isDateField) return formatTanggalIndonesia_(raw);
+    if (isFamilyDateField) {
+      // Pertahankan string tanggal Indonesia panjang (mis. KP4 "15 Mei 2015" / "1 Januari 1998 / 28 th")
+      // agar tidak diubah paksa menjadi format slash DD/MM/YYYY.
+      if (typeof raw === 'string' && /(Januari|Februari|Maret|April|Mei|Juni|Juli|Agustus|September|Oktober|November|Desember)/i.test(raw)) {
+        return raw;
+      }
+      return (typeof pensiunGen_formatTanggalSlash_ === 'function') ? pensiunGen_formatTanggalSlash_(raw) : (raw || '-');
+    }
+    const isDateField = CONFIG.DATE_TAG_PREFIXES.some(p => mainExpr.toLowerCase().indexOf(p) === 0);
+    if (isDateField) {
+      // Pertahankan tanggal yang sudah terformat KAPITAL Indonesia (mis. DPCP "15 APRIL 1965")
+      // agar bulan April/September/November tidak berubah menjadi Title Case oleh parser new Date().
+      if (typeof raw === 'string' && /^\d{1,2}\s+(JANUARI|FEBRUARI|MARET|APRIL|MEI|JUNI|JULI|AGUSTUS|SEPTEMBER|OKTOBER|NOVEMBER|DESEMBER)\s+\d{4}$/.test(raw.trim())) {
+        return raw.trim();
+      }
+      return formatTanggalIndonesia_(raw);
+    }
     return raw === undefined || raw === null ? '' : String(raw);
   }
 
@@ -1423,6 +1677,7 @@ function processMultiLoopRows_(table, rStart, rEnd, openInfo, closeInfo, dataCon
 
   if (Array.isArray(items) && items.length > 0) {
     items.forEach((item, i) => {
+      const explicitNo = item && item.no !== undefined && item.no !== null && String(item.no).trim() !== '' ? item.no : (i + 1);
       for (let offset = 0; offset < blockLength; offset++) {
         const srcRow = table.getRow(rStart + offset);
         table.appendTableRow(srcRow.copy());
@@ -1433,21 +1688,28 @@ function processMultiLoopRows_(table, rStart, rEnd, openInfo, closeInfo, dataCon
           table.removeRow(lastIndex);
           table.insertTableRow(targetIndex, detached);
         }
-        const merged = Object.assign({}, dataContext, item, { no: i + 1, NO: i + 1 });
+        const merged = Object.assign({}, dataContext, item, { no: explicitNo, NO: explicitNo });
         fillRowPlaceholders_(table.getRow(targetIndex), merged, openInfo, closeInfo, item);
       }
     });
   }
 
-  // Hapus blok baris template asli
+  // Hapus blok baris template asli dengan aman (jangan crash bila hanya tersisa 1 baris pada tabel)
   for (let offset = 0; offset < blockLength; offset++) {
-    table.removeRow(rStart);
+    if (table.getNumRows() > 1) {
+      table.removeRow(rStart);
+    } else {
+      const lastRow = table.getRow(0);
+      for (let c = 0; c < lastRow.getNumCells(); c++) {
+        try { lastRow.getCell(c).setText(''); } catch (_) {}
+      }
+    }
   }
 }
 
 function processOneLoopRow_(table, row, r, openInfo, closeInfo, dataContext) {
   const loopName = openInfo.name;
-  const items = dataContext[loopName];
+  const items = dataContext[loopName] || dataContext[loopName.toLowerCase()] || dataContext[loopName.toUpperCase()];
 
   if (Array.isArray(items) && items.length > 0) {
     items.forEach((item, i) => {
@@ -1462,27 +1724,22 @@ function processOneLoopRow_(table, row, r, openInfo, closeInfo, dataContext) {
         table.removeRow(lastIndex);
         table.insertTableRow(targetIndex, detached);
       }
-      const merged = Object.assign({}, dataContext, item, { no: i + 1 });
+      const explicitNo = item && item.no !== undefined && item.no !== null && String(item.no).trim() !== '' ? item.no : (i + 1);
+      const merged = Object.assign({}, dataContext, item, { no: explicitNo, NO: explicitNo });
       fillRowPlaceholders_(table.getRow(targetIndex), merged, openInfo, closeInfo, item);
     });
   }
-  // Hapus baris template asli (markernya) — baik ada data maupun tidak.
-  table.removeRow(r);
+  // Hapus baris template asli (markernya) dengan aman — hindari crash removeRow(0) bila hanya 1 baris tersisa
+  if (table.getNumRows() > 1) {
+    table.removeRow(r);
+  } else {
+    const onlyRow = table.getRow(0);
+    for (let c = 0; c < onlyRow.getNumCells(); c++) {
+      try { onlyRow.getCell(c).setText(''); } catch (_) {}
+    }
+  }
 }
 
-/**
- * Bersihkan marker pembuka/penutup loop dan isi tag {{..}} pada satu baris
- * hasil clone. Nilai yang dihasilkan tag "set" DITULIS BALIK ke `item`
- * (elemen array asli di dataContext[loopName]) supaya bisa dipakai oleh
- * sum(nama_loop, 'field') di luar loop.
- *
- * PERBAIKAN: marker pembuka/penutup TIDAK LAGI diasumsikan ada persis di
- * sel pertama/terakhir (lihat findLoopMarkersInRow_) — setiap sel dipindai,
- * dan tag yang PERSIS berupa marker loop (mis. "#penilaian" / "/penilaian")
- * langsung dikosongkan di sini, TANPA dilempar ke evaluateAndFormat_ (yang
- * akan gagal parse karena "#"/"/" bukan awal ekspresi valid dan sebelumnya
- * bocor sebagai teks "[ERROR:#penilaian]" di dokumen hasil generate).
- */
 function fillRowPlaceholders_(row, mergedContext, openInfo, closeInfo, item) {
   const numCells = row.getNumCells();
   const openMarkerExpr = '#' + openInfo.name;   // bentuk rawExpr persis seperti ditangkap TAG_REGEX untuk {{#nama}}
@@ -1493,8 +1750,9 @@ function fillRowPlaceholders_(row, mergedContext, openInfo, closeInfo, item) {
     const numAnak = cell.getNumChildren();
     for (let i = 0; i < numAnak; i++) {
       const child = cell.getChild(i);
-      if (child.getType() !== DocumentApp.ElementType.PARAGRAPH) continue;
-      const paragraph = child.asParagraph();
+      const cType = child.getType();
+      if (cType !== DocumentApp.ElementType.PARAGRAPH && cType !== DocumentApp.ElementType.LIST_ITEM) continue;
+      const paragraph = cType === DocumentApp.ElementType.LIST_ITEM ? child.asListItem() : child.asParagraph();
       const paraText = paragraph.getText();
       if (!paraText) continue;
 
@@ -1502,21 +1760,26 @@ function fillRowPlaceholders_(row, mergedContext, openInfo, closeInfo, item) {
       TAG_REGEX.lastIndex = 0;
       while ((m = TAG_REGEX.exec(paraText)) !== null) {
         const rawExpr = m[1];
+        const trimmedExpr = normalizeSmartQuotes_(rawExpr).trim();
         let value;
-        if (rawExpr === openMarkerExpr || rawExpr === closeMarkerExpr) {
+        if (trimmedExpr === openMarkerExpr || trimmedExpr === closeMarkerExpr) {
           value = ''; // marker loop itu sendiri -> tidak dicetak, bukan ekspresi
+        } else if (mergedContext && Object.prototype.hasOwnProperty.call(mergedContext, trimmedExpr) && typeof mergedContext[trimmedExpr] !== 'object') {
+          // Direct exact key lookup untuk mendukung alias bertanda titik/garis miring (mis. {{NO.}}, {{NAMA/NIP}}, {{JABATAN/GOL.}})
+          const directVal = mergedContext[trimmedExpr];
+          value = directVal === undefined || directVal === null ? '' : String(directVal);
         } else {
-          try { 
-            value = evaluateAndFormat_(rawExpr, mergedContext); 
-          } catch (e) { 
+          try {
+            value = evaluateAndFormat_(rawExpr, mergedContext);
+          } catch (e) {
             // Toleransi jika variabel template menggunakan spasi (misal {{ukuran keberhasilan hasil kerja utama}})
             try {
               value = evaluateAndFormat_(rawExpr.replace(/\s+/g, '_'), mergedContext);
             } catch (e2) {
-              value = ''; 
+              value = '';
             }
           }
-          const setInfo = parseSetExpr_(normalizeSmartQuotes_(rawExpr).trim());
+          const setInfo = parseSetExpr_(trimmedExpr);
           if (setInfo && item) {
             item[setInfo.varName] = mergedContext[setInfo.varName];
           }

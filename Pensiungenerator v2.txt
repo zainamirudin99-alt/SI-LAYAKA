@@ -281,12 +281,17 @@ function pensiunGen_buildDpcpContext_(formData) {
  * string kosong (foto dianggap identifier biasa yang tidak dikenal).
  */
 function pensiunGen_insertFoto_(doc, dataContext) {
+  if (!doc || !dataContext) return;
   const body = doc.getBody();
+  if (typeof processPhotoPlaceholderInBody_ === 'function') {
+    processPhotoPlaceholderInBody_(body, dataContext);
+    return;
+  }
   const photoKeys = ['_fotoBase64', 'foto', 'pas_foto', 'photo', 'pasfoto', 'foto_pegawai', 'url_foto'];
   let fotoBase64 = '';
   for (const k of photoKeys) {
     if (dataContext[k] && typeof dataContext[k] === 'string' && (dataContext[k].startsWith('data:') || dataContext[k].includes('base64,'))) {
-      fotoBase64 = dataContext[k];
+      if (!fotoBase64) fotoBase64 = dataContext[k];
       dataContext[k] = '';
     }
   }
@@ -296,7 +301,8 @@ function pensiunGen_insertFoto_(doc, dataContext) {
   if (!fotoBase64) {
     for (const tagText of tagsToSearch) {
       try {
-        body.replaceText(tagText.replace(/\{/g, '\\{').replace(/\}/g, '\\}'), ' ');
+        const safePat = String(tagText).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        body.replaceText(safePat, ' ');
       } catch (e) {
         Logger.log('Foto clear err: ' + e.message);
       }
@@ -306,9 +312,15 @@ function pensiunGen_insertFoto_(doc, dataContext) {
 
   for (const tagText of tagsToSearch) {
     try {
-      let found = body.findText(tagText);
-      while (found) {
+      const safePat = String(tagText).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      let found = body.findText(safePat);
+      let guard = 0;
+      while (found && guard < 10) {
+        guard++;
         const textObj = found.getElement();
+        const asText = textObj.asText ? textObj.asText() : null;
+        const startOff = found.getStartOffset ? found.getStartOffset() : 0;
+        const endOff = found.getEndOffsetInclusive ? found.getEndOffsetInclusive() : -1;
         const parentParagraph = textObj.getParent().asParagraph();
         const splitData = fotoBase64.split(',');
         const contentType = (splitData[0].match(/:(.*?);/) || [, 'image/jpeg'])[1];
@@ -317,10 +329,14 @@ function pensiunGen_insertFoto_(doc, dataContext) {
 
         const inlineImage = parentParagraph.appendInlineImage(imageBlob);
         inlineImage.setWidth(120);
-        inlineImage.setHeight(160); // Rasio 3x4
+        inlineImage.setHeight(160);
 
-        textObj.setText(' ');
-        found = body.findText(tagText);
+        if (asText && endOff >= startOff && endOff < asText.getText().length) {
+          asText.deleteText(startOff, endOff);
+        } else if (asText) {
+          asText.setText(' ');
+        }
+        found = body.findText(safePat);
       }
     } catch (imgErr) {
       Logger.log('Error inserting photo in DPCP/SUPER: ' + imgErr.message);

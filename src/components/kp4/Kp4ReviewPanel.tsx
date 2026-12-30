@@ -159,6 +159,17 @@ export function Kp4ReviewPanel({
     }
   };
 
+  useEffect(() => {
+    if (!selected) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !processing && !previewDocId) {
+        setSelected(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selected, processing, previewDocId]);
+
   const handleApproveAndSign = async () => {
     if (!selected || processing) return;
     if (!atasanSig?.dataUrl) {
@@ -463,6 +474,7 @@ export function Kp4ReviewPanel({
                 className="kp4-btn kp4-btn-sm"
                 onClick={() => setSelected(null)}
                 disabled={processing}
+                aria-label="Tutup modal review KP4"
               >
                 <X size={16} />
               </button>

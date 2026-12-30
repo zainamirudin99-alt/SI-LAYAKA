@@ -1,8 +1,8 @@
-<div class="modal-overlay" id="modalOverlay">
+<div class="modal-overlay" id="modalOverlay" role="dialog" aria-modal="true" aria-labelledby="modalTitle" onclick="if(event.target===this)closeModal()">
     <div class="modal-box">
       <div class="modal-header">
         <strong id="modalTitle">Preview</strong>
-        <button class="btn btn-secondary" onclick="closeModal()" style="padding:6px 12px;">Tutup ✕</button>
+        <button type="button" class="btn btn-secondary" onclick="closeModal()" aria-label="Tutup modal pratinjau" style="padding:6px 12px;">Tutup ✕</button>
       </div>
       <div class="modal-body" id="modalBody"></div>
     </div>
@@ -732,13 +732,13 @@
   </div>
 
   <!-- ======================= MODAL NOTA DINAS REVIEW USULAN KONTRAK ======================= -->
-  <div class="modal-overlay" id="modalNotaDinasKontrak" style="display:none; z-index:9997;">
+  <div class="modal-overlay" id="modalNotaDinasKontrak" role="dialog" aria-modal="true" aria-labelledby="modalNotaDinasTitle" onclick="if(event.target===this && typeof tutupModalNotaDinas==='function')tutupModalNotaDinas()" style="display:none; z-index:9997;">
     <div class="modal-box" style="max-width:560px; width:92%; padding:24px; border-radius:14px; box-shadow:0 20px 40px rgba(0,0,0,0.25);">
       <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border); padding-bottom:14px; margin-bottom:16px;">
         <div style="display:flex; align-items:center; gap:10px;">
-          <span style="font-size:24px;">📝</span>
+          <span style="font-size:24px;" aria-hidden="true">📝</span>
           <div>
-            <h3 style="margin:0; font-size:16.5px; font-weight:700; color:var(--text);">Surat Nota Dinas Berhasil Dibuat</h3>
+            <h3 id="modalNotaDinasTitle" style="margin:0; font-size:16.5px; font-weight:700; color:var(--text);">Surat Nota Dinas Berhasil Dibuat</h3>
             <div style="font-size:12px; color:var(--text-muted); margin-top:2px;" id="modalNotaDinasSubHeader">Layanan Kontrak &mdash; Review Usulan Unit</div>
           </div>
         </div>
@@ -771,7 +771,7 @@
 
       <!-- TAUTAN DOKUMEN & SALIN LINK -->
       <div id="modalNotaDinasLinkWrap" style="margin-bottom:20px;">
-        <label style="display:block; font-size:12.5px; font-weight:600; color:var(--text-muted); margin-bottom:6px;">Tautan File Dokumen:</label>
+        <label for="modalNotaDinasLinkInput" style="display:block; font-size:12.5px; font-weight:600; color:var(--text-muted); margin-bottom:6px;">Tautan File Dokumen:</label>
         <div style="display:flex; gap:8px;">
           <input type="text" id="modalNotaDinasLinkInput" class="field-input" readonly style="font-size:12px; font-family:monospace; background:var(--surface-alt); width:100%;" />
           <button type="button" class="btn btn-outline" onclick="salinLinkNotaDinas()" style="white-space:nowrap; padding:6px 14px; font-size:12.5px; font-weight:600;">

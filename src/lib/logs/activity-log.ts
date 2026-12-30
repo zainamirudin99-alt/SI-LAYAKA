@@ -748,7 +748,10 @@ function mapKp4EventToActionType(eventType: string): {
     return { actionType: "sign", resourceType: "Tanda Tangan KP4" };
   if (e.includes("reviewed") || e.includes("approved") || e.includes("returned"))
     return { actionType: "review", resourceType: "Review KP4" };
-  if (e.includes("exported")) return { actionType: "export", resourceType: "Ekspor KP4" };
+  if (e.includes("exported") || e.includes("downloaded"))
+    return { actionType: "export", resourceType: e.includes("downloaded") ? "Dokumen KP4" : "Ekspor KP4" };
+  if (e.includes("remade") || e.includes("atasan_change"))
+    return { actionType: "update", resourceType: "Pengajuan KP4" };
   if (e.includes("setting") || e.includes("access") || e.includes("template"))
     return { actionType: "update", resourceType: "Pengaturan KP4" };
   if (e.includes("generated")) return { actionType: "generate", resourceType: "Dokumen KP4" };
@@ -1364,8 +1367,10 @@ export function buildActivityLogDocxBuffer(
           })
           .join("");
 
+  const mainTblGridXml = `<w:tblGrid>${cols.map((c) => `<w:gridCol w:w="${c.width}"/>`).join("")}</w:tblGrid>`;
   const metaTableXml =
-    `<w:tbl><w:tblPr><w:tblW w:w="15398" w:type="dxa"/></w:tblPr>` +
+    `<w:tbl><w:tblPr><w:tblW w:w="15398" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>` +
+    `<w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="12998"/></w:tblGrid>` +
     [
       ["Filter Aktif", meta.filterSummary || "Semua Aktivitas (Semua Role & Menu)"],
       ["Diekspor Oleh", meta.exportedBy || "Super Admin"],
@@ -1408,7 +1413,8 @@ export function buildActivityLogDocxBuffer(
     ${metaTableXml}
     ${p("", { spaceAfter: 100 })}
     <w:tbl>
-      <w:tblPr><w:tblW w:w="15398" w:type="dxa"/></w:tblPr>
+      <w:tblPr><w:tblW w:w="15398" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>
+      ${mainTblGridXml}
       ${headerRowXml}
       ${bodyRowsXml}
     </w:tbl>
@@ -1472,42 +1478,55 @@ export function buildActivityLogHtmlDocument(
 ): string {
   const exportedAt =
     meta.exportedAtWib || formatLogTimestampWib(new Date().toISOString());
-  const bodyRows = rows
-    .map(
-      (r, idx) =>
-        `<tr style="background:${idx % 2 === 1 ? "#f8fafc" : "#ffffff"};">` +
-        `<td style="border:1px solid #cbd5e1;padding:6px 8px;text-align:center;">${idx + 1}</td>` +
-        `<td style="border:1px solid #cbd5e1;padding:6px 8px;white-space:nowrap;">${escapeHtmlText(formatLogTimestampWib(r.created_at))}</td>` +
-        `<td style="border:1px solid #cbd5e1;padding:6px 8px;"><strong>${escapeHtmlText(r.actor_nama)}</strong><br/><span style="color:#475569;font-size:11px;">NIP: ${escapeHtmlText(r.actor_nip)}</span></td>` +
-        `<td style="border:1px solid #cbd5e1;padding:6px 8px;">${escapeHtmlText(ROLE_LABELS[r.actor_role] || r.actor_role)}</td>` +
-        `<td style="border:1px solid #cbd5e1;padding:6px 8px;">${escapeHtmlText(r.menu_label)}</td>` +
-        `<td style="border:1px solid #cbd5e1;padding:6px 8px;">${escapeHtmlText(ACTION_TYPE_LABELS[r.action_type] || r.action_type)}</td>` +
-        `<td style="border:1px solid #cbd5e1;padding:6px 8px;">${escapeHtmlText(r.resource_type)}</td>` +
-        `<td style="border:1px solid #cbd5e1;padding:6px 8px;">${escapeHtmlText(r.summary)}</td>` +
-        `</tr>`
-    )
-    .join("");
+  const bodyRows =
+    rows.length === 0
+      ? `<tr><td colspan="8" style="border:1px solid #cbd5e1;padding:12px 8px;text-align:center;color:#64748b;">Tidak ada data aktivitas yang sesuai filter.</td></tr>`
+      : rows
+          .map(
+            (r, idx) =>
+              `<tr style="background:${idx % 2 === 1 ? "#f8fafc" : "#ffffff"};">` +
+              `<td style="border:1px solid #cbd5e1;padding:5px 4px;text-align:center;vertical-align:top;">${idx + 1}</td>` +
+              `<td style="border:1px solid #cbd5e1;padding:5px 6px;vertical-align:top;word-break:break-word;">${escapeHtmlText(formatLogTimestampWib(r.created_at))}</td>` +
+              `<td style="border:1px solid #cbd5e1;padding:5px 6px;vertical-align:top;word-break:break-word;"><strong>${escapeHtmlText(r.actor_nama)}</strong><br/><span style="color:#475569;font-size:10px;">NIP: ${escapeHtmlText(r.actor_nip)}</span></td>` +
+              `<td style="border:1px solid #cbd5e1;padding:5px 6px;vertical-align:top;word-break:break-word;">${escapeHtmlText(ROLE_LABELS[r.actor_role] || r.actor_role)}</td>` +
+              `<td style="border:1px solid #cbd5e1;padding:5px 6px;vertical-align:top;word-break:break-word;">${escapeHtmlText(r.menu_label)}</td>` +
+              `<td style="border:1px solid #cbd5e1;padding:5px 6px;vertical-align:top;word-break:break-word;">${escapeHtmlText(ACTION_TYPE_LABELS[r.action_type] || r.action_type)}</td>` +
+              `<td style="border:1px solid #cbd5e1;padding:5px 6px;vertical-align:top;word-break:break-word;">${escapeHtmlText(r.resource_type)}</td>` +
+              `<td style="border:1px solid #cbd5e1;padding:5px 6px;vertical-align:top;word-break:break-word;">${escapeHtmlText(r.summary)}</td>` +
+              `</tr>`
+          )
+          .join("");
 
   return `
 <div style="font-family:Calibri,Arial,sans-serif;color:#0f172a;">
-  <h2 style="margin:0 0 4px;color:#1e3a8a;">LAPORAN LOG AKTIVITAS SISTEM — SI-LAYAKA UNDIP</h2>
-  <p style="margin:0 0 12px;font-size:12px;color:#475569;">
+  <h2 style="margin:0 0 4px;color:#1e3a8a;font-size:14pt;">LAPORAN LOG AKTIVITAS SISTEM — SI-LAYAKA UNDIP</h2>
+  <p style="margin:0 0 10px;font-size:9.5pt;color:#475569;">
     Filter: ${escapeHtmlText(meta.filterSummary || "Semua Aktivitas")} |
     Diekspor oleh: ${escapeHtmlText(meta.exportedBy || "Super Admin")} |
     Tanggal: ${escapeHtmlText(exportedAt)} |
     Total: ${rows.length} rekaman
   </p>
-  <table style="border-collapse:collapse;width:100%;font-size:12px;">
+  <table style="border-collapse:collapse;width:100%;table-layout:fixed;font-size:9pt;">
+    <colgroup>
+      <col style="width:4%;"/>
+      <col style="width:13%;"/>
+      <col style="width:16%;"/>
+      <col style="width:8%;"/>
+      <col style="width:14%;"/>
+      <col style="width:10%;"/>
+      <col style="width:10%;"/>
+      <col style="width:25%;"/>
+    </colgroup>
     <thead>
       <tr style="background:#1e3a8a;color:#ffffff;">
-        <th style="border:1px solid #1e3a8a;padding:7px 8px;">No</th>
-        <th style="border:1px solid #1e3a8a;padding:7px 8px;">Waktu (WIB)</th>
-        <th style="border:1px solid #1e3a8a;padding:7px 8px;">Akun</th>
-        <th style="border:1px solid #1e3a8a;padding:7px 8px;">Role</th>
-        <th style="border:1px solid #1e3a8a;padding:7px 8px;">Menu Diakses</th>
-        <th style="border:1px solid #1e3a8a;padding:7px 8px;">Aktivitas</th>
-        <th style="border:1px solid #1e3a8a;padding:7px 8px;">Objek</th>
-        <th style="border:1px solid #1e3a8a;padding:7px 8px;">Ringkasan Kegiatan</th>
+        <th style="border:1px solid #1e3a8a;padding:6px 4px;text-align:center;">No</th>
+        <th style="border:1px solid #1e3a8a;padding:6px 6px;text-align:left;">Waktu (WIB)</th>
+        <th style="border:1px solid #1e3a8a;padding:6px 6px;text-align:left;">Akun</th>
+        <th style="border:1px solid #1e3a8a;padding:6px 6px;text-align:left;">Role</th>
+        <th style="border:1px solid #1e3a8a;padding:6px 6px;text-align:left;">Menu Diakses</th>
+        <th style="border:1px solid #1e3a8a;padding:6px 6px;text-align:left;">Aktivitas</th>
+        <th style="border:1px solid #1e3a8a;padding:6px 6px;text-align:left;">Objek</th>
+        <th style="border:1px solid #1e3a8a;padding:6px 6px;text-align:left;">Ringkasan Kegiatan</th>
       </tr>
     </thead>
     <tbody>${bodyRows}</tbody>

@@ -304,15 +304,21 @@ function exportUsulanMasukToGoogleDocs_GAS(sessionToken, payload) {
     const doc = DocumentApp.create(docName);
     const body = doc.getBody();
 
-    body.setMarginTop(36).setMarginBottom(36).setMarginLeft(36).setMarginRight(36);
+    try {
+      if (typeof body.setPageWidth === 'function') body.setPageWidth(841.89);   // A4 Landscape agar 6 kolom lega & rapi
+      if (typeof body.setPageHeight === 'function') body.setPageHeight(595.28);
+    } catch (_) {}
+    body.setMarginTop(34).setMarginBottom(34).setMarginLeft(34).setMarginRight(34);
 
     const title = body.appendParagraph('DAFTAR USULAN MASUK KENAIKAN PANGKAT');
     title.setHeading(DocumentApp.ParagraphHeading.HEADING_1);
     title.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+    title.editAsText().setFontFamily('Calibri').setFontSize(13).setBold(true).setForegroundColor('#0f172a');
 
     const sub = body.appendParagraph('Sistem Layanan Administrasi Kepegawaian (SI-LAYAKA)\nFilter: ' + filterInfo + ' | Diekspor: ' + Utilities.formatDate(new Date(), 'GMT+7', 'dd MMMM yyyy HH:mm'));
     sub.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
-    body.appendParagraph('');
+    sub.setSpacingAfter(8);
+    sub.editAsText().setFontFamily('Calibri').setFontSize(9.5).setForegroundColor('#475569');
 
     const tableData = [
       ['No', 'Nama Pegawai', 'NIP / Unit / Jabatan', 'Proyeksi Pangkat/Golongan', 'TMT', 'Status Saat Ini']
@@ -339,12 +345,49 @@ function exportUsulanMasukToGoogleDocs_GAS(sessionToken, payload) {
     });
 
     const table = body.appendTable(tableData);
-    table.setBorderWidth(1).setBorderColor('#cbd5e1');
+    table.setBorderWidth(0.5).setBorderColor('#cbd5e1');
+    try {
+      const baseAttrs = {};
+      baseAttrs[DocumentApp.Attribute.FONT_FAMILY] = 'Calibri';
+      baseAttrs[DocumentApp.Attribute.FONT_SIZE] = 9;
+      baseAttrs[DocumentApp.Attribute.FOREGROUND_COLOR] = '#0f172a';
+      table.setAttributes(baseAttrs);
+    } catch (_) {}
+
+    const colWidths = [36, 155, 220, 145, 90, 125];
+    for (let c = 0; c < colWidths.length; c++) {
+      try { table.setColumnWidth(c, colWidths[c]); } catch (_) {}
+    }
+
     const headerRow = table.getRow(0);
     for (let c = 0; c < 6; c++) {
-      headerRow.getCell(c).setBackgroundColor('#2563eb');
-      const p = headerRow.getCell(c).getChild(0).asParagraph();
-      p.setForegroundColor('#ffffff').setBold(true);
+      const cell = headerRow.getCell(c);
+      cell.setBackgroundColor('#1e40af');
+      try {
+        cell.setVerticalAlignment(DocumentApp.VerticalAlignment.CENTER);
+        cell.setPaddingTop(5).setPaddingBottom(5).setPaddingLeft(5).setPaddingRight(5);
+      } catch (_) {}
+      const p = cell.getChild(0).asParagraph();
+      p.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+      p.editAsText().setForegroundColor('#ffffff').setBold(true).setFontSize(9.5);
+    }
+
+    // Rapikan baris data (max 150 baris agar tetap bebas timeout GAS)
+    const maxDataRows = Math.min(table.getNumRows() - 1, 150);
+    for (let r = 1; r <= maxDataRows; r++) {
+      const row = table.getRow(r);
+      const zebraBg = (r % 2 === 0) ? '#f8fafc' : '#ffffff';
+      for (let c = 0; c < 6; c++) {
+        const cell = row.getCell(c);
+        try {
+          cell.setBackgroundColor(zebraBg);
+          cell.setVerticalAlignment(DocumentApp.VerticalAlignment.CENTER);
+          cell.setPaddingTop(3.5).setPaddingBottom(3.5).setPaddingLeft(5).setPaddingRight(5);
+          if (c === 0 || c === 4 || c === 5) {
+            cell.getChild(0).asParagraph().setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+          }
+        } catch (_) {}
+      }
     }
 
     doc.saveAndClose();

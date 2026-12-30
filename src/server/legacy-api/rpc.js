@@ -11413,165 +11413,6 @@ const methods = {
     return { success: true, templates: resList };
   },
 
-
-  async getTemplatePlaceholders(args) {
-    const [token, templateId] = extractArgs(args);
-    verifyToken(token);
-    let DEFAULT_PLACEHOLDERS = [
-      'nomor_sk', 'tgl_sk', 'nip', 'nama_lengkap', 'golongan', 'pangkat',
-      'jabatan', 'unit_es_ii', 'tmp_lhr', 'tgl_lhr', 'tmt_pengangkatan',
-      'masa_kerja_gol', 'gaji_pokok'
-    ];
-    if (!templateId || String(templateId).startsWith('default_')) {
-      return { success: true, placeholders: DEFAULT_PLACEHOLDERS, loop_columns: {} };
-    }
-    try {
-      const db = getDb();
-      const { data: tmpl } = await db.from('templates').select('*').eq('id', templateId).maybeSingle();
-      if (tmpl && tmpl.sub_menu === 'AK Konversi Tahunan') {
-        DEFAULT_PLACEHOLDERS = [
-          'nip', 'nama_lengkap', 'jabatan', 'golongan', 'pangkat',
-          'nomor_surat_pak_konversi', 'bulan_awal_penilaian', 'tahun_penilaian',
-          'bulan_selesai_penilaian', 'hari_akhir_penilaian', 'predikat_skp',
-          'tanggal_surat_pak_konversi', 'ak_konversi_tahunan'
-        ];
-      }
-      if (!tmpl || !tmpl.file_id) return { success: true, placeholders: DEFAULT_PLACEHOLDERS, loop_columns: {} };
-
-      const buf = await downloadTemplateBuffer(tmpl.file_id);
-      const PizZip = require('pizzip');
-      const zip = new PizZip(buf);
-
-      // Scan SEMUA file XML dalam DOCX: dokumen, header, footer, footnote, endnote
-      const xmlFilesToScan = Object.keys(zip.files).filter(f =>
-        f.endsWith('.xml') && (
-          f.includes('word/document') ||
-          f.includes('word/header')  ||
-          f.includes('word/footer')  ||
-          f.includes('word/footnote') ||
-          f.includes('word/endnote')
-        )
-      );
-
-      const found = new Set();
-      // loop_columns: { 'pejabat_dilantik': Set(['nama_lengkap','nip','jabatan',...]), ... }
-      const loopColumnsMap = {};
-      const VALID_ID = /^[a-zA-Z_][a-zA-Z0-9_]{0,59}$/;
-
-      // Nama-nama section loop yang diketahui
-      const LOOP_SECTION_NAMES = [
-        'pejabat_dilantik','pejabat_lantik','dilantik',
-        'pejabat_diberhentikan','pejabat_berhenti','diberhentikan',
-        'pejabat_terkait','pejabat',
-        'hasil_kerja_utama','hasil_kerja_tambahan'
-      ];
-
-      // Helper: dapatkan base key dari ekspresi (strip filter |upper dsb, strip [dropdown], strip set)
-      const extractBaseKey = (raw) => {
-        if (!raw) return null;
-        const clean = String(raw).replace(/<[^>]+>/g, '').replace(/[{}]/g, '').trim();
-        if (!clean || clean.startsWith('#') || clean.startsWith('/') || clean.startsWith('^')) return null;
-        if (/^set\s+/i.test(clean)) {
-          const setTarget = clean.split('=')[0].replace(/^set\s+/i, '').trim();
-          return VALID_ID.test(setTarget) ? setTarget.toLowerCase() : null;
-        }
-        // Ambil bagian sebelum | (filter) dan [ (dropdown)
-        const baseExpr = clean.split('|')[0].split('[')[0].trim();
-        // Hanya identifier sederhana (bukan ekspresi kompleks seperti a+b, a>b, dll)
-        if (VALID_ID.test(baseExpr)) return baseExpr.toLowerCase();
-        return null;
-      };
-
-      for (const fileName of xmlFilesToScan) {
-        const xmlFile = zip.file(fileName);
-        if (!xmlFile) continue;
-        const xml = xmlFile.asText();
-
-        // Pass 1 — cari {…} di raw XML
-        (xml.match(/\{[^{}]{1,120}\}/g) || []).forEach(str => {
-          const key = extractBaseKey(str);
-          if (key) found.add(key);
-        });
-
-        // Pass 2 — bersihkan run braces XML lalu strip tag XML
-        const cleanedXml = cleanWordXmlParagraphBraces(xml);
-        const textOnly = cleanedXml.replace(/<[^>]+>/g, ' ');
-
-        // Deteksi loop section dan ekstrak kolom di dalamnya
-        // Pattern: {{#section_name}}...{{/section_name}} atau {#section_name}...{/section_name}
-        LOOP_SECTION_NAMES.forEach(sectionName => {
-          const reSection = new RegExp(
-            `\\{\\{?\\s*#\\s*${sectionName}\\s*\\}?\\}([\\s\\S]*?)\\{\\{?\\s*\\/\\s*${sectionName}\\s*\\}?\\}`,
-            'gi'
-          );
-          let m;
-          while ((m = reSection.exec(textOnly)) !== null) {
-            const inner = m[1] || '';
-            if (!loopColumnsMap[sectionName]) loopColumnsMap[sectionName] = new Set();
-            // Ekstrak placeholder di dalam loop
-            (inner.match(/\{\{([^{}]+)\}\}/g) || []).forEach(tag => {
-              const key = extractBaseKey(tag);
-              if (key && !key.startsWith('#') && !key.startsWith('/')) {
-                loopColumnsMap[sectionName].add(key);
-              }
-            });
-            (inner.match(/\{([^{}]+)\}/g) || []).forEach(tag => {
-              const key = extractBaseKey(tag);
-              if (key && !key.startsWith('#') && !key.startsWith('/')) {
-                loopColumnsMap[sectionName].add(key);
-              }
-            });
-          }
-        });
-
-        (textOnly.match(/\{\{([^{}]+)\}\}/g) || []).forEach(str => {
-          const key = extractBaseKey(str);
-          if (key) found.add(key);
-        });
-        (textOnly.match(/\{([^{}]+)\}/g) || []).forEach(str => {
-          const key = extractBaseKey(str);
-          if (key) found.add(key);
-        });
-      }
-
-      // Konversi loopColumnsMap Set → Array
-      const loopColumns = {};
-      for (const [sec, colSet] of Object.entries(loopColumnsMap)) {
-        // Hapus 'no' dan kunci section itu sendiri dari kolom
-        const cols = Array.from(colSet).filter(c => c !== 'no' && !LOOP_SECTION_NAMES.includes(c));
-        if (cols.length > 0) loopColumns[sec] = cols;
-      }
-
-      const result = found.size > 0 ? Array.from(found) : DEFAULT_PLACEHOLDERS;
-      console.log(`[getTemplatePlaceholders] templateId=${templateId} → ${result.length} placeholder(s):`, result);
-      console.log(`[getTemplatePlaceholders] loop_columns:`, loopColumns);
-      return { success: true, placeholders: result, loop_columns: loopColumns };
-    } catch(e) {
-      console.warn('[getTemplatePlaceholders] warning:', e.message);
-      return { success: true, placeholders: DEFAULT_PLACEHOLDERS, loop_columns: {} };
-    }
-  },
-
-  async addTemplate(args) {
-    const [token, templateData] = extractArgs(args);
-    requireRole(token,['admin','super_admin']);
-    const {driveLink,judul,layanan,subMenu}=templateData||{};
-    if (!judul||!layanan||!subMenu||!driveLink) return {success:false,message:'Judul, Layanan, Sub-menu, dan Link Drive wajib diisi.'};
-    const fileId=extractDriveFileId(driveLink);
-    if (!fileId) return {success:false,message:'Link Google Drive tidak valid.'};
-    const {data,error}=await getDb().from('templates').insert({judul,file_id:fileId,layanan,sub_menu:subMenu}).select().single();
-    if (error) throw error;
-    return {success:true,message:`Template "${judul}" berhasil ditambahkan.`,id:data.id};
-  },
-
-  async deleteTemplate(args) {
-    const [token, templateId] = extractArgs(args);
-    requireRole(token,['admin','super_admin']);
-    const {error}=await getDb().from('templates').delete().eq('id',templateId);
-    if (error) throw error;
-    return {success:true,message:'Template dihapus.'};
-  },
-
   async getTemplatesForService(args) {
     const [token, layanan, subMenu] = extractArgs(args);
     return methods.getTemplates([token, layanan, subMenu]);
@@ -12441,7 +12282,8 @@ const methods = {
       } catch (_) {}
     }
 
-    if (['SK CPTU', 'SK PTU 100%', 'SPMT CPTU'].includes(jenis_sk) && rawCtx.golongan && rawCtx.masa_kerja_gol !== undefined) {
+    const isGajiCptuSupportedPreview = ['SK CPTU', 'SK PTU 100%', 'SPMT CPTU', 'SK CPTU Bayangan', 'SK Bayangan CPTU'].includes(jenis_sk) || (jenis_sk && String(jenis_sk).includes('CPTU'));
+    if (isGajiCptuSupportedPreview && rawCtx.golongan && rawCtx.masa_kerja_gol !== undefined) {
       const gajiPokok = hitungGajiPokokNonAsn(rawCtx.golongan, Number(rawCtx.masa_kerja_gol || 0));
       if (gajiPokok > 0) rawCtx.gaji_pokok = formatRupiah(gajiPokok);
     }
@@ -14428,60 +14270,6 @@ const methods = {
     return { success: true, total: list.length, statusCounts, list };
   },
 
-  async exportUsulanMasukToGoogleDocs(args) {
-    const [token, payload] = extractArgs(args);
-    requireRole(token, ['admin', 'super_admin']);
-    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
-    if (!gasUrl) {
-      return { success: false, fallback: true, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi.' };
-    }
-    const gasCtrl = new AbortController();
-    const gasTimer = setTimeout(() => gasCtrl.abort(), 25000);
-    try {
-      const response = await fetch(gasUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          method: 'exportUsulanMasukToGoogleDocs_GAS',
-          params: [token, payload]
-        }),
-        signal: gasCtrl.signal
-      });
-      clearTimeout(gasTimer);
-      return await parseGasResponse(response, 'exportUsulanMasukToGoogleDocs-GAS');
-    } catch (gasErr) {
-      clearTimeout(gasTimer);
-      return { success: false, fallback: true, message: 'Google Apps Script tidak merespons: ' + gasErr.message };
-    }
-  },
-
-  async exportUsulanMasukToGoogleSpreadsheet(args) {
-    const [token, payload] = extractArgs(args);
-    requireRole(token, ['admin', 'super_admin']);
-    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
-    if (!gasUrl) {
-      return { success: false, fallback: true, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi.' };
-    }
-    const gasCtrl = new AbortController();
-    const gasTimer = setTimeout(() => gasCtrl.abort(), 25000);
-    try {
-      const response = await fetch(gasUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          method: 'exportUsulanMasukToGoogleSpreadsheet_GAS',
-          params: [token, payload]
-        }),
-        signal: gasCtrl.signal
-      });
-      clearTimeout(gasTimer);
-      return await parseGasResponse(response, 'exportUsulanMasukToGoogleSpreadsheet-GAS');
-    } catch (gasErr) {
-      clearTimeout(gasTimer);
-      return { success: false, fallback: true, message: 'Google Apps Script tidak merespons: ' + gasErr.message };
-    }
-  },
-
   async getCheckKgbList(args) {
     const [token] = extractArgs(args);
     requireRole(token, ['admin', 'super_admin']);
@@ -15309,6 +15097,7 @@ const methods = {
 
     const { data: emp } = await db.from('data_utama').select('*').eq('nip', row.nip).maybeSingle();
 
+    const tglSekarangDraft = formatTanggalIndonesia(new Date());
     const dataCtx = {
       nip: row.nip,
       nama: row.nama,
@@ -15324,8 +15113,11 @@ const methods = {
       tanggal_lahir: emp?.tgl_lhr || '',
       tempat_lahir: emp?.tmp_lhr || '',
       unit_es_ii: emp?.unit_es_ii || row.unit || '',
-      today: new Date(),
-      tanggal_sk: new Date()
+      today: tglSekarangDraft,
+      tanggal_sk: tglSekarangDraft,
+      tgl_sk: tglSekarangDraft,
+      tgl_buat: tglSekarangDraft,
+      tanggal_buat: tglSekarangDraft
     };
 
     await resolvePimpinanForContext(db, dataCtx, { emp, forceResolve: false });
@@ -15354,14 +15146,15 @@ const methods = {
     };
 
     const gasCtrl = new AbortController();
-    const gasTimer = setTimeout(() => gasCtrl.abort(), 55000);
+    const gasTimer = setTimeout(() => gasCtrl.abort(), 46000);
+    const cleanDraftTplId = extractDriveFileId(tmplRow?.file_id || templateRef) || tmplRow?.file_id || templateRef;
     try {
       const response = await fetch(gasUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           method: 'generateSkFromUsulan',
-          params: [shortId, tmplRow?.file_id || templateRef, dataCtx],
+          params: [shortId, cleanDraftTplId, dataCtx],
           remoteSession
         }),
         signal: gasCtrl.signal
@@ -16361,9 +16154,10 @@ const methods = {
       formData: formData || {},
       entries: [{ formData: formData || {}, targetNip: formData?.nip }]
     };
-    if (tmpl.tipe === 'docx' || tmpl.file_id?.endsWith('.docx')) {
+    if (isTemplateDocxStrict(tmpl)) {
       return methods.previewDocumentVercel([token, payload]);
     }
+    payload.tipeTemplate = 'gdocs';
     return methods.previewDocument([token, payload]);
   },
 
@@ -16774,14 +16568,53 @@ const methods = {
       ];
     }
 
-    if (!tmpl) return { success: true, placeholders: defaultFields };
+    if (!tmpl) return { success: true, placeholders: defaultFields, loop_columns: {} };
 
     const keys = new Set();
+    const loopColumnsMap = {};
+    const LOOP_SECTION_NAMES = [
+      'pejabat_dilantik', 'pejabat_lantik', 'dilantik',
+      'pejabat_diberhentikan', 'pejabat_berhenti', 'diberhentikan',
+      'pejabat_terkait', 'pejabat',
+      'hasil_kerja_utama', 'hasil_kerja_tambahan'
+    ];
     const IGNORE_KEYS = new Set([
       'set', 'diff_years', 'diff_months', 'diff_days', 'terbilang', 'rupiah', 'tanggal',
       'sum', 'num', 'bulan_ke_angka', 'hari_akhir_bulan', 'hari_terakhir_bulan', 'today', 'tanggal_sk', 'tanggal_buat', 'tgl_buat', 'tgl_generate',
       'if', 'else', 'true', 'false', 'null', 'and', 'or', 'not'
     ]);
+
+    const extractLoopColumnsFromText = (plainText) => {
+      if (!plainText || typeof plainText !== 'string') return;
+      LOOP_SECTION_NAMES.forEach(sectionName => {
+        const reSection = new RegExp(
+          `\\{\\{?\\s*#\\s*${sectionName}\\s*\\}?\\}([\\s\\S]*?)\\{\\{?\\s*\\/\\s*${sectionName}\\s*\\}?\\}`,
+          'gi'
+        );
+        let m;
+        while ((m = reSection.exec(plainText)) !== null) {
+          const inner = m[1] || '';
+          if (!loopColumnsMap[sectionName]) loopColumnsMap[sectionName] = new Set();
+          (inner.match(/\{+[^{}]+\}+/g) || []).forEach(tag => {
+            let clean = String(tag).replace(/^\{+/, '').replace(/\}+$/, '').trim();
+            if (!clean || clean.startsWith('#') || clean.startsWith('/') || clean.startsWith('^') || /^set\s+/i.test(clean)) return;
+            clean = clean.split('|')[0].split('[')[0].trim().toLowerCase();
+            if (/^[a-z_][a-z0-9_]{0,59}$/.test(clean) && clean !== 'no' && !LOOP_SECTION_NAMES.includes(clean)) {
+              loopColumnsMap[sectionName].add(clean);
+            }
+          });
+        }
+      });
+    };
+
+    const serializeLoopColumns = () => {
+      const out = {};
+      for (const [sec, colSet] of Object.entries(loopColumnsMap)) {
+        const cols = Array.from(colSet);
+        if (cols.length > 0) out[sec] = cols;
+      }
+      return out;
+    };
 
     const extractKeysFromString = (str) => {
       if (!str || typeof str !== 'string') return;
@@ -16801,7 +16634,7 @@ const methods = {
     };
 
     // 1. Jika template berjenis DOCX di Supabase Storage
-    if (tmpl.file_id && (tmpl.tipe === 'docx' || tmpl.file_id.endsWith('.docx'))) {
+    if (tmpl.file_id && isTemplateDocxStrict(tmpl)) {
       try {
         const PizZip = require('pizzip');
         const buffer = await downloadTemplateBuffer(tmpl.file_id);
@@ -16822,30 +16655,35 @@ const methods = {
             .replace(/&apos;/g, "'");
 
           const text = decodeXmlEntities(docXml.replace(/<[^>]+>/g, ''));
+          extractLoopColumnsFromText(text);
           const rawTags = text.match(/\{+[^{}]+\}+/g) || [];
 
           rawTags.forEach(raw => extractKeysFromString(raw));
         }
 
         if (keys.size > 0) {
-          return { success: true, placeholders: Array.from(keys) };
+          return { success: true, placeholders: Array.from(keys), loop_columns: serializeLoopColumns() };
         }
       } catch (err) {
         console.warn('[rpc getTemplatePlaceholders] Gagal scan template DOCX:', err.message);
       }
     }
 
-    // 2. Jika template berjenis GDOCS / GDrive — coba pindai export TXT langsung jika file_id publik/terbuka
-    if (tmpl.file_id && tmpl.tipe !== 'docx') {
+    // 2. Jika template berjenis GDOCS / GDrive — coba pindai export TXT langsung HANYA jika respons benar-benar text/plain (bukan halaman HTML Login Google)
+    if (tmpl.file_id && !isTemplateDocxStrict(tmpl)) {
       const cleanFileId = extractDriveFileId(tmpl.file_id) || tmpl.file_id;
       try {
-        const txtRes = await fetchWithTimeout(`https://docs.google.com/document/d/${cleanFileId}/export?format=txt`, {}, 20000);
-        if (txtRes.ok) {
+        const txtRes = await fetchWithTimeout(`https://docs.google.com/document/d/${cleanFileId}/export?format=txt`, {}, 15000);
+        const cType = String(txtRes.headers.get('content-type') || '').toLowerCase();
+        if (txtRes.ok && (cType.includes('text/plain') || (!cType.includes('text/html') && !cType.includes('application/xhtml')))) {
           const docText = await txtRes.text();
-          const rawTags = docText.match(/\{+[^{}]+\}+/g) || [];
-          rawTags.forEach(raw => extractKeysFromString(raw));
-          if (keys.size > 0) {
-            return { success: true, placeholders: Array.from(keys) };
+          if (!/^\s*(?:<!doctype\s+html|<html[\s>])/i.test(docText)) {
+            extractLoopColumnsFromText(docText);
+            const rawTags = docText.match(/\{+[^{}]+\}+/g) || [];
+            rawTags.forEach(raw => extractKeysFromString(raw));
+            if (keys.size > 0) {
+              return { success: true, placeholders: Array.from(keys), loop_columns: serializeLoopColumns() };
+            }
           }
         }
       } catch (errExport) {
@@ -16854,7 +16692,7 @@ const methods = {
     }
 
     // 3. Jika pemindaian publik belum menghasilkan tag, panggil GAS scanTemplateFormulas
-    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    const gasUrl = normalizeGasWebAppUrl(process.env.GOOGLE_SCRIPT_URL);
     if (gasUrl && tmpl.file_id) {
       try {
         const decoded = verifyToken(token);
@@ -16874,10 +16712,10 @@ const methods = {
             params: [shortId, { sourceType: 'gdrive', driveUrl: cleanFileId }],
             remoteSession
           })
-        }, 35000);
+        }, 28000);
 
-        const gasRes = await response.json();
-        if (gasRes) {
+        const gasRes = await parseGasResponse(response, 'getTemplatePlaceholders-GAS');
+        if (gasRes && gasRes.success !== false) {
           const rawList = [
             ...(gasRes.tagNilai || []),
             // ABAIKAN gasRes.tagSetVariable agar variabel "set" internal template tidak dirender sebagai input manual
@@ -16891,7 +16729,7 @@ const methods = {
           rawList.forEach(item => extractKeysFromString(item));
 
           if (keys.size > 0) {
-            return { success: true, placeholders: Array.from(keys) };
+            return { success: true, placeholders: Array.from(keys), loop_columns: serializeLoopColumns() };
           }
         }
       } catch (errGas) {
@@ -16899,7 +16737,7 @@ const methods = {
       }
     }
 
-    return { success: true, placeholders: defaultFields };
+    return { success: true, placeholders: defaultFields, loop_columns: serializeLoopColumns() };
   },
 
   async scanTemplateFormulas(args) {
@@ -16909,7 +16747,7 @@ const methods = {
     const sourceType = input.sourceType;
 
     if (sourceType === 'gdrive') {
-      const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+      const gasUrl = normalizeGasWebAppUrl(process.env.GOOGLE_SCRIPT_URL);
       if (!gasUrl) return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi.' };
 
       const decoded = verifyToken(token);
@@ -16926,16 +16764,25 @@ const methods = {
         }
       };
 
-      const response = await fetchWithTimeout(gasUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          method: 'scanTemplateFormulas',
-          params: [shortId, payload],
-          remoteSession
-        })
-      }, 35000);
-      return await response.json();
+      try {
+        const response = await fetchWithTimeout(gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            method: 'scanTemplateFormulas',
+            params: [shortId, payload],
+            remoteSession
+          })
+        }, 30000);
+        return await parseGasResponse(response, 'scanTemplateFormulas-GAS');
+      } catch (scanErr) {
+        return {
+          success: false,
+          message: scanErr.name === 'AbortError'
+            ? 'Pemindaian template Google Docs melebihi batas waktu (30s). Coba ulangi.'
+            : ('Gagal memindai template Google Docs: ' + scanErr.message)
+        };
+      }
     }
 
     if (sourceType === 'upload') {
@@ -19110,6 +18957,8 @@ const methods = {
     let hasGoogleOAuthCredentials = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
     const gdocsDiagnostics = [];
 
+    const gdocsBudgetStartMs = Date.now();
+    const GDOCS_TOTAL_BUDGET_MS = 48000;
     if (reqFormat === 'gdocs') {
       // Prioritas 1a: Google OAuth milik Admin/Super Admin yang sedang login (jas_google_tokens)
       try {
@@ -19164,15 +19013,17 @@ const methods = {
         }
       }
 
-      // Prioritas 2: Google Apps Script mergeEvaluasiKolektifGDocs
+      // Prioritas 2: Google Apps Script mergeEvaluasiKolektifGDocs (dengan anggaran waktu terpadu <=48s)
       const gasUrl = normalizeGasWebAppUrl(process.env.GOOGLE_SCRIPT_URL);
       if (!gdocsUrl) {
         if (gasUrl) {
           let timeoutId;
           try {
             const shortId = `bulk_eval_${targetTahun}_${Date.now().toString(36)}`;
+            const remainingMs = Math.max(12000, GDOCS_TOTAL_BUDGET_MS - (Date.now() - gdocsBudgetStartMs));
+            const gasBudgetMs = Math.min(42000, remainingMs);
             const ctrl = new AbortController();
-            timeoutId = setTimeout(() => ctrl.abort(), 42000);
+            timeoutId = setTimeout(() => ctrl.abort(), gasBudgetMs);
 
             const gasResp = await fetch(gasUrl, {
               method: 'POST',
@@ -19402,6 +19253,9 @@ const methods = {
       console.warn('[generateNotaDinasReviewKontrak] pre-render polished DOCX notice:', localPreErr.message);
     }
 
+    const notaDinasStartMs = Date.now();
+    const NOTA_DINAS_BUDGET_MS = 48000;
+    const getNotaDinasRemainingMs = () => Math.max(0, NOTA_DINAS_BUDGET_MS - (Date.now() - notaDinasStartMs));
     const diagnosticReasons = [];
     let hasGoogleOAuthCredentials = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
 
@@ -19497,11 +19351,12 @@ const methods = {
       };
 
       // Prioritas 2A: konversi langsung .DOCX yang sudah dipoles menjadi Google Docs asli (~1-2 detik, bebas timeout 206+ baris)
-      if (polishedDocxRes && polishedDocxRes._buffer) {
+      if (polishedDocxRes && polishedDocxRes._buffer && getNotaDinasRemainingMs() >= 8000) {
         let fastTimeoutId;
         try {
           const fastCtrl = new AbortController();
-          fastTimeoutId = setTimeout(() => fastCtrl.abort(), 24000);
+          const fastBudgetMs = Math.min(22000, Math.max(8000, getNotaDinasRemainingMs()));
+          fastTimeoutId = setTimeout(() => fastCtrl.abort(), fastBudgetMs);
           const fastResp = await fetch(gasUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -19549,11 +19404,12 @@ const methods = {
       }
 
       // Prioritas 2B: fallback ke generateDocument di GAS (templateFileId sudah diekstrak ke Drive ID murni + polishNotaDinas)
-      if (!skipGasFallbackGenerateDoc) {
+      if (!skipGasFallbackGenerateDoc && getNotaDinasRemainingMs() >= 8000) {
         let timeoutId;
         try {
           const ctrl = new AbortController();
-          timeoutId = setTimeout(() => ctrl.abort(), 32000);
+          const fbBudgetMs = Math.min(22000, Math.max(8000, getNotaDinasRemainingMs()));
+          timeoutId = setTimeout(() => ctrl.abort(), fbBudgetMs);
           const response = await fetch(gasUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -19638,15 +19494,16 @@ const methods = {
     const decoded = requireRole(token, ['admin', 'super_admin']);
     const items = payload?.items || [];
     const filterInfo = payload?.filterInfo || 'Semua Usulan';
-    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    const gasUrl = normalizeGasWebAppUrl(process.env.GOOGLE_SCRIPT_URL);
     let gdocsUrl = '';
     let downloadUrl = '';
+    let gasError = '';
 
     if (gasUrl) {
       try {
         const shortId = uuidv4();
         const ctrl = new AbortController();
-        const timeoutId = setTimeout(() => ctrl.abort(), 25000);
+        const timeoutId = setTimeout(() => ctrl.abort(), 30000);
         const gasResp = await fetch(gasUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -19660,11 +19517,16 @@ const methods = {
         clearTimeout(timeoutId);
         const gasJson = await parseGasResponse(gasResp, 'exportUsulanMasukToGoogleDocs_GAS');
         if (gasJson && gasJson.success) {
-          gdocsUrl = gasJson.url || gasJson.viewUrl || '';
+          gdocsUrl = normalizeNativeGoogleDocUrl(gasJson.url || gasJson.viewUrl || gasJson.gdocsUrl) || gasJson.url || gasJson.viewUrl || '';
+        } else if (gasJson && gasJson.message) {
+          gasError = gasJson.message;
         }
       } catch (err) {
+        gasError = err.name === 'AbortError' ? 'Waktu eksekusi Google Apps Script melebihi batas (30s).' : err.message;
         console.warn('[exportUsulanMasukToGoogleDocs] GAS notice:', err.message);
       }
+    } else {
+      gasError = 'GOOGLE_SCRIPT_URL belum dikonfigurasi di server.';
     }
 
     if (!gdocsUrl && payload?.fileBase64) {
@@ -19681,7 +19543,12 @@ const methods = {
     }
 
     if (!gdocsUrl) {
-      gdocsUrl = 'https://docs.google.com/document/create';
+      return {
+        success: false,
+        total: items.length,
+        filterInfo,
+        message: 'Gagal membuat Google Docs Daftar Usulan Masuk: ' + (gasError || 'Pastikan Apps Script (Usulankpservice) sudah diperbarui dan aktif.')
+      };
     }
 
     return {
@@ -19689,9 +19556,12 @@ const methods = {
       url: gdocsUrl,
       viewUrl: gdocsUrl,
       downloadUrl: downloadUrl || null,
+      fallback_docx: Boolean(downloadUrl && !gdocsUrl.includes('docs.google.com/document/d/')),
       total: items.length,
       filterInfo,
-      message: 'Tautan Google Docs berhasil disiapkan.'
+      message: downloadUrl && !gdocsUrl.includes('docs.google.com/document/d/')
+        ? 'Google Docs Viewer disiapkan (fallback DOCX karena layanan GAS sementara terkendala).'
+        : 'Dokumen Google Docs Daftar Usulan Masuk berhasil dibuat.'
     };
   },
 
@@ -20594,11 +20464,13 @@ const methods = {
       try {
         if (tmpl && tmpl.file_id) {
           // Jika template berupa Google Docs dan GAS aktif, buat salinan Google Docs
-          if (isGDocs && gasUrl) {
+          const cleanEvalTemplateId = extractDriveFileId(tmpl.file_id) || tmpl.file_id;
+          const normalizedGasUrlEval = normalizeGasWebAppUrl(gasUrl);
+          if (isGDocs && normalizedGasUrlEval) {
             try {
               const shortId = uuidv4();
               const ctrl = new AbortController();
-              const timeoutId = setTimeout(() => ctrl.abort(), 15000); // 15 detik timeout agar responsif
+              const timeoutId = setTimeout(() => ctrl.abort(), 28000); // 28 detik agar tahan cold-start GAS namun tetap di bawah batas 60s Vercel
 
               // Rampingkan form_data dan evaluasi_data agar transmisi jaringan ringan
               const cleanFormDataForGas = Object.assign({}, parseJsonObjectSafe(usulan.form_data));
@@ -20641,12 +20513,12 @@ const methods = {
               delete gasPayloadDataCtx.TTD_PENILAI;
               delete gasPayloadDataCtx.TTD;
 
-              const gasResp = await fetch(gasUrl, {
+              const gasResp = await fetch(normalizedGasUrlEval, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                   method: 'generateKontrakFromUsulan',
-                  params: [shortId, tmpl.file_id, gasPayloadDataCtx],
+                  params: [shortId, cleanEvalTemplateId, gasPayloadDataCtx],
                   remoteSession: { id: shortId, data: { nip: decoded.nip, nama: decoded.nama, role: 'admin' } }
                 }),
                 signal: ctrl.signal
@@ -20662,17 +20534,20 @@ const methods = {
             }
           }
 
-          const tmplBuf = await downloadTemplateBuffer(tmpl.file_id);
-          if (tmplBuf) {
-            renderedBuffer = docxRenderTemplate(tmplBuf, dataCtx);
-            usedCustomTemplate = true;
+          // Lewati unduhan & render DOCX mubazir bila Google Docs asli sudah sukses dibuat (hemat 3-10 detik & bebas timeout)
+          if (!(isGDocs && gdocsViewUrl)) {
+            const tmplBuf = await downloadTemplateBuffer(tmpl.file_id);
+            if (tmplBuf) {
+              renderedBuffer = docxRenderTemplate(tmplBuf, dataCtx);
+              usedCustomTemplate = true;
+            }
           }
         }
       } catch (tmplE) {
         console.warn('[simpanDanGenerateEvaluasiTkk] Custom template fetch warning:', tmplE.message);
       }
 
-      if (!renderedBuffer) {
+      if (!renderedBuffer && !(isGDocs && gdocsViewUrl)) {
         renderedBuffer = generateEvaluasiTkkDocxFallback(dataCtx);
       }
 
@@ -20925,12 +20800,13 @@ const methods = {
           delete gasPayloadDataCtx.TTD_PENILAI;
           delete gasPayloadDataCtx.TTD;
 
-          const gasResp = await fetch(gasUrl, {
+          const cleanEvalOnDemandId = extractDriveFileId(tmpl.file_id) || tmpl.file_id;
+          const gasResp = await fetch(normalizeGasWebAppUrl(gasUrl) || gasUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               method: 'generateKontrakFromUsulan',
-              params: [shortId, tmpl.file_id, gasPayloadDataCtx],
+              params: [shortId, cleanEvalOnDemandId, gasPayloadDataCtx],
               remoteSession: { id: shortId, data: { nip: decoded.nip, nama: decoded.nama, role: 'admin' } }
             }),
             signal: ctrl.signal
@@ -21483,13 +21359,13 @@ const methods = {
       // Aturan Kontrak: role normal/user → PDF via GAS converter
       const mustPdf = ['normal', 'user'].includes(role);
       if (mustPdf) {
-        const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+        const gasUrl = normalizeGasWebAppUrl(process.env.GOOGLE_SCRIPT_URL);
         if (gasUrl) {
           try {
             const shortId = uuidv4();
             const remoteSession = { id: shortId, data: { nip: decoded.nip, nama_lengkap: decoded.nama, nama: decoded.nama, role: 'admin' } };
             const ctrl = new AbortController();
-            const timeoutId = setTimeout(() => ctrl.abort(), 8000); // 8 detik maks agar tidak kena timeout Vercel Hobby
+            const timeoutId = setTimeout(() => ctrl.abort(), 18000); // 18 detik tahan cold-start GAS, masih aman di bawah 60s Vercel
 
             const response = await fetch(gasUrl, {
               method: 'POST',
@@ -21541,7 +21417,7 @@ const methods = {
     await resolvePimpinanForContext(db, dataCtx, { emp: empData, forceResolve: false });
     const cleanFormData = Object.assign({}, empData, usulan.form_data || {}, dataCtx);
 
-    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    const gasUrl = normalizeGasWebAppUrl(process.env.GOOGLE_SCRIPT_URL);
     if (!gasUrl) return { success: false, message: 'GOOGLE_SCRIPT_URL belum dikonfigurasi.' };
 
     const shortId = uuidv4();
@@ -21553,14 +21429,15 @@ const methods = {
     try {
       const namaPegawai = dataCtx.nama_lengkap || dataCtx.nama || usulan.nama || 'PEGAWAI';
       const ctrlGdocs = new AbortController();
-      const timeoutIdGdocs = setTimeout(() => ctrlGdocs.abort(), 35000);
+      const timeoutIdGdocs = setTimeout(() => ctrlGdocs.abort(), 38000);
+      const cleanKontrakTplId = extractDriveFileId(tmplRow?.file_id || templateRef) || tmplRow?.file_id || templateRef;
 
       const response = await fetch(gasUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           method: 'generateKontrakFromUsulan',
-          params: [shortId, tmplRow?.file_id || templateRef, Object.assign({}, dataCtx, {
+          params: [shortId, cleanKontrakTplId, Object.assign({}, dataCtx, {
             nip: usulan.nip,
             nama: namaPegawai,
             nama_lengkap: namaPegawai,
@@ -21976,8 +21853,9 @@ const methods = {
       };
     }
 
-    // JALUR GDOCS (Google Docs)
-    const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+    // JALUR GDOCS (Google Docs) — anggaran waktu terpadu <=48s agar tidak melebihi batas 60s Vercel jika perlu fallback
+    const gasUrl = normalizeGasWebAppUrl(process.env.GOOGLE_SCRIPT_URL);
+    const skpStartMs = Date.now();
     let gasSuccess = false;
     let gasResult = null;
     let resViewUrl = '';
@@ -21992,7 +21870,8 @@ const methods = {
       };
 
       const ctrl = new AbortController();
-      const timeoutId = setTimeout(() => ctrl.abort(), 45000); // 45 detik batas timeout GAS agar tuntas render GDocs
+      const timeoutId = setTimeout(() => ctrl.abort(), 30000); // 30 detik GAS, sisakan ~18 detik untuk fallback bila perlu
+      const cleanSkpTplId = extractDriveFileId(tmplRow.file_id) || tmplRow.file_id;
 
       // Rampingkan dataCtx dan bersihkan duplikasi signature agar transmisi jaringan tidak terkena limit 413
       const cleanFormDataForGas = Object.assign({}, formDataObj);
@@ -22041,7 +21920,7 @@ const methods = {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             method: 'generateKontrakFromUsulan',
-            params: [shortId, tmplRow.file_id, gasPayloadDataCtx],
+            params: [shortId, cleanSkpTplId, gasPayloadDataCtx],
             remoteSession
           }),
           signal: ctrl.signal
@@ -22125,7 +22004,10 @@ const methods = {
         const renderedBuffer = docxRenderTemplate(templateBuffer, dataCtx);
         const base64Out = renderedBuffer.toString('base64');
         const fileNameSafe = `SKP_${String(dataCtx.nama_lengkap || 'Tendik').replace(/[^a-zA-Z0-9_-]/g, '_')}_${thnPenilaian}.docx`;
-        let docUrl = await syncDocxBufferToGoogleDriveViaGas(renderedBuffer, fileNameSafe, decoded, 'kontrak');
+        const skpRemainingMs = 48000 - (Date.now() - skpStartMs);
+        let docUrl = skpRemainingMs >= 10000
+          ? await syncDocxBufferToGoogleDriveViaGas(renderedBuffer, fileNameSafe, decoded, 'kontrak')
+          : null;
         if (!docUrl) {
           try {
             const docDataUrl = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${base64Out}`;
@@ -22203,7 +22085,35 @@ const methods = {
         if (!entry.dataContext) {
           if (enrichedPayload.layanan === 'Kenaikan Pangkat') {
             const derived = rpcBuildDerivedFields(employee, entry.formData, enrichedPayload.subLayanan);
-            const alias = {};
+            const tglSekarangKp = formatTanggalIndonesia(new Date());
+            let rawNamaKp = String((entry.formData && (entry.formData.nama_lengkap || entry.formData.nama)) || (employee && (employee.nama_lengkap || employee.nama)) || '').trim();
+            const gDepanKp = String((entry.formData && (entry.formData.gelar_depan || entry.formData.glr_dpn)) || (employee && (employee.gelar_depan || employee.glr_dpn)) || '').trim();
+            const gBelakangKp = String((entry.formData && (entry.formData.gelar_belakang || entry.formData.glr_blk)) || (employee && (employee.gelar_belakang || employee.glr_blk)) || '').trim();
+            if (gDepanKp && gDepanKp !== '-' && rawNamaKp && !rawNamaKp.startsWith(gDepanKp)) rawNamaKp = `${gDepanKp} ${rawNamaKp}`;
+            if (gBelakangKp && gBelakangKp !== '-' && rawNamaKp && !rawNamaKp.includes(gBelakangKp)) rawNamaKp = `${rawNamaKp}, ${gBelakangKp}`;
+            const alias = {
+              layanan: enrichedPayload.layanan,
+              sub_layanan: enrichedPayload.subLayanan || '',
+              subLayanan: enrichedPayload.subLayanan || '',
+              today: tglSekarangKp,
+              TODAY: tglSekarangKp,
+              tgl_buat: tglSekarangKp,
+              TGL_BUAT: tglSekarangKp,
+              tanggal_buat: tglSekarangKp,
+              TANGGAL_BUAT: tglSekarangKp,
+              tgl_sk: tglSekarangKp,
+              TGL_SK: tglSekarangKp,
+              tanggal_sk: tglSekarangKp,
+              TANGGAL_SK: tglSekarangKp,
+              tanggal: tglSekarangKp,
+              TANGGAL: tglSekarangKp
+            };
+            if (rawNamaKp) {
+              alias.nama_lengkap = rawNamaKp;
+              alias.NAMA_LENGKAP = rawNamaKp;
+              alias.nama = rawNamaKp;
+              alias.NAMA = rawNamaKp;
+            }
             if (entry.formData && entry.formData.jumlah_angka_kredit_diperoleh !== undefined) {
               alias.jumlah_angka_kredit_yang_diperoleh_saat_integrasi = entry.formData.jumlah_angka_kredit_diperoleh;
             }
@@ -22292,7 +22202,7 @@ const methods = {
     };
 
     const gasCtrl = new AbortController();
-    const gasTimer = setTimeout(() => gasCtrl.abort(), 55000);
+    const gasTimer = setTimeout(() => gasCtrl.abort(), 48000);
     try {
       const response = await fetch(gasUrl, {
         method: 'POST',
@@ -22310,7 +22220,7 @@ const methods = {
     } catch (gasErr) {
       clearTimeout(gasTimer);
       if (gasErr.name === 'AbortError') {
-        return { success: false, message: 'Waktu preview di Google Apps Script melebihi batas (55s). Silakan gunakan template Word (.docx) untuk preview instan.' };
+        return { success: false, message: 'Waktu preview di Google Apps Script melebihi batas (48s). Silakan coba lagi atau gunakan template Word (.docx) untuk preview instan.' };
       }
       return { success: false, message: 'Gagal terhubung ke Google Apps Script: ' + gasErr.message };
     }
@@ -22362,7 +22272,35 @@ const methods = {
         if (!entry.dataContext) {
           if (enrichedPayload.layanan === 'Kenaikan Pangkat') {
             const derived = rpcBuildDerivedFields(employee, entry.formData, enrichedPayload.subLayanan);
-            const alias = {};
+            const tglSekarangKp = formatTanggalIndonesia(new Date());
+            let rawNamaKp = String((entry.formData && (entry.formData.nama_lengkap || entry.formData.nama)) || (employee && (employee.nama_lengkap || employee.nama)) || '').trim();
+            const gDepanKp = String((entry.formData && (entry.formData.gelar_depan || entry.formData.glr_dpn)) || (employee && (employee.gelar_depan || employee.glr_dpn)) || '').trim();
+            const gBelakangKp = String((entry.formData && (entry.formData.gelar_belakang || entry.formData.glr_blk)) || (employee && (employee.gelar_belakang || employee.glr_blk)) || '').trim();
+            if (gDepanKp && gDepanKp !== '-' && rawNamaKp && !rawNamaKp.startsWith(gDepanKp)) rawNamaKp = `${gDepanKp} ${rawNamaKp}`;
+            if (gBelakangKp && gBelakangKp !== '-' && rawNamaKp && !rawNamaKp.includes(gBelakangKp)) rawNamaKp = `${rawNamaKp}, ${gBelakangKp}`;
+            const alias = {
+              layanan: enrichedPayload.layanan,
+              sub_layanan: enrichedPayload.subLayanan || '',
+              subLayanan: enrichedPayload.subLayanan || '',
+              today: tglSekarangKp,
+              TODAY: tglSekarangKp,
+              tgl_buat: tglSekarangKp,
+              TGL_BUAT: tglSekarangKp,
+              tanggal_buat: tglSekarangKp,
+              TANGGAL_BUAT: tglSekarangKp,
+              tgl_sk: tglSekarangKp,
+              TGL_SK: tglSekarangKp,
+              tanggal_sk: tglSekarangKp,
+              TANGGAL_SK: tglSekarangKp,
+              tanggal: tglSekarangKp,
+              TANGGAL: tglSekarangKp
+            };
+            if (rawNamaKp) {
+              alias.nama_lengkap = rawNamaKp;
+              alias.NAMA_LENGKAP = rawNamaKp;
+              alias.nama = rawNamaKp;
+              alias.NAMA = rawNamaKp;
+            }
             if (entry.formData && entry.formData.jumlah_angka_kredit_diperoleh !== undefined) {
               alias.jumlah_angka_kredit_yang_diperoleh_saat_integrasi = entry.formData.jumlah_angka_kredit_diperoleh;
             }
@@ -22451,7 +22389,7 @@ const methods = {
     };
 
     const gasCtrl = new AbortController();
-    const gasTimer = setTimeout(() => gasCtrl.abort(), 55000);
+    const gasTimer = setTimeout(() => gasCtrl.abort(), 48000);
     try {
       const response = await fetch(gasUrl, {
         method: 'POST',
@@ -22465,18 +22403,32 @@ const methods = {
       });
       clearTimeout(gasTimer);
       const gasResult = await parseGasResponse(response, 'generateDocument-GAS');
-      if (gasResult && gasResult.success && enrichedPayload.layanan === 'Kenaikan Pangkat' && enrichedPayload.entries) {
-        await Promise.all(enrichedPayload.entries.map(entry =>
-          methods.tandaiOpsiKpSelesai([token, entry.targetNip, enrichedPayload.subLayanan]).catch(dbErr => {
-            console.error('[generateDocument post-process] Gagal tandai opsi KP:', dbErr.message);
-          })
-        ));
+      if (gasResult && gasResult.success && enrichedPayload.entries) {
+        if (enrichedPayload.layanan === 'Kenaikan Pangkat') {
+          await Promise.all(enrichedPayload.entries.map(entry =>
+            methods.tandaiOpsiKpSelesai([token, entry.targetNip, enrichedPayload.subLayanan]).catch(dbErr => {
+              console.error('[generateDocument post-process] Gagal tandai opsi KP:', dbErr.message);
+            })
+          ));
+        } else if (enrichedPayload.layanan === 'Pensiun') {
+          const subLower = String(enrichedPayload.subLayanan || '').toLowerCase();
+          const pensiunDocKind = subLower.includes('dpcp') ? 'dpcp' : (subLower.includes('super') ? 'super' : '');
+          if (pensiunDocKind) {
+            await Promise.all(enrichedPayload.entries.map(entry => {
+              const targetNip = entry.targetNip || (entry.formData && entry.formData.nip);
+              if (!targetNip) return Promise.resolve();
+              return methods.tandaiDokumenPensiunSelesai([token, targetNip, pensiunDocKind]).catch(dbErr => {
+                console.warn('[generateDocument post-process] Gagal tandai dokumen pensiun:', dbErr.message);
+              });
+            }));
+          }
+        }
       }
       return gasResult;
     } catch (gasErr) {
       clearTimeout(gasTimer);
       if (gasErr.name === 'AbortError') {
-        return { success: false, message: 'Waktu proses di Google Apps Script melebihi batas (55s). Silakan gunakan template Word (.docx) untuk generate instan.' };
+        return { success: false, message: 'Waktu proses di Google Apps Script melebihi batas (48s). Silakan coba lagi atau gunakan template Word (.docx) untuk generate instan.' };
       }
       return { success: false, message: 'Gagal terhubung ke Google Apps Script: ' + gasErr.message };
     }
@@ -23158,13 +23110,13 @@ const methods = {
       const docxFileName = `Kontrak_${targetSubMenu || 'Dokumen'}_${dataCtx.nama_lengkap || namaLengkap || 'Pegawai'}.docx`;
 
       if (['normal', 'user'].includes(role)) {
-        const gasUrl = process.env.GOOGLE_SCRIPT_URL;
+        const gasUrl = normalizeGasWebAppUrl(process.env.GOOGLE_SCRIPT_URL);
         if (gasUrl) {
           try {
             const shortId = uuidv4();
             const remoteSession = { id: shortId, data: { nip: decoded.nip || '', nama_lengkap: decoded.nama || '', nama: decoded.nama || '', role: 'admin' } };
             const ctrl = new AbortController();
-            const timeoutId = setTimeout(() => ctrl.abort(), 8000);
+            const timeoutId = setTimeout(() => ctrl.abort(), 18000);
             const response = await fetch(gasUrl, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -24600,7 +24552,7 @@ const DOCGEN_PANGKAT_TUJUAN = {
   'IV/c': 'PEMBINA UTAMA MADYA / IV/D', 'IV/d': 'PEMBINA UTAMA / IV/E', 'IV/e': '',
   'Set. III/a': 'SETARA PENATA MUDA TK. I / III/B', 'Set. III/b': 'SETARA PENATA / III/C',
   'Set. III/c': 'SETARA PENATA TK. I / III/D', 'Set. III/d': 'SETARA PEMBINA / IV/A',
-  'Set. IV/a': 'SETARA PEMBINA TK. I / IV/B', 'Set. IV/b': 'SETARA PENATA UTAMA MUDA / IV/C',
+  'Set. IV/a': 'SETARA PEMBINA TK. I / IV/B', 'Set. IV/b': 'SETARA PEMBINA UTAMA MUDA / IV/C',
   'Set. IV/c': 'SETARA PEMBINA UTAMA MADYA / IV/D', 'Set. IV/d': 'SETARA PEMBINA UTAMA / IV/E',
   'Set. IV/e': ''
 };

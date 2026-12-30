@@ -2987,9 +2987,19 @@ function toggleSidebarMenu(forceState) {
 }
 window.toggleSidebarMenu = toggleSidebarMenu;
 
-// Tutup drawer sidebar saat menekan tombol Escape
+// Tutup drawer sidebar & modal preview/Nota Dinas saat menekan tombol Escape (WCAG 2.1.2 / 2.2 AA)
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    const notaModal = document.getElementById('modalNotaDinasKontrak');
+    if (notaModal && notaModal.style.display && notaModal.style.display !== 'none') {
+      if (typeof tutupModalNotaDinas === 'function') tutupModalNotaDinas();
+      return;
+    }
+    const overlay = document.getElementById('modalOverlay');
+    if (overlay && overlay.style.display && overlay.style.display !== 'none') {
+      if (typeof closeModal === 'function') closeModal();
+      return;
+    }
     toggleSidebarMenu(false);
   }
 });
@@ -3364,46 +3374,56 @@ function bacaRumusTemplate() {
 
 function renderHasilScanTemplate(hasil) {
   const box = document.getElementById('hasilScanTemplate');
+  if (!box) return;
+  if (!hasil || hasil.success === false) {
+    box.innerHTML = `<div class="glossary-card accent-warning"><div class="card-label">Gagal Memindai Template</div><p class="helper-text" style="margin:6px 0 0;">${escapeHtml((hasil && hasil.message) || 'Tidak dapat membaca rumus dari template Google Docs. Pastikan link dapat diakses oleh Apps Script.')}</p></div>`;
+    return;
+  }
+  const tagNilai = Array.isArray(hasil.tagNilai) ? hasil.tagNilai : [];
+  const tagSetVariable = Array.isArray(hasil.tagSetVariable) ? hasil.tagSetVariable : [];
+  const tagLoopBenar = Array.isArray(hasil.tagLoopBenar) ? hasil.tagLoopBenar : [];
+  const tagLoopBermasalah = Array.isArray(hasil.tagLoopBermasalah) ? hasil.tagLoopBermasalah : [];
+  const issues = Array.isArray(hasil.issues) ? hasil.issues : [];
   const chip = (tag, variant) => `<span class="tag-chip ${variant || ''}"><code>${escapeHtml(tag)}</code></span>`;
 
   let html = `
     <div class="glossary-card">
-      <div class="card-label">Tag Nilai / Formula Ditemukan (${hasil.tagNilai.length})</div>
+      <div class="card-label">Tag Nilai / Formula Ditemukan (${tagNilai.length})</div>
       <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;">
-        ${hasil.tagNilai.map(t => chip('{{' + t + '}}')).join('') || '<span class="helper-text">Tidak ada</span>'}
+        ${tagNilai.map(t => chip('{{' + t + '}}')).join('') || '<span class="helper-text">Tidak ada</span>'}
       </div>
     </div>`;
 
-  if (hasil.tagSetVariable.length) {
+  if (tagSetVariable.length) {
     html += `
       <div class="glossary-card accent-3" style="margin-top:12px;">
-        <div class="card-label">Variabel Turunan / "set" (${hasil.tagSetVariable.length})</div>
+        <div class="card-label">Variabel Turunan / "set" (${tagSetVariable.length})</div>
         <p class="helper-text" style="margin:4px 0 8px;">
           Dihitung di dalam template sendiri, bukan diisi dari data context — pastikan mesin mendukung sintaks <code>set nama = ekspresi</code>.
         </p>
         <div style="display:flex; flex-wrap:wrap; gap:8px;">
-          ${hasil.tagSetVariable.map(t => chip(t, 'accent-3')).join('')}
+          ${tagSetVariable.map(t => chip(t, 'accent-3')).join('')}
         </div>
       </div>`;
   }
 
   html += `
     <div class="glossary-card" style="margin-top:12px;">
-      <div class="card-label">Tag Loop Valid (${hasil.tagLoopBenar.length})</div>
+      <div class="card-label">Tag Loop Valid (${tagLoopBenar.length})</div>
       <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;">
-        ${hasil.tagLoopBenar.map(t => chip(t, 'accent-1')).join('') || '<span class="helper-text">Tidak ada</span>'}
+        ${tagLoopBenar.map(t => chip(t, 'accent-1')).join('') || '<span class="helper-text">Tidak ada</span>'}
       </div>
     </div>`;
 
-  if (hasil.tagLoopBermasalah.length || hasil.issues.length) {
+  if (tagLoopBermasalah.length || issues.length) {
     html += `
       <div class="glossary-card accent-warning" style="margin-top:12px;">
-        <div class="card-label">⚠ Masalah Ditemukan (${hasil.issues.length})</div>
+        <div class="card-label">⚠ Masalah Ditemukan (${issues.length})</div>
         <div style="display:flex; flex-wrap:wrap; gap:8px; margin:8px 0;">
-          ${hasil.tagLoopBermasalah.map(t => chip(t, 'accent-warning')).join('')}
+          ${tagLoopBermasalah.map(t => chip(t, 'accent-warning')).join('')}
         </div>
         <ul style="margin:0; padding-left:18px;">
-          ${hasil.issues.map(i => `<li class="helper-text">${escapeHtml(i.detail)}</li>`).join('')}
+          ${issues.map(i => `<li class="helper-text">${escapeHtml(i.detail)}</li>`).join('')}
         </ul>
       </div>`;
   }
@@ -5063,7 +5083,7 @@ function openDownloadModal(res) {
       <div style="font-size:40px; margin-bottom:12px;">🎉</div>
       <p style="margin-bottom:18px; font-size:14.5px;">${msg}</p>
       <div style="display:flex; justify-content:center; gap:10px;">
-        <a class="btn btn-primary" style="text-decoration:none; padding:10px 20px; font-size:14px; font-weight:600;" href="${viewUrl}" target="_blank" rel="noopener">${btnLabel}</a>
+        <a class="btn btn-primary" style="text-decoration:none; padding:10px 20px; font-size:14px; font-weight:600;" href="${viewUrl}" target="_blank" rel="noopener noreferrer">${btnLabel}</a>
       </div>
     </div>`;
   document.getElementById('modalOverlay').style.display = 'flex';
@@ -5072,8 +5092,13 @@ function openModal() {
   document.getElementById('modalOverlay').style.display = 'flex';
 }
 function closeModal() {
-  document.getElementById('modalOverlay').style.display = 'none';
-  document.getElementById('modalBody').innerHTML = '';
+  const overlay = document.getElementById('modalOverlay');
+  if (overlay) {
+    overlay.style.display = 'none';
+    overlay.style.zIndex = '';
+  }
+  const body = document.getElementById('modalBody');
+  if (body) body.innerHTML = '';
   const box = document.querySelector('#modalOverlay .modal-box');
   if (box) box.style.maxWidth = '';
 }
@@ -5636,22 +5661,24 @@ async function previewDocxTemplate(id, btnEl) {
       if (res.tipe === 'gdocs') {
         const embedUrl = res.previewUrl || `https://docs.google.com/document/d/${res.fileId}/preview`;
         const editUrl = res.viewUrl || `https://docs.google.com/document/d/${res.fileId}/edit`;
+        const safeTitle = escapeHtml('Preview Template Google Docs: ' + (res.judul || 'Dokumen'));
         document.getElementById('modalBody').innerHTML =
-          '<div style="width:100%;height:600px;overflow:hidden;border-radius:8px;background:#f8fafc;">' +
-            '<iframe src="' + embedUrl + '" width="100%" height="100%" frameborder="0" style="border:none;" allow="fullscreen"></iframe>' +
+          '<div style="width:100%;height:min(68vh, 600px);overflow:hidden;border-radius:8px;background:#f8fafc;">' +
+            '<iframe src="' + escapeHtml(embedUrl) + '" title="' + safeTitle + '" width="100%" height="100%" style="border:none;" allow="fullscreen"></iframe>' +
           '</div>' +
           '<div style="text-align:center;margin-top:12px;display:flex;justify-content:center;gap:10px;">' +
-            '<a href="' + escapeHtml(editUrl) + '" target="_blank" rel="noopener" class="btn btn-primary" style="font-size:13px;">Buka & Edit di Google Docs ↗</a>' +
+            '<a href="' + escapeHtml(editUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="font-size:13px;">Buka &amp; Edit di Google Docs ↗</a>' +
           '</div>';
       } else {
         const docUrl = res.signedUrl || res.publicUrl || res.docUrl;
         const viewerUrl = 'https://view.officeapps.live.com/op/embed.aspx?src=' + encodeURIComponent(docUrl);
+        const safeTitleDocx = escapeHtml('Preview Template Word: ' + (res.judul || 'Dokumen'));
         document.getElementById('modalBody').innerHTML =
-          '<div style="width:100%;height:600px;overflow:hidden;border-radius:8px;">' +
-            '<iframe src="' + viewerUrl + '" width="100%" height="100%" frameborder="0" style="border:none;" allow="fullscreen"></iframe>' +
+          '<div style="width:100%;height:min(68vh, 600px);overflow:hidden;border-radius:8px;">' +
+            '<iframe src="' + escapeHtml(viewerUrl) + '" title="' + safeTitleDocx + '" width="100%" height="100%" style="border:none;" allow="fullscreen"></iframe>' +
           '</div>' +
           '<div style="text-align:center;margin-top:12px;">' +
-            '<a href="' + escapeHtml(docUrl) + '" target="_blank" rel="noopener" class="btn btn-outline" style="font-size:13px;">Download File Asli (.docx)</a>' +
+            '<a href="' + escapeHtml(docUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-outline" style="font-size:13px;">Download File Asli (.docx)</a>' +
           '</div>';
       }
       document.getElementById('modalOverlay').style.display = 'flex';
@@ -26852,16 +26879,24 @@ async function cptuExecuteBatchGenerate() {
       const zipFileName = `Batch_${prefix}_${dateStr}.zip`;
 
       const isGdocs = (tipeTemplate === 'gdocs' || BUAT_SK.tipeTemplate === 'gdocs' || batchResults.some(b => b.viewUrl && b.viewUrl.includes('docs.google.com')));
+      const zipFileCount = Object.keys(zip.files || {}).length;
 
       if (isGdocs) {
         cptuShowBatchGDocsResultModal({
           jenisSk: jenisSk,
           prefix: prefix,
           items: batchResults,
-          zipBlob: zipBlob,
+          failCount: failCount,
+          hasZipFiles: zipFileCount > 0,
+          zipBlob: zipFileCount > 0 ? zipBlob : null,
           zipFileName: zipFileName
         });
-        showToast('success', `🎉 Berhasil membuat ${successCount} dokumen Google Docs ${jenisSk}!`);
+        showToast(
+          failCount > 0 ? 'warning' : 'success',
+          failCount > 0
+            ? `Berhasil membuat ${successCount} dokumen Google Docs ${jenisSk} (${failCount} baris gagal).`
+            : `🎉 Berhasil membuat ${successCount} dokumen Google Docs ${jenisSk}!`
+        );
       } else {
         const url = URL.createObjectURL(zipBlob);
         const a = document.createElement('a');
@@ -26872,7 +26907,12 @@ async function cptuExecuteBatchGenerate() {
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
 
-        showToast('success', `🎉 Berhasil membuat ${successCount} dokumen ${jenisSk}! Berkas ZIP sedang diunduh.`);
+        showToast(
+          failCount > 0 ? 'warning' : 'success',
+          failCount > 0
+            ? `Berhasil membuat ${successCount} dokumen ${jenisSk} (${failCount} baris gagal). Berkas ZIP sedang diunduh.`
+            : `🎉 Berhasil membuat ${successCount} dokumen ${jenisSk}! Berkas ZIP sedang diunduh.`
+        );
       }
     } catch(zipErr) {
       showToast('error', 'Gagal memaketkan ZIP: ' + zipErr.message);
@@ -26889,7 +26929,7 @@ async function cptuExecuteBatchGenerate() {
  * Menampilkan daftar tautan Google Docs tiap pegawai dan tombol unduh ZIP paling terakhir.
  */
 function cptuShowBatchGDocsResultModal(opt) {
-  const { jenisSk, items, zipBlob, zipFileName } = opt;
+  const { jenisSk, items, zipBlob, zipFileName, failCount = 0, hasZipFiles = false } = opt;
   const modalOverlay = document.getElementById('modalOverlay');
   const modalTitle = document.getElementById('modalTitle');
   const modalBody = document.getElementById('modalBody');
@@ -26902,7 +26942,8 @@ function cptuShowBatchGDocsResultModal(opt) {
     modalTitle.innerHTML = `🎉 Hasil Dokumen Kolektif (${items.length} Data) — ${escHtml(jenisSk)}`;
   }
 
-  const zipUrl = URL.createObjectURL(zipBlob);
+  const canDownloadZip = Boolean(hasZipFiles && zipBlob);
+  const zipUrl = canDownloadZip ? URL.createObjectURL(zipBlob) : '';
 
   const rowsHtml = items.map(item => `
     <tr style="border-bottom: 1px solid var(--border);">
@@ -26931,6 +26972,10 @@ function cptuShowBatchGDocsResultModal(opt) {
     </tr>
   `).join('');
 
+  const failNoticeHtml = failCount > 0
+    ? `<div style="margin-bottom:14px;padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:12.5px;"><strong>Perhatian:</strong> ${failCount} baris gagal diproses saat batch generate. Periksa data pegawai/koneksi GAS lalu ulangi baris yang belum masuk daftar di bawah.</div>`
+    : '';
+
   modalBody.innerHTML = `
     <div style="padding: 20px 24px;">
       <div style="display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 18px; background:linear-gradient(135deg, rgba(99,102,241,0.1), rgba(168,85,247,0.08)); border:1px solid rgba(99,102,241,0.25); border-radius:10px; margin-bottom:18px;">
@@ -26939,13 +26984,14 @@ function cptuShowBatchGDocsResultModal(opt) {
             📄 Dokumen Google Docs Siap Diakses
           </div>
           <div style="font-size:12.5px; color:var(--text-muted);">
-            Tautan dokumen Google Docs masing-masing pegawai telah selesai dibuat. Klik tombol <strong>Buka GDocs</strong> untuk membuka dokumen per orang, atau gunakan tombol di bawah untuk mengunduh seluruh dokumen sekaligus berupa berkas <strong>.ZIP</strong>.
+            Tautan dokumen Google Docs masing-masing pegawai telah selesai dibuat. Klik tombol <strong>Buka GDocs</strong> untuk membuka dokumen per orang${canDownloadZip ? ', atau unduh salinan arsip .ZIP di bawah' : ''}.
           </div>
         </div>
         <span class="badge" style="background:var(--success); color:#fff; font-weight:700; font-size:12px; padding:6px 14px; border-radius:20px; white-space:nowrap; flex-shrink:0;">
           ✅ ${items.length} Dokumen
         </span>
       </div>
+      ${failNoticeHtml}
 
       <div style="max-height: 48vh; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; margin-bottom: 20px; background: var(--surface);">
         <table class="table-list" style="margin: 0; width: 100%; border-collapse: collapse;">
@@ -26966,16 +27012,18 @@ function cptuShowBatchGDocsResultModal(opt) {
 
       <div style="display:flex; justify-content:space-between; align-items:center; padding-top:16px; border-top:1px solid var(--border); gap:12px; flex-wrap:wrap;">
         <div style="font-size:12.5px; color:var(--text-muted);">
-          📦 Seluruh berkas (${items.length} dokumen Word .docx) telah dipaketkan ke dalam ZIP.
+          ${canDownloadZip
+            ? `📦 Seluruh berkas (${items.length} dokumen Word .docx) telah dipaketkan ke dalam ZIP.`
+            : `🌐 Seluruh ${items.length} dokumen tersimpan sebagai Google Docs asli di Google Drive (buka masing-masing melalui tautan di atas).`}
         </div>
         <div style="display:flex; gap:10px; align-items:center;">
           <button type="button" class="btn btn-secondary" onclick="closeModal()" style="padding:9px 18px; font-size:13px; font-weight:500;">
             Tutup
           </button>
-          <button type="button" id="cptu_btnDownloadZipFromModal" class="btn btn-primary" style="padding:9px 22px; font-size:13.5px; font-weight:700; display:inline-flex; align-items:center; gap:8px; box-shadow:0 2px 8px rgba(99,102,241,0.35);">
+          ${canDownloadZip ? `<button type="button" id="cptu_btnDownloadZipFromModal" class="btn btn-primary" style="padding:9px 22px; font-size:13.5px; font-weight:700; display:inline-flex; align-items:center; gap:8px; box-shadow:0 2px 8px rgba(99,102,241,0.35);">
             <span>📥</span>
             <span>Download Semua Berupa ZIP</span>
-          </button>
+          </button>` : ''}
         </div>
       </div>
     </div>
@@ -26984,7 +27032,7 @@ function cptuShowBatchGDocsResultModal(opt) {
   modalOverlay.style.display = 'flex';
 
   const btnZip = document.getElementById('cptu_btnDownloadZipFromModal');
-  if (btnZip) {
+  if (btnZip && canDownloadZip) {
     btnZip.onclick = () => {
       const a = document.createElement('a');
       a.href = zipUrl;

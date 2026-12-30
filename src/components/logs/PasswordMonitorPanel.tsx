@@ -100,6 +100,17 @@ export function PasswordMonitorPanel({ isActive }: { isActive: boolean }) {
     setPage(1);
   };
 
+  useEffect(() => {
+    if (!resetTarget) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !resetting) {
+        setResetTarget(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [resetTarget, resetting]);
+
   const handleConfirmResetPassword = async () => {
     if (!resetTarget || resetting) return;
     setResetting(true);
