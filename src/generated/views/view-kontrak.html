@@ -492,6 +492,28 @@
                      <p class="kontrak-bulk-note" id="kontrakBulkStage4Note">Aktif setelah seluruh pengusul lolos validasi mengisi berkas lanjutan.</p>
                    </article>
                  </div>
+
+                 <!-- AKSI MANDIRI: SIMPAN PERIODE KONTRAK MASSAL (TERPISAH DARI TAHAP 3) -->
+                 <article class="kontrak-bulk-periode-card" id="kontrakBulkCardPeriode" data-state="locked">
+                   <div class="kontrak-bulk-periode-card-info">
+                     <div class="kontrak-bulk-card-top">
+                       <span class="kontrak-bulk-step-tag kontrak-bulk-step-tag--periode">Periode Kontrak Massal</span>
+                       <span class="kontrak-bulk-state-pill" id="kontrakBulkPeriodeBadge">Memuat...</span>
+                     </div>
+                     <h5 class="kontrak-bulk-card-title">Simpan Periode Kontrak (TMT Mulai &amp; TST Selesai)</h5>
+                     <div class="kontrak-bulk-periode-metrics" id="kontrakBulkPeriodeMetrics">
+                       <div class="kontrak-bulk-metric-row"><span>Sudah terisi periode</span><strong>-</strong></div>
+                       <div class="kontrak-bulk-metric-row"><span>Belum terisi periode</span><strong>-</strong></div>
+                     </div>
+                     <p class="kontrak-bulk-note" id="kontrakBulkPeriodeNote">Berdiri sendiri dari Tahap 3. Dapat dijalankan kapan saja secara bertahap (batch optimal) untuk melengkapi atau menyeragamkan periode kontrak.</p>
+                   </div>
+                   <div class="kontrak-bulk-periode-card-cta">
+                     <button type="button" id="btnBulkSetPeriodeKontrak" class="btn kontrak-bulk-action-btn kontrak-bulk-btn-periode" onclick="openKontrakReviewBulkModal('periode')" disabled>
+                       Atur &amp; Simpan Periode Kontrak
+                     </button>
+                   </div>
+                 </article>
+
                  <div class="kontrak-bulk-footnote">
                    Tahap 2 (Penilaian Evaluasi Kinerja &amp; SKP oleh Atasan Langsung) berjalan otomatis seperti biasa. Usulan berstatus <strong>Tidak Direkomendasikan</strong> dikecualikan dari Validasi Admin dan Lampiran Lanjutan.
                  </div>

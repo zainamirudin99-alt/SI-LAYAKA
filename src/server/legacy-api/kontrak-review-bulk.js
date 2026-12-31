@@ -357,6 +357,77 @@ function validatePeriodeKontrakRangeInput(periodeInput, helpers) {
   };
 }
 
+function classifyPeriodeKontrakRow(row, helpers) {
+  if (!row || typeof row !== "object") return "excluded";
+  const st = String(row.status || "").trim();
+  if (st === "Ditolak" || isNotRenewedRow(row)) return "excluded";
+  return hasManualPeriodeKontrak(row, helpers) ? "has_periode" : "empty_periode";
+}
+
+function buildBulkPeriodeRowPatch(row, periodeSpec, opts = {}, helpers) {
+  const cls = classifyPeriodeKontrakRow(row, helpers);
+  if (cls === "excluded") return null;
+
+  const overwriteExisting = Boolean(opts && opts.overwriteExisting);
+  if (cls === "has_periode" && !overwriteExisting) return null;
+
+  const spec = periodeSpec && typeof periodeSpec === "object" ? periodeSpec : {};
+  const tmtBulan = String(spec.tmt_bulan || spec.tmtBulan || "").trim();
+  const tmtTahun = String(spec.tmt_tahun || spec.tmtTahun || "").trim();
+  const tstBulan = String(spec.tst_bulan || spec.tstBulan || "").trim();
+  const tstTahun = String(spec.tst_tahun || spec.tstTahun || "").trim();
+  const formatter =
+    helpers && typeof helpers.formatPeriodeKontrakRange === "function"
+      ? helpers.formatPeriodeKontrakRange
+      : () => "";
+  const formattedPeriode =
+    tmtBulan && tmtTahun && tstBulan && tstTahun
+      ? String(formatter(tmtBulan, tmtTahun, tstBulan, tstTahun) || "").trim()
+      : String(spec.periode_kontrak || "").trim();
+  if (!formattedPeriode) return null;
+
+  const parseObj = getParser(helpers);
+  const currentFd = parseObj(row.form_data);
+  const updateFields = {
+    periode_kontrak: formattedPeriode,
+    form_data: Object.assign({}, currentFd, {
+      periode_kontrak: formattedPeriode,
+      tmt_bulan: tmtBulan,
+      tmt_tahun: tmtTahun,
+      tst_bulan: tstBulan,
+      tst_tahun: tstTahun
+    })
+  };
+
+  return {
+    updateFields,
+    overwroteExisting: cls === "has_periode",
+    appliedPeriode: formattedPeriode
+  };
+}
+
+function selectPeriodeBatchSlice(plannedItems, opts = {}) {
+  const list = Array.isArray(plannedItems) ? plannedItems : [];
+  const batchSize = Math.max(1, Math.min(100, Number(opts.batchSize) || 40));
+  const rawTargetIds = Array.isArray(opts.targetIds)
+    ? opts.targetIds.map((id) => String(id || "").trim()).filter(Boolean)
+    : [];
+
+  if (rawTargetIds.length > 0) {
+    const idSet = new Set(rawTargetIds);
+    const matched = list.filter((entry) => entry && entry.row && idSet.has(String(entry.row.id)));
+    return {
+      batch: matched.slice(0, batchSize),
+      remainingIds: matched.slice(batchSize).map((entry) => String(entry.row.id))
+    };
+  }
+
+  return {
+    batch: list.slice(0, batchSize),
+    remainingIds: list.slice(batchSize).map((entry) => String(entry.row.id))
+  };
+}
+
 function classifyStage3Row(row, alurDosenAktif, helpers) {
   const isStaged =
     helpers && typeof helpers.isUsulanKontrakAlurBertahap === "function"
@@ -515,7 +586,26 @@ function computeBulkStageStatus(scopedRows, rawFilters, alurDosenAktif, helpers)
   let s4RejectedUsulan = 0;
   let s4RejectedFiles = 0;
 
+  // Periode Kontrak Massal (terpisah dari Tahap 3)
+  let pTotalEligible = 0;
+  let pEmptyCount = 0;
+  let pExistingCount = 0;
+  let pExcludedCount = 0;
+
   for (const row of rows) {
+    // Periode Kontrak inspection
+    const clsP = classifyPeriodeKontrakRow(row, helpers);
+    if (clsP === "excluded") {
+      pExcludedCount++;
+    } else {
+      pTotalEligible++;
+      if (clsP === "has_periode") {
+        pExistingCount++;
+      } else {
+        pEmptyCount++;
+      }
+    }
+
     // Stage 1 inspection
     const i1 = inspectStage1Row(row, alurDosenAktif, helpers);
     if (i1.uploadedKeys.length === 0) {
@@ -632,9 +722,27 @@ function computeBulkStageStatus(scopedRows, rawFilters, alurDosenAktif, helpers)
         : "Seluruh berkas lanjutan pada cakupan ini sudah disetujui.";
   }
 
+  // Periode Kontrak Massal gate (independen, aktif selama ada usulan aktif non-Ditolak/non-Tidak Direkomendasikan)
+  const pCanExecute = totalUsulan > 0 && pTotalEligible > 0;
+  let pLockReason = "";
+  if (totalUsulan === 0) {
+    pLockReason = "Belum ada usulan pada cakupan filter ini.";
+  } else if (pTotalEligible === 0) {
+    pLockReason = "Tidak ada usulan aktif (non-Ditolak / non-Tidak Direkomendasikan) untuk diatur periodenya.";
+  }
+
   return {
     scope,
     totalUsulan,
+    periode: {
+      canExecute: pCanExecute,
+      canExecuteEmptyOnly: pEmptyCount > 0,
+      lockReason: pLockReason,
+      totalEligibleCount: pTotalEligible,
+      emptyPeriodeCount: pEmptyCount,
+      existingPeriodeCount: pExistingCount,
+      excludedNotRenewedCount: pExcludedCount
+    },
     stage1: {
       canExecute: s1CanExecute,
       lockReason: s1LockReason,
@@ -923,6 +1031,9 @@ module.exports = {
   isValidatedOrFinalRow,
   hasManualPeriodeKontrak,
   validatePeriodeKontrakRangeInput,
+  classifyPeriodeKontrakRow,
+  buildBulkPeriodeRowPatch,
+  selectPeriodeBatchSlice,
   classifyStage3Row,
   inspectStage1Row,
   inspectStage4Row,

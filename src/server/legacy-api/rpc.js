@@ -975,6 +975,69 @@ const KONTRAK_JENIS_USULAN_SETTING_KEYS = {
 };
 
 const LOGIN_REGISTER_SETTING_KEY = 'LOGIN_REGISTER_ENABLED';
+const PMK_MENU_VISIBLE_USER_KEY = 'PMK_MENU_VISIBLE_USER';
+const PMK_MENU_VISIBLE_NORMAL_KEY = 'PMK_MENU_VISIBLE_NORMAL';
+let _pmkVisibilityCache = { data: null, fetchedAt: 0 };
+
+function parsePmkVisibilityFlag(rawVal, defaultVal) {
+  if (rawVal === undefined || rawVal === null) return Boolean(defaultVal);
+  if (typeof rawVal === 'boolean') return rawVal;
+  const s = String(rawVal).trim().toLowerCase();
+  if (!s) return Boolean(defaultVal);
+  if (s === 'true' || s === '1' || s === 'yes' || s === 'on') return true;
+  if (s === 'false' || s === '0' || s === 'no' || s === 'off') return false;
+  return Boolean(defaultVal);
+}
+
+function canRoleAccessPmkMenu(role, visibilityCfg) {
+  const r = String(role || 'normal').trim().toLowerCase();
+  if (r === 'super_admin' || r === 'admin') return true;
+  const cfg = visibilityCfg && typeof visibilityCfg === 'object' ? visibilityCfg : {};
+  if (r === 'user') return parsePmkVisibilityFlag(cfg.show_user, true);
+  if (r === 'normal') return parsePmkVisibilityFlag(cfg.show_normal, false);
+  return false;
+}
+
+async function getPmkMenuVisibilitySettings(db, forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && _pmkVisibilityCache.data && (now - _pmkVisibilityCache.fetchedAt) < 5000) {
+    return Object.assign({}, _pmkVisibilityCache.data);
+  }
+  const result = { show_user: true, show_normal: false };
+  try {
+    const client = db || getDb();
+    const { data: rows, error } = await client
+      .from('system_settings')
+      .select('key, value')
+      .in('key', [PMK_MENU_VISIBLE_USER_KEY, PMK_MENU_VISIBLE_NORMAL_KEY]);
+    if (!error && Array.isArray(rows)) {
+      for (const row of rows) {
+        if (!row) continue;
+        if (row.key === PMK_MENU_VISIBLE_USER_KEY) {
+          result.show_user = parsePmkVisibilityFlag(row.value, true);
+        } else if (row.key === PMK_MENU_VISIBLE_NORMAL_KEY) {
+          result.show_normal = parsePmkVisibilityFlag(row.value, false);
+        }
+      }
+    }
+  } catch (e) {
+    console.warn('[rpc] getPmkMenuVisibilitySettings fallback:', e.message);
+  }
+  _pmkVisibilityCache = { data: Object.assign({}, result), fetchedAt: now };
+  return result;
+}
+
+async function assertPmkRoleVisible(role, db) {
+  const r = String(role || 'normal').trim().toLowerCase();
+  const visibility = await getPmkMenuVisibilitySettings(db);
+  if (canRoleAccessPmkMenu(r, visibility)) {
+    return { allowed: true, visibility };
+  }
+  const msg = r === 'user'
+    ? 'Akses menu Usul PMK & PG untuk peran User saat ini sedang dinonaktifkan oleh Admin.'
+    : 'Akses menu Usul PMK & PG untuk akun Anda saat ini sedang dinonaktifkan oleh Admin.';
+  return { allowed: false, visibility, message: msg };
+}
 
 function setLoginRegisterEnabledCache(enabled) {
   MEMORY_SYSTEM_SETTINGS[LOGIN_REGISTER_SETTING_KEY] = enabled ? 'true' : 'false';
@@ -18286,6 +18349,171 @@ const methods = {
     };
   },
 
+  async bulkSetPeriodeKontrak(args) {
+    const [token, rawFilters, periodeInput, rawOptions] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    if (!kontrakReviewBulk) {
+      return { success: false, message: 'Modul aksi massal kontrak tidak tersedia.' };
+    }
+    const norm = kontrakReviewBulk.normalizeBulkFilters(rawFilters);
+    if (!norm.ok) {
+      return { success: false, message: norm.message };
+    }
+
+    const periodeValidation = kontrakReviewBulk.validatePeriodeKontrakRangeInput(periodeInput, {
+      formatPeriodeKontrakRange
+    });
+    if (!periodeValidation.ok) {
+      return { success: false, message: periodeValidation.message };
+    }
+    const formattedPeriode = periodeValidation.periode_kontrak;
+
+    const opts = rawOptions && typeof rawOptions === 'object' ? rawOptions : {};
+    const overwriteExisting = Boolean(opts.overwriteExisting);
+    const batchSize = Math.max(10, Math.min(80, Number(opts.batchSize) || 40));
+    const targetIds = Array.isArray(opts.targetIds) ? opts.targetIds : [];
+
+    const db = getDb();
+    const loaded = await loadKontrakBulkScope(db, norm.filters);
+    if (!loaded.ok) return { success: false, message: loaded.message };
+    const { scopedRows, filters, alurDosenAktif, helpers } = loaded;
+    const beforeStatus = kontrakReviewBulk.computeBulkStageStatus(scopedRows, filters, alurDosenAktif, helpers);
+    if (!beforeStatus.periode || !beforeStatus.periode.canExecute) {
+      return {
+        success: false,
+        message: (beforeStatus.periode && beforeStatus.periode.lockReason) || 'Tidak ada usulan aktif pada cakupan ini.',
+        status: beforeStatus
+      };
+    }
+
+    const periodeSpec = {
+      tmt_bulan: periodeValidation.tmt_bulan,
+      tmt_tahun: periodeValidation.tmt_tahun,
+      tst_bulan: periodeValidation.tst_bulan,
+      tst_tahun: periodeValidation.tst_tahun,
+      periode_kontrak: formattedPeriode
+    };
+
+    const allPlanned = [];
+    for (let i = 0; i < scopedRows.length; i++) {
+      const patch = kontrakReviewBulk.buildBulkPeriodeRowPatch(
+        scopedRows[i],
+        periodeSpec,
+        { overwriteExisting },
+        helpers
+      );
+      if (patch) allPlanned.push({ index: i, row: scopedRows[i], patch });
+    }
+
+    if (allPlanned.length === 0) {
+      const emptyMsg = !overwriteExisting
+        ? 'Seluruh usulan aktif pada cakupan ini sudah memiliki periode kontrak. Pilih opsi "Timpa semua pada cakupan ini" bila ingin memperbarui semuanya.'
+        : 'Tidak ada usulan yang perlu diperbarui periodenya pada cakupan ini.';
+      return {
+        success: true,
+        message: emptyMsg,
+        periode_kontrak: formattedPeriode,
+        overwriteExisting,
+        remainingIds: [],
+        summary: {
+          updatedCount: 0,
+          overwroteCount: 0,
+          preservedCount: beforeStatus.periode.existingPeriodeCount || 0,
+          excludedCount: beforeStatus.periode.excludedNotRenewedCount || 0,
+          failedCount: 0,
+          skippedBudgetCount: 0,
+          totalEligibleCount: 0,
+          batchCount: 0
+        },
+        status: beforeStatus
+      };
+    }
+
+    const sliced = kontrakReviewBulk.selectPeriodeBatchSlice(allPlanned, { batchSize, targetIds });
+    const currentBatch = sliced.batch;
+    const processedIds = new Set();
+    let updatedCount = 0;
+    let overwroteCount = 0;
+
+    const dbStats = await kontrakReviewBulk.runBoundedDbUpdates(
+      currentBatch,
+      async (entry) => {
+        try {
+          let updErr = null;
+          const { error } = await db.from('usulan_kontrak').update(entry.patch.updateFields).eq('id', entry.row.id);
+          updErr = error;
+          if (updErr && Object.prototype.hasOwnProperty.call(entry.patch.updateFields, 'periode_kontrak') && /periode_kontrak|column/i.test(String(updErr.message || ''))) {
+            const fallbackFields = Object.assign({}, entry.patch.updateFields);
+            delete fallbackFields.periode_kontrak;
+            const retryRes = await db.from('usulan_kontrak').update(fallbackFields).eq('id', entry.row.id);
+            updErr = retryRes.error;
+          }
+          processedIds.add(String(entry.row.id));
+          if (updErr) return { ok: false, error: updErr };
+          updatedCount++;
+          if (entry.patch.overwroteExisting) overwroteCount++;
+          scopedRows[entry.index] = Object.assign({}, entry.row, entry.patch.updateFields);
+          return { ok: true };
+        } catch (err) {
+          processedIds.add(String(entry.row.id));
+          return { ok: false, error: err };
+        }
+      },
+      { concurrency: 8, budgetMs: 22000 }
+    );
+
+    const budgetSkippedIds = currentBatch
+      .filter((entry) => !processedIds.has(String(entry.row.id)))
+      .map((entry) => String(entry.row.id));
+    const remainingIds = [...budgetSkippedIds, ...sliced.remainingIds];
+    const afterStatus = kontrakReviewBulk.computeBulkStageStatus(scopedRows, filters, alurDosenAktif, helpers);
+    const failedCount = dbStats.failed;
+    const skippedBudgetCount = budgetSkippedIds.length;
+
+    if (updatedCount === 0 && failedCount > 0 && remainingIds.length === 0) {
+      return {
+        success: false,
+        message: `Gagal menyimpan periode kontrak secara massal (${failedCount} gagal simpan). Silakan coba lagi.`,
+        periode_kontrak: formattedPeriode,
+        overwriteExisting,
+        remainingIds: [],
+        summary: {
+          updatedCount,
+          overwroteCount,
+          preservedCount: overwriteExisting ? 0 : (beforeStatus.periode.existingPeriodeCount || 0),
+          excludedCount: beforeStatus.periode.excludedNotRenewedCount || 0,
+          failedCount,
+          skippedBudgetCount,
+          totalEligibleCount: allPlanned.length,
+          batchCount: currentBatch.length
+        },
+        status: afterStatus
+      };
+    }
+
+    const modeNote = overwriteExisting
+      ? ' (mode timpa semua)'
+      : ` (${beforeStatus.periode.existingPeriodeCount || 0} periode yang sudah terisi dipertahankan)`;
+    return {
+      success: true,
+      message: `Periode kontrak "${formattedPeriode}" berhasil disimpan pada ${updatedCount} usulan${modeNote}.`,
+      periode_kontrak: formattedPeriode,
+      overwriteExisting,
+      remainingIds,
+      summary: {
+        updatedCount,
+        overwroteCount,
+        preservedCount: overwriteExisting ? 0 : (beforeStatus.periode.existingPeriodeCount || 0),
+        excludedCount: beforeStatus.periode.excludedNotRenewedCount || 0,
+        failedCount,
+        skippedBudgetCount,
+        totalEligibleCount: allPlanned.length,
+        batchCount: currentBatch.length
+      },
+      status: afterStatus
+    };
+  },
+
   async bulkApproveLampiranLanjutanKontrak(args) {
     const [token, rawFilters, rawOptions] = extractArgs(args);
     const decoded = requireRole(token, ['admin', 'super_admin']);
@@ -23944,8 +24172,12 @@ const methods = {
    */
   async getPmkUploadUrl(args) {
     const [token, filename, folder] = extractArgs(args);
-    requireRole(token, ['user', 'admin', 'super_admin']);
+    const decoded = requireRole(token, ['user', 'admin', 'super_admin']);
     const db = getDb();
+    const visCheck = await assertPmkRoleVisible(decoded.role, db);
+    if (!visCheck.allowed) {
+      return { success: false, message: visCheck.message };
+    }
 
     const safeFolder = sanitizePmkUploadFolder(folder);
     const safeName = String(filename || 'document.pdf').replace(/[^a-zA-Z0-9._-]/g, '-').replace(/^\.+/, '');
@@ -24052,10 +24284,17 @@ const methods = {
     if (!emp) return { success: false, message: 'Data pegawai tidak ditemukan.' };
 
     const db = getDb();
+    const visCheck = await assertPmkRoleVisible(decoded.role, db);
+    if (!visCheck.allowed) {
+      return { success: false, message: visCheck.message };
+    }
 
     if (decoded.role === 'user') {
-      const callerUnit = await getCallerUnit(decoded, db);
-      if (callerUnit && emp.unit_es_ii && emp.unit_es_ii !== callerUnit) {
+      const callerUnit = String((await getCallerUnit(decoded, db)) || '').trim();
+      if (!callerUnit) {
+        return { success: false, message: 'Unit kerja Eselon II akun Anda belum terdaftar di Data Utama. Hubungi Admin Kepegawaian.' };
+      }
+      if (!emp.unit_es_ii || String(emp.unit_es_ii).trim() !== callerUnit) {
         return { success: false, message: `Anda hanya dapat mengajukan usulan untuk pegawai di unit kerja Anda (${callerUnit}).` };
       }
     }
@@ -24137,6 +24376,10 @@ const methods = {
     const [token, filterStatus] = extractArgs(args);
     const decoded = requireRole(token, ['user', 'admin', 'super_admin']);
     const db = getDb();
+    const visCheck = await assertPmkRoleVisible(decoded.role, db);
+    if (!visCheck.allowed) {
+      return { success: false, message: visCheck.message, daftar: [] };
+    }
     let query = db.from('usulan_pmk').select('*').order('tanggal_diajukan', { ascending: false });
 
     if (decoded.role === 'user') {
@@ -24178,6 +24421,10 @@ const methods = {
     const [token, id] = extractArgs(args);
     const decoded = requireRole(token, ['user', 'admin', 'super_admin']);
     const db = getDb();
+    const visCheck = await assertPmkRoleVisible(decoded.role, db);
+    if (!visCheck.allowed) {
+      return { success: false, message: visCheck.message };
+    }
     const { data, error } = await db.from('usulan_pmk').select('*').eq('id', id).maybeSingle();
     if (error) throw error;
     if (!data) return { success: false, message: 'Usulan PMK / PG tidak ditemukan.' };
@@ -24335,6 +24582,55 @@ const methods = {
     return { success: true, message: 'Usulan PMK / PG berhasil dihapus permanen.' };
   },
 
+  // ---- PENGATURAN VISIBILITAS MENU USUL PMK & PG (ADMIN / SUPER ADMIN) ----
+
+  async getPmkMenuVisibility(args) {
+    const [token] = extractArgs(args);
+    const decoded = requireRole(token, ['normal', 'user', 'admin', 'super_admin']);
+    const db = getDb();
+    const visibility = await getPmkMenuVisibilitySettings(db);
+    const role = String(decoded.role || 'normal').toLowerCase();
+    return {
+      success: true,
+      role,
+      show_user: visibility.show_user,
+      show_normal: visibility.show_normal,
+      can_access_menu: canRoleAccessPmkMenu(role, visibility)
+    };
+  },
+
+  async setPmkMenuVisibility(args) {
+    const [token, rawConfig] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const cfg = rawConfig && typeof rawConfig === 'object' ? rawConfig : {};
+    const db = getDb();
+    const current = await getPmkMenuVisibilitySettings(db, true);
+
+    const nextShowUser = Object.prototype.hasOwnProperty.call(cfg, 'show_user')
+      ? parsePmkVisibilityFlag(cfg.show_user, current.show_user)
+      : current.show_user;
+    const nextShowNormal = Object.prototype.hasOwnProperty.call(cfg, 'show_normal')
+      ? parsePmkVisibilityFlag(cfg.show_normal, current.show_normal)
+      : current.show_normal;
+
+    const actor = String(decoded.nama || decoded.nip || 'Admin');
+    await Promise.all([
+      setSystemSetting(PMK_MENU_VISIBLE_USER_KEY, nextShowUser ? 'true' : 'false', actor),
+      setSystemSetting(PMK_MENU_VISIBLE_NORMAL_KEY, nextShowNormal ? 'true' : 'false', actor)
+    ]);
+    _pmkVisibilityCache = {
+      data: { show_user: nextShowUser, show_normal: nextShowNormal },
+      fetchedAt: Date.now()
+    };
+
+    return {
+      success: true,
+      show_user: nextShowUser,
+      show_normal: nextShowNormal,
+      message: `Pengaturan tampilan menu Usul PMK & PG disimpan (Role User: ${nextShowUser ? 'Tampil' : 'Sembunyi'}, Role Normal: ${nextShowNormal ? 'Tampil' : 'Sembunyi'}).`
+    };
+  },
+
   // ---- DASHBOARD USULAN PMK & PG (TRACKING STATUS SIASN & INPUT MANUAL ADMIN) ----
 
   async getPmkDashboardList(args) {
@@ -24343,6 +24639,22 @@ const methods = {
     const role = String(decoded.role || 'normal').toLowerCase();
     const filters = (filtersRaw && typeof filtersRaw === 'object') ? filtersRaw : {};
     const db = getDb();
+    const visCheck = await assertPmkRoleVisible(role, db);
+    if (!visCheck.allowed) {
+      return {
+        success: false,
+        message: visCheck.message,
+        menuDisabled: true,
+        items: [],
+        summary: computePmkDashboardSummary([]),
+        totalScoped: 0,
+        unitOptions: [],
+        tahunOptions: [],
+        scopeRole: role,
+        scopeUnit: '',
+        statuses: PMK_DASHBOARD_STATUSES
+      };
+    }
 
     let scopeUnit = '';
     let query = db.from('usulan_pmk').select('*').order('tanggal_diajukan', { ascending: false });
@@ -24419,7 +24731,8 @@ const methods = {
       tahunOptions,
       scopeRole: role,
       scopeUnit,
-      statuses: PMK_DASHBOARD_STATUSES
+      statuses: PMK_DASHBOARD_STATUSES,
+      menuVisibility: (role === 'admin' || role === 'super_admin') ? visCheck.visibility : undefined
     };
   },
 
@@ -26155,6 +26468,10 @@ module.exports._internals = {
   setLoginRegisterEnabledCache,
   PMK_DASHBOARD_STATUSES,
   PMK_BULAN_NAMES,
+  PMK_MENU_VISIBLE_USER_KEY,
+  PMK_MENU_VISIBLE_NORMAL_KEY,
+  parsePmkVisibilityFlag,
+  canRoleAccessPmkMenu,
   sanitizePmkUploadFolder,
   normalizePmkDashboardStatus,
   normalizePmkJenisUsulan,

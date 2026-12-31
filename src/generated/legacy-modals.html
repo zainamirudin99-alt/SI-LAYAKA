@@ -778,8 +778,38 @@
         <div id="kontrakBulk_periodePreview" class="kontrak-bulk-periode-preview" aria-live="polite">
           Pilih bulan &amp; tahun TMT Mulai serta TST Selesai untuk melihat preview.
         </div>
-        <div class="kontrak-bulk-periode-hint">
+
+        <!-- PILIHAN MODE TIMPA (KHUSUS AKSI MANDIRI PERIODE KONTRAK MASSAL — OPSI 1A) -->
+        <div id="kontrakBulkPeriodeModeWrap" class="kontrak-bulk-mode-wrap" role="radiogroup" aria-label="Mode penerapan periode kontrak" style="display:none;">
+          <label class="kontrak-bulk-mode-opt" for="kontrakBulkModeEmptyOnly">
+            <input type="radio" name="kontrakBulkPeriodeMode" id="kontrakBulkModeEmptyOnly" value="only_empty" checked onchange="onKontrakBulkPeriodeModeChange()" />
+            <div>
+              <strong>Hanya usulan yang periodenya masih kosong</strong>
+              <span>Mempertahankan periode kontrak yang sudah diisi sebelumnya (aman untuk data manual).</span>
+            </div>
+          </label>
+          <label class="kontrak-bulk-mode-opt" for="kontrakBulkModeOverwriteAll">
+            <input type="radio" name="kontrakBulkPeriodeMode" id="kontrakBulkModeOverwriteAll" value="overwrite_all" onchange="onKontrakBulkPeriodeModeChange()" />
+            <div>
+              <strong>Timpa semua pada cakupan ini (termasuk yang sudah terisi)</strong>
+              <span>Menyeragamkan periode kontrak untuk seluruh usulan aktif pada Tahun Target &amp; filter terpilih.</span>
+            </div>
+          </label>
+        </div>
+
+        <div id="kontrakBulkPeriodeHint" class="kontrak-bulk-periode-hint">
           Format identik dengan pengaturan individual. Usulan yang sudah memiliki periode kontrak manual akan tetap dipertahankan (tidak ditimpa).
+        </div>
+      </div>
+
+      <!-- PROGRES BATCH OPTIMAL (PERIODE KONTRAK MASSAL) -->
+      <div id="kontrakBulkBatchProgress" class="kontrak-bulk-batch-progress" role="status" aria-live="polite" style="display:none;">
+        <div class="kontrak-bulk-batch-head">
+          <span id="kontrakBulkBatchProgressText">Menyiapkan batch penyimpanan...</span>
+          <strong id="kontrakBulkBatchProgressPct">0%</strong>
+        </div>
+        <div class="kontrak-bulk-batch-track">
+          <div id="kontrakBulkBatchProgressFill" class="kontrak-bulk-batch-fill" style="width:0%;"></div>
         </div>
       </div>
 

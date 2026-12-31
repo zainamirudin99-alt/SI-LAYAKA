@@ -410,6 +410,13 @@ export const TRACKED_RPC_METHODS: Readonly<Record<string, TrackedRpcDescriptor>>
     resourceType: "Validasi & Periode Kontrak (Massal)",
     summary: "Memvalidasi usulan Pembaruan Kontrak dan mengatur periode kontrak secara massal",
   },
+  bulkSetPeriodeKontrak: {
+    actionType: "update",
+    menuKey: "kontrak",
+    menuLabel: "Kontrak · Review Usulan Unit",
+    resourceType: "Periode Kontrak (Massal)",
+    summary: "Mengatur dan menyimpan periode kontrak secara massal terpisah dari Tahap 3",
+  },
   bulkApproveLampiranLanjutanKontrak: {
     actionType: "review",
     menuKey: "kontrak",
@@ -493,6 +500,13 @@ export const TRACKED_RPC_METHODS: Readonly<Record<string, TrackedRpcDescriptor>>
     menuLabel: "Usul PMK & PG · Dashboard Usulan",
     resourceType: "Dashboard Usulan PMK & PG",
     summary: "Menghapus entri usulan PMK / PG dari Dashboard Usulan",
+  },
+  setPmkMenuVisibility: {
+    actionType: "update",
+    menuKey: "pmk",
+    menuLabel: "Usul PMK & PG · Dashboard Usulan",
+    resourceType: "Pengaturan Visibilitas Menu PMK & PG",
+    summary: "Mengubah pengaturan tampilan menu Usul PMK & PG untuk role User dan Normal",
   },
   ajukanUsulanSk: {
     actionType: "create",

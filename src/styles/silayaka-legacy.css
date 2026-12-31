@@ -9320,3 +9320,357 @@
       justify-content: center;
     }
   }
+
+  /* =========================================================================
+     KARTU MANDIRI PERIODE KONTRAK MASSAL (TERPISAH DARI TAHAP 3) & BATCH UI
+     ========================================================================= */
+  .kontrak-bulk-periode-card {
+    margin-top: 14px;
+    padding: 16px 18px;
+    border-radius: 12px;
+    border: 1.5px solid #cbd5e1;
+    border-left: 4px solid #0284c7;
+    background: var(--surface, #ffffff);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    box-sizing: border-box;
+  }
+  .kontrak-bulk-periode-card[data-state="ready"] {
+    border-color: #7dd3fc;
+    border-left-color: #0284c7;
+    background: #f0f9ff;
+  }
+  .kontrak-bulk-periode-card[data-state="done"] {
+    border-color: #86efac;
+    border-left-color: #16a34a;
+    background: #f0fdf4;
+  }
+  body.theme-dark .kontrak-bulk-periode-card {
+    background: rgba(15, 23, 42, 0.85);
+    border-color: rgba(148, 163, 184, 0.28);
+    border-left-color: #38bdf8;
+  }
+  body.theme-dark .kontrak-bulk-periode-card[data-state="ready"] {
+    border-color: rgba(56, 189, 248, 0.45);
+    background: rgba(12, 74, 110, 0.26);
+  }
+  body.theme-dark .kontrak-bulk-periode-card[data-state="done"] {
+    border-color: rgba(74, 222, 128, 0.42);
+    border-left-color: #4ade80;
+    background: rgba(6, 78, 59, 0.24);
+  }
+  .kontrak-bulk-periode-card-info {
+    flex: 1 1 360px;
+    min-width: 0;
+  }
+  .kontrak-bulk-step-tag--periode {
+    background: #e0f2fe;
+    color: #0369a1;
+  }
+  body.theme-dark .kontrak-bulk-step-tag--periode {
+    background: rgba(56, 189, 248, 0.2);
+    color: #7dd3fc;
+  }
+  .kontrak-bulk-periode-metrics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 6px 18px;
+    margin: 8px 0 6px;
+  }
+  .kontrak-bulk-periode-card-cta {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+  }
+  .kontrak-bulk-btn-periode {
+    background: #0369a1;
+    border-color: #0369a1;
+    color: #ffffff;
+    min-height: 44px;
+    padding: 10px 18px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .kontrak-bulk-btn-periode:hover:not(:disabled) {
+    background: #075985;
+    border-color: #075985;
+  }
+  body.theme-dark .kontrak-bulk-btn-periode {
+    background: #0284c7;
+    border-color: #38bdf8;
+    color: #ffffff;
+  }
+  .kontrak-bulk-mode-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 12px 0 10px;
+  }
+  .kontrak-bulk-mode-opt {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1.5px solid #cbd5e1;
+    background: #ffffff;
+    cursor: pointer;
+    transition: border-color 0.16s ease, background 0.16s ease;
+  }
+  .kontrak-bulk-mode-opt:has(input:checked) {
+    border-color: #1d4ed8;
+    background: #eff6ff;
+  }
+  .kontrak-bulk-mode-opt input[type="radio"] {
+    margin-top: 3px;
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+  }
+  .kontrak-bulk-mode-opt strong {
+    display: block;
+    font-size: 13px;
+    color: #0f172a;
+    line-height: 1.35;
+  }
+  .kontrak-bulk-mode-opt span {
+    display: block;
+    font-size: 11.5px;
+    color: #475569;
+    margin-top: 2px;
+    line-height: 1.4;
+  }
+  body.theme-dark .kontrak-bulk-mode-opt {
+    background: rgba(15, 23, 42, 0.9);
+    border-color: rgba(148, 163, 184, 0.34);
+  }
+  body.theme-dark .kontrak-bulk-mode-opt:has(input:checked) {
+    border-color: #38bdf8;
+    background: rgba(14, 116, 144, 0.25);
+  }
+  body.theme-dark .kontrak-bulk-mode-opt strong {
+    color: #f8fafc;
+  }
+  body.theme-dark .kontrak-bulk-mode-opt span {
+    color: #cbd5e1;
+  }
+  .kontrak-bulk-batch-progress {
+    margin: 0 0 14px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid #93c5fd;
+    background: #eff6ff;
+  }
+  body.theme-dark .kontrak-bulk-batch-progress {
+    border-color: rgba(56, 189, 248, 0.45);
+    background: rgba(12, 74, 110, 0.32);
+  }
+  .kontrak-bulk-batch-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    font-size: 12.5px;
+    color: #1e3a8a;
+    margin-bottom: 8px;
+  }
+  body.theme-dark .kontrak-bulk-batch-head {
+    color: #e0f2fe;
+  }
+  .kontrak-bulk-batch-track {
+    width: 100%;
+    height: 8px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.3);
+    overflow: hidden;
+  }
+  .kontrak-bulk-batch-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: #1d4ed8;
+    transition: width 0.22s ease;
+  }
+  body.theme-dark .kontrak-bulk-batch-fill {
+    background: #38bdf8;
+  }
+
+  /* =========================================================================
+     PENGATURAN VISIBILITAS MENU USUL PMK & PG (ADMIN / SUPER ADMIN)
+     ========================================================================= */
+  .pmk-admin-vis-card {
+    margin: 0 0 18px;
+    padding: 16px 18px;
+    border-radius: 12px;
+    border: 1.5px solid var(--border, #cbd5e1);
+    border-left: 4px solid var(--primary, #1d4ed8);
+    background: var(--surface-alt, #f8fafc);
+    box-sizing: border-box;
+  }
+  body.theme-dark .pmk-admin-vis-card {
+    background: rgba(15, 23, 42, 0.78);
+    border-color: rgba(148, 163, 184, 0.26);
+    border-left-color: #38bdf8;
+  }
+  .pmk-admin-vis-head {
+    margin-bottom: 12px;
+  }
+  .pmk-admin-vis-title {
+    margin: 0;
+    font-size: 14.5px;
+    font-weight: 700;
+    color: var(--text, #0f172a);
+  }
+  body.theme-dark .pmk-admin-vis-title {
+    color: #f8fafc;
+  }
+  .pmk-admin-vis-sub {
+    margin: 4px 0 0;
+    font-size: 12.5px;
+    color: var(--text-muted, #475569);
+    line-height: 1.45;
+  }
+  body.theme-dark .pmk-admin-vis-sub {
+    color: #cbd5e1;
+  }
+  .pmk-admin-vis-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 12px;
+  }
+  .pmk-admin-vis-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--border, #e2e8f0);
+    background: var(--surface, #ffffff);
+    cursor: pointer;
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+  body.theme-dark .pmk-admin-vis-item {
+    background: rgba(30, 41, 59, 0.84);
+    border-color: rgba(148, 163, 184, 0.26);
+  }
+  .pmk-admin-vis-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  .pmk-admin-vis-label-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .pmk-admin-vis-label {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--text, #0f172a);
+  }
+  body.theme-dark .pmk-admin-vis-label {
+    color: #f8fafc;
+  }
+  .pmk-admin-vis-hint {
+    font-size: 11.5px;
+    color: var(--text-muted, #475569);
+    line-height: 1.4;
+  }
+  body.theme-dark .pmk-admin-vis-hint {
+    color: #cbd5e1;
+  }
+  .pmk-vis-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .pmk-vis-pill.is-on {
+    background: #dcfce7;
+    color: #166534;
+    border: 1px solid #86efac;
+  }
+  .pmk-vis-pill.is-off {
+    background: #f1f5f9;
+    color: #475569;
+    border: 1px solid #cbd5e1;
+  }
+  body.theme-dark .pmk-vis-pill.is-on {
+    background: rgba(22, 163, 74, 0.24);
+    color: #86efac;
+    border-color: rgba(74, 222, 128, 0.45);
+  }
+  body.theme-dark .pmk-vis-pill.is-off {
+    background: rgba(51, 65, 85, 0.8);
+    color: #cbd5e1;
+    border-color: rgba(148, 163, 184, 0.35);
+  }
+  .pmk-vis-switch {
+    appearance: none;
+    -webkit-appearance: none;
+    position: relative;
+    width: 44px;
+    height: 24px;
+    flex: 0 0 44px;
+    border-radius: 999px;
+    background: #cbd5e1;
+    border: 1px solid #94a3b8;
+    cursor: pointer;
+    transition: background 0.18s ease, border-color 0.18s ease;
+  }
+  .pmk-vis-switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+    transition: transform 0.18s ease;
+  }
+  .pmk-vis-switch:checked {
+    background: #16a34a;
+    border-color: #15803d;
+  }
+  .pmk-vis-switch:checked::after {
+    transform: translateX(20px);
+  }
+  .pmk-vis-switch:focus-visible {
+    outline: 2px solid var(--primary, #1d4ed8);
+    outline-offset: 2px;
+  }
+  .pmk-vis-switch:disabled {
+    opacity: 0.6;
+    cursor: wait;
+  }
+  body.theme-dark .pmk-vis-switch {
+    background: #334155;
+    border-color: #475569;
+  }
+  body.theme-dark .pmk-vis-switch:checked {
+    background: #22c55e;
+    border-color: #4ade80;
+  }
+  @media (max-width: 768px) {
+    .kontrak-bulk-periode-card {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .kontrak-bulk-periode-card-cta,
+    .kontrak-bulk-btn-periode {
+      width: 100%;
+    }
+    .pmk-admin-vis-grid {
+      grid-template-columns: 1fr;
+    }
+  }

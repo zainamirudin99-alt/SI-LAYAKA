@@ -3345,6 +3345,28 @@
                      <p class="kontrak-bulk-note" id="kontrakBulkStage4Note">Aktif setelah seluruh pengusul lolos validasi mengisi berkas lanjutan.</p>
                    </article>
                  </div>
+
+                 <!-- AKSI MANDIRI: SIMPAN PERIODE KONTRAK MASSAL (TERPISAH DARI TAHAP 3) -->
+                 <article class="kontrak-bulk-periode-card" id="kontrakBulkCardPeriode" data-state="locked">
+                   <div class="kontrak-bulk-periode-card-info">
+                     <div class="kontrak-bulk-card-top">
+                       <span class="kontrak-bulk-step-tag kontrak-bulk-step-tag--periode">Periode Kontrak Massal</span>
+                       <span class="kontrak-bulk-state-pill" id="kontrakBulkPeriodeBadge">Memuat...</span>
+                     </div>
+                     <h5 class="kontrak-bulk-card-title">Simpan Periode Kontrak (TMT Mulai &amp; TST Selesai)</h5>
+                     <div class="kontrak-bulk-periode-metrics" id="kontrakBulkPeriodeMetrics">
+                       <div class="kontrak-bulk-metric-row"><span>Sudah terisi periode</span><strong>-</strong></div>
+                       <div class="kontrak-bulk-metric-row"><span>Belum terisi periode</span><strong>-</strong></div>
+                     </div>
+                     <p class="kontrak-bulk-note" id="kontrakBulkPeriodeNote">Berdiri sendiri dari Tahap 3. Dapat dijalankan kapan saja secara bertahap (batch optimal) untuk melengkapi atau menyeragamkan periode kontrak.</p>
+                   </div>
+                   <div class="kontrak-bulk-periode-card-cta">
+                     <button type="button" id="btnBulkSetPeriodeKontrak" class="btn kontrak-bulk-action-btn kontrak-bulk-btn-periode" onclick="openKontrakReviewBulkModal('periode')" disabled>
+                       Atur &amp; Simpan Periode Kontrak
+                     </button>
+                   </div>
+                 </article>
+
                  <div class="kontrak-bulk-footnote">
                    Tahap 2 (Penilaian Evaluasi Kinerja &amp; SKP oleh Atasan Langsung) berjalan otomatis seperti biasa. Usulan berstatus <strong>Tidak Direkomendasikan</strong> dikecualikan dari Validasi Admin dan Lampiran Lanjutan.
                  </div>
@@ -3904,6 +3926,38 @@
                   </button>
                 </div>
               </div>
+
+              <!-- PENGATURAN VISIBILITAS MENU USUL PMK & PG (KHUSUS ADMIN & SUPER ADMIN) -->
+              <section id="pmkAdminVisibilityBar" class="pmk-admin-vis-card" aria-labelledby="pmkAdminVisHeading" style="display:none;">
+                <div class="pmk-admin-vis-head">
+                  <div>
+                    <h4 id="pmkAdminVisHeading" class="pmk-admin-vis-title">Pengaturan Tampilan Menu Usul PMK &amp; PG</h4>
+                    <p class="pmk-admin-vis-sub">Kontrol visibilitas menu pada peran User (operator unit Es. II) dan Normal (pegawai). Admin &amp; Super Admin selalu memiliki akses penuh.</p>
+                  </div>
+                </div>
+                <div class="pmk-admin-vis-grid">
+                  <label class="pmk-admin-vis-item" for="pmkToggleVisUser">
+                    <div class="pmk-admin-vis-copy">
+                      <div class="pmk-admin-vis-label-row">
+                        <span class="pmk-admin-vis-label">Tampilkan di Role User</span>
+                        <span id="pmkToggleVisUserBadge" class="pmk-vis-pill is-on">Tampil</span>
+                      </div>
+                      <span class="pmk-admin-vis-hint">Role User hanya dapat membuat usulan (otomatis Diterima DOSDM) dan melihat Dashboard Usulan unit kerja Es. II-nya tanpa hak edit status.</span>
+                    </div>
+                    <input type="checkbox" id="pmkToggleVisUser" class="pmk-vis-switch" checked onchange="savePmkMenuVisibilityAdmin('show_user')" />
+                  </label>
+                  <label class="pmk-admin-vis-item" for="pmkToggleVisNormal">
+                    <div class="pmk-admin-vis-copy">
+                      <div class="pmk-admin-vis-label-row">
+                        <span class="pmk-admin-vis-label">Tampilkan di Role Normal</span>
+                        <span id="pmkToggleVisNormalBadge" class="pmk-vis-pill is-off">Sembunyi</span>
+                      </div>
+                      <span class="pmk-admin-vis-hint">Jika aktif, akun Normal hanya dapat melihat status progres usulan miliknya sendiri di Dashboard Usulan.</span>
+                    </div>
+                    <input type="checkbox" id="pmkToggleVisNormal" class="pmk-vis-switch" onchange="savePmkMenuVisibilityAdmin('show_normal')" />
+                  </label>
+                </div>
+              </section>
 
               <!-- KPI Summary Cards (Klik untuk Filter Status) -->
               <div class="pmk-kpi-grid" id="pmkDashKpiGrid" aria-label="Ringkasan Status Usulan PMK dan PG"></div>
@@ -5384,8 +5438,38 @@
         <div id="kontrakBulk_periodePreview" class="kontrak-bulk-periode-preview" aria-live="polite">
           Pilih bulan &amp; tahun TMT Mulai serta TST Selesai untuk melihat preview.
         </div>
-        <div class="kontrak-bulk-periode-hint">
+
+        <!-- PILIHAN MODE TIMPA (KHUSUS AKSI MANDIRI PERIODE KONTRAK MASSAL — OPSI 1A) -->
+        <div id="kontrakBulkPeriodeModeWrap" class="kontrak-bulk-mode-wrap" role="radiogroup" aria-label="Mode penerapan periode kontrak" style="display:none;">
+          <label class="kontrak-bulk-mode-opt" for="kontrakBulkModeEmptyOnly">
+            <input type="radio" name="kontrakBulkPeriodeMode" id="kontrakBulkModeEmptyOnly" value="only_empty" checked onchange="onKontrakBulkPeriodeModeChange()" />
+            <div>
+              <strong>Hanya usulan yang periodenya masih kosong</strong>
+              <span>Mempertahankan periode kontrak yang sudah diisi sebelumnya (aman untuk data manual).</span>
+            </div>
+          </label>
+          <label class="kontrak-bulk-mode-opt" for="kontrakBulkModeOverwriteAll">
+            <input type="radio" name="kontrakBulkPeriodeMode" id="kontrakBulkModeOverwriteAll" value="overwrite_all" onchange="onKontrakBulkPeriodeModeChange()" />
+            <div>
+              <strong>Timpa semua pada cakupan ini (termasuk yang sudah terisi)</strong>
+              <span>Menyeragamkan periode kontrak untuk seluruh usulan aktif pada Tahun Target &amp; filter terpilih.</span>
+            </div>
+          </label>
+        </div>
+
+        <div id="kontrakBulkPeriodeHint" class="kontrak-bulk-periode-hint">
           Format identik dengan pengaturan individual. Usulan yang sudah memiliki periode kontrak manual akan tetap dipertahankan (tidak ditimpa).
+        </div>
+      </div>
+
+      <!-- PROGRES BATCH OPTIMAL (PERIODE KONTRAK MASSAL) -->
+      <div id="kontrakBulkBatchProgress" class="kontrak-bulk-batch-progress" role="status" aria-live="polite" style="display:none;">
+        <div class="kontrak-bulk-batch-head">
+          <span id="kontrakBulkBatchProgressText">Menyiapkan batch penyimpanan...</span>
+          <strong id="kontrakBulkBatchProgressPct">0%</strong>
+        </div>
+        <div class="kontrak-bulk-batch-track">
+          <div id="kontrakBulkBatchProgressFill" class="kontrak-bulk-batch-fill" style="width:0%;"></div>
         </div>
       </div>
 
