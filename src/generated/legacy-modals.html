@@ -731,6 +731,75 @@
     </div>
   </div>
 
+  <!-- ======================= MODAL KONFIRMASI: AKSI MASSAL BERTAHAP KONTRAK ======================= -->
+  <div class="modal-overlay" id="kontrakReviewBulkModal" role="dialog" aria-modal="true" aria-labelledby="kontrakBulkModalTitle" style="display:none; z-index:9997;" onclick="if(event.target===this) closeKontrakReviewBulkModal()">
+    <div class="modal-box kontrak-bulk-modal-box">
+      <div class="kontrak-bulk-modal-head">
+        <div>
+          <span id="kontrakBulkModalStepBadge" class="kontrak-bulk-step-tag">Tahap</span>
+          <h3 id="kontrakBulkModalTitle" class="kontrak-bulk-modal-title">Konfirmasi Aksi Massal</h3>
+          <p id="kontrakBulkModalSubtitle" class="kontrak-bulk-modal-sub">Periksa cakupan dan rincian data sebelum menjalankan aksi massal.</p>
+        </div>
+        <button type="button" class="btn btn-secondary kp-small-btn" id="btnCloseKontrakBulkModal" onclick="closeKontrakReviewBulkModal()" aria-label="Tutup dialog aksi massal kontrak">
+          ✕ Tutup
+        </button>
+      </div>
+
+      <div id="kontrakBulkModalScopeBox" class="kontrak-bulk-modal-scope"></div>
+      <div id="kontrakBulkModalSummaryGrid" class="kontrak-bulk-modal-summary"></div>
+
+      <!-- FORM PERIODE KONTRAK MASSAL (KHUSUS TAHAP 3) -->
+      <div id="kontrakBulkPeriodeSection" class="kontrak-bulk-periode-box" style="display:none;">
+        <div class="kontrak-bulk-periode-title">Pengaturan Periode Kontrak Perpanjangan (TMT Mulai &amp; TST Selesai)</div>
+        <div class="kontrak-bulk-periode-grid">
+          <div>
+            <label class="kontrak-bulk-periode-label" for="kontrakBulk_tmtBulan">TMT KONTRAK (MULAI)</label>
+            <div class="kontrak-bulk-periode-selects">
+              <select id="kontrakBulk_tmtBulan" class="field-input" onchange="updateKontrakBulkPeriodePreview()" aria-label="Bulan TMT Kontrak">
+                <option value="">Bulan...</option>
+              </select>
+              <select id="kontrakBulk_tmtTahun" class="field-input" onchange="updateKontrakBulkPeriodePreview()" aria-label="Tahun TMT Kontrak">
+                <option value="">Tahun...</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label class="kontrak-bulk-periode-label" for="kontrakBulk_tstBulan">TST KONTRAK (SELESAI)</label>
+            <div class="kontrak-bulk-periode-selects">
+              <select id="kontrakBulk_tstBulan" class="field-input" onchange="updateKontrakBulkPeriodePreview()" aria-label="Bulan TST Kontrak">
+                <option value="">Bulan...</option>
+              </select>
+              <select id="kontrakBulk_tstTahun" class="field-input" onchange="updateKontrakBulkPeriodePreview()" aria-label="Tahun TST Kontrak">
+                <option value="">Tahun...</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div id="kontrakBulk_periodePreview" class="kontrak-bulk-periode-preview" aria-live="polite">
+          Pilih bulan &amp; tahun TMT Mulai serta TST Selesai untuk melihat preview.
+        </div>
+        <div class="kontrak-bulk-periode-hint">
+          Format identik dengan pengaturan individual. Usulan yang sudah memiliki periode kontrak manual akan tetap dipertahankan (tidak ditimpa).
+        </div>
+      </div>
+
+      <!-- OPSI NOTIFIKASI EMAIL (TAHAP 3 & TAHAP 4) -->
+      <div id="kontrakBulkEmailOptionRow" class="kontrak-bulk-email-opt" style="display:none;">
+        <label class="kontrak-bulk-checkbox-label">
+          <input type="checkbox" id="kontrakBulkSendEmailCheckbox" checked />
+          <span id="kontrakBulkSendEmailLabel">Kirim notifikasi email otomatis ke pengusul yang diproses (eksekusi batch aman timeout).</span>
+        </label>
+      </div>
+
+      <div id="kontrakBulkModalNotice" class="kontrak-bulk-modal-notice"></div>
+
+      <div class="kontrak-bulk-modal-footer">
+        <button type="button" class="btn btn-outline" id="btnCancelKontrakBulkModal" onclick="closeKontrakReviewBulkModal()">Batal</button>
+        <button type="button" class="btn btn-primary" id="btnConfirmKontrakBulkAction" onclick="submitKontrakReviewBulkAction()">Konfirmasi &amp; Jalankan</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ======================= MODAL NOTA DINAS REVIEW USULAN KONTRAK ======================= -->
   <div class="modal-overlay" id="modalNotaDinasKontrak" role="dialog" aria-modal="true" aria-labelledby="modalNotaDinasTitle" onclick="if(event.target===this && typeof tutupModalNotaDinas==='function')tutupModalNotaDinas()" style="display:none; z-index:9997;">
     <div class="modal-box" style="max-width:560px; width:92%; padding:24px; border-radius:14px; box-shadow:0 20px 40px rgba(0,0,0,0.25);">

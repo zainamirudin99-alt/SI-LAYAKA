@@ -396,6 +396,27 @@ export const TRACKED_RPC_METHODS: Readonly<Record<string, TrackedRpcDescriptor>>
     resourceType: "Berkas Usulan Kontrak",
     summary: "Menyetujui seluruh lampiran usulan Pembaruan Kontrak",
   },
+  bulkApproveLampiranAwalKontrak: {
+    actionType: "review",
+    menuKey: "kontrak",
+    menuLabel: "Kontrak · Review Usulan Unit",
+    resourceType: "Lampiran Awal Kontrak (Massal)",
+    summary: "Menyetujui lampiran awal usulan Pembaruan Kontrak secara massal",
+  },
+  bulkValidasiDanSetPeriodeKontrak: {
+    actionType: "review",
+    menuKey: "kontrak",
+    menuLabel: "Kontrak · Review Usulan Unit",
+    resourceType: "Validasi & Periode Kontrak (Massal)",
+    summary: "Memvalidasi usulan Pembaruan Kontrak dan mengatur periode kontrak secara massal",
+  },
+  bulkApproveLampiranLanjutanKontrak: {
+    actionType: "review",
+    menuKey: "kontrak",
+    menuLabel: "Kontrak · Review Usulan Unit",
+    resourceType: "Lampiran Lanjutan Kontrak (Massal)",
+    summary: "Menyetujui lampiran lanjutan usulan Pembaruan Kontrak secara massal",
+  },
   rejectUsulanKontrak: {
     actionType: "review",
     menuKey: "kontrak",

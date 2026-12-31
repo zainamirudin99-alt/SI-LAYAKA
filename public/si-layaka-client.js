@@ -19224,6 +19224,15 @@ function handleKontrakReviewSummarySuccess(res) {
   const selectedUmur = document.getElementById('kontrakReviewFilterUmur')?.value || 'Semua';
   const selectedStatusKep = document.getElementById('kontrakReviewFilterStatusKepegawaian')?.value || 'Semua';
   renderKontrakReviewUnitCards(filterTahunSelect ? filterTahunSelect.value : 'Semua', selectedJenis, selectedUmur, selectedStatusKep);
+  if (typeof syncKontrakBulkYearsAndReload_ === 'function') {
+    const bulkSt = window._kontrakBulkStageState;
+    if (bulkSt && bulkSt.skipNextSummaryBulkReload) {
+      bulkSt.skipNextSummaryBulkReload = false;
+      populateKontrakBulkYearOptions_(res.daftarTahun || [], bulkSt.status?.scope?.tahun || '');
+    } else {
+      syncKontrakBulkYearsAndReload_(res.daftarTahun || []);
+    }
+  }
 }
 
 function filterKontrakReviewUnits() {
@@ -19232,6 +19241,563 @@ function filterKontrakReviewUnits() {
   const selectedUmur = document.getElementById('kontrakReviewFilterUmur')?.value || 'Semua';
   const selectedStatusKep = document.getElementById('kontrakReviewFilterStatusKepegawaian')?.value || 'Semua';
   renderKontrakReviewUnitCards(selectedYear, selectedJenis, selectedUmur, selectedStatusKep);
+  if (typeof loadKontrakReviewBulkStageStatus === 'function') {
+    const bulkYearEl = document.getElementById('kontrakBulkTargetTahun');
+    if (bulkYearEl) {
+      if (selectedYear && selectedYear !== 'Semua') {
+        bulkYearEl.value = selectedYear;
+      } else {
+        const newestYear = (window._kontrakBulkStageState?.daftarTahun || [])[0] || '';
+        if (newestYear) bulkYearEl.value = newestYear;
+      }
+    }
+    loadKontrakReviewBulkStageStatus(false);
+  }
+}
+
+/* ==========================================================================
+   ADMIN / SUPER ADMIN: PANEL AKSI MASSAL BERTAHAP DI REVIEW USULAN UNIT
+   ========================================================================== */
+
+window._kontrakBulkStageState = {
+  loading: false,
+  submitting: false,
+  status: null,
+  daftarTahun: [],
+  activeStageKey: null,
+  reqSeq: 0,
+  skipNextSummaryBulkReload: false,
+  prevBodyOverflow: ''
+};
+window._kontrakBulkLastTriggerEl = null;
+
+function getKontrakBulkActiveFilters_() {
+  const mainTahun = document.getElementById('kontrakReviewFilterTahun')?.value || 'Semua';
+  const bulkYearEl = document.getElementById('kontrakBulkTargetTahun');
+  const bulkYearVal = bulkYearEl ? String(bulkYearEl.value || '').trim() : '';
+  const stateYears = Array.isArray(window._kontrakBulkStageState?.daftarTahun)
+    ? window._kontrakBulkStageState.daftarTahun
+    : [];
+  const effectiveTahun = (bulkYearVal && bulkYearVal !== 'Semua')
+    ? bulkYearVal
+    : ((mainTahun && mainTahun !== 'Semua') ? String(mainTahun).trim() : (stateYears[0] || String(new Date().getFullYear())));
+
+  return {
+    tahun: effectiveTahun,
+    jenisPegawai: document.getElementById('kontrakReviewFilterJenisPegawai')?.value || 'Semua',
+    statusKepegawaian: document.getElementById('kontrakReviewFilterStatusKepegawaian')?.value || 'Semua',
+    umur: document.getElementById('kontrakReviewFilterUmur')?.value || 'Semua'
+  };
+}
+
+function populateKontrakBulkYearOptions_(years, preferredYear) {
+  const sel = document.getElementById('kontrakBulkTargetTahun');
+  if (!sel) return;
+  const cleanYears = Array.from(new Set((Array.isArray(years) ? years : []).map(y => String(y || '').trim()).filter(Boolean)));
+  if (cleanYears.length === 0) {
+    cleanYears.push(String(new Date().getFullYear()));
+  }
+  window._kontrakBulkStageState.daftarTahun = cleanYears;
+  const chosen = (preferredYear && cleanYears.includes(String(preferredYear)))
+    ? String(preferredYear)
+    : (sel.value && cleanYears.includes(String(sel.value)) ? String(sel.value) : cleanYears[0]);
+  sel.innerHTML = cleanYears.map(y => `<option value="${escapeHtml(y)}" ${y === chosen ? 'selected' : ''}>Tahun ${escapeHtml(y)}</option>`).join('');
+  sel.value = chosen;
+}
+
+function syncKontrakBulkYearsAndReload_(years) {
+  const mainTahun = document.getElementById('kontrakReviewFilterTahun')?.value || 'Semua';
+  const preferred = (mainTahun && mainTahun !== 'Semua') ? mainTahun : '';
+  populateKontrakBulkYearOptions_(years, preferred);
+  loadKontrakReviewBulkStageStatus(false);
+}
+
+function onKontrakBulkTargetYearChange() {
+  const bulkYear = document.getElementById('kontrakBulkTargetTahun')?.value || '';
+  const mainTahunEl = document.getElementById('kontrakReviewFilterTahun');
+  if (mainTahunEl && mainTahunEl.value && mainTahunEl.value !== 'Semua' && bulkYear && mainTahunEl.value !== bulkYear) {
+    mainTahunEl.value = bulkYear;
+    filterKontrakReviewUnits();
+    return;
+  }
+  loadKontrakReviewBulkStageStatus(true);
+}
+
+async function loadKontrakReviewBulkStageStatus(forceToastOnError) {
+  const panel = document.getElementById('kontrakReviewBulkStagePanel');
+  if (!panel) return;
+  const role = SESSION.user?.role || '';
+  if (!['admin', 'super_admin'].includes(role)) {
+    panel.style.display = 'none';
+    return;
+  }
+  panel.style.display = '';
+
+  const st = window._kontrakBulkStageState;
+  st.reqSeq = (st.reqSeq || 0) + 1;
+  const mySeq = st.reqSeq;
+  st.loading = true;
+  renderKontrakReviewBulkStagePanel();
+
+  const filters = getKontrakBulkActiveFilters_();
+  try {
+    const res = await rpc('getKontrakReviewBulkStageStatus', [SESSION.token, filters]);
+    if (mySeq !== st.reqSeq) return;
+    st.loading = false;
+    if (res && res.success && res.status) {
+      if (Array.isArray(res.daftarTahun) && res.daftarTahun.length > 0) {
+        populateKontrakBulkYearOptions_(res.daftarTahun, res.status.scope?.tahun || filters.tahun);
+      }
+      st.status = res.status;
+      renderKontrakReviewBulkStagePanel();
+    } else {
+      st.status = null;
+      renderKontrakReviewBulkStagePanel(res?.message || 'Gagal memuat status aksi massal.');
+      if (forceToastOnError) {
+        showToast('error', res?.message || 'Gagal memuat status aksi massal.');
+      }
+    }
+  } catch (err) {
+    if (mySeq !== st.reqSeq) return;
+    st.loading = false;
+    st.status = null;
+    const msg = (err && err.message) || String(err || 'Gagal memuat status aksi massal.');
+    renderKontrakReviewBulkStagePanel(msg);
+    if (forceToastOnError) {
+      showToast('error', msg);
+    }
+  }
+}
+
+function formatKontrakBulkUmurLabel_(umur) {
+  if (umur === 'dibawah_57') return 'Umur < 57 Thn';
+  if (umur === 'diatas_57') return 'Umur ≥ 57 Thn';
+  return 'Semua Umur';
+}
+
+function renderKontrakReviewBulkStagePanel(errorMsg) {
+  const st = window._kontrakBulkStageState || {};
+  const countBadge = document.getElementById('kontrakBulkScopeCountBadge');
+  const scopeStrip = document.getElementById('kontrakBulkScopeStrip');
+  const btn1 = document.getElementById('btnBulkStage1LampiranAwal');
+  const btn3 = document.getElementById('btnBulkStage3ValidasiPeriode');
+  const btn4 = document.getElementById('btnBulkStage4LampiranLanjutan');
+
+  if (st.loading && !st.status) {
+    if (countBadge) countBadge.textContent = 'Memuat...';
+    if (scopeStrip) scopeStrip.textContent = 'Memeriksa progres usulan kontrak pada cakupan aktif...';
+    if (btn1) btn1.disabled = true;
+    if (btn3) btn3.disabled = true;
+    if (btn4) btn4.disabled = true;
+    return;
+  }
+
+  if (errorMsg || !st.status) {
+    if (countBadge) countBadge.textContent = 'Tidak Tersedia';
+    if (scopeStrip) {
+      scopeStrip.innerHTML = `<span class="kontrak-bulk-error-text">${escapeHtml(errorMsg || 'Status tahap massal belum termuat.')}</span>`;
+    }
+    if (btn1) btn1.disabled = true;
+    if (btn3) btn3.disabled = true;
+    if (btn4) btn4.disabled = true;
+    return;
+  }
+
+  const data = st.status;
+  const scope = data.scope || getKontrakBulkActiveFilters_();
+  const s1 = data.stage1 || {};
+  const s2 = data.stage2 || {};
+  const s3 = data.stage3 || {};
+  const s4 = data.stage4 || {};
+
+  if (countBadge) {
+    countBadge.textContent = `${data.totalUsulan || 0} Usulan (${scope.tahun || '-'})`;
+  }
+
+  if (scopeStrip) {
+    const evalDoneClass = (s2.totalStaged > 0 && s2.belumDinilaiAtasanCount === 0) ? 'chip-eval-ok' : 'chip-eval-wait';
+    const evalChipText = s2.totalStaged > 0
+      ? `Tahap 2 Evaluasi Atasan: ${s2.selesaiDinilaiCount}/${s2.totalStaged} selesai${s2.tidakDirekomendasikanCount > 0 ? ` (${s2.tidakDirekomendasikanCount} Tidak Rek.)` : ''}`
+      : 'Tahap 2 Evaluasi Atasan: 0 usulan';
+    scopeStrip.innerHTML = `
+      <span class="kontrak-bulk-scope-chip">Tahun ${escapeHtml(scope.tahun || '-')}</span>
+      <span class="kontrak-bulk-scope-chip">${escapeHtml(scope.jenisPegawai === 'Semua' ? 'Semua Jenis Pegawai' : scope.jenisPegawai)}</span>
+      <span class="kontrak-bulk-scope-chip">${escapeHtml(scope.statusKepegawaian === 'Semua' ? 'Semua Status Kepegawaian' : scope.statusKepegawaian)}</span>
+      <span class="kontrak-bulk-scope-chip">${escapeHtml(formatKontrakBulkUmurLabel_(scope.umur))}</span>
+      <span class="kontrak-bulk-scope-chip ${evalDoneClass}">${escapeHtml(evalChipText)}</span>
+    `;
+  }
+
+  // Stage 1 card
+  const card1 = document.getElementById('kontrakBulkCardStage1');
+  const badge1 = document.getElementById('kontrakBulkStage1Badge');
+  const met1 = document.getElementById('kontrakBulkStage1Metrics');
+  const note1 = document.getElementById('kontrakBulkStage1Note');
+  const s1Done = data.totalUsulan > 0 && !s1.canExecute && (s1.rejectedFileCount || 0) === 0;
+  if (card1) card1.dataset.state = s1.canExecute ? 'ready' : (s1Done ? 'done' : 'locked');
+  if (badge1) badge1.textContent = s1.canExecute ? `Siap: ${s1.eligibleUsulanCount} usulan` : (s1Done ? 'Selesai' : 'Terkunci');
+  if (met1) {
+    met1.innerHTML = `
+      <div class="kontrak-bulk-metric-row"><span>Usulan masuk</span><strong>${data.totalUsulan || 0}</strong></div>
+      <div class="kontrak-bulk-metric-row"><span>Menunggu verifikasi</span><strong>${s1.eligibleUsulanCount || 0} usulan (${s1.pendingFileCount || 0} file)</strong></div>
+      <div class="kontrak-bulk-metric-row"><span>Sudah disetujui / ditolak</span><strong>${s1.alreadyApprovedUsulanCount || 0} / ${s1.rejectedUsulanCount || 0}</strong></div>
+    `;
+  }
+  if (btn1) {
+    btn1.disabled = !s1.canExecute || st.loading;
+    btn1.textContent = s1.canExecute
+      ? `Setujui Semua Lampiran Awal (${s1.eligibleUsulanCount})`
+      : 'Setujui Semua Lampiran Awal';
+  }
+  if (note1) {
+    note1.textContent = s1.canExecute
+      ? `Menyetujui ${s1.pendingFileCount} berkas pending tanpa mengubah berkas yang sudah disetujui/ditolak individual.`
+      : (s1.lockReason || 'Tidak ada lampiran awal pending.');
+  }
+
+  // Stage 3 card
+  const card3 = document.getElementById('kontrakBulkCardStage3');
+  const badge3 = document.getElementById('kontrakBulkStage3Badge');
+  const met3 = document.getElementById('kontrakBulkStage3Metrics');
+  const note3 = document.getElementById('kontrakBulkStage3Note');
+  const s3Done = s3.totalStaged > 0 && s3.belumDinilaiAtasanCount === 0 && s3.eligibleValidateCount === 0 && s3.alreadyValidatedCount > 0;
+  if (card3) card3.dataset.state = s3.canExecute ? 'ready' : (s3Done ? 'done' : 'locked');
+  if (badge3) badge3.textContent = s3.canExecute ? `Siap: ${s3.eligibleValidateCount} usulan` : (s3Done ? 'Selesai' : 'Terkunci');
+  if (met3) {
+    met3.innerHTML = `
+      <div class="kontrak-bulk-metric-row"><span>Dinilai atasan</span><strong>${s3.selesaiDinilaiCount || 0} / ${s3.totalStaged || 0}</strong></div>
+      <div class="kontrak-bulk-metric-row"><span>Siap validasi admin</span><strong>${s3.eligibleValidateCount || 0} usulan</strong></div>
+      <div class="kontrak-bulk-metric-row"><span>Sudah valid / Tidak rek.</span><strong>${s3.alreadyValidatedCount || 0} / ${s3.tidakDirekomendasikanCount || 0}</strong></div>
+    `;
+  }
+  if (btn3) {
+    btn3.disabled = !s3.canExecute || st.loading;
+    btn3.textContent = s3.canExecute
+      ? `Validasi & Atur Periode (${s3.eligibleValidateCount})`
+      : 'Validasi & Atur Periode Kontrak';
+  }
+  if (note3) {
+    note3.textContent = s3.canExecute
+      ? `Semua usulan selesai dinilai atasan. ${s3.eligibleExistingPeriodeCount > 0 ? `${s3.eligibleExistingPeriodeCount} periode manual akan dipertahankan.` : 'Atur TMT/TST perpanjangan di dialog konfirmasi.'}`
+      : (s3.lockReason || 'Menunggu seluruh penilaian Atasan Langsung selesai.');
+  }
+
+  // Stage 4 card
+  const card4 = document.getElementById('kontrakBulkCardStage4');
+  const badge4 = document.getElementById('kontrakBulkStage4Badge');
+  const met4 = document.getElementById('kontrakBulkStage4Metrics');
+  const note4 = document.getElementById('kontrakBulkStage4Note');
+  const s4Done = s4.totalPopulasi > 0 && s3.belumDinilaiAtasanCount === 0 && s3.eligibleValidateCount === 0 && s4.belumMengisiCount === 0 && !s4.canExecute && (s4.rejectedFileCount || 0) === 0;
+  if (card4) card4.dataset.state = s4.canExecute ? 'ready' : (s4Done ? 'done' : 'locked');
+  if (badge4) badge4.textContent = s4.canExecute ? `Siap: ${s4.eligibleApproveCount} usulan` : (s4Done ? 'Selesai' : 'Terkunci');
+  if (met4) {
+    met4.innerHTML = `
+      <div class="kontrak-bulk-metric-row"><span>Berkas lanjutan terisi</span><strong>${s4.sudahMengisiCount || 0} / ${s4.totalPopulasi || 0}</strong></div>
+      <div class="kontrak-bulk-metric-row"><span>Menunggu verifikasi</span><strong>${s4.eligibleApproveCount || 0} usulan (${s4.pendingFileCount || 0} file)</strong></div>
+      <div class="kontrak-bulk-metric-row"><span>Sudah disetujui / ditolak</span><strong>${s4.alreadyApprovedUsulanCount || 0} / ${s4.rejectedUsulanCount || 0}</strong></div>
+    `;
+  }
+  if (btn4) {
+    btn4.disabled = !s4.canExecute || st.loading;
+    btn4.textContent = s4.canExecute
+      ? `Setujui Lampiran Lanjutan (${s4.eligibleApproveCount})`
+      : 'Setujui Semua Lampiran Lanjutan';
+  }
+  if (note4) {
+    note4.textContent = s4.canExecute
+      ? `Seluruh pengusul sudah mengunggah berkas wajib. Menyetujui ${s4.pendingFileCount} berkas pending tanpa menimpa keputusan individual.`
+      : (s4.lockReason || 'Menunggu seluruh pengusul mengisi berkas lanjutan.');
+  }
+}
+
+function populateKontrakBulkPeriodeDropdowns_(tahunUsulan) {
+  const BULAN_NAMES = [
+    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+  ];
+  const baseYear = parseInt(tahunUsulan, 10) || new Date().getFullYear();
+  const suggestedRenewalYear = baseYear + 1;
+  const years = [];
+  const minY = Math.min(new Date().getFullYear() - 2, baseYear);
+  const maxY = Math.max(new Date().getFullYear() + 8, suggestedRenewalYear + 3);
+  for (let y = minY; y <= maxY; y++) years.push(y);
+
+  const monthOpts = '<option value="">Bulan...</option>' +
+    BULAN_NAMES.map((b, i) => `<option value="${i + 1}">${b}</option>`).join('');
+  const yearOpts = '<option value="">Tahun...</option>' +
+    years.map(y => `<option value="${y}">${y}</option>`).join('');
+
+  const elTmtB = document.getElementById('kontrakBulk_tmtBulan');
+  const elTmtY = document.getElementById('kontrakBulk_tmtTahun');
+  const elTstB = document.getElementById('kontrakBulk_tstBulan');
+  const elTstY = document.getElementById('kontrakBulk_tstTahun');
+
+  if (elTmtB) { elTmtB.innerHTML = monthOpts; elTmtB.value = '1'; }
+  if (elTmtY) { elTmtY.innerHTML = yearOpts; elTmtY.value = String(suggestedRenewalYear); }
+  if (elTstB) { elTstB.innerHTML = monthOpts; elTstB.value = '12'; }
+  if (elTstY) { elTstY.innerHTML = yearOpts; elTstY.value = String(suggestedRenewalYear); }
+  updateKontrakBulkPeriodePreview();
+}
+
+function updateKontrakBulkPeriodePreview() {
+  const tmtB = document.getElementById('kontrakBulk_tmtBulan')?.value || '';
+  const tmtY = document.getElementById('kontrakBulk_tmtTahun')?.value || '';
+  const tstB = document.getElementById('kontrakBulk_tstBulan')?.value || '';
+  const tstY = document.getElementById('kontrakBulk_tstTahun')?.value || '';
+  const prevEl = document.getElementById('kontrakBulk_periodePreview');
+  if (!prevEl) return;
+
+  prevEl.classList.remove('is-invalid');
+  if (tmtB && tmtY && tstB && tstY && typeof formatKontrakPeriodeRange_ === 'function') {
+    if (Number(tmtY) * 12 + Number(tmtB) > Number(tstY) * 12 + Number(tstB)) {
+      prevEl.classList.add('is-invalid');
+      prevEl.textContent = 'Periode tidak valid: TMT Mulai tidak boleh lebih akhir daripada TST Selesai.';
+      return;
+    }
+    const formatted = formatKontrakPeriodeRange_(tmtB, tmtY, tstB, tstY);
+    prevEl.textContent = `Preview Terformat: ${formatted}`;
+  } else {
+    prevEl.textContent = 'Pilih bulan & tahun TMT Mulai serta TST Selesai untuk melihat preview.';
+  }
+}
+
+function openKontrakReviewBulkModal(stageKey) {
+  const st = window._kontrakBulkStageState;
+  const data = st && st.status;
+  if (!data) {
+    showToast('error', 'Data status tahap massal belum siap. Klik Cek Status terlebih dahulu.');
+    return;
+  }
+  const stageObj = data[stageKey];
+  if (!stageObj || !stageObj.canExecute) {
+    showToast('info', (stageObj && stageObj.lockReason) || 'Tahap ini belum memenuhi syarat untuk dijalankan.');
+    return;
+  }
+
+  st.activeStageKey = stageKey;
+  const scope = data.scope || getKontrakBulkActiveFilters_();
+  const modal = document.getElementById('kontrakReviewBulkModal');
+  const stepBadge = document.getElementById('kontrakBulkModalStepBadge');
+  const titleEl = document.getElementById('kontrakBulkModalTitle');
+  const subEl = document.getElementById('kontrakBulkModalSubtitle');
+  const scopeEl = document.getElementById('kontrakBulkModalScopeBox');
+  const summaryEl = document.getElementById('kontrakBulkModalSummaryGrid');
+  const periodeSec = document.getElementById('kontrakBulkPeriodeSection');
+  const emailRow = document.getElementById('kontrakBulkEmailOptionRow');
+  const emailCb = document.getElementById('kontrakBulkSendEmailCheckbox');
+  const emailLabel = document.getElementById('kontrakBulkSendEmailLabel');
+  const noticeEl = document.getElementById('kontrakBulkModalNotice');
+  const confirmBtn = document.getElementById('btnConfirmKontrakBulkAction');
+
+  if (scopeEl) {
+    scopeEl.innerHTML = `
+      <strong>Cakupan Eksekusi:</strong>
+      <span class="kontrak-bulk-scope-chip">Tahun ${escapeHtml(scope.tahun)}</span>
+      <span class="kontrak-bulk-scope-chip">${escapeHtml(scope.jenisPegawai === 'Semua' ? 'Semua Jenis Pegawai' : scope.jenisPegawai)}</span>
+      <span class="kontrak-bulk-scope-chip">${escapeHtml(scope.statusKepegawaian === 'Semua' ? 'Semua Status Kepegawaian' : scope.statusKepegawaian)}</span>
+      <span class="kontrak-bulk-scope-chip">${escapeHtml(formatKontrakBulkUmurLabel_(scope.umur))}</span>
+    `;
+  }
+
+  if (stageKey === 'stage1') {
+    if (stepBadge) stepBadge.textContent = 'Tahap 1 · Lampiran Awal';
+    if (titleEl) titleEl.textContent = 'Konfirmasi Setujui Semua Lampiran Awal';
+    if (subEl) subEl.textContent = 'Hanya lampiran awal berstatus menunggu verifikasi (pending) yang akan disetujui.';
+    if (summaryEl) {
+      summaryEl.innerHTML = `
+        <div class="kontrak-bulk-sum-tile tile-accent"><div class="kontrak-bulk-sum-tile-label">Usulan Diproses</div><div class="kontrak-bulk-sum-tile-val">${stageObj.eligibleUsulanCount}</div></div>
+        <div class="kontrak-bulk-sum-tile"><div class="kontrak-bulk-sum-tile-label">Berkas Pending</div><div class="kontrak-bulk-sum-tile-val">${stageObj.pendingFileCount}</div></div>
+        <div class="kontrak-bulk-sum-tile"><div class="kontrak-bulk-sum-tile-label">Sudah Disetujui</div><div class="kontrak-bulk-sum-tile-val">${stageObj.alreadyApprovedUsulanCount}</div></div>
+        <div class="kontrak-bulk-sum-tile"><div class="kontrak-bulk-sum-tile-label">Berkas Ditolak (Lewati)</div><div class="kontrak-bulk-sum-tile-val">${stageObj.rejectedFileCount}</div></div>
+      `;
+    }
+    if (periodeSec) periodeSec.style.display = 'none';
+    if (emailRow) emailRow.style.display = 'none';
+    if (noticeEl) {
+      noticeEl.textContent = 'Jaminan keamanan: lampiran awal yang sudah disetujui maupun yang sudah ditolak (minta reupload) per individu tidak akan diubah.';
+    }
+    if (confirmBtn) confirmBtn.textContent = `Setujui ${stageObj.eligibleUsulanCount} Usulan (Tahap 1)`;
+  } else if (stageKey === 'stage3') {
+    if (stepBadge) stepBadge.textContent = 'Tahap 3 · Validasi & Periode';
+    if (titleEl) titleEl.textContent = 'Konfirmasi Validasi Massal & Periode Kontrak';
+    if (subEl) subEl.textContent = 'Memberi akses kelengkapan berkas lanjutan dan mengatur periode kontrak perpanjangan untuk usulan yang direkomendasikan.';
+    if (summaryEl) {
+      summaryEl.innerHTML = `
+        <div class="kontrak-bulk-sum-tile tile-accent"><div class="kontrak-bulk-sum-tile-label">Akan Divalidasi</div><div class="kontrak-bulk-sum-tile-val">${stageObj.eligibleValidateCount}</div></div>
+        <div class="kontrak-bulk-sum-tile"><div class="kontrak-bulk-sum-tile-label">Diisi Periode Baru</div><div class="kontrak-bulk-sum-tile-val">${stageObj.eligibleEmptyPeriodeCount}</div></div>
+        <div class="kontrak-bulk-sum-tile"><div class="kontrak-bulk-sum-tile-label">Periode Manual Tetap</div><div class="kontrak-bulk-sum-tile-val">${stageObj.eligibleExistingPeriodeCount}</div></div>
+        <div class="kontrak-bulk-sum-tile"><div class="kontrak-bulk-sum-tile-label">Dilewati (Valid / Tdk Rek.)</div><div class="kontrak-bulk-sum-tile-val">${(stageObj.alreadyValidatedCount || 0) + (stageObj.tidakDirekomendasikanCount || 0)}</div></div>
+      `;
+    }
+    if (periodeSec) periodeSec.style.display = 'block';
+    populateKontrakBulkPeriodeDropdowns_(scope.tahun);
+    if (emailRow) emailRow.style.display = 'block';
+    if (emailCb) emailCb.checked = true;
+    if (emailLabel) emailLabel.textContent = 'Kirim notifikasi email kelayakan berkas lanjutan ke pengusul yang divalidasi.';
+    if (noticeEl) {
+      noticeEl.textContent = 'Usulan berstatus Tidak Direkomendasikan dan usulan yang sudah tervalidasi otomatis dilewati. Periode kontrak yang sudah diisi manual per individu dipertahankan.';
+    }
+    if (confirmBtn) confirmBtn.textContent = `Validasi & Simpan Periode (${stageObj.eligibleValidateCount} Usulan)`;
+  } else if (stageKey === 'stage4') {
+    if (stepBadge) stepBadge.textContent = 'Tahap 4 · Lampiran Lanjutan';
+    if (titleEl) titleEl.textContent = 'Konfirmasi Setujui Semua Lampiran Lanjutan';
+    if (subEl) subEl.textContent = 'Menyetujui berkas kelengkapan final berstatus pending agar pengusul dapat mengenerate perjanjian kerja.';
+    if (summaryEl) {
+      summaryEl.innerHTML = `
+        <div class="kontrak-bulk-sum-tile tile-accent"><div class="kontrak-bulk-sum-tile-label">Usulan Diproses</div><div class="kontrak-bulk-sum-tile-val">${stageObj.eligibleApproveCount}</div></div>
+        <div class="kontrak-bulk-sum-tile"><div class="kontrak-bulk-sum-tile-label">Berkas Pending</div><div class="kontrak-bulk-sum-tile-val">${stageObj.pendingFileCount}</div></div>
+        <div class="kontrak-bulk-sum-tile"><div class="kontrak-bulk-sum-tile-label">Sudah Disetujui</div><div class="kontrak-bulk-sum-tile-val">${stageObj.alreadyApprovedUsulanCount}</div></div>
+        <div class="kontrak-bulk-sum-tile"><div class="kontrak-bulk-sum-tile-label">Berkas Ditolak (Lewati)</div><div class="kontrak-bulk-sum-tile-val">${stageObj.rejectedFileCount}</div></div>
+      `;
+    }
+    if (periodeSec) periodeSec.style.display = 'none';
+    if (emailRow) emailRow.style.display = 'block';
+    if (emailCb) emailCb.checked = true;
+    if (emailLabel) emailLabel.textContent = 'Kirim notifikasi email "Siap Generate Perjanjian Kerja" bagi usulan yang seluruh berkasnya kini lengkap.';
+    if (noticeEl) {
+      noticeEl.textContent = 'Berkas lanjutan yang sudah disetujui maupun yang sedang ditolak (minta reupload) per individu tidak akan ditimpa.';
+    }
+    if (confirmBtn) confirmBtn.textContent = `Setujui ${stageObj.eligibleApproveCount} Usulan (Tahap 4)`;
+  }
+
+  if (confirmBtn) confirmBtn.disabled = false;
+  if (modal) {
+    window._kontrakBulkLastTriggerEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    st.prevBodyOverflow = document.body.style.overflow || '';
+    modal.style.display = 'flex';
+    document.body.style.overflow = 'hidden';
+    const focusTarget = stageKey === 'stage3'
+      ? (document.getElementById('kontrakBulk_tmtBulan') || confirmBtn)
+      : (confirmBtn || document.getElementById('btnCloseKontrakBulkModal'));
+    if (focusTarget && typeof focusTarget.focus === 'function') {
+      setTimeout(() => focusTarget.focus(), 0);
+    }
+  }
+}
+
+function closeKontrakReviewBulkModal(force) {
+  const st = window._kontrakBulkStageState;
+  if (st && st.submitting && !force) return;
+  const modal = document.getElementById('kontrakReviewBulkModal');
+  if (modal) modal.style.display = 'none';
+  document.body.style.overflow = (st && st.prevBodyOverflow) ? st.prevBodyOverflow : '';
+  if (st) st.activeStageKey = null;
+  const prevTrigger = window._kontrakBulkLastTriggerEl;
+  window._kontrakBulkLastTriggerEl = null;
+  if (prevTrigger && typeof prevTrigger.focus === 'function' && document.contains(prevTrigger)) {
+    prevTrigger.focus();
+  }
+}
+
+async function submitKontrakReviewBulkAction() {
+  const st = window._kontrakBulkStageState;
+  if (!st || !st.activeStageKey || !st.status || st.submitting) return;
+  const stageKey = st.activeStageKey;
+  const filters = st.status.scope || getKontrakBulkActiveFilters_();
+  const confirmBtn = document.getElementById('btnConfirmKontrakBulkAction');
+  const cancelBtn = document.getElementById('btnCancelKontrakBulkModal');
+  const closeBtn = document.getElementById('btnCloseKontrakBulkModal');
+  const origLabel = confirmBtn ? confirmBtn.textContent : 'Konfirmasi & Jalankan';
+
+  let methodName = '';
+  let params = [];
+  if (stageKey === 'stage1') {
+    methodName = 'bulkApproveLampiranAwalKontrak';
+    params = [SESSION.token, filters];
+  } else if (stageKey === 'stage3') {
+    const tmtB = document.getElementById('kontrakBulk_tmtBulan')?.value || '';
+    const tmtY = document.getElementById('kontrakBulk_tmtTahun')?.value || '';
+    const tstB = document.getElementById('kontrakBulk_tstBulan')?.value || '';
+    const tstY = document.getElementById('kontrakBulk_tstTahun')?.value || '';
+    if (!tmtB || !tmtY || !tstB || !tstY) {
+      showToast('error', 'Harap lengkapi Bulan & Tahun TMT Mulai serta TST Selesai.');
+      return;
+    }
+    if (Number(tmtY) * 12 + Number(tmtB) > Number(tstY) * 12 + Number(tstB)) {
+      showToast('error', 'Periode kontrak tidak valid: TMT Mulai tidak boleh lebih akhir daripada TST Selesai.');
+      return;
+    }
+    const sendEmail = document.getElementById('kontrakBulkSendEmailCheckbox')?.checked !== false;
+    methodName = 'bulkValidasiDanSetPeriodeKontrak';
+    params = [
+      SESSION.token,
+      filters,
+      { tmt_bulan: tmtB, tmt_tahun: tmtY, tst_bulan: tstB, tst_tahun: tstY },
+      { sendEmail }
+    ];
+  } else if (stageKey === 'stage4') {
+    const sendEmail = document.getElementById('kontrakBulkSendEmailCheckbox')?.checked !== false;
+    methodName = 'bulkApproveLampiranLanjutanKontrak';
+    params = [SESSION.token, filters, { sendEmail }];
+  } else {
+    return;
+  }
+
+  st.submitting = true;
+  if (confirmBtn) setBtnLoading(confirmBtn, true, 'Memproses aksi massal...');
+  if (cancelBtn) cancelBtn.disabled = true;
+  if (closeBtn) closeBtn.disabled = true;
+
+  try {
+    const res = await rpc(methodName, params);
+    st.submitting = false;
+    if (confirmBtn) setBtnLoading(confirmBtn, false, origLabel);
+    if (cancelBtn) cancelBtn.disabled = false;
+    if (closeBtn) closeBtn.disabled = false;
+
+    if (res && res.success) {
+      if (res.status) {
+        st.status = res.status;
+        st.skipNextSummaryBulkReload = true;
+        renderKontrakReviewBulkStagePanel();
+      }
+      closeKontrakReviewBulkModal(true);
+      showToast('success', res.message || 'Aksi massal berhasil dijalankan.');
+      loadKontrakReviewUnits();
+    } else {
+      if (res && res.status) {
+        st.status = res.status;
+        renderKontrakReviewBulkStagePanel();
+        if (confirmBtn && res.status[stageKey] && !res.status[stageKey].canExecute) {
+          confirmBtn.disabled = true;
+        }
+      }
+      showToast('error', (res && res.message) || 'Gagal menjalankan aksi massal.');
+    }
+  } catch (err) {
+    st.submitting = false;
+    if (confirmBtn) setBtnLoading(confirmBtn, false, origLabel);
+    if (cancelBtn) cancelBtn.disabled = false;
+    if (closeBtn) closeBtn.disabled = false;
+    showToast('error', 'Terjadi kesalahan: ' + ((err && err.message) || err));
+  }
+}
+
+if (typeof document !== 'undefined' && !window.__KONTRAK_BULK_ESC_BOUND__) {
+  window.__KONTRAK_BULK_ESC_BOUND__ = true;
+  document.addEventListener('keydown', (ev) => {
+    const modal = document.getElementById('kontrakReviewBulkModal');
+    if (!modal || modal.style.display === 'none') return;
+    if (ev.key === 'Escape') {
+      closeKontrakReviewBulkModal();
+      return;
+    }
+    if (ev.key === 'Tab') {
+      const focusables = Array.from(
+        modal.querySelectorAll('button:not([disabled]), select:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])')
+      ).filter((el) => el.offsetParent !== null);
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (ev.shiftKey && document.activeElement === first) {
+        ev.preventDefault();
+        last.focus();
+      } else if (!ev.shiftKey && document.activeElement === last) {
+        ev.preventDefault();
+        first.focus();
+      }
+    }
+  });
 }
 
 function filterKontrakReviewUnitsByYear(selectedYear) {

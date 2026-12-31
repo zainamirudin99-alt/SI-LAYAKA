@@ -411,6 +411,92 @@
                  </div>
                </div>
 
+               <!-- PANEL AKSI MASSAL BERTAHAP (TAHAP 1, TAHAP 3, TAHAP 4) -->
+               <section id="kontrakReviewBulkStagePanel" class="kontrak-bulk-panel" aria-labelledby="kontrakBulkPanelHeading">
+                 <div class="kontrak-bulk-head">
+                   <div class="kontrak-bulk-head-copy">
+                     <div class="kontrak-bulk-title-row">
+                       <h4 id="kontrakBulkPanelHeading" class="kontrak-bulk-title">Aksi Massal Bertahap Usulan Kontrak</h4>
+                       <span id="kontrakBulkScopeCountBadge" class="kontrak-bulk-count-pill">Memuat...</span>
+                     </div>
+                     <p class="kontrak-bulk-sub">
+                       Jalankan persetujuan dan validasi massal sesuai tahap. Berkas yang sudah disetujui/ditolak serta periode kontrak manual per individu tidak akan ditimpa.
+                     </p>
+                   </div>
+                   <div class="kontrak-bulk-head-controls">
+                     <div class="kontrak-bulk-year-wrap">
+                       <label for="kontrakBulkTargetTahun" class="kontrak-bulk-year-label">Tahun Target:</label>
+                       <select id="kontrakBulkTargetTahun" class="field-input kontrak-bulk-year-select" onchange="onKontrakBulkTargetYearChange()">
+                         <option value="">Memuat...</option>
+                       </select>
+                     </div>
+                     <button type="button" class="btn btn-outline kp-small-btn" id="btnRefreshKontrakBulkStatus" onclick="loadKontrakReviewBulkStageStatus(true)" title="Muat ulang status kesiapan tiap tahap massal">
+                       🔄 Cek Status
+                     </button>
+                   </div>
+                 </div>
+
+                 <div id="kontrakBulkScopeStrip" class="kontrak-bulk-scope-strip" aria-live="polite">
+                   Memuat cakupan filter dan progres tahap...
+                 </div>
+
+                 <div class="kontrak-bulk-grid">
+                   <!-- TAHAP 1: LAMPIRAN AWAL -->
+                   <article class="kontrak-bulk-card" id="kontrakBulkCardStage1" data-state="locked">
+                     <div class="kontrak-bulk-card-top">
+                       <span class="kontrak-bulk-step-tag">Tahap 1</span>
+                       <span class="kontrak-bulk-state-pill" id="kontrakBulkStage1Badge">Memuat...</span>
+                     </div>
+                     <h5 class="kontrak-bulk-card-title">Lampiran Awal Usulan</h5>
+                     <div class="kontrak-bulk-metrics" id="kontrakBulkStage1Metrics">
+                       <div class="kontrak-bulk-metric-row"><span>Usulan masuk</span><strong>-</strong></div>
+                       <div class="kontrak-bulk-metric-row"><span>Menunggu verifikasi</span><strong>-</strong></div>
+                     </div>
+                     <button type="button" id="btnBulkStage1LampiranAwal" class="btn kontrak-bulk-action-btn kontrak-bulk-btn-stage1" onclick="openKontrakReviewBulkModal('stage1')" disabled>
+                       Setujui Semua Lampiran Awal
+                     </button>
+                     <p class="kontrak-bulk-note" id="kontrakBulkStage1Note">Memeriksa data usulan...</p>
+                   </article>
+
+                   <!-- TAHAP 3: VALIDASI ADMIN & PERIODE KONTRAK -->
+                   <article class="kontrak-bulk-card" id="kontrakBulkCardStage3" data-state="locked">
+                     <div class="kontrak-bulk-card-top">
+                       <span class="kontrak-bulk-step-tag">Tahap 3</span>
+                       <span class="kontrak-bulk-state-pill" id="kontrakBulkStage3Badge">Memuat...</span>
+                     </div>
+                     <h5 class="kontrak-bulk-card-title">Validasi Admin &amp; Periode Kontrak</h5>
+                     <div class="kontrak-bulk-metrics" id="kontrakBulkStage3Metrics">
+                       <div class="kontrak-bulk-metric-row"><span>Evaluasi atasan</span><strong>-</strong></div>
+                       <div class="kontrak-bulk-metric-row"><span>Siap validasi admin</span><strong>-</strong></div>
+                     </div>
+                     <button type="button" id="btnBulkStage3ValidasiPeriode" class="btn kontrak-bulk-action-btn kontrak-bulk-btn-stage3" onclick="openKontrakReviewBulkModal('stage3')" disabled>
+                       Validasi &amp; Atur Periode Kontrak
+                     </button>
+                     <p class="kontrak-bulk-note" id="kontrakBulkStage3Note">Aktif setelah semua usulan selesai dinilai Atasan Langsung.</p>
+                   </article>
+
+                   <!-- TAHAP 4: LAMPIRAN LANJUTAN -->
+                   <article class="kontrak-bulk-card" id="kontrakBulkCardStage4" data-state="locked">
+                     <div class="kontrak-bulk-card-top">
+                       <span class="kontrak-bulk-step-tag">Tahap 4</span>
+                       <span class="kontrak-bulk-state-pill" id="kontrakBulkStage4Badge">Memuat...</span>
+                     </div>
+                     <h5 class="kontrak-bulk-card-title">Lampiran Lanjutan (Final)</h5>
+                     <div class="kontrak-bulk-metrics" id="kontrakBulkStage4Metrics">
+                       <div class="kontrak-bulk-metric-row"><span>Berkas terisi</span><strong>-</strong></div>
+                       <div class="kontrak-bulk-metric-row"><span>Menunggu verifikasi</span><strong>-</strong></div>
+                     </div>
+                     <button type="button" id="btnBulkStage4LampiranLanjutan" class="btn kontrak-bulk-action-btn kontrak-bulk-btn-stage4" onclick="openKontrakReviewBulkModal('stage4')" disabled>
+                       Setujui Semua Lampiran Lanjutan
+                     </button>
+                     <p class="kontrak-bulk-note" id="kontrakBulkStage4Note">Aktif setelah seluruh pengusul lolos validasi mengisi berkas lanjutan.</p>
+                   </article>
+                 </div>
+                 <div class="kontrak-bulk-footnote">
+                   Tahap 2 (Penilaian Evaluasi Kinerja &amp; SKP oleh Atasan Langsung) berjalan otomatis seperti biasa. Usulan berstatus <strong>Tidak Direkomendasikan</strong> dikecualikan dari Validasi Admin dan Lampiran Lanjutan.
+                 </div>
+               </section>
+
                <!-- PANEL PERMOHONAN IZIN & PERUBAHAN ATASAN LANGSUNG TENDIK (Admin/Superadmin) -->
                <div id="adminAtasanChangePanel" class="atasan-admin-panel">
                  <div class="atasan-admin-panel-head">

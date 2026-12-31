@@ -9,7 +9,7 @@
  * ================================================================
  */
 
-let createClient, jwt, crypto, PizZip, Docxtemplater, jasCore, kontrakEmail;
+let createClient, jwt, crypto, PizZip, Docxtemplater, jasCore, kontrakEmail, kontrakReviewBulk;
 try { ({ createClient } = require('@supabase/supabase-js')); } catch(e) { console.error('[rpc] Failed to load @supabase/supabase-js:', e.message); createClient = null; }
 try { jwt = require('jsonwebtoken'); } catch(e) { console.error('[rpc] Failed to load jsonwebtoken:', e.message); jwt = null; }
 try { crypto = require('crypto'); } catch(e) { console.error('[rpc] Failed to load crypto:', e.message); crypto = null; }
@@ -17,6 +17,7 @@ try { PizZip = require('pizzip'); } catch(e) { console.error('[rpc] Failed to lo
 try { Docxtemplater = require('docxtemplater'); } catch(e) { console.error('[rpc] Failed to load docxtemplater:', e.message); Docxtemplater = null; }
 try { jasCore = require('./jas-core'); } catch(e) { console.warn('[rpc] Failed to load jas-core:', e.message); jasCore = null; }
 try { kontrakEmail = require('./kontrak-email'); } catch(e) { console.warn('[rpc] Failed to load kontrak-email:', e.message); kontrakEmail = null; }
+try { kontrakReviewBulk = require('./kontrak-review-bulk'); } catch(e) { console.warn('[rpc] Failed to load kontrak-review-bulk:', e.message); kontrakReviewBulk = null; }
 
 function uuidv4() {
   if (crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
@@ -320,6 +321,70 @@ function hasAllRequiredFinalBerkasApproved(usulan) {
   if (isDriver) checks.push(usulan.sim_ab_approved);
   if (isMedis) checks.push(usulan.str_aktif_approved);
   return checks.every(Boolean);
+}
+
+function getKontrakBulkHelpers() {
+  return {
+    parseJsonObjectSafe,
+    getLampiranUrl,
+    hasUsulanAtasanEvaluasiOrSkp,
+    isUsulanKontrakAlurBertahap,
+    hasAllRequiredFinalBerkasApproved,
+    getRejectedInitialAttachments,
+    formatPeriodeKontrakRange,
+    isAdminDirectBuatKontrakRow,
+    resolveUsulanStatusKepegawaian,
+    hitungUmurDetail
+  };
+}
+
+async function loadKontrakBulkScope(db, rawFilters, opts = {}) {
+  const helpers = getKontrakBulkHelpers();
+  const [allRes, valAlurDosen] = await Promise.all([
+    fetchAllPaginated(() =>
+      db.from('usulan_kontrak').select('*').neq('status', 'Ditolak').order('id', { ascending: true })
+    ),
+    getSystemSetting('ALUR_DOSEN_SEPERTI_TENDIK', 'false').catch(() => 'false')
+  ]);
+  if (allRes && allRes.error) throw allRes.error;
+  const alurDosenAktif = valAlurDosen === 'true' || valAlurDosen === true;
+  const validRows = (allRes && Array.isArray(allRes.data) ? allRes.data : [])
+    .filter(u => !isAdminDirectBuatKontrakRow(u));
+
+  const tahunSet = new Set();
+  for (const r of validRows) {
+    const t = kontrakReviewBulk.extractUsulanTahun(r, helpers);
+    if (t) tahunSet.add(t);
+  }
+  const daftarTahun = Array.from(tahunSet).sort().reverse();
+
+  const srcFilter = rawFilters && typeof rawFilters === 'object' ? Object.assign({}, rawFilters) : {};
+  if (opts.allowDefaultYear && (!srcFilter.tahun || String(srcFilter.tahun).trim().toLowerCase() === 'semua')) {
+    srcFilter.tahun = daftarTahun[0] || String(new Date().getFullYear());
+  }
+  const norm = kontrakReviewBulk.normalizeBulkFilters(srcFilter);
+  if (!norm.ok) {
+    return { ok: false, message: norm.message, daftarTahun };
+  }
+  const filters = norm.filters;
+
+  let empMetaMap = null;
+  if (filters.statusKepegawaian !== 'Semua' || filters.umur !== 'Semua') {
+    const preRows = kontrakReviewBulk.filterRowsByBulkScope(
+      validRows,
+      { tahun: filters.tahun, jenisPegawai: filters.jenisPegawai, statusKepegawaian: 'Semua', umur: 'Semua' },
+      { helpers }
+    );
+    empMetaMap = await fetchEmployeeReviewMetaMapByNips(db, preRows.map(u => u.nip), {
+      nameHintsByNip: buildEmployeeNameHintsMap(preRows)
+    });
+  }
+
+  const scopedRows = kontrakReviewBulk.filterRowsByBulkScope(validRows, filters, {
+    helpers,
+    resolveEmpMeta: (u) => (empMetaMap ? resolveEmployeeReviewMetaFromMap(empMetaMap, u.nip) : {})
+  });
+  return { ok: true, helpers, alurDosenAktif, filters, daftarTahun, scopedRows };
 }
 
 function getRejectedInitialAttachments(usulan) {
@@ -17952,6 +18017,380 @@ const methods = {
     };
   },
 
+  async getKontrakReviewBulkStageStatus(args) {
+    const [token, rawFilters] = extractArgs(args);
+    requireRole(token, ['admin', 'super_admin']);
+    if (!kontrakReviewBulk) {
+      return { success: false, message: 'Modul aksi massal kontrak tidak tersedia.' };
+    }
+    const db = getDb();
+    const loaded = await loadKontrakBulkScope(db, rawFilters, { allowDefaultYear: true });
+    if (!loaded.ok) {
+      return { success: false, message: loaded.message, daftarTahun: loaded.daftarTahun || [] };
+    }
+    const status = kontrakReviewBulk.computeBulkStageStatus(
+      loaded.scopedRows,
+      loaded.filters,
+      loaded.alurDosenAktif,
+      loaded.helpers
+    );
+    return {
+      success: true,
+      daftarTahun: loaded.daftarTahun,
+      alur_dosen_tendik_aktif: loaded.alurDosenAktif,
+      status
+    };
+  },
+
+  async bulkApproveLampiranAwalKontrak(args) {
+    const [token, rawFilters] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    if (!kontrakReviewBulk) {
+      return { success: false, message: 'Modul aksi massal kontrak tidak tersedia.' };
+    }
+    const norm = kontrakReviewBulk.normalizeBulkFilters(rawFilters);
+    if (!norm.ok) {
+      return { success: false, message: norm.message };
+    }
+    const db = getDb();
+    const loaded = await loadKontrakBulkScope(db, norm.filters);
+    if (!loaded.ok) return { success: false, message: loaded.message };
+    const { scopedRows, filters, alurDosenAktif, helpers } = loaded;
+    const beforeStatus = kontrakReviewBulk.computeBulkStageStatus(scopedRows, filters, alurDosenAktif, helpers);
+    if (!beforeStatus.stage1.canExecute) {
+      return {
+        success: false,
+        message: beforeStatus.stage1.lockReason || 'Tidak ada lampiran awal pending yang dapat disetujui.',
+        status: beforeStatus
+      };
+    }
+
+    const planned = [];
+    for (let i = 0; i < scopedRows.length; i++) {
+      const patch = kontrakReviewBulk.buildStage1RowPatch(scopedRows[i], alurDosenAktif, decoded.nip, helpers);
+      if (patch) planned.push({ index: i, row: scopedRows[i], patch });
+    }
+
+    let updatedCount = 0;
+    let approvedFileCount = 0;
+    const emailTargets = [];
+
+    const dbStats = await kontrakReviewBulk.runBoundedDbUpdates(
+      planned,
+      async (entry) => {
+        try {
+          const { error } = await db.from('usulan_kontrak').update(entry.patch.updateFields).eq('id', entry.row.id);
+          if (error) return { ok: false, error };
+          updatedCount++;
+          approvedFileCount += entry.patch.approvedKeys.length;
+          const merged = Object.assign({}, entry.row, entry.patch.updateFields);
+          scopedRows[entry.index] = merged;
+          if (entry.patch.becameReadyToGenerate) {
+            emailTargets.push(merged);
+          }
+          return { ok: true };
+        } catch (err) {
+          return { ok: false, error: err };
+        }
+      },
+      { concurrency: 8, budgetMs: 28000 }
+    );
+
+    if (emailTargets.length > 0) {
+      await kontrakReviewBulk.runBoundedEmailDispatch(
+        emailTargets,
+        (mergedRow) => sendUsulanKontrakEmailSafe(mergedRow, 'ready_to_generate'),
+        { concurrency: 8, budgetMs: 12000 }
+      );
+    }
+
+    const afterStatus = kontrakReviewBulk.computeBulkStageStatus(scopedRows, filters, alurDosenAktif, helpers);
+    const failedCount = dbStats.failed;
+    const skippedBudgetCount = dbStats.skippedBudget;
+    const skippedAlreadyHandledCount = Math.max(0, scopedRows.length - planned.length);
+
+    if (updatedCount === 0 && (failedCount > 0 || skippedBudgetCount > 0)) {
+      return {
+        success: false,
+        message: `Gagal menyetujui lampiran awal secara massal (${failedCount} gagal simpan, ${skippedBudgetCount} melewati batas waktu). Silakan coba lagi.`,
+        summary: {
+          updatedUsulanCount: updatedCount,
+          approvedFileCount,
+          skippedUsulanCount: skippedAlreadyHandledCount,
+          failedCount,
+          skippedBudgetCount
+        },
+        status: afterStatus
+      };
+    }
+
+    const partialWarn = (failedCount > 0 || skippedBudgetCount > 0)
+      ? ` Catatan: ${failedCount} gagal simpan${skippedBudgetCount > 0 ? `, ${skippedBudgetCount} belum sempat diproses karena batas waktu (klik ulang untuk melanjutkan sisanya)` : ''}.`
+      : '';
+    return {
+      success: true,
+      message: `Lampiran awal pada ${updatedCount} usulan (${approvedFileCount} berkas pending) berhasil disetujui. ${skippedAlreadyHandledCount} usulan dilewati (sudah disetujui/ditolak/tanpa berkas pending).${partialWarn}`,
+      summary: {
+        updatedUsulanCount: updatedCount,
+        approvedFileCount,
+        skippedUsulanCount: skippedAlreadyHandledCount,
+        failedCount,
+        skippedBudgetCount
+      },
+      status: afterStatus
+    };
+  },
+
+  async bulkValidasiDanSetPeriodeKontrak(args) {
+    const [token, rawFilters, periodeInput, rawOptions] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    if (!kontrakReviewBulk) {
+      return { success: false, message: 'Modul aksi massal kontrak tidak tersedia.' };
+    }
+    const norm = kontrakReviewBulk.normalizeBulkFilters(rawFilters);
+    if (!norm.ok) {
+      return { success: false, message: norm.message };
+    }
+
+    const periodeValidation = kontrakReviewBulk.validatePeriodeKontrakRangeInput(periodeInput, {
+      formatPeriodeKontrakRange
+    });
+    if (!periodeValidation.ok) {
+      return { success: false, message: periodeValidation.message };
+    }
+    const formattedPeriode = periodeValidation.periode_kontrak;
+
+    const opts = rawOptions && typeof rawOptions === 'object' ? rawOptions : {};
+    const sendEmail = opts.sendEmail !== false;
+    const db = getDb();
+    const loaded = await loadKontrakBulkScope(db, norm.filters);
+    if (!loaded.ok) return { success: false, message: loaded.message };
+    const { scopedRows, filters, alurDosenAktif, helpers } = loaded;
+    const beforeStatus = kontrakReviewBulk.computeBulkStageStatus(scopedRows, filters, alurDosenAktif, helpers);
+    if (!beforeStatus.stage3.canExecute) {
+      return {
+        success: false,
+        message: beforeStatus.stage3.lockReason || 'Validasi massal Tahap 3 masih terkunci.',
+        status: beforeStatus
+      };
+    }
+
+    const periodeSpec = {
+      tmt_bulan: periodeValidation.tmt_bulan,
+      tmt_tahun: periodeValidation.tmt_tahun,
+      tst_bulan: periodeValidation.tst_bulan,
+      tst_tahun: periodeValidation.tst_tahun,
+      periode_kontrak: formattedPeriode
+    };
+    const planned = [];
+    for (let i = 0; i < scopedRows.length; i++) {
+      const patch = kontrakReviewBulk.buildStage3RowPatch(scopedRows[i], alurDosenAktif, decoded.nip, periodeSpec, helpers);
+      if (patch) planned.push({ index: i, row: scopedRows[i], patch });
+    }
+
+    let validatedCount = 0;
+    let appliedPeriodeCount = 0;
+    let preservedPeriodeCount = 0;
+    const emailTargets = [];
+
+    const dbStats = await kontrakReviewBulk.runBoundedDbUpdates(
+      planned,
+      async (entry) => {
+        try {
+          let updErr = null;
+          const { error } = await db.from('usulan_kontrak').update(entry.patch.updateFields).eq('id', entry.row.id);
+          updErr = error;
+          if (updErr && Object.prototype.hasOwnProperty.call(entry.patch.updateFields, 'periode_kontrak') && /periode_kontrak|column/i.test(String(updErr.message || ''))) {
+            const fallbackFields = Object.assign({}, entry.patch.updateFields);
+            delete fallbackFields.periode_kontrak;
+            const retryRes = await db.from('usulan_kontrak').update(fallbackFields).eq('id', entry.row.id);
+            updErr = retryRes.error;
+          }
+          if (updErr) return { ok: false, error: updErr };
+          validatedCount++;
+          if (entry.patch.preservedExistingPeriode) {
+            preservedPeriodeCount++;
+          } else if (entry.patch.appliedPeriode) {
+            appliedPeriodeCount++;
+          }
+          const merged = Object.assign({}, entry.row, entry.patch.updateFields);
+          scopedRows[entry.index] = merged;
+          emailTargets.push(merged);
+          return { ok: true };
+        } catch (err) {
+          return { ok: false, error: err };
+        }
+      },
+      { concurrency: 8, budgetMs: 28000 }
+    );
+
+    let emailStats = { sent: 0, failed: 0, skippedBudget: 0 };
+    if (sendEmail && emailTargets.length > 0) {
+      emailStats = await kontrakReviewBulk.runBoundedEmailDispatch(
+        emailTargets,
+        (mergedRow) => sendUsulanKontrakEmailSafe(mergedRow, 'validated_by_admin'),
+        { concurrency: 8, budgetMs: 12000 }
+      );
+    }
+
+    const afterStatus = kontrakReviewBulk.computeBulkStageStatus(scopedRows, filters, alurDosenAktif, helpers);
+    const failedCount = dbStats.failed;
+    const skippedBudgetCount = dbStats.skippedBudget;
+
+    if (validatedCount === 0 && (failedCount > 0 || skippedBudgetCount > 0)) {
+      return {
+        success: false,
+        message: `Gagal memvalidasi usulan secara massal (${failedCount} gagal simpan, ${skippedBudgetCount} melewati batas waktu). Silakan coba lagi.`,
+        periode_kontrak: formattedPeriode,
+        summary: {
+          validatedCount,
+          appliedPeriodeCount,
+          preservedPeriodeCount,
+          skippedNotRenewedCount: beforeStatus.stage3.tidakDirekomendasikanCount,
+          skippedAlreadyValidatedCount: beforeStatus.stage3.alreadyValidatedCount,
+          failedCount,
+          skippedBudgetCount,
+          emailStats
+        },
+        status: afterStatus
+      };
+    }
+
+    const emailNote = sendEmail
+      ? ` Email notifikasi: ${emailStats.sent} terkirim${emailStats.skippedBudget > 0 ? `, ${emailStats.skippedBudget} dilewati karena batas waktu` : ''}.`
+      : '';
+    const partialWarn = (failedCount > 0 || skippedBudgetCount > 0)
+      ? ` Catatan: ${failedCount} gagal simpan${skippedBudgetCount > 0 ? `, ${skippedBudgetCount} belum sempat diproses karena batas waktu (klik ulang untuk melanjutkan sisanya)` : ''}.`
+      : '';
+    return {
+      success: true,
+      message: `${validatedCount} usulan berhasil divalidasi (periode diterapkan ke ${appliedPeriodeCount} usulan, ${preservedPeriodeCount} periode manual dipertahankan).${emailNote}${partialWarn}`,
+      periode_kontrak: formattedPeriode,
+      summary: {
+        validatedCount,
+        appliedPeriodeCount,
+        preservedPeriodeCount,
+        skippedNotRenewedCount: beforeStatus.stage3.tidakDirekomendasikanCount,
+        skippedAlreadyValidatedCount: beforeStatus.stage3.alreadyValidatedCount,
+        failedCount,
+        skippedBudgetCount,
+        emailStats
+      },
+      status: afterStatus
+    };
+  },
+
+  async bulkApproveLampiranLanjutanKontrak(args) {
+    const [token, rawFilters, rawOptions] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    if (!kontrakReviewBulk) {
+      return { success: false, message: 'Modul aksi massal kontrak tidak tersedia.' };
+    }
+    const norm = kontrakReviewBulk.normalizeBulkFilters(rawFilters);
+    if (!norm.ok) {
+      return { success: false, message: norm.message };
+    }
+    const opts = rawOptions && typeof rawOptions === 'object' ? rawOptions : {};
+    const sendEmail = opts.sendEmail !== false;
+    const db = getDb();
+    const loaded = await loadKontrakBulkScope(db, norm.filters);
+    if (!loaded.ok) return { success: false, message: loaded.message };
+    const { scopedRows, filters, alurDosenAktif, helpers } = loaded;
+    const beforeStatus = kontrakReviewBulk.computeBulkStageStatus(scopedRows, filters, alurDosenAktif, helpers);
+    if (!beforeStatus.stage4.canExecute) {
+      return {
+        success: false,
+        message: beforeStatus.stage4.lockReason || 'Persetujuan massal lampiran lanjutan masih terkunci.',
+        status: beforeStatus
+      };
+    }
+
+    const planned = [];
+    for (let i = 0; i < scopedRows.length; i++) {
+      const patch = kontrakReviewBulk.buildStage4RowPatch(scopedRows[i], alurDosenAktif, decoded.nip, helpers);
+      if (patch) planned.push({ index: i, row: scopedRows[i], patch });
+    }
+
+    let updatedCount = 0;
+    let approvedFileCount = 0;
+    let readyToGenerateCount = 0;
+    const emailTargets = [];
+
+    const dbStats = await kontrakReviewBulk.runBoundedDbUpdates(
+      planned,
+      async (entry) => {
+        try {
+          const { error } = await db.from('usulan_kontrak').update(entry.patch.updateFields).eq('id', entry.row.id);
+          if (error) return { ok: false, error };
+          updatedCount++;
+          approvedFileCount += entry.patch.approvedKeys.length;
+          const merged = Object.assign({}, entry.row, entry.patch.updateFields);
+          scopedRows[entry.index] = merged;
+          if (entry.patch.becameReadyToGenerate) {
+            readyToGenerateCount++;
+            emailTargets.push(merged);
+          }
+          return { ok: true };
+        } catch (err) {
+          return { ok: false, error: err };
+        }
+      },
+      { concurrency: 8, budgetMs: 28000 }
+    );
+
+    let emailStats = { sent: 0, failed: 0, skippedBudget: 0 };
+    if (sendEmail && emailTargets.length > 0) {
+      emailStats = await kontrakReviewBulk.runBoundedEmailDispatch(
+        emailTargets,
+        (mergedRow) => sendUsulanKontrakEmailSafe(mergedRow, 'ready_to_generate'),
+        { concurrency: 8, budgetMs: 12000 }
+      );
+    }
+
+    const afterStatus = kontrakReviewBulk.computeBulkStageStatus(scopedRows, filters, alurDosenAktif, helpers);
+    const failedCount = dbStats.failed;
+    const skippedBudgetCount = dbStats.skippedBudget;
+    const skippedAlreadyHandledCount = Math.max(0, beforeStatus.stage4.totalPopulasi - planned.length);
+
+    if (updatedCount === 0 && (failedCount > 0 || skippedBudgetCount > 0)) {
+      return {
+        success: false,
+        message: `Gagal menyetujui lampiran lanjutan secara massal (${failedCount} gagal simpan, ${skippedBudgetCount} melewati batas waktu). Silakan coba lagi.`,
+        summary: {
+          updatedUsulanCount: updatedCount,
+          approvedFileCount,
+          readyToGenerateCount,
+          skippedUsulanCount: skippedAlreadyHandledCount,
+          failedCount,
+          skippedBudgetCount,
+          emailStats
+        },
+        status: afterStatus
+      };
+    }
+
+    const emailNote = sendEmail && emailTargets.length > 0
+      ? ` Email siap generate: ${emailStats.sent} terkirim${emailStats.skippedBudget > 0 ? `, ${emailStats.skippedBudget} dilewati batas waktu` : ''}.`
+      : '';
+    const partialWarn = (failedCount > 0 || skippedBudgetCount > 0)
+      ? ` Catatan: ${failedCount} gagal simpan${skippedBudgetCount > 0 ? `, ${skippedBudgetCount} belum sempat diproses karena batas waktu (klik ulang untuk melanjutkan sisanya)` : ''}.`
+      : '';
+    return {
+      success: true,
+      message: `Lampiran lanjutan pada ${updatedCount} usulan (${approvedFileCount} berkas pending) berhasil disetujui. ${readyToGenerateCount} usulan siap generate perjanjian kerja.${emailNote}${partialWarn}`,
+      summary: {
+        updatedUsulanCount: updatedCount,
+        approvedFileCount,
+        readyToGenerateCount,
+        skippedUsulanCount: skippedAlreadyHandledCount,
+        failedCount,
+        skippedBudgetCount,
+        emailStats
+      },
+      status: afterStatus
+    };
+  },
+
   async rejectUsulanKontrak(args) {
     const [token, usulanId, alasan] = extractArgs(args);
     const decoded = requireRole(token, ['admin','super_admin']);
@@ -25453,6 +25892,7 @@ module.exports._internals = {
   getDefaultSkpTahunPenilaian,
   getRejectedInitialAttachments,
   hasAllRequiredFinalBerkasApproved,
+  kontrakReviewBulk,
   sendUsulanKontrakEmailSafe,
   KONTRAK_CONTOH_HASIL_KERJA_SETTING_KEY,
   validateKontrakContohHasilKerjaUrl,
