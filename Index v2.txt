@@ -3264,111 +3264,133 @@
                  </div>
                </div>
 
-               <!-- PANEL AKSI MASSAL BERTAHAP (TAHAP 1, TAHAP 3, TAHAP 4) -->
-               <section id="kontrakReviewBulkStagePanel" class="kontrak-bulk-panel" aria-labelledby="kontrakBulkPanelHeading">
-                 <div class="kontrak-bulk-head">
-                   <div class="kontrak-bulk-head-copy">
-                     <div class="kontrak-bulk-title-row">
-                       <h4 id="kontrakBulkPanelHeading" class="kontrak-bulk-title">Aksi Massal Bertahap Usulan Kontrak</h4>
-                       <span id="kontrakBulkScopeCountBadge" class="kontrak-bulk-count-pill">Memuat...</span>
-                     </div>
-                     <p class="kontrak-bulk-sub">
-                       Jalankan persetujuan dan validasi massal sesuai tahap. Berkas yang sudah disetujui/ditolak serta periode kontrak manual per individu tidak akan ditimpa.
-                     </p>
-                   </div>
-                   <div class="kontrak-bulk-head-controls">
-                     <div class="kontrak-bulk-year-wrap">
-                       <label for="kontrakBulkTargetTahun" class="kontrak-bulk-year-label">Tahun Target:</label>
-                       <select id="kontrakBulkTargetTahun" class="field-input kontrak-bulk-year-select" onchange="onKontrakBulkTargetYearChange()" aria-label="Pilih tahun usulan target aksi massal">
-                         <option value="">Memuat...</option>
-                       </select>
-                     </div>
-                     <button type="button" class="btn btn-outline kp-small-btn" id="btnRefreshKontrakBulkStatus" onclick="loadKontrakReviewBulkStageStatus(true)" title="Muat ulang status kesiapan tiap tahap massal">
-                       🔄 Cek Status
-                     </button>
-                   </div>
-                 </div>
+               <!-- PANEL AKSI MASSAL BERTAHAP (TAHAP 1, TAHAP 3, TAHAP 4) — TERSIMPAN DALAM TOGGLE -->
+               <section id="kontrakReviewBulkStagePanel" class="kontrak-bulk-panel is-collapsed" aria-labelledby="kontrakBulkPanelHeading">
+                 <button
+                   type="button"
+                   id="btnToggleKontrakBulkPanel"
+                   class="kontrak-bulk-toggle-btn"
+                   aria-expanded="false"
+                   aria-controls="kontrakReviewBulkBody"
+                   onclick="toggleKontrakReviewBulkPanel()"
+                 >
+                   <span class="kontrak-bulk-toggle-left">
+                     <span class="kontrak-bulk-toggle-icon" aria-hidden="true">⚡</span>
+                     <span class="kontrak-bulk-toggle-copy">
+                       <span class="kontrak-bulk-title-row">
+                         <span id="kontrakBulkPanelHeading" class="kontrak-bulk-title">Aksi Massal Bertahap Usulan Kontrak</span>
+                         <span id="kontrakBulkScopeCountBadge" class="kontrak-bulk-count-pill">Memuat...</span>
+                       </span>
+                       <span id="kontrakBulkToggleQuickSummary" class="kontrak-bulk-toggle-summary">Klik toggle ini untuk membuka panel persetujuan &amp; periode kontrak massal.</span>
+                     </span>
+                   </span>
+                   <span class="kontrak-bulk-toggle-cta">
+                     <span id="kontrakBulkToggleCtaText" class="kontrak-bulk-toggle-cta-text">Buka Aksi Massal</span>
+                     <span class="kontrak-bulk-toggle-switch" aria-hidden="true"></span>
+                   </span>
+                 </button>
 
-                 <div id="kontrakBulkScopeStrip" class="kontrak-bulk-scope-strip" aria-live="polite">
-                   Memuat cakupan filter dan progres tahap...
-                 </div>
+                 <div id="kontrakReviewBulkBody" class="kontrak-bulk-body" hidden>
+                   <div class="kontrak-bulk-head">
+                     <div class="kontrak-bulk-head-copy">
+                       <p class="kontrak-bulk-sub">
+                         Jalankan persetujuan dan validasi massal sesuai tahap. Berkas yang sudah disetujui/ditolak serta periode kontrak manual per individu tidak akan ditimpa.
+                       </p>
+                     </div>
+                     <div class="kontrak-bulk-head-controls">
+                       <div class="kontrak-bulk-year-wrap">
+                         <label for="kontrakBulkTargetTahun" class="kontrak-bulk-year-label">Tahun Target:</label>
+                         <select id="kontrakBulkTargetTahun" class="field-input kontrak-bulk-year-select" onchange="onKontrakBulkTargetYearChange()" aria-label="Pilih tahun usulan target aksi massal">
+                           <option value="">Memuat...</option>
+                         </select>
+                       </div>
+                       <button type="button" class="btn btn-outline kp-small-btn" id="btnRefreshKontrakBulkStatus" onclick="loadKontrakReviewBulkStageStatus(true)" title="Muat ulang status kesiapan tiap tahap massal">
+                         🔄 Cek Status
+                       </button>
+                     </div>
+                   </div>
 
-                 <div class="kontrak-bulk-grid">
-                   <!-- TAHAP 1: LAMPIRAN AWAL -->
-                   <article class="kontrak-bulk-card" id="kontrakBulkCardStage1" data-state="locked">
-                     <div class="kontrak-bulk-card-top">
-                       <span class="kontrak-bulk-step-tag">Tahap 1</span>
-                       <span class="kontrak-bulk-state-pill" id="kontrakBulkStage1Badge">Memuat...</span>
+                   <div id="kontrakBulkScopeStrip" class="kontrak-bulk-scope-strip" aria-live="polite">
+                     Memuat cakupan filter dan progres tahap...
+                   </div>
+
+                   <div class="kontrak-bulk-grid">
+                     <!-- TAHAP 1: LAMPIRAN AWAL -->
+                     <article class="kontrak-bulk-card" id="kontrakBulkCardStage1" data-state="locked">
+                       <div class="kontrak-bulk-card-top">
+                         <span class="kontrak-bulk-step-tag">Tahap 1</span>
+                         <span class="kontrak-bulk-state-pill" id="kontrakBulkStage1Badge">Memuat...</span>
+                       </div>
+                       <h5 class="kontrak-bulk-card-title">Lampiran Awal Usulan</h5>
+                       <div class="kontrak-bulk-metrics" id="kontrakBulkStage1Metrics">
+                         <div class="kontrak-bulk-metric-row"><span>Usulan masuk</span><strong>-</strong></div>
+                         <div class="kontrak-bulk-metric-row"><span>Menunggu verifikasi</span><strong>-</strong></div>
+                       </div>
+                       <button type="button" id="btnBulkStage1LampiranAwal" class="btn kontrak-bulk-action-btn kontrak-bulk-btn-stage1" onclick="openKontrakReviewBulkModal('stage1')" disabled>
+                         Setujui Semua Lampiran Awal
+                       </button>
+                       <p class="kontrak-bulk-note" id="kontrakBulkStage1Note">Memeriksa data usulan...</p>
+                     </article>
+
+                     <!-- TAHAP 3: VALIDASI ADMIN & PERIODE KONTRAK -->
+                     <article class="kontrak-bulk-card" id="kontrakBulkCardStage3" data-state="locked">
+                       <div class="kontrak-bulk-card-top">
+                         <span class="kontrak-bulk-step-tag">Tahap 3</span>
+                         <span class="kontrak-bulk-state-pill" id="kontrakBulkStage3Badge">Memuat...</span>
+                       </div>
+                       <h5 class="kontrak-bulk-card-title">Validasi Admin &amp; Periode Kontrak</h5>
+                       <div class="kontrak-bulk-metrics" id="kontrakBulkStage3Metrics">
+                         <div class="kontrak-bulk-metric-row"><span>Evaluasi atasan</span><strong>-</strong></div>
+                         <div class="kontrak-bulk-metric-row"><span>Siap validasi admin</span><strong>-</strong></div>
+                       </div>
+                       <button type="button" id="btnBulkStage3ValidasiPeriode" class="btn kontrak-bulk-action-btn kontrak-bulk-btn-stage3" onclick="openKontrakReviewBulkModal('stage3')" disabled>
+                         Validasi &amp; Atur Periode Kontrak
+                       </button>
+                       <p class="kontrak-bulk-note" id="kontrakBulkStage3Note">Aktif setelah semua usulan selesai dinilai Atasan Langsung.</p>
+                     </article>
+
+                     <!-- TAHAP 4: LAMPIRAN LANJUTAN -->
+                     <article class="kontrak-bulk-card" id="kontrakBulkCardStage4" data-state="locked">
+                       <div class="kontrak-bulk-card-top">
+                         <span class="kontrak-bulk-step-tag">Tahap 4</span>
+                         <span class="kontrak-bulk-state-pill" id="kontrakBulkStage4Badge">Memuat...</span>
+                       </div>
+                       <h5 class="kontrak-bulk-card-title">Lampiran Lanjutan (Final)</h5>
+                       <div class="kontrak-bulk-metrics" id="kontrakBulkStage4Metrics">
+                         <div class="kontrak-bulk-metric-row"><span>Berkas terisi</span><strong>-</strong></div>
+                         <div class="kontrak-bulk-metric-row"><span>Menunggu verifikasi</span><strong>-</strong></div>
+                       </div>
+                       <button type="button" id="btnBulkStage4LampiranLanjutan" class="btn kontrak-bulk-action-btn kontrak-bulk-btn-stage4" onclick="openKontrakReviewBulkModal('stage4')" disabled>
+                         Setujui Semua Lampiran Lanjutan
+                       </button>
+                       <p class="kontrak-bulk-note" id="kontrakBulkStage4Note">Dapat langsung memvalidasi gelombang pengusul yang berkas wajibnya sudah lengkap.</p>
+                     </article>
+                   </div>
+
+                   <!-- AKSI MANDIRI: SIMPAN PERIODE KONTRAK MASSAL (TERPISAH DARI TAHAP 3) -->
+                   <article class="kontrak-bulk-periode-card" id="kontrakBulkCardPeriode" data-state="locked">
+                     <div class="kontrak-bulk-periode-card-info">
+                       <div class="kontrak-bulk-card-top">
+                         <span class="kontrak-bulk-step-tag kontrak-bulk-step-tag--periode">Periode Kontrak Massal</span>
+                         <span class="kontrak-bulk-state-pill" id="kontrakBulkPeriodeBadge">Memuat...</span>
+                       </div>
+                       <h5 class="kontrak-bulk-card-title">Simpan Periode Kontrak (TMT Mulai &amp; TST Selesai)</h5>
+                       <div class="kontrak-bulk-periode-metrics" id="kontrakBulkPeriodeMetrics">
+                         <div class="kontrak-bulk-metric-row"><span>Sudah terisi periode</span><strong>-</strong></div>
+                         <div class="kontrak-bulk-metric-row"><span>Belum terisi periode</span><strong>-</strong></div>
+                       </div>
+                       <p class="kontrak-bulk-note" id="kontrakBulkPeriodeNote">Berdiri sendiri dari Tahap 3. Dapat dijalankan kapan saja secara bertahap (batch optimal) untuk melengkapi atau menyeragamkan periode kontrak.</p>
                      </div>
-                     <h5 class="kontrak-bulk-card-title">Lampiran Awal Usulan</h5>
-                     <div class="kontrak-bulk-metrics" id="kontrakBulkStage1Metrics">
-                       <div class="kontrak-bulk-metric-row"><span>Usulan masuk</span><strong>-</strong></div>
-                       <div class="kontrak-bulk-metric-row"><span>Menunggu verifikasi</span><strong>-</strong></div>
+                     <div class="kontrak-bulk-periode-card-cta">
+                       <button type="button" id="btnBulkSetPeriodeKontrak" class="btn kontrak-bulk-action-btn kontrak-bulk-btn-periode" onclick="openKontrakReviewBulkModal('periode')" disabled>
+                         Atur &amp; Simpan Periode Kontrak
+                       </button>
                      </div>
-                     <button type="button" id="btnBulkStage1LampiranAwal" class="btn kontrak-bulk-action-btn kontrak-bulk-btn-stage1" onclick="openKontrakReviewBulkModal('stage1')" disabled>
-                       Setujui Semua Lampiran Awal
-                     </button>
-                     <p class="kontrak-bulk-note" id="kontrakBulkStage1Note">Memeriksa data usulan...</p>
                    </article>
 
-                   <!-- TAHAP 3: VALIDASI ADMIN & PERIODE KONTRAK -->
-                   <article class="kontrak-bulk-card" id="kontrakBulkCardStage3" data-state="locked">
-                     <div class="kontrak-bulk-card-top">
-                       <span class="kontrak-bulk-step-tag">Tahap 3</span>
-                       <span class="kontrak-bulk-state-pill" id="kontrakBulkStage3Badge">Memuat...</span>
-                     </div>
-                     <h5 class="kontrak-bulk-card-title">Validasi Admin &amp; Periode Kontrak</h5>
-                     <div class="kontrak-bulk-metrics" id="kontrakBulkStage3Metrics">
-                       <div class="kontrak-bulk-metric-row"><span>Evaluasi atasan</span><strong>-</strong></div>
-                       <div class="kontrak-bulk-metric-row"><span>Siap validasi admin</span><strong>-</strong></div>
-                     </div>
-                     <button type="button" id="btnBulkStage3ValidasiPeriode" class="btn kontrak-bulk-action-btn kontrak-bulk-btn-stage3" onclick="openKontrakReviewBulkModal('stage3')" disabled>
-                       Validasi &amp; Atur Periode Kontrak
-                     </button>
-                     <p class="kontrak-bulk-note" id="kontrakBulkStage3Note">Aktif setelah semua usulan selesai dinilai Atasan Langsung.</p>
-                   </article>
-
-                   <!-- TAHAP 4: LAMPIRAN LANJUTAN -->
-                   <article class="kontrak-bulk-card" id="kontrakBulkCardStage4" data-state="locked">
-                     <div class="kontrak-bulk-card-top">
-                       <span class="kontrak-bulk-step-tag">Tahap 4</span>
-                       <span class="kontrak-bulk-state-pill" id="kontrakBulkStage4Badge">Memuat...</span>
-                     </div>
-                     <h5 class="kontrak-bulk-card-title">Lampiran Lanjutan (Final)</h5>
-                     <div class="kontrak-bulk-metrics" id="kontrakBulkStage4Metrics">
-                       <div class="kontrak-bulk-metric-row"><span>Berkas terisi</span><strong>-</strong></div>
-                       <div class="kontrak-bulk-metric-row"><span>Menunggu verifikasi</span><strong>-</strong></div>
-                     </div>
-                     <button type="button" id="btnBulkStage4LampiranLanjutan" class="btn kontrak-bulk-action-btn kontrak-bulk-btn-stage4" onclick="openKontrakReviewBulkModal('stage4')" disabled>
-                       Setujui Semua Lampiran Lanjutan
-                     </button>
-                     <p class="kontrak-bulk-note" id="kontrakBulkStage4Note">Aktif setelah seluruh pengusul lolos validasi mengisi berkas lanjutan.</p>
-                   </article>
-                 </div>
-
-                 <!-- AKSI MANDIRI: SIMPAN PERIODE KONTRAK MASSAL (TERPISAH DARI TAHAP 3) -->
-                 <article class="kontrak-bulk-periode-card" id="kontrakBulkCardPeriode" data-state="locked">
-                   <div class="kontrak-bulk-periode-card-info">
-                     <div class="kontrak-bulk-card-top">
-                       <span class="kontrak-bulk-step-tag kontrak-bulk-step-tag--periode">Periode Kontrak Massal</span>
-                       <span class="kontrak-bulk-state-pill" id="kontrakBulkPeriodeBadge">Memuat...</span>
-                     </div>
-                     <h5 class="kontrak-bulk-card-title">Simpan Periode Kontrak (TMT Mulai &amp; TST Selesai)</h5>
-                     <div class="kontrak-bulk-periode-metrics" id="kontrakBulkPeriodeMetrics">
-                       <div class="kontrak-bulk-metric-row"><span>Sudah terisi periode</span><strong>-</strong></div>
-                       <div class="kontrak-bulk-metric-row"><span>Belum terisi periode</span><strong>-</strong></div>
-                     </div>
-                     <p class="kontrak-bulk-note" id="kontrakBulkPeriodeNote">Berdiri sendiri dari Tahap 3. Dapat dijalankan kapan saja secara bertahap (batch optimal) untuk melengkapi atau menyeragamkan periode kontrak.</p>
+                   <div class="kontrak-bulk-footnote">
+                     Tahap 2 (Penilaian Evaluasi Kinerja &amp; SKP oleh Atasan Langsung) berjalan otomatis seperti biasa. Usulan berstatus <strong>Tidak Direkomendasikan</strong> dikecualikan dari Validasi Admin dan Lampiran Lanjutan.
                    </div>
-                   <div class="kontrak-bulk-periode-card-cta">
-                     <button type="button" id="btnBulkSetPeriodeKontrak" class="btn kontrak-bulk-action-btn kontrak-bulk-btn-periode" onclick="openKontrakReviewBulkModal('periode')" disabled>
-                       Atur &amp; Simpan Periode Kontrak
-                     </button>
-                   </div>
-                 </article>
-
-                 <div class="kontrak-bulk-footnote">
-                   Tahap 2 (Penilaian Evaluasi Kinerja &amp; SKP oleh Atasan Langsung) berjalan otomatis seperti biasa. Usulan berstatus <strong>Tidak Direkomendasikan</strong> dikecualikan dari Validasi Admin dan Lampiran Lanjutan.
                  </div>
                </section>
 
@@ -5407,6 +5429,25 @@
 
       <div id="kontrakBulkModalScopeBox" class="kontrak-bulk-modal-scope"></div>
       <div id="kontrakBulkModalSummaryGrid" class="kontrak-bulk-modal-summary"></div>
+
+      <!-- DAFTAR PENGUSUL BELUM DIVALIDASI (TAHAP 1 & TAHAP 4 — OPSI 2A) -->
+      <div id="kontrakBulkPendingListWrap" class="kontrak-bulk-pending-wrap" style="display:none;">
+        <div class="kontrak-bulk-pending-head">
+          <div>
+            <strong id="kontrakBulkPendingTitle" class="kontrak-bulk-pending-title">Daftar Pengusul Belum Divalidasi</strong>
+            <div class="kontrak-bulk-pending-sub">Klik <strong>Validasi</strong> untuk menyetujui per orang langsung di sini, atau klik tombol Setujui Semua di bawah.</div>
+          </div>
+          <input
+            type="search"
+            id="kontrakBulkPendingSearch"
+            class="field-input kontrak-bulk-pending-search"
+            placeholder="Cari nama, NIP, atau unit..."
+            aria-label="Cari pengusul belum divalidasi"
+            oninput="renderKontrakBulkPendingList_()"
+          />
+        </div>
+        <div id="kontrakBulkPendingList" class="kontrak-bulk-pending-list"></div>
+      </div>
 
       <!-- FORM PERIODE KONTRAK MASSAL (KHUSUS TAHAP 3) -->
       <div id="kontrakBulkPeriodeSection" class="kontrak-bulk-periode-box" style="display:none;">

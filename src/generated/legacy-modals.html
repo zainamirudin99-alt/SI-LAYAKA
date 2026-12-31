@@ -748,6 +748,25 @@
       <div id="kontrakBulkModalScopeBox" class="kontrak-bulk-modal-scope"></div>
       <div id="kontrakBulkModalSummaryGrid" class="kontrak-bulk-modal-summary"></div>
 
+      <!-- DAFTAR PENGUSUL BELUM DIVALIDASI (TAHAP 1 & TAHAP 4 — OPSI 2A) -->
+      <div id="kontrakBulkPendingListWrap" class="kontrak-bulk-pending-wrap" style="display:none;">
+        <div class="kontrak-bulk-pending-head">
+          <div>
+            <strong id="kontrakBulkPendingTitle" class="kontrak-bulk-pending-title">Daftar Pengusul Belum Divalidasi</strong>
+            <div class="kontrak-bulk-pending-sub">Klik <strong>Validasi</strong> untuk menyetujui per orang langsung di sini, atau klik tombol Setujui Semua di bawah.</div>
+          </div>
+          <input
+            type="search"
+            id="kontrakBulkPendingSearch"
+            class="field-input kontrak-bulk-pending-search"
+            placeholder="Cari nama, NIP, atau unit..."
+            aria-label="Cari pengusul belum divalidasi"
+            oninput="renderKontrakBulkPendingList_()"
+          />
+        </div>
+        <div id="kontrakBulkPendingList" class="kontrak-bulk-pending-list"></div>
+      </div>
+
       <!-- FORM PERIODE KONTRAK MASSAL (KHUSUS TAHAP 3) -->
       <div id="kontrakBulkPeriodeSection" class="kontrak-bulk-periode-box" style="display:none;">
         <div class="kontrak-bulk-periode-title">Pengaturan Periode Kontrak Perpanjangan (TMT Mulai &amp; TST Selesai)</div>

@@ -343,7 +343,7 @@ describe("Kontrak Review Bulk Stages — Pure Engine (Task 1)", () => {
     assert.equal(st2.stage4.canExecute, false);
     assert.match(st2.stage4.lockReason, /validasi admin/i);
 
-    // Review Focus #3: Pengemudi tanpa sim_ab -> dianggap belumMengisi -> Stage 4 terkunci
+    // Review Focus #3 (Mode Gelombang): Pengemudi tanpa sim_ab -> dihitung belumMengisi & TIDAK ikut dipatch, sementara yang lengkap tetap bisa disetujui
     const rowDriverMissingSim = Object.assign({
       id: "drv1",
       tahun: "2026",
@@ -353,10 +353,12 @@ describe("Kontrak Review Bulk Stages — Pure Engine (Task 1)", () => {
       form_data: { jabatan: "Pengemudi Operasional" }
     }, makeFullFinalUrls());
     const st3 = bulkMod.computeBulkStageStatus([rowValidatedComplete, rowDriverMissingSim], { tahun: "2026" }, true, helpers);
-    assert.equal(st3.stage4.canExecute, false);
+    assert.equal(st3.stage4.canExecute, true);
     assert.equal(st3.stage4.belumMengisiCount, 1);
+    assert.equal(st3.stage4.eligibleApproveCount, 1);
+    assert.equal(bulkMod.buildStage4RowPatch(rowDriverMissingSim, true, "ADMIN1", helpers), null);
 
-    // Review Focus #3: Tenaga Medis tanpa str_aktif -> dianggap belumMengisi -> Stage 4 terkunci
+    // Review Focus #3 (Mode Gelombang): Tenaga Medis tanpa str_aktif -> dihitung belumMengisi & TIDAK ikut dipatch
     const rowMedisMissingStr = Object.assign({
       id: "med1",
       tahun: "2026",
@@ -366,8 +368,10 @@ describe("Kontrak Review Bulk Stages — Pure Engine (Task 1)", () => {
       form_data: { jabatan: "Perawat Klinik" }
     }, makeFullFinalUrls());
     const st4 = bulkMod.computeBulkStageStatus([rowValidatedComplete, rowMedisMissingStr], { tahun: "2026" }, true, helpers);
-    assert.equal(st4.stage4.canExecute, false);
+    assert.equal(st4.stage4.canExecute, true);
     assert.equal(st4.stage4.belumMengisiCount, 1);
+    assert.equal(st4.stage4.eligibleApproveCount, 1);
+    assert.equal(bulkMod.buildStage4RowPatch(rowMedisMissingStr, true, "ADMIN1", helpers), null);
   });
 
   it("Stage 4 aktif saat 100% terisi (mengecualikan Tidak Direkomendasikan), melewati file approved/rejected, dan menjaga status revision_needed", () => {

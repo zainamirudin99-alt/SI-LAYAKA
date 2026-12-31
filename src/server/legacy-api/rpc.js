@@ -17575,6 +17575,8 @@ const methods = {
         tst_bulan: data.tst_bulan || data.form_data?.tst_bulan || '',
         tst_tahun: data.tst_tahun || data.form_data?.tst_tahun || '',
         nomor_surat: data.nomor_surat || data.form_data?.nomor_surat || data.form_data?.nomor_perjanjian || '',
+        pengusul_konfirmasi_generate: hasPengusulKonfirmasiGenerate(data),
+        pengusul_konfirmasi_generate_at: String(data.form_data?.pengusul_konfirmasi_generate_at || ''),
         nama_lengkap: pfEff.nama_lengkap || data.nama || '',
         tempat_tanggal_lahir: ttl,
         tempat_lahir: tmpLhr,
@@ -17882,6 +17884,8 @@ const methods = {
         layanan: u.layanan, sub_menu: u.sub_menu, status: u.status,
         jenis_pegawai: isDosen ? 'Dosen' : 'Tenaga Kependidikan',
         perjanjian_dibuat: !!u.perjanjian_dibuat,
+        pengusul_konfirmasi_generate: hasPengusulKonfirmasiGenerate(u),
+        pengusul_konfirmasi_generate_at: String(u.form_data?.pengusul_konfirmasi_generate_at || ''),
         nama_pengaju: u.nama_pengaju, tanggal_diajukan: formatTanggalIndonesia(u.tanggal_diajukan),
         skp_dibuat: !!u.skp_dibuat,
         skp_data: u.skp_data || {},
@@ -18112,7 +18116,7 @@ const methods = {
   },
 
   async bulkApproveLampiranAwalKontrak(args) {
-    const [token, rawFilters] = extractArgs(args);
+    const [token, rawFilters, rawOptions] = extractArgs(args);
     const decoded = requireRole(token, ['admin', 'super_admin']);
     if (!kontrakReviewBulk) {
       return { success: false, message: 'Modul aksi massal kontrak tidak tersedia.' };
@@ -18121,6 +18125,11 @@ const methods = {
     if (!norm.ok) {
       return { success: false, message: norm.message };
     }
+    const opts = rawOptions && typeof rawOptions === 'object' ? rawOptions : {};
+    const targetIdSet = Array.isArray(opts.targetIds) && opts.targetIds.length > 0
+      ? new Set(opts.targetIds.map(id => String(id || '').trim()).filter(Boolean))
+      : null;
+
     const db = getDb();
     const loaded = await loadKontrakBulkScope(db, norm.filters);
     if (!loaded.ok) return { success: false, message: loaded.message };
@@ -18136,8 +18145,16 @@ const methods = {
 
     const planned = [];
     for (let i = 0; i < scopedRows.length; i++) {
+      if (targetIdSet && !targetIdSet.has(String(scopedRows[i].id))) continue;
       const patch = kontrakReviewBulk.buildStage1RowPatch(scopedRows[i], alurDosenAktif, decoded.nip, helpers);
       if (patch) planned.push({ index: i, row: scopedRows[i], patch });
+    }
+    if (targetIdSet && planned.length === 0) {
+      return {
+        success: false,
+        message: 'Usulan yang dipilih sudah tidak memiliki lampiran awal pending.',
+        status: beforeStatus
+      };
     }
 
     let updatedCount = 0;
@@ -18526,6 +18543,9 @@ const methods = {
     }
     const opts = rawOptions && typeof rawOptions === 'object' ? rawOptions : {};
     const sendEmail = opts.sendEmail !== false;
+    const batchSize = Math.max(10, Math.min(80, Number(opts.batchSize) || 35));
+    const targetIds = Array.isArray(opts.targetIds) ? opts.targetIds : [];
+
     const db = getDb();
     const loaded = await loadKontrakBulkScope(db, norm.filters);
     if (!loaded.ok) return { success: false, message: loaded.message };
@@ -18539,22 +18559,34 @@ const methods = {
       };
     }
 
-    const planned = [];
+    const allPlanned = [];
     for (let i = 0; i < scopedRows.length; i++) {
       const patch = kontrakReviewBulk.buildStage4RowPatch(scopedRows[i], alurDosenAktif, decoded.nip, helpers);
-      if (patch) planned.push({ index: i, row: scopedRows[i], patch });
+      if (patch) allPlanned.push({ index: i, row: scopedRows[i], patch });
     }
 
+    const sliced = kontrakReviewBulk.selectPeriodeBatchSlice(allPlanned, { batchSize, targetIds });
+    const currentBatch = sliced.batch;
+    if (targetIds.length > 0 && currentBatch.length === 0) {
+      return {
+        success: false,
+        message: 'Usulan yang dipilih sudah tidak memiliki lampiran lanjutan pending atau berkas wajibnya belum lengkap.',
+        status: beforeStatus
+      };
+    }
+
+    const processedIds = new Set();
     let updatedCount = 0;
     let approvedFileCount = 0;
     let readyToGenerateCount = 0;
     const emailTargets = [];
 
     const dbStats = await kontrakReviewBulk.runBoundedDbUpdates(
-      planned,
+      currentBatch,
       async (entry) => {
         try {
           const { error } = await db.from('usulan_kontrak').update(entry.patch.updateFields).eq('id', entry.row.id);
+          processedIds.add(String(entry.row.id));
           if (error) return { ok: false, error };
           updatedCount++;
           approvedFileCount += entry.patch.approvedKeys.length;
@@ -18566,10 +18598,11 @@ const methods = {
           }
           return { ok: true };
         } catch (err) {
+          processedIds.add(String(entry.row.id));
           return { ok: false, error: err };
         }
       },
-      { concurrency: 8, budgetMs: 28000 }
+      { concurrency: 8, budgetMs: 22000 }
     );
 
     let emailStats = { sent: 0, failed: 0, skippedBudget: 0 };
@@ -18577,19 +18610,24 @@ const methods = {
       emailStats = await kontrakReviewBulk.runBoundedEmailDispatch(
         emailTargets,
         (mergedRow) => sendUsulanKontrakEmailSafe(mergedRow, 'ready_to_generate'),
-        { concurrency: 8, budgetMs: 12000 }
+        { concurrency: 8, budgetMs: 10000 }
       );
     }
 
+    const budgetSkippedIds = currentBatch
+      .filter((entry) => !processedIds.has(String(entry.row.id)))
+      .map((entry) => String(entry.row.id));
+    const remainingIds = [...budgetSkippedIds, ...sliced.remainingIds];
     const afterStatus = kontrakReviewBulk.computeBulkStageStatus(scopedRows, filters, alurDosenAktif, helpers);
     const failedCount = dbStats.failed;
-    const skippedBudgetCount = dbStats.skippedBudget;
-    const skippedAlreadyHandledCount = Math.max(0, beforeStatus.stage4.totalPopulasi - planned.length);
+    const skippedBudgetCount = budgetSkippedIds.length;
+    const skippedAlreadyHandledCount = Math.max(0, beforeStatus.stage4.totalPopulasi - allPlanned.length);
 
-    if (updatedCount === 0 && (failedCount > 0 || skippedBudgetCount > 0)) {
+    if (updatedCount === 0 && (failedCount > 0 || skippedBudgetCount > 0) && remainingIds.length === 0) {
       return {
         success: false,
         message: `Gagal menyetujui lampiran lanjutan secara massal (${failedCount} gagal simpan, ${skippedBudgetCount} melewati batas waktu). Silakan coba lagi.`,
+        remainingIds: [],
         summary: {
           updatedUsulanCount: updatedCount,
           approvedFileCount,
@@ -18597,6 +18635,8 @@ const methods = {
           skippedUsulanCount: skippedAlreadyHandledCount,
           failedCount,
           skippedBudgetCount,
+          totalEligibleCount: allPlanned.length,
+          batchCount: currentBatch.length,
           emailStats
         },
         status: afterStatus
@@ -18607,11 +18647,12 @@ const methods = {
       ? ` Email siap generate: ${emailStats.sent} terkirim${emailStats.skippedBudget > 0 ? `, ${emailStats.skippedBudget} dilewati batas waktu` : ''}.`
       : '';
     const partialWarn = (failedCount > 0 || skippedBudgetCount > 0)
-      ? ` Catatan: ${failedCount} gagal simpan${skippedBudgetCount > 0 ? `, ${skippedBudgetCount} belum sempat diproses karena batas waktu (klik ulang untuk melanjutkan sisanya)` : ''}.`
+      ? ` Catatan: ${failedCount} gagal simpan${skippedBudgetCount > 0 ? `, ${skippedBudgetCount} dilanjutkan pada batch berikutnya` : ''}.`
       : '';
     return {
       success: true,
       message: `Lampiran lanjutan pada ${updatedCount} usulan (${approvedFileCount} berkas pending) berhasil disetujui. ${readyToGenerateCount} usulan siap generate perjanjian kerja.${emailNote}${partialWarn}`,
+      remainingIds,
       summary: {
         updatedUsulanCount: updatedCount,
         approvedFileCount,
@@ -18619,6 +18660,8 @@ const methods = {
         skippedUsulanCount: skippedAlreadyHandledCount,
         failedCount,
         skippedBudgetCount,
+        totalEligibleCount: allPlanned.length,
+        batchCount: currentBatch.length,
         emailStats
       },
       status: afterStatus
@@ -18767,6 +18810,8 @@ const methods = {
         tempat_tanggal_lahir: ttl,
         periode_kontrak: data.periode_kontrak || formDataObj.periode_kontrak || '',
         nomor_surat: data.nomor_surat || formDataObj.nomor_surat || formDataObj.nomor_perjanjian || '',
+        pengusul_konfirmasi_generate: hasPengusulKonfirmasiGenerate(normalizedRow),
+        pengusul_konfirmasi_generate_at: String(formDataObj.pengusul_konfirmasi_generate_at || ''),
         perjanjian_fields: perjanjianFields,
         berkas_kelengkapan: berkasKelengkapanMap,
         lampiran_awal_catatan: lampAwalNotes,
@@ -18782,6 +18827,13 @@ const methods = {
     const decoded = requireRole(token, ['admin', 'super_admin']);
     const db = getDb();
     return applyUpdateUsulanKontrakPerjanjianFields(db, decoded, usulanId, rawFields, findEmployeeByNip);
+  },
+
+  async setKonfirmasiGenerateKontrakUser(args) {
+    const [token, usulanId, confirmed] = extractArgs(args);
+    const decoded = requireRole(token, ['normal', 'user', 'admin', 'super_admin']);
+    const db = getDb();
+    return applySetKonfirmasiGenerateKontrakUser(db, decoded, usulanId, confirmed);
   },
 
   async updateUsulanKontrakPeriode(args) {
@@ -25329,6 +25381,64 @@ async function applyUpdateUsulanKontrakPerjanjianFields(db, decoded, usulanId, r
   };
 }
 
+function hasPengusulKonfirmasiGenerate(row) {
+  if (!row || typeof row !== 'object') return false;
+  if (row.pengusul_konfirmasi_generate === true) return true;
+  const fd = parseJsonObjectSafe(row.form_data);
+  return fd.pengusul_konfirmasi_generate === true || String(fd.pengusul_konfirmasi_generate || '').toLowerCase() === 'true';
+}
+
+async function applySetKonfirmasiGenerateKontrakUser(db, decoded, usulanId, confirmedRaw) {
+  if (!usulanId) {
+    return { success: false, message: 'ID usulan kontrak wajib diisi.' };
+  }
+  const { data: row, error: fetchErr } = await db
+    .from('usulan_kontrak')
+    .select('*')
+    .eq('id', usulanId)
+    .maybeSingle();
+  if (fetchErr) throw fetchErr;
+  if (!row) {
+    return { success: false, message: 'Usulan kontrak tidak ditemukan.' };
+  }
+
+  const role = String((decoded && decoded.role) || 'normal').toLowerCase();
+  const callerNip = String((decoded && decoded.nip) || '').trim();
+  const ownerNip = String(row.nip || '').trim();
+  if (!['admin', 'super_admin'].includes(role) && (!callerNip || callerNip !== ownerNip)) {
+    return { success: false, message: 'Anda tidak memiliki izin untuk mengubah status konfirmasi usulan pegawai lain.' };
+  }
+
+  const isGenerated = Boolean(row.perjanjian_dibuat || row.status === 'Selesai' || row.status === 'contract_generated');
+  const nextConfirmed = Boolean(confirmedRaw);
+  if (nextConfirmed && !isGenerated) {
+    return { success: false, message: 'Silakan klik tombol Generate Dokumen Perjanjian Kerja terlebih dahulu sebelum mencentang konfirmasi Sudah Generate Dokumen.' };
+  }
+
+  const existingFd = parseJsonObjectSafe(row.form_data);
+  const nowIso = new Date().toISOString();
+  const updatedFd = Object.assign({}, existingFd, {
+    pengusul_konfirmasi_generate: nextConfirmed,
+    pengusul_konfirmasi_generate_at: nextConfirmed ? nowIso : '',
+    pengusul_konfirmasi_generate_by: nextConfirmed ? sanitizeKontrakPerjanjianFieldValue((decoded && (decoded.nama || decoded.nip)) || ownerNip) : ''
+  });
+
+  const { error: updErr } = await db
+    .from('usulan_kontrak')
+    .update({ form_data: updatedFd })
+    .eq('id', usulanId);
+  if (updErr) throw updErr;
+
+  return {
+    success: true,
+    pengusul_konfirmasi_generate: nextConfirmed,
+    pengusul_konfirmasi_generate_at: updatedFd.pengusul_konfirmasi_generate_at,
+    message: nextConfirmed
+      ? 'Konfirmasi Sudah Generate Dokumen tersimpan. Silakan kirim dokumen Perjanjian Kerja ke Direktorat Sumber Daya Manusia (DOSDM).'
+      : 'Status konfirmasi Sudah Generate Dokumen dibatalkan.'
+  };
+}
+
 function buildKontrakDataContext(usulan, formData, employee) {
   const tglSekarang = formatTanggalIndonesia(new Date());
   const emp = employee || {};
@@ -26446,6 +26556,8 @@ module.exports._internals = {
   resolveKontrakPerjanjianFields,
   sanitizeKontrakUserCustomFormData,
   applyUpdateUsulanKontrakPerjanjianFields,
+  hasPengusulKonfirmasiGenerate,
+  applySetKonfirmasiGenerateKontrakUser,
   buildKontrakDataContext,
   sendUsulanKontrakEmailSafe,
   KONTRAK_CONTOH_HASIL_KERJA_SETTING_KEY,

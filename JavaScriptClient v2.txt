@@ -16817,6 +16817,42 @@ function handleUsulanKontrakSayaResult(res) {
               })()}
               <button type="button" class="btn btn-primary" id="usulan_genBtn_${u.id}" style="padding:10px 24px; font-weight:600;" onclick="generateKontrakUserSelf('${u.id}')">${genBtnText}</button>
             </div>
+
+            ${(() => {
+              if (!isAlreadySelesai) return '';
+              const isConfirmedGen = Boolean(u.pengusul_konfirmasi_generate === true || fd.pengusul_konfirmasi_generate === true);
+              const uidSafe = escapeHtml(String(u.id || ''));
+              return `
+                <div id="usulan_konfirmasiGenCard_${uidSafe}" class="kontrak-gen-confirm-card" data-confirmed="${isConfirmedGen ? 'true' : 'false'}">
+                  <div class="kontrak-gen-confirm-top">
+                    <span id="usulan_konfirmasiGenBadge_${uidSafe}" class="kontrak-gen-confirm-badge">
+                      ${isConfirmedGen ? '✓ TERKONFIRMASI · SUDAH GENERATE DOKUMEN' : '! WAJIB KONFIRMASI SETELAH GENERATE'}
+                    </span>
+                  </div>
+                  <label class="kontrak-gen-confirm-label" for="usulan_konfirmasiGenToggle_${uidSafe}">
+                    <span class="kontrak-gen-confirm-copy">
+                      <span class="kontrak-gen-confirm-title">Sudah Generate Dokumen</span>
+                      <span id="usulan_konfirmasiGenDesc_${uidSafe}" class="kontrak-gen-confirm-desc">
+                        ${isConfirmedGen
+                          ? 'Status <strong>Sudah Generate Dokumen</strong> telah tercatat dan tampil pada Review Admin. Pastikan berkas Perjanjian Kerja dikirim ke <strong>Direktorat Sumber Daya Manusia (DOSDM)</strong>.'
+                          : 'Jika Anda sudah mengenerate dokumen Perjanjian Kerja, <strong>wajib centang toggle ini</strong> lalu <strong>silakan kirim berkas ke Direktorat Sumber Daya Manusia (DOSDM)</strong>.'}
+                      </span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      id="usulan_konfirmasiGenToggle_${uidSafe}"
+                      class="kontrak-gen-switch"
+                      aria-label="Konfirmasi Sudah Generate Dokumen Perjanjian Kerja"
+                      ${isConfirmedGen ? 'checked' : ''}
+                      onchange="toggleKonfirmasiGenerateKontrakUser('${uidSafe}', this)"
+                    />
+                  </label>
+                  <div class="kontrak-gen-confirm-subnote">
+                    Anda tetap dapat mengklik <strong>Generate Ulang Dokumen Perjanjian Kerja</strong> di atas kapan saja apabila perlu memperbaiki atau mengunduh ulang dokumen.
+                  </div>
+                </div>
+              `;
+            })()}
           </div>
         </div>
       `;
@@ -18938,6 +18974,49 @@ async function adminValidasiUsulanTendik(usulanId, isExtend) {
 }
 
 let _isGeneratingKontrakSelf = false;
+async function toggleKonfirmasiGenerateKontrakUser(usulanId, checkboxEl) {
+  const id = String(usulanId || '').trim();
+  if (!id || !checkboxEl) return;
+  const nextChecked = Boolean(checkboxEl.checked);
+  const card = document.getElementById(`usulan_konfirmasiGenCard_${id}`);
+  const badge = document.getElementById(`usulan_konfirmasiGenBadge_${id}`);
+  const desc = document.getElementById(`usulan_konfirmasiGenDesc_${id}`);
+
+  const applyVisual = (confirmed) => {
+    if (card) card.setAttribute('data-confirmed', confirmed ? 'true' : 'false');
+    if (badge) {
+      badge.textContent = confirmed
+        ? '✓ TERKONFIRMASI · SUDAH GENERATE DOKUMEN'
+        : '! WAJIB KONFIRMASI SETELAH GENERATE';
+    }
+    if (desc) {
+      desc.innerHTML = confirmed
+        ? 'Status <strong>Sudah Generate Dokumen</strong> telah tercatat dan tampil pada Review Admin. Pastikan berkas Perjanjian Kerja dikirim ke <strong>Direktorat Sumber Daya Manusia (DOSDM)</strong>.'
+        : 'Jika Anda sudah mengenerate dokumen Perjanjian Kerja, <strong>wajib centang toggle ini</strong> lalu <strong>silakan kirim berkas ke Direktorat Sumber Daya Manusia (DOSDM)</strong>.';
+    }
+  };
+
+  checkboxEl.disabled = true;
+  applyVisual(nextChecked);
+  try {
+    const res = await rpc('setKonfirmasiGenerateKontrakUser', [SESSION.token, id, nextChecked]);
+    if (res && res.success) {
+      applyVisual(Boolean(res.pengusul_konfirmasi_generate));
+      showToast('success', res.message || 'Status konfirmasi Sudah Generate Dokumen tersimpan.');
+    } else {
+      checkboxEl.checked = !nextChecked;
+      applyVisual(!nextChecked);
+      showToast('error', (res && res.message) || 'Gagal menyimpan konfirmasi generate dokumen.');
+    }
+  } catch (err) {
+    checkboxEl.checked = !nextChecked;
+    applyVisual(!nextChecked);
+    showToast('error', 'Gagal menyimpan konfirmasi: ' + ((err && err.message) || err));
+  } finally {
+    checkboxEl.disabled = false;
+  }
+}
+
 async function generateKontrakUserSelf(usulanId) {
   if (_isGeneratingKontrakSelf) return;
   _isGeneratingKontrakSelf = true;
@@ -19499,6 +19578,21 @@ function formatKontrakBulkUmurLabel_(umur) {
   return 'Semua Umur';
 }
 
+function toggleKontrakReviewBulkPanel(forceOpen) {
+  const panel = document.getElementById('kontrakReviewBulkStagePanel');
+  const body = document.getElementById('kontrakReviewBulkBody');
+  const btn = document.getElementById('btnToggleKontrakBulkPanel');
+  const ctaText = document.getElementById('kontrakBulkToggleCtaText');
+  if (!panel || !body || !btn) return;
+
+  const isCurrentlyOpen = !body.hidden;
+  const nextOpen = typeof forceOpen === 'boolean' ? forceOpen : !isCurrentlyOpen;
+  body.hidden = !nextOpen;
+  panel.classList.toggle('is-collapsed', !nextOpen);
+  btn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+  if (ctaText) ctaText.textContent = nextOpen ? 'Tutup Aksi Massal' : 'Buka Aksi Massal';
+}
+
 function renderKontrakReviewBulkStagePanel(errorMsg) {
   const st = window._kontrakBulkStageState || {};
   const countBadge = document.getElementById('kontrakBulkScopeCountBadge');
@@ -19540,6 +19634,20 @@ function renderKontrakReviewBulkStagePanel(errorMsg) {
 
   if (countBadge) {
     countBadge.textContent = `${data.totalUsulan || 0} Usulan (${scope.tahun || '-'})`;
+  }
+
+  const quickSummaryEl = document.getElementById('kontrakBulkToggleQuickSummary');
+  if (quickSummaryEl) {
+    const readyParts = [];
+    if (s1.canExecute) readyParts.push(`Tahap 1: ${s1.eligibleUsulanCount} siap`);
+    if (s3.canExecute) readyParts.push(`Tahap 3: ${s3.eligibleValidateCount} siap`);
+    if (s4.canExecute) readyParts.push(`Tahap 4: ${s4.eligibleApproveCount} siap`);
+    if (pBulk.canExecute && (pBulk.emptyPeriodeCount || 0) > 0) {
+      readyParts.push(`Periode belum terisi: ${pBulk.emptyPeriodeCount}`);
+    }
+    quickSummaryEl.textContent = readyParts.length > 0
+      ? `Siap diproses: ${readyParts.join(' · ')} (Klik untuk membuka)`
+      : 'Klik toggle ini untuk melihat status tahap & pengaturan periode kontrak massal.';
   }
 
   if (scopeStrip) {
@@ -19633,8 +19741,8 @@ function renderKontrakReviewBulkStagePanel(errorMsg) {
   }
   if (note4) {
     note4.textContent = s4.canExecute
-      ? `Seluruh pengusul sudah mengunggah berkas wajib. Menyetujui ${s4.pendingFileCount} berkas pending tanpa menimpa keputusan individual.`
-      : (s4.lockReason || 'Menunggu seluruh pengusul mengisi berkas lanjutan.');
+      ? `Tersedia ${s4.eligibleApproveCount} usulan yang berkas wajibnya sudah lengkap (${s4.pendingFileCount} file pending).${(s4.belumMengisiCount || 0) > 0 ? ` ${s4.belumMengisiCount} pengusul yang belum melengkapi berkas wajib otomatis dilewati.` : ''}`
+      : (s4.lockReason || 'Menunggu pengusul melengkapi berkas wajib lanjutan.');
   }
 
   // Kartu Mandiri: Periode Kontrak Massal (terpisah dari Tahap 3, tetap aktif meski Tahap 3 Selesai)
@@ -19748,6 +19856,8 @@ function openKontrakReviewBulkModal(stageKey) {
   const scopeEl = document.getElementById('kontrakBulkModalScopeBox');
   const summaryEl = document.getElementById('kontrakBulkModalSummaryGrid');
   const periodeSec = document.getElementById('kontrakBulkPeriodeSection');
+  const pendingWrap = document.getElementById('kontrakBulkPendingListWrap');
+  const pendingSearchEl = document.getElementById('kontrakBulkPendingSearch');
   const periodeModeWrap = document.getElementById('kontrakBulkPeriodeModeWrap');
   const periodeHintEl = document.getElementById('kontrakBulkPeriodeHint');
   const batchProgressEl = document.getElementById('kontrakBulkBatchProgress');
@@ -19757,6 +19867,8 @@ function openKontrakReviewBulkModal(stageKey) {
   const noticeEl = document.getElementById('kontrakBulkModalNotice');
   const confirmBtn = document.getElementById('btnConfirmKontrakBulkAction');
 
+  if (pendingWrap) pendingWrap.style.display = 'none';
+  if (pendingSearchEl) pendingSearchEl.value = '';
   if (periodeModeWrap) periodeModeWrap.style.display = 'none';
   if (batchProgressEl) batchProgressEl.style.display = 'none';
   if (periodeHintEl) {
@@ -19791,6 +19903,8 @@ function openKontrakReviewBulkModal(stageKey) {
       noticeEl.textContent = 'Jaminan keamanan: lampiran awal yang sudah disetujui maupun yang sudah ditolak (minta reupload) per individu tidak akan diubah.';
     }
     if (confirmBtn) confirmBtn.textContent = `Setujui ${stageObj.eligibleUsulanCount} Usulan (Tahap 1)`;
+    if (pendingWrap) pendingWrap.style.display = 'block';
+    renderKontrakBulkPendingList_();
   } else if (stageKey === 'stage3') {
     if (stepBadge) stepBadge.textContent = 'Tahap 3 · Validasi & Periode';
     if (titleEl) titleEl.textContent = 'Konfirmasi Validasi Massal & Periode Kontrak';
@@ -19832,6 +19946,8 @@ function openKontrakReviewBulkModal(stageKey) {
       noticeEl.textContent = 'Berkas lanjutan yang sudah disetujui maupun yang sedang ditolak (minta reupload) per individu tidak akan ditimpa.';
     }
     if (confirmBtn) confirmBtn.textContent = `Setujui ${stageObj.eligibleApproveCount} Usulan (Tahap 4)`;
+    if (pendingWrap) pendingWrap.style.display = 'block';
+    renderKontrakBulkPendingList_();
   } else if (stageKey === 'periode') {
     if (stepBadge) stepBadge.textContent = 'Periode Kontrak Massal';
     if (titleEl) titleEl.textContent = 'Atur & Simpan Periode Kontrak Massal';
@@ -19861,6 +19977,119 @@ function openKontrakReviewBulkModal(stageKey) {
     if (focusTarget && typeof focusTarget.focus === 'function') {
       setTimeout(() => focusTarget.focus(), 0);
     }
+  }
+}
+
+function renderKontrakBulkPendingList_() {
+  const st = window._kontrakBulkStageState;
+  const listEl = document.getElementById('kontrakBulkPendingList');
+  const titleEl = document.getElementById('kontrakBulkPendingTitle');
+  const searchEl = document.getElementById('kontrakBulkPendingSearch');
+  if (!st || !st.status || !listEl) return;
+
+  const stageKey = st.activeStageKey;
+  if (stageKey !== 'stage1' && stageKey !== 'stage4') return;
+  const stageObj = st.status[stageKey] || {};
+  const allItems = Array.isArray(stageObj.pendingItems) ? stageObj.pendingItems : [];
+  const q = String((searchEl && searchEl.value) || '').trim().toLowerCase();
+
+  const filtered = q
+    ? allItems.filter(it =>
+        String(it.nama || '').toLowerCase().includes(q) ||
+        String(it.nip || '').toLowerCase().includes(q) ||
+        String(it.unit || '').toLowerCase().includes(q)
+      )
+    : allItems;
+
+  if (titleEl) {
+    titleEl.textContent = `Daftar Pengusul Belum Divalidasi (${filtered.length}${q ? ' / ' + allItems.length : ''})`;
+  }
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `<div class="kontrak-bulk-pending-empty">${
+      allItems.length === 0
+        ? 'Semua pengusul pada tahap ini sudah divalidasi.'
+        : 'Tidak ada pengusul yang cocok dengan kata kunci pencarian.'
+    }</div>`;
+    return;
+  }
+
+  listEl.innerHTML = filtered.map(it => {
+    const idEsc = escapeHtml(String(it.id || ''));
+    const labels = Array.isArray(it.pendingLabels) ? it.pendingLabels : [];
+    const chipsHtml = labels.map(lbl => `<span class="kontrak-bulk-pending-chip">${escapeHtml(lbl)}</span>`).join('');
+    return `
+      <div class="kontrak-bulk-pending-row" id="kontrakBulkPendingRow_${idEsc}">
+        <div class="kontrak-bulk-pending-info">
+          <div class="kontrak-bulk-pending-name">${escapeHtml(it.nama || '-')}</div>
+          <div class="kontrak-bulk-pending-meta">NIP: <strong>${escapeHtml(it.nip || '-')}</strong> &bull; ${escapeHtml(it.unit || '-')}</div>
+          <div class="kontrak-bulk-pending-chips">${chipsHtml}</div>
+        </div>
+        <div class="kontrak-bulk-pending-actions">
+          <button type="button" class="btn btn-outline" onclick="openPendingDetailFromBulkModal('${idEsc}')" title="Buka halaman detail untuk melihat berkas">
+            Detail
+          </button>
+          <button type="button" class="btn btn-primary" onclick="quickValidateKontrakBulkRow('${idEsc}', this)" title="Validasi berkas pending milik pengusul ini sekarang">
+            Validasi
+          </button>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function openPendingDetailFromBulkModal(usulanId) {
+  const id = String(usulanId || '').trim();
+  if (!id) return;
+  closeKontrakReviewBulkModal(true);
+  if (typeof viewKontrakReviewDetail === 'function') {
+    viewKontrakReviewDetail(id);
+  }
+}
+
+async function quickValidateKontrakBulkRow(usulanId, btnEl) {
+  const st = window._kontrakBulkStageState;
+  const id = String(usulanId || '').trim();
+  if (!st || !st.status || !id || st.submitting) return;
+  const stageKey = st.activeStageKey;
+  if (stageKey !== 'stage1' && stageKey !== 'stage4') return;
+
+  const filters = st.status.scope || getKontrakBulkActiveFilters_();
+  const sendEmail = document.getElementById('kontrakBulkSendEmailCheckbox')?.checked !== false;
+  const methodName = stageKey === 'stage1'
+    ? 'bulkApproveLampiranAwalKontrak'
+    : 'bulkApproveLampiranLanjutanKontrak';
+  const params = stageKey === 'stage1'
+    ? [SESSION.token, filters, { targetIds: [id] }]
+    : [SESSION.token, filters, { sendEmail, targetIds: [id], batchSize: 1 }];
+
+  if (btnEl) setBtnLoading(btnEl, true, 'Validasi...');
+  try {
+    const res = await rpc(methodName, params);
+    if (res && res.success) {
+      if (res.status) {
+        st.status = res.status;
+        st.skipNextSummaryBulkReload = true;
+        renderKontrakReviewBulkStagePanel();
+      }
+      showToast('success', res.message || 'Berkas pengusul berhasil divalidasi.');
+      loadKontrakReviewUnits();
+
+      const nextStage = st.status && st.status[stageKey];
+      const nextCount = stageKey === 'stage1'
+        ? (nextStage && nextStage.eligibleUsulanCount) || 0
+        : (nextStage && nextStage.eligibleApproveCount) || 0;
+      if (nextCount > 0) {
+        openKontrakReviewBulkModal(stageKey);
+      } else {
+        closeKontrakReviewBulkModal(true);
+      }
+    } else {
+      if (btnEl) setBtnLoading(btnEl, false, 'Validasi');
+      showToast('error', (res && res.message) || 'Gagal memvalidasi usulan tersebut.');
+    }
+  } catch (err) {
+    if (btnEl) setBtnLoading(btnEl, false, 'Validasi');
+    showToast('error', 'Gagal memvalidasi: ' + ((err && err.message) || err));
   }
 }
 
@@ -19958,8 +20187,101 @@ async function submitKontrakReviewBulkAction() {
     ];
   } else if (stageKey === 'stage4') {
     const sendEmail = document.getElementById('kontrakBulkSendEmailCheckbox')?.checked !== false;
-    methodName = 'bulkApproveLampiranLanjutanKontrak';
-    params = [SESSION.token, filters, { sendEmail }];
+    const batchSize = 35;
+    const progressBox = document.getElementById('kontrakBulkBatchProgress');
+    const progressTxt = document.getElementById('kontrakBulkBatchProgressText');
+    const progressPct = document.getElementById('kontrakBulkBatchProgressPct');
+    const progressFill = document.getElementById('kontrakBulkBatchProgressFill');
+
+    st.submitting = true;
+    if (confirmBtn) setBtnLoading(confirmBtn, true, 'Memproses validasi...');
+    if (cancelBtn) cancelBtn.disabled = true;
+    if (closeBtn) closeBtn.disabled = true;
+    if (progressBox) progressBox.style.display = 'block';
+
+    const updateProgressUi = (done, total, batchNum) => {
+      const safeTotal = Math.max(1, Number(total) || 1);
+      const pct = Math.min(100, Math.round((done / safeTotal) * 100));
+      if (progressTxt) progressTxt.textContent = `Memproses gelombang batch ${batchNum} · ${done} / ${total} usulan divalidasi...`;
+      if (progressPct) progressPct.textContent = `${pct}%`;
+      if (progressFill) progressFill.style.width = `${pct}%`;
+    };
+
+    let totalUpdated = 0;
+    let totalFiles = 0;
+    let totalReady = 0;
+    let totalFailed = 0;
+    let totalTarget = (st.status.stage4 && st.status.stage4.eligibleApproveCount) || 1;
+    let remainingIds = [];
+    let batchNum = 0;
+
+    try {
+      updateProgressUi(0, totalTarget, 1);
+      while (batchNum < 60) {
+        batchNum++;
+        const reqOpts = { sendEmail, batchSize };
+        if (batchNum > 1 && remainingIds.length > 0) {
+          reqOpts.targetIds = remainingIds.slice(0, batchSize);
+        }
+        const res = await rpc('bulkApproveLampiranLanjutanKontrak', [SESSION.token, filters, reqOpts]);
+        if (!res || !res.success) {
+          throw new Error((res && res.message) || 'Gagal menyetujui lampiran lanjutan secara massal.');
+        }
+
+        const sum = res.summary || {};
+        if (batchNum === 1 && Number(sum.totalEligibleCount) > 0) {
+          totalTarget = Number(sum.totalEligibleCount);
+        }
+        totalUpdated += Number(sum.updatedUsulanCount) || 0;
+        totalFiles += Number(sum.approvedFileCount) || 0;
+        totalReady += Number(sum.readyToGenerateCount) || 0;
+        totalFailed += Number(sum.failedCount) || 0;
+
+        if (batchNum === 1) {
+          remainingIds = Array.isArray(res.remainingIds) ? res.remainingIds.slice() : [];
+        } else {
+          const sentCount = Math.min(batchSize, remainingIds.length);
+          const leftover = Array.isArray(res.remainingIds) ? res.remainingIds : [];
+          remainingIds = [...leftover, ...remainingIds.slice(sentCount)];
+        }
+
+        if (res.status) st.status = res.status;
+        updateProgressUi(totalUpdated + totalFailed, Math.max(totalTarget, totalUpdated + totalFailed), batchNum);
+
+        if (remainingIds.length === 0 || (Number(sum.batchCount) === 0 && Number(sum.updatedUsulanCount) === 0)) {
+          break;
+        }
+      }
+
+      st.submitting = false;
+      if (confirmBtn) setBtnLoading(confirmBtn, false, origLabel);
+      if (cancelBtn) cancelBtn.disabled = false;
+      if (closeBtn) closeBtn.disabled = false;
+      if (progressBox) progressBox.style.display = 'none';
+
+      st.skipNextSummaryBulkReload = true;
+      renderKontrakReviewBulkStagePanel();
+      closeKontrakReviewBulkModal(true);
+
+      const failNote = totalFailed > 0 ? ` (${totalFailed} gagal simpan)` : '';
+      showToast(
+        totalFailed > 0 && totalUpdated === 0 ? 'error' : 'success',
+        `Lampiran lanjutan pada ${totalUpdated} usulan (${totalFiles} berkas) berhasil disetujui. ${totalReady} usulan siap generate perjanjian kerja${failNote}.`
+      );
+      loadKontrakReviewUnits();
+    } catch (err) {
+      st.submitting = false;
+      if (confirmBtn) setBtnLoading(confirmBtn, false, origLabel);
+      if (cancelBtn) cancelBtn.disabled = false;
+      if (closeBtn) closeBtn.disabled = false;
+      if (progressBox) progressBox.style.display = 'none';
+      if (totalUpdated > 0) {
+        renderKontrakReviewBulkStagePanel();
+        loadKontrakReviewUnits();
+      }
+      showToast('error', (totalUpdated > 0 ? `${totalUpdated} usulan tersimpan sebelum kendala: ` : 'Terjadi kesalahan: ') + ((err && err.message) || err));
+    }
+    return;
   } else if (stageKey === 'periode') {
     const tmtB = document.getElementById('kontrakBulk_tmtBulan')?.value || '';
     const tmtY = document.getElementById('kontrakBulk_tmtTahun')?.value || '';
@@ -20389,10 +20711,17 @@ function renderKontrakReviewListItems_(daftar) {
     let statusColor = '';
     let statusBg = '';
 
+    const isGenConfirmed = u.pengusul_konfirmasi_generate === true || u.form_data?.pengusul_konfirmasi_generate === true;
     if (u.status === 'Selesai' || u.status === 'contract_generated' || u.perjanjian_dibuat) {
-      statusLabel = '🎉 Selesai (Kontrak Diterbitkan)';
-      statusColor = '#059669';
-      statusBg = '#dcfce7';
+      if (isGenConfirmed) {
+        statusLabel = '✅ Sudah Generate Dokumen';
+        statusColor = '#047857';
+        statusBg = '#dcfce7';
+      } else {
+        statusLabel = '⏳ Menunggu Konfirmasi Generate Pengusul';
+        statusColor = '#b45309';
+        statusBg = '#fef3c7';
+      }
     } else if (u.status === 'validated_by_admin' || u.status === 'Disetujui') {
       statusLabel = '✅ Disetujui (Menunggu Dokumen)';
       statusColor = '#10b981';
@@ -22386,15 +22715,31 @@ function renderKontrakReviewDetailContent_(u) {
     `;
   }
 
-  const selesaiBannerHtml = (u.status === 'Selesai' || u.status === 'contract_generated' || u.perjanjian_dibuat) ? `
-    <div style="background:#dcfce7; border:1px solid #86efac; border-radius:8px; padding:14px 18px; margin-bottom:16px; display:flex; align-items:center; gap:12px;">
-      <span style="font-size:24px;">🎉</span>
-      <div>
-        <strong style="color:#15803d; font-size:14.5px;">Dokumen Perjanjian Kerja / Kontrak Telah Berhasil Diterbitkan</strong>
-        <div style="font-size:12.5px; color:#166534; margin-top:2px;">Pegawai telah berhasil mengenerate dokumen perjanjian kerja final. Usulan pada unit dan tahun ini berstatus Selesai.</div>
+  const isGenConfirmedDetail = u.pengusul_konfirmasi_generate === true || u.form_data?.pengusul_konfirmasi_generate === true;
+  const genConfirmedAtRaw = u.pengusul_konfirmasi_generate_at || u.form_data?.pengusul_konfirmasi_generate_at || '';
+  const selesaiBannerHtml = (u.status === 'Selesai' || u.status === 'contract_generated' || u.perjanjian_dibuat)
+    ? (isGenConfirmedDetail ? `
+      <div style="background:#dcfce7; border:1.5px solid #86efac; border-radius:8px; padding:14px 18px; margin-bottom:16px; display:flex; align-items:center; gap:12px;">
+        <span style="font-size:24px;">✅</span>
+        <div>
+          <strong style="color:#15803d; font-size:14.5px;">Sudah Generate Dokumen</strong>
+          <div style="font-size:12.5px; color:#166534; margin-top:2px;">
+            Pengusul telah mengonfirmasi <strong>Sudah Generate Dokumen</strong>${genConfirmedAtRaw ? ` pada ${escapeHtml(formatTanggalIndonesia(genConfirmedAtRaw))}` : ''} dan diarahkan mengirim berkas Perjanjian Kerja ke Direktorat Sumber Daya Manusia (DOSDM).
+          </div>
+        </div>
       </div>
-    </div>
-  ` : '';
+    ` : `
+      <div style="background:#fffbeb; border:1.5px solid #fcd34d; border-radius:8px; padding:14px 18px; margin-bottom:16px; display:flex; align-items:center; gap:12px;">
+        <span style="font-size:24px;">⏳</span>
+        <div>
+          <strong style="color:#b45309; font-size:14.5px;">Menunggu Konfirmasi Generate Pengusul</strong>
+          <div style="font-size:12.5px; color:#92400e; margin-top:2px;">
+            Dokumen Perjanjian Kerja sudah pernah digenerate sistem, namun pengusul belum mencentang toggle konfirmasi <strong>Sudah Generate Dokumen</strong>.
+          </div>
+        </div>
+      </div>
+    `)
+    : '';
 
   el.innerHTML = `
     ${selesaiBannerHtml}

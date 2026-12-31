@@ -41,6 +41,31 @@ const ALL_FINAL_BERKAS_KEYS = [
   "str_aktif"
 ];
 
+const KONTRAK_BULK_DOC_LABELS = Object.freeze({
+  surat_lamaran: "Surat Lamaran",
+  hasil_kerja: "Hasil Kerja",
+  pas_foto: "Pas Foto",
+  ktp: "KTP",
+  kk: "Kartu Keluarga",
+  ijazah_transkrip: "Ijazah & Transkrip",
+  keterangan_sehat: "Surat Ket. Sehat",
+  surat_pengantar: "Surat Pengantar Unit",
+  sim_ab: "SIM A & B",
+  str_aktif: "STR Aktif"
+});
+
+function formatBulkDocLabels(keys) {
+  return (Array.isArray(keys) ? keys : []).map((k) => KONTRAK_BULK_DOC_LABELS[k] || k);
+}
+
+function sortPendingItems(items) {
+  return items.sort(
+    (a, b) =>
+      String(a.unit || "").localeCompare(String(b.unit || ""), "id") ||
+      String(a.nama || "").localeCompare(String(b.nama || ""), "id")
+  );
+}
+
 const VALIDATED_OR_FINAL_STATUSES = new Set([
   "validated_by_admin",
   "contract_generated",
@@ -566,6 +591,7 @@ function computeBulkStageStatus(scopedRows, rawFilters, alurDosenAktif, helpers)
   let s1RejectedUsulan = 0;
   let s1RejectedFiles = 0;
   let s1NoUploadUsulan = 0;
+  const s1PendingItems = [];
 
   // Stage 3 counters
   let s3TotalStaged = 0;
@@ -585,6 +611,7 @@ function computeBulkStageStatus(scopedRows, rawFilters, alurDosenAktif, helpers)
   let s4AlreadyApprovedUsulan = 0;
   let s4RejectedUsulan = 0;
   let s4RejectedFiles = 0;
+  const s4PendingItems = [];
 
   // Periode Kontrak Massal (terpisah dari Tahap 3)
   let pTotalEligible = 0;
@@ -613,6 +640,15 @@ function computeBulkStageStatus(scopedRows, rawFilters, alurDosenAktif, helpers)
     } else if (i1.pendingKeys.length > 0) {
       s1EligibleUsulan++;
       s1PendingFiles += i1.pendingKeys.length;
+      s1PendingItems.push({
+        id: String(row.id || ""),
+        nip: String(row.nip || ""),
+        nama: String(row.nama || row.nip || "-"),
+        unit: String(row.unit || "-"),
+        pendingKeys: i1.pendingKeys.slice(),
+        pendingLabels: formatBulkDocLabels(i1.pendingKeys),
+        pendingFileCount: i1.pendingKeys.length
+      });
     } else if (i1.allUploadedApproved) {
       s1AlreadyApprovedUsulan++;
     }
@@ -641,20 +677,33 @@ function computeBulkStageStatus(scopedRows, rawFilters, alurDosenAktif, helpers)
       }
     }
 
-    // Stage 4 inspection (only staged rows in validated_by_admin / contract_generated / Selesai)
+    // Stage 4 inspection (per gelombang: hanya usulan lengkap syarat yang masuk eligible)
     const rowStatus = String(row.status || "").trim();
     if (cls3 === "already_validated" && STAGE4_POPULATION_STATUSES.has(rowStatus)) {
       s4TotalPopulasi++;
       const i4 = inspectStage4Row(row, helpers);
       const isAlreadyContractDone = rowStatus === "contract_generated" || rowStatus === "Selesai";
+      const rejectedInit =
+        helpers && typeof helpers.getRejectedInitialAttachments === "function"
+          ? helpers.getRejectedInitialAttachments(row)
+          : [];
       if (isAlreadyContractDone || i4.hasUploadedAllRequired) {
         s4SudahMengisi++;
       } else {
         s4BelumMengisi++;
       }
-      if (!isAlreadyContractDone && i4.pendingKeys.length > 0) {
+      if (!isAlreadyContractDone && i4.hasUploadedAllRequired && rejectedInit.length === 0 && i4.pendingKeys.length > 0) {
         s4EligibleApproveUsulan++;
         s4PendingFiles += i4.pendingKeys.length;
+        s4PendingItems.push({
+          id: String(row.id || ""),
+          nip: String(row.nip || ""),
+          nama: String(row.nama || row.nip || "-"),
+          unit: String(row.unit || "-"),
+          pendingKeys: i4.pendingKeys.slice(),
+          pendingLabels: formatBulkDocLabels(i4.pendingKeys),
+          pendingFileCount: i4.pendingKeys.length
+        });
       } else if (isAlreadyContractDone || (i4.hasAllRequiredApproved && i4.rejectedKeys.length === 0)) {
         s4AlreadyApprovedUsulan++;
       }
@@ -664,6 +713,9 @@ function computeBulkStageStatus(scopedRows, rawFilters, alurDosenAktif, helpers)
       }
     }
   }
+
+  sortPendingItems(s1PendingItems);
+  sortPendingItems(s4PendingItems);
 
   // Stage 1 gate
   const s1CanExecute = totalUsulan > 0 && s1EligibleUsulan > 0;
@@ -696,13 +748,12 @@ function computeBulkStageStatus(scopedRows, rawFilters, alurDosenAktif, helpers)
         : "Tidak ada usulan berstatus Direkomendasikan untuk divalidasi.";
   }
 
-  // Stage 4 gate (100% evaluated + 100% validated + 100% uploaded required final docs)
+  // Stage 4 gate (per gelombang: langsung aktif begitu ada usulan yang sudah melengkapi semua berkas wajib & punya berkas pending, tetap mensyaratkan Tahap 2 & 3 selesai)
   const s4CanExecute =
     totalUsulan > 0 &&
     s3BelumDinilaiAtasan === 0 &&
     s3EligibleValidate === 0 &&
     s4TotalPopulasi > 0 &&
-    s4BelumMengisi === 0 &&
     s4EligibleApproveUsulan > 0;
   let s4LockReason = "";
   if (totalUsulan === 0) {
@@ -713,13 +764,14 @@ function computeBulkStageStatus(scopedRows, rawFilters, alurDosenAktif, helpers)
     s4LockReason = `Terkunci: masih ada ${s3EligibleValidate} usulan menunggu Validasi Admin (Tahap 3).`;
   } else if (s4TotalPopulasi === 0) {
     s4LockReason = "Belum ada usulan yang lolos ke tahap berkas kelengkapan lanjutan.";
-  } else if (s4BelumMengisi > 0) {
-    s4LockReason = `Terkunci: masih ada ${s4BelumMengisi} dari ${s4TotalPopulasi} pengusul yang belum melengkapi berkas lanjutan.`;
   } else if (s4EligibleApproveUsulan === 0) {
-    s4LockReason =
-      s4RejectedFiles > 0
-        ? `Tidak ada berkas lanjutan pending (${s4RejectedFiles} berkas berstatus ditolak individual dan dilewati).`
-        : "Seluruh berkas lanjutan pada cakupan ini sudah disetujui.";
+    if (s4BelumMengisi > 0) {
+      s4LockReason = `Belum ada berkas lanjutan lengkap yang menunggu verifikasi (masih ada ${s4BelumMengisi} dari ${s4TotalPopulasi} pengusul yang belum melengkapi berkas wajib).`;
+    } else if (s4RejectedFiles > 0) {
+      s4LockReason = `Tidak ada berkas lanjutan pending (${s4RejectedFiles} berkas berstatus ditolak individual dan dilewati).`;
+    } else {
+      s4LockReason = "Seluruh berkas lanjutan pada cakupan ini sudah disetujui.";
+    }
   }
 
   // Periode Kontrak Massal gate (independen, aktif selama ada usulan aktif non-Ditolak/non-Tidak Direkomendasikan)
@@ -751,7 +803,8 @@ function computeBulkStageStatus(scopedRows, rawFilters, alurDosenAktif, helpers)
       alreadyApprovedUsulanCount: s1AlreadyApprovedUsulan,
       rejectedUsulanCount: s1RejectedUsulan,
       rejectedFileCount: s1RejectedFiles,
-      noUploadUsulanCount: s1NoUploadUsulan
+      noUploadUsulanCount: s1NoUploadUsulan,
+      pendingItems: s1PendingItems
     },
     stage2: {
       totalStaged: s3TotalStaged,
@@ -781,7 +834,8 @@ function computeBulkStageStatus(scopedRows, rawFilters, alurDosenAktif, helpers)
       pendingFileCount: s4PendingFiles,
       alreadyApprovedUsulanCount: s4AlreadyApprovedUsulan,
       rejectedUsulanCount: s4RejectedUsulan,
-      rejectedFileCount: s4RejectedFiles
+      rejectedFileCount: s4RejectedFiles,
+      pendingItems: s4PendingItems
     }
   };
 }
@@ -879,7 +933,13 @@ function buildStage4RowPatch(row, alurDosenAktif, actorNip, helpers) {
   }
 
   const i4 = inspectStage4Row(row, helpers);
-  if (i4.pendingKeys.length === 0) return null;
+  if (!i4.hasUploadedAllRequired || i4.pendingKeys.length === 0) return null;
+
+  const rejectedInitBefore =
+    helpers && typeof helpers.getRejectedInitialAttachments === "function"
+      ? helpers.getRejectedInitialAttachments(row)
+      : [];
+  if (rejectedInitBefore.length > 0) return null;
 
   const updateFields = {
     diproses_oleh_nip: actorNip

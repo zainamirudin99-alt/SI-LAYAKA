@@ -641,6 +641,13 @@ export const TRACKED_RPC_METHODS: Readonly<Record<string, TrackedRpcDescriptor>>
     resourceType: "Data Perjanjian Kerja",
     summary: "Menyimpan pengaturan isian terkunci formulir perjanjian kerja",
   },
+  setKonfirmasiGenerateKontrakUser: {
+    actionType: "update",
+    menuKey: "kontrak",
+    menuLabel: "Pembaruan Kontrak",
+    resourceType: "Konfirmasi Generate Perjanjian Kerja",
+    summary: "Memperbarui konfirmasi Sudah Generate Dokumen Perjanjian Kerja",
+  },
   simpanBatasWaktuEvaluasiAtasan: {
     actionType: "update",
     menuKey: "kontrak",
