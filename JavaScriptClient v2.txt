@@ -236,6 +236,7 @@ document.addEventListener('DOMContentLoaded', () => {
   bindAuthSwitch();
   bindThemeToggle();
   bindSidebarNav();
+  initDesktopSidebarState_();
   bindTabs();
   bindTemplateManagerForm();
   initCrossTabAuthSync_();
@@ -410,6 +411,10 @@ function applyAuthenticatedSession_(token, user) {
 
 function resetLocalAuthState_() {
   try { sessionStorage.removeItem('sikp_token'); } catch (e) {}
+  try { sessionStorage.removeItem('silayaka_sidebar_collapsed'); } catch (e) {}
+  if (typeof document !== 'undefined' && document.body) {
+    document.body.classList.remove('sidebar-desktop-collapsed', 'sidebar-drawer-active');
+  }
   window.__SILAYAKA_INITIAL_SESSION__ = null;
   _pwdNoticeDismissedForNip = null;
   const pwdNoticeEl = document.getElementById('modalWajibGantiPassword');
@@ -702,6 +707,7 @@ function bindRegisterForm() {
 function showApp() {
   document.getElementById('loginScreen').style.display = 'none';
   document.getElementById('appShell').style.display = 'block';
+  initDesktopSidebarState_();
   document.getElementById('sidebarUserName').textContent = SESSION.user.nama || SESSION.user.nip;
   const roleLabel = SESSION.user.role ? (SESSION.user.role.toUpperCase().replace(/_/g, ' ')) : '';
   const unitLabel = SESSION.user.unitEsIi ? ` · ${SESSION.user.unitEsIi}` : '';
@@ -2823,10 +2829,75 @@ function exportCheckKgbToCsv() {
 
 
 /* ------------------------- SIDEBAR DRAWER TOGGLE & NAV ------------------------- */
+const SIDEBAR_COLLAPSED_SESSION_KEY = 'silayaka_sidebar_collapsed';
+
+function isDesktopSidebarViewport_() {
+  return typeof window !== 'undefined' && window.innerWidth > 768;
+}
+
+function syncSidebarToggleA11y_(isOpen) {
+  const btn = document.getElementById('sidebarToggleBtn');
+  if (!btn) return;
+  const label = isOpen ? 'Tutup Menu Navigasi' : 'Buka Menu Navigasi';
+  btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+  btn.setAttribute('aria-label', label);
+  btn.setAttribute('title', label);
+}
+
+function initDesktopSidebarState_() {
+  const sb = document.querySelector('.sidebar');
+  const backdrop = document.getElementById('sidebarBackdrop');
+  if (isDesktopSidebarViewport_()) {
+    let isCollapsed = false;
+    try {
+      isCollapsed = sessionStorage.getItem(SIDEBAR_COLLAPSED_SESSION_KEY) === '1';
+    } catch (_) {}
+    document.body.classList.toggle('sidebar-desktop-collapsed', isCollapsed);
+    document.body.classList.remove('sidebar-drawer-active');
+    if (backdrop) backdrop.classList.remove('active');
+    if (sb) {
+      sb.classList.remove('mobile-open');
+      sb.classList.toggle('sidebar-open', !isCollapsed);
+    }
+    syncSidebarToggleA11y_(!isCollapsed);
+  } else {
+    const isMobileOpen = !!(sb && (sb.classList.contains('mobile-open') || sb.classList.contains('sidebar-open')));
+    if (backdrop) backdrop.classList.toggle('active', isMobileOpen);
+    document.body.classList.toggle('sidebar-drawer-active', isMobileOpen);
+    syncSidebarToggleA11y_(isMobileOpen);
+  }
+}
+
+function closeSidebarOnMobileOnly_() {
+  if (!isDesktopSidebarViewport_()) {
+    toggleSidebarMenu(false);
+  }
+}
+
 function toggleSidebarMenu(forceState) {
   const sb = document.querySelector('.sidebar');
   const backdrop = document.getElementById('sidebarBackdrop');
   if (!sb) return;
+
+  if (isDesktopSidebarViewport_()) {
+    const isCurrentlyOpen = !document.body.classList.contains('sidebar-desktop-collapsed');
+    const shouldOpen = typeof forceState === 'boolean' ? forceState : !isCurrentlyOpen;
+
+    document.body.classList.toggle('sidebar-desktop-collapsed', !shouldOpen);
+    document.body.classList.remove('sidebar-drawer-active');
+    sb.classList.remove('mobile-open');
+    sb.classList.toggle('sidebar-open', shouldOpen);
+    if (backdrop) backdrop.classList.remove('active');
+    try {
+      if (shouldOpen) {
+        sessionStorage.removeItem(SIDEBAR_COLLAPSED_SESSION_KEY);
+      } else {
+        sessionStorage.setItem(SIDEBAR_COLLAPSED_SESSION_KEY, '1');
+      }
+    } catch (_) {}
+    syncSidebarToggleA11y_(shouldOpen);
+    return;
+  }
 
   let shouldOpen;
   if (typeof forceState === 'boolean') {
@@ -2844,10 +2915,30 @@ function toggleSidebarMenu(forceState) {
     if (backdrop) backdrop.classList.remove('active');
     document.body.classList.remove('sidebar-drawer-active');
   }
+  syncSidebarToggleA11y_(shouldOpen);
 }
 window.toggleSidebarMenu = toggleSidebarMenu;
 
-// Tutup drawer sidebar & modal preview/Nota Dinas saat menekan tombol Escape (WCAG 2.1.2 / 2.2 AA)
+let _sidebarResizeTimer = null;
+let _lastSidebarViewportDesktop = isDesktopSidebarViewport_();
+if (typeof window !== 'undefined') {
+  window.addEventListener('resize', () => {
+    clearTimeout(_sidebarResizeTimer);
+    _sidebarResizeTimer = setTimeout(() => {
+      const nowDesktop = isDesktopSidebarViewport_();
+      if (nowDesktop !== _lastSidebarViewportDesktop) {
+        _lastSidebarViewportDesktop = nowDesktop;
+        const sb = document.querySelector('.sidebar');
+        if (!nowDesktop && sb) {
+          sb.classList.remove('mobile-open', 'sidebar-open');
+        }
+        initDesktopSidebarState_();
+      }
+    }, 120);
+  });
+}
+
+// Tutup drawer sidebar (mobile) & modal preview/Nota Dinas saat menekan tombol Escape (WCAG 2.1.2 / 2.2 AA)
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     const notaModal = document.getElementById('modalNotaDinasKontrak');
@@ -2860,7 +2951,7 @@ document.addEventListener('keydown', (e) => {
       if (typeof closeModal === 'function') closeModal();
       return;
     }
-    toggleSidebarMenu(false);
+    closeSidebarOnMobileOnly_();
   }
 });
 
@@ -2877,27 +2968,27 @@ function bindSidebarNav() {
       const isParent = item.classList.contains('nav-parent');
 
       if (view === 'lainnya') {
-        toggleSidebarMenu(false);
+        closeSidebarOnMobileOnly_();
         showToast('info', 'postpone');
         return;
       }
       if (view === 'dashboard-utama' && SESSION.user && SESSION.user.role === 'normal') {
-        toggleSidebarMenu(false);
+        closeSidebarOnMobileOnly_();
         showToast('error', 'Menu Dashboard hanya dapat diakses oleh Admin, Super Admin, dan User.');
         return;
       }
       if (view === 'check-kgb' && (!SESSION.user || (SESSION.user.role !== 'admin' && SESSION.user.role !== 'super_admin'))) {
-        toggleSidebarMenu(false);
+        closeSidebarOnMobileOnly_();
         showToast('error', 'Menu Check KGB hanya dapat diakses oleh Admin dan Super Admin.');
         return;
       }
       if (view === 'jas' && (!SESSION.user || (SESSION.user.role !== 'admin' && SESSION.user.role !== 'super_admin'))) {
-        toggleSidebarMenu(false);
+        closeSidebarOnMobileOnly_();
         showToast('error', 'Menu JAS hanya dapat diakses oleh Admin dan Super Admin.');
         return;
       }
       if (view === 'activity-log' && (!SESSION.user || SESSION.user.role !== 'super_admin')) {
-        toggleSidebarMenu(false);
+        closeSidebarOnMobileOnly_();
         showToast('error', 'Menu LOG hanya dapat diakses oleh Super Admin.');
         return;
       }
@@ -3019,7 +3110,7 @@ function bindSidebarNav() {
         syncRouteUrlByView_(view, resolvedSubKey);
       } else {
         // Menu Standalone (non-parent)
-        toggleSidebarMenu(false);
+        closeSidebarOnMobileOnly_();
 
         // Tutup semua submenu dan bersihkan active state sub-item
         document.querySelectorAll('.nav-parent').forEach(p => p.classList.remove('expanded'));
@@ -3059,7 +3150,7 @@ function bindSidebarNav() {
       }
       e.preventDefault();
       e.stopPropagation();
-      toggleSidebarMenu(false);
+      closeSidebarOnMobileOnly_();
 
       const parentView = subitem.getAttribute('data-parent-view');
       const parentGroup = subitem.closest('.nav-group');

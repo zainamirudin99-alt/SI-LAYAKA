@@ -5381,7 +5381,7 @@
             </div>
           </div>
         </div>
-        <div id="kontrakBulk_periodePreview" class="kontrak-bulk-periode-preview">
+        <div id="kontrakBulk_periodePreview" class="kontrak-bulk-periode-preview" aria-live="polite">
           Pilih bulan &amp; tahun TMT Mulai serta TST Selesai untuk melihat preview.
         </div>
         <div class="kontrak-bulk-periode-hint">

@@ -146,8 +146,8 @@ export function TopbarHeader({ activeRoute }: TopbarHeaderProps) {
           className="btn btn-secondary sidebar-toggle-btn"
           id="sidebarToggleBtn"
           aria-controls="appSidebar"
-          aria-label="Buka Menu Navigasi"
-          title="Buka Menu Navigasi"
+          aria-label="Buka / Tutup Menu Navigasi"
+          title="Buka / Tutup Menu Navigasi"
           onClick={() => (window as LegacyWindow).toggleSidebarMenu?.()}
           style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}
         >

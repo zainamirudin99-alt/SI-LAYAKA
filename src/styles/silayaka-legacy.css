@@ -2748,10 +2748,45 @@
      RESPONSIVE ADAPTATION SYSTEM (Desktop & Mobile Modes)
      =================================================================== */
 
-  /* Desktop Default Base (Width > 768px) */
+  /* Desktop Default Base (Width > 768px) — Sidebar docked terbuka secara default, dapat ditutup via X / ☰ */
   @media (min-width: 769px) {
     .mobile-only { display: none !important; }
     .desktop-only { display: flex !important; }
+
+    .sidebar {
+      left: 0;
+      z-index: 200;
+      box-shadow: 2px 0 14px rgba(15, 23, 42, 0.08);
+    }
+    body.theme-dark .sidebar {
+      box-shadow: 2px 0 18px rgba(0, 0, 0, 0.35);
+    }
+    .sidebar-backdrop,
+    .sidebar-backdrop.active {
+      display: none !important;
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+    .app-layout > .main-content {
+      margin-left: clamp(252px, 19vw, 286px);
+      width: calc(100% - clamp(252px, 19vw, 286px));
+      max-width: calc(100% - clamp(252px, 19vw, 286px));
+      transition: margin-left 0.28s cubic-bezier(0.4, 0, 0.2, 1),
+                  width 0.28s cubic-bezier(0.4, 0, 0.2, 1),
+                  max-width 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    body.sidebar-desktop-collapsed .sidebar,
+    body.sidebar-desktop-collapsed .sidebar.mobile-open,
+    body.sidebar-desktop-collapsed .sidebar.sidebar-open {
+      left: -340px !important;
+      box-shadow: none !important;
+      pointer-events: none;
+    }
+    body.sidebar-desktop-collapsed .main-content {
+      margin-left: 0 !important;
+      width: 100% !important;
+      max-width: 100% !important;
+    }
   }
 
   /* Mobile & Tablet Mode Adaptations (Width <= 768px) */

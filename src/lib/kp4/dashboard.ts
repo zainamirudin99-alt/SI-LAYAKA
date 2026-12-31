@@ -50,6 +50,7 @@ const SUPPORTING_DOC_DEFS: ReadonlyArray<{
   { key: "nik_url", label: "Dokumen NIK (Arsip Lama)", shortLabel: "NIK (File)" },
   { key: "kk_url", label: "Kartu Keluarga Terbaru", shortLabel: "KK", onlyWhenChanged: true },
   { key: "buku_nikah_url", label: "Buku Nikah", shortLabel: "Buku Nikah", onlyWhenChanged: true },
+  { key: "surat_cerai_url", label: "Surat Cerai", shortLabel: "Surat Cerai", onlyWhenChanged: true },
   { key: "akta_kelahiran_url", label: "Akta Kelahiran", shortLabel: "Akta Lahir", onlyWhenChanged: true },
   { key: "akta_kematian_url", label: "Akta Kematian", shortLabel: "Akta Kematian", onlyWhenChanged: true },
   { key: "hardfile_signed_url", label: "KP4 Hardfile (TTD Basah)", shortLabel: "KP4 Hardfile" },

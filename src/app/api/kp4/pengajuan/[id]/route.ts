@@ -222,6 +222,9 @@ export async function PATCH(
       atasan_level: signerRes.signer?.level || existing.atasan_level,
       atasan_source: signerRes.signer?.source || existing.atasan_source,
       atasan_resolution_meta: nextResolutionMeta,
+      unit_es_ii: employee.unit_es_ii || existing.unit_es_ii || null,
+      unit_es_iii: employee.unit_es_iii || existing.unit_es_iii || null,
+      unit_es_iv: employee.unit_es_iv || existing.unit_es_iv || null,
       status: nextStatus,
       updated_at: nowIso,
     };

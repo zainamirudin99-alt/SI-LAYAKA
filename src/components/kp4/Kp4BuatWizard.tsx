@@ -130,6 +130,7 @@ export function Kp4BuatWizard({
   const [ktpUrl, setKtpUrl] = useState("");
   const [kkUrl, setKkUrl] = useState("");
   const [bukuNikahUrl, setBukuNikahUrl] = useState("");
+  const [suratCeraiUrl, setSuratCeraiUrl] = useState("");
   const [aktaKelahiranUrl, setAktaKelahiranUrl] = useState("");
   const [aktaKematianUrl, setAktaKematianUrl] = useState("");
 
@@ -248,6 +249,7 @@ export function Kp4BuatWizard({
     setKtpUrl(row.dokumen_pendukung?.ktp_url || "");
     setKkUrl(row.dokumen_pendukung?.kk_url || "");
     setBukuNikahUrl(row.dokumen_pendukung?.buku_nikah_url || "");
+    setSuratCeraiUrl(row.dokumen_pendukung?.surat_cerai_url || "");
     setAktaKelahiranUrl(row.dokumen_pendukung?.akta_kelahiran_url || "");
     setAktaKematianUrl(row.dokumen_pendukung?.akta_kematian_url || "");
 
@@ -351,6 +353,7 @@ export function Kp4BuatWizard({
     setKtpUrl("");
     setKkUrl("");
     setBukuNikahUrl("");
+    setSuratCeraiUrl("");
     setAktaKelahiranUrl("");
     setAktaKematianUrl("");
     setNik("");
@@ -399,6 +402,7 @@ export function Kp4BuatWizard({
       ktp_url: ktpUrl.trim(),
       kk_url: adaPerubahan === "ya" ? kkUrl.trim() : "",
       buku_nikah_url: adaPerubahan === "ya" ? bukuNikahUrl.trim() : "",
+      surat_cerai_url: adaPerubahan === "ya" ? suratCeraiUrl.trim() : "",
       akta_kelahiran_url: adaPerubahan === "ya" ? aktaKelahiranUrl.trim() : "",
       akta_kematian_url: adaPerubahan === "ya" ? aktaKematianUrl.trim() : "",
     },
@@ -1169,6 +1173,15 @@ export function Kp4BuatWizard({
                         tooltip: "Isi jika perubahan terkait pernikahan / pasangan.",
                       })}
                       {renderDriveField({
+                        id: "kp4SuratCeraiUrl",
+                        fieldKey: "surat_cerai_url",
+                        label: "Link Google Drive Surat Cerai",
+                        value: suratCeraiUrl,
+                        onChange: setSuratCeraiUrl,
+                        required: false,
+                        tooltip: "Opsional. Isi jika perubahan status perkawinan terkait perceraian.",
+                      })}
+                      {renderDriveField({
                         id: "kp4AktaLahirUrl",
                         fieldKey: "akta_kelahiran_url",
                         label: "Link Google Drive Akta Kelahiran",
@@ -1444,7 +1457,7 @@ export function Kp4BuatWizard({
                   </div>
                 </div>
                 <span className="kp4-helper">
-                  Placeholder:{" "}
+                  Berdasarkan SK KGB atau SK KP terakhir · Placeholder:{" "}
                   <code>
                     {Array.from(
                       new Set([
@@ -1541,7 +1554,8 @@ export function Kp4BuatWizard({
                       required
                     />
                     <span className="kp4-helper">
-                      Format Rupiah (<code>Rp</code>) otomatis · Placeholder:{" "}
+                      Berdasarkan SK KGB atau SK KP terakhir · Format Rupiah (<code>Rp</code>){" "}
+                      otomatis · Placeholder:{" "}
                       <code>{formatTemplateTags("gaji_pokok", ["gaji_pokok"])}</code>.
                     </span>
                   </div>
@@ -1703,7 +1717,7 @@ export function Kp4BuatWizard({
             <div className="kp4-field kp4-field-full">
               <div className="kp4-label-row">
                 <label className="kp4-label" htmlFor="kp4Alamat">
-                  Alamat Tempat Tinggal Lengkap
+                  Alamat Tempat Tinggal Lengkap (Domisili)
                 </label>
                 <span className={adaPerubahan === "ya" ? "kp4-badge-req" : "kp4-badge-opt"}>
                   {emp.alamat ? "Terisi dari Data Utama" : "Wajib"}
@@ -1713,12 +1727,13 @@ export function Kp4BuatWizard({
                 id="kp4Alamat"
                 rows={2}
                 className="kp4-textarea"
-                placeholder="Jalan, RT/RW, Kelurahan, Kecamatan, Kota/Kabupaten"
+                placeholder="Jalan, RT/RW, Kelurahan, Kecamatan, Kota/Kabupaten (sesuai domisili saat ini)"
                 value={alamat}
                 onChange={(e) => setAlamat(e.target.value)}
               />
               <span className="kp4-helper">
-                Placeholder: <code>{formatTemplateTags("alamat", ["alamat"])}</code>.
+                Isi sesuai alamat domisili saat ini · Placeholder:{" "}
+                <code>{formatTemplateTags("alamat", ["alamat"])}</code>.
               </span>
             </div>
 

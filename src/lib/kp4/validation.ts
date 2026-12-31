@@ -131,6 +131,7 @@ export function validateKp4SubmissionPayload(
     const optionalDocs: Array<[keyof Kp4SupportingLinks, string]> = [
       ["kk_url", "Link Google Drive Kartu Keluarga Terbaru"],
       ["buku_nikah_url", "Link Google Drive Buku Nikah"],
+      ["surat_cerai_url", "Link Google Drive Surat Cerai"],
       ["akta_kelahiran_url", "Link Google Drive Akta Kelahiran"],
       ["akta_kematian_url", "Link Google Drive Akta Kematian"],
     ];
@@ -250,6 +251,21 @@ export function validateKp4SubmissionPayload(
         lower.includes("signature") ||
         lower.includes("foto") ||
         lower.includes("photo") ||
+        lower === "unit_es_ii" ||
+        lower === "unit_es_iii" ||
+        lower === "unit_es_iv" ||
+        lower === "unit_kerja" ||
+        lower === "unit_es_2" ||
+        lower === "unit_es2" ||
+        lower === "unit_esii" ||
+        lower === "unit_eselon_ii" ||
+        lower === "unit_eselon_2" ||
+        lower === "unit_kerja_es_ii" ||
+        lower === "unit_kerja_ii" ||
+        lower === "unit_kerja_2" ||
+        lower === "unit_kerja_pegawai" ||
+        lower === "nama_unit_kerja" ||
+        lower === "nama_unit" ||
         lower === "__proto__" ||
         lower === "constructor" ||
         lower === "prototype"

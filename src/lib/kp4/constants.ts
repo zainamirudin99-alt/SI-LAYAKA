@@ -12,21 +12,19 @@ export type Kp4Status = (typeof KP4_STATUSES)[number];
 export type Kp4TemplateCategory = "PNS" | "PTU";
 export type Kp4TemplateType = "builtin" | "docx" | "gdocs";
 export type Kp4Gender = "L" | "P" | "UNKNOWN";
-export type Kp4InkColor = "#111827" | "#1d4ed8" | "#dc2626";
+export type Kp4InkColor = "#111827";
 
 export const KP4_DRIVE_HELPER_TEXT =
   "Pastikan link Google Drive memiliki akses terbuka sesuai ketentuan akses dokumen dan langsung mengarah ke file.";
 
 export const KP4_FEMALE_QUESTION =
-  "Apakah Anda sudah menikah dan menanggung suami yang tidak bekerja atau menanggung orang tua?";
+  "Apakah Anda sudah menikah dan menanggung suami/anak/orangtua?";
 
 export const KP4_CHANGE_QUESTION =
   "Apakah terdapat perubahan data KP4 dibandingkan dengan dokumen sebelumnya?";
 
 export const KP4_ALLOWED_INK_COLORS: readonly { value: Kp4InkColor; label: string }[] = [
   { value: "#111827", label: "Hitam" },
-  { value: "#1d4ed8", label: "Biru" },
-  { value: "#dc2626", label: "Merah" },
 ];
 
 export const KP4_STATUS_META: Record<
@@ -267,6 +265,7 @@ export interface Kp4SupportingLinks {
   nik_url?: string;
   kk_url?: string;
   buku_nikah_url?: string;
+  surat_cerai_url?: string;
   akta_kelahiran_url?: string;
   akta_kematian_url?: string;
   hardfile_signed_url?: string;
@@ -374,11 +373,11 @@ export function detectMissingKp4Fields(emp: DataUtamaEmployee | null): Kp4Missin
   if (!String(emp?.alamat || "").trim()) {
     missing.push({
       key: "alamat",
-      label: "Alamat Tempat Tinggal Lengkap",
+      label: "Alamat Tempat Tinggal Lengkap (Domisili)",
       placeholder: "{{alamat}}",
       required: true,
       type: "textarea",
-      helpText: "Alamat domisili saat ini sesuai KTP/KK untuk tercantum pada formulir KP4.",
+      helpText: "Isi sesuai alamat domisili saat ini untuk tercantum pada formulir KP4.",
     });
   }
 
@@ -400,7 +399,7 @@ export function detectMissingKp4Fields(emp: DataUtamaEmployee | null): Kp4Missin
       placeholder: "{{gaji_pokok}}",
       required: true,
       type: "text",
-      helpText: "Wajib diisi berupa angka nominal (otomatis terformat Rupiah, contoh: Rp 4.150.000).",
+      helpText: "Berdasarkan SK KGB atau SK Kenaikan Pangkat (KP) terakhir. Wajib diisi angka nominal Rupiah (contoh: Rp 4.150.000).",
     },
     {
       key: "penghasilan_sampingan",

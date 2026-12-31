@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Eye, RotateCcw } from "lucide-react";
-import { KP4_ALLOWED_INK_COLORS, type Kp4InkColor } from "@/lib/kp4/constants";
+import { Eye, RotateCcw } from "lucide-react";
+import { type Kp4InkColor } from "@/lib/kp4/constants";
 
 export interface Kp4SignatureResult {
   dataUrl: string;
@@ -30,7 +30,7 @@ export function Kp4SignaturePad({
   const lastPointRef = useRef<{ x: number; y: number } | null>(null);
   const hasStrokeRef = useRef(false);
 
-  const [inkColor, setInkColor] = useState<Kp4InkColor>("#111827");
+  const inkColor: Kp4InkColor = "#111827";
   const [strokeWidth, setStrokeWidth] = useState<number>(3.5);
   const [hasStroke, setHasStroke] = useState(false);
   const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
@@ -207,23 +207,29 @@ export function Kp4SignaturePad({
     <div className="kp4-sig-wrap">
       <div className="kp4-sig-toolbar">
         <div className="kp4-sig-colors">
-          <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text-muted)" }}>
-            Warna Tinta:
+          <span
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              fontSize: 12,
+              fontWeight: 700,
+              color: "var(--text-muted)",
+            }}
+          >
+            <span
+              aria-hidden="true"
+              style={{
+                width: 12,
+                height: 12,
+                borderRadius: "50%",
+                background: inkColor,
+                border: "1.5px solid rgba(148, 163, 184, 0.7)",
+                display: "inline-block",
+              }}
+            />
+            <span>Tinta: Hitam</span>
           </span>
-          {KP4_ALLOWED_INK_COLORS.map((c) => (
-            <button
-              key={c.value}
-              type="button"
-              disabled={disabled}
-              className={`kp4-color-dot${inkColor === c.value ? " is-active" : ""}`}
-              style={{ background: c.value }}
-              title={`Tinta ${c.label}`}
-              aria-label={`Pilih tinta ${c.label}`}
-              onClick={() => setInkColor(c.value)}
-            >
-              {inkColor === c.value ? <Check size={14} color="#ffffff" strokeWidth={3} /> : null}
-            </button>
-          ))}
         </div>
 
         <label

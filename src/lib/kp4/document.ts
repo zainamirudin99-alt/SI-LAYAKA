@@ -20,6 +20,9 @@ export interface Kp4EmployeeExtraProfile {
   agama?: string | null;
   status_menikah?: string | null;
   alamat?: string | null;
+  unit_es_ii?: string | null;
+  unit_es_iii?: string | null;
+  unit_es_iv?: string | null;
   tmt_pengangkatan?: string | null;
   tmt_gol?: string | null;
   tmt_awal_bekerja_di_undip?: string | null;
@@ -40,6 +43,9 @@ export function buildKp4ExtraProfile(
     agama: employee.agama,
     status_menikah: employee.status_menikah,
     alamat: employee.alamat,
+    unit_es_ii: employee.unit_es_ii,
+    unit_es_iii: employee.unit_es_iii,
+    unit_es_iv: employee.unit_es_iv,
     tmt_pengangkatan: employee.tmt_pengangkatan,
     tmt_gol: employee.tmt_gol,
     tmt_awal_bekerja_di_undip: employee.tmt_awal_bekerja_di_undip,
@@ -172,6 +178,19 @@ const KNOWN_KP4_AUTO_OR_STANDARD_KEYS: ReadonlySet<string> = new Set([
   "jabatan",
   "jenis_jab",
   "unit_es_ii",
+  "unit_es_2",
+  "unit_es2",
+  "unit_esii",
+  "unit_eselon_ii",
+  "unit_eselon_2",
+  "unit_kerja_es_ii",
+  "unit_kerja_ii",
+  "unit_kerja_2",
+  "unit_kerja_pegawai",
+  "nama_unit_kerja",
+  "nama_unit",
+  "satuan_kerja",
+  "satker",
   "unit_es_iii",
   "unit_es_iv",
   "unit_kerja",
@@ -370,7 +389,9 @@ export function extractPlaceholdersFromTemplateText(
   rawText: string,
   source: ScannedKp4TemplateInfo["source"] = "gdocs_txt"
 ): ScannedKp4TemplateInfo {
-  const text = String(rawText || "");
+  const text = String(rawText || "")
+    .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, "")
+    .replace(/\u00A0/g, " ");
   const allKeysSet = new Set<string>();
   const loopNamesSet = new Set<string>();
   const bracketWarningsSet = new Set<string>();
@@ -543,7 +564,10 @@ export async function scanKp4TemplatePlaceholders(
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               method: "scanTemplateFormulas",
-              params: [crypto.randomUUID(), cleanId],
+              params: [
+                crypto.randomUUID(),
+                { sourceType: "gdrive", driveUrl: cleanId },
+              ],
               remoteSession: {
                 id: crypto.randomUUID(),
                 data: { nip: "system", nama_lengkap: "System", role: "admin" },
@@ -555,14 +579,17 @@ export async function scanKp4TemplatePlaceholders(
           if (gasRes.ok) {
             const json = (await gasRes.json().catch(() => null)) as {
               success?: boolean;
+              tagNilai?: string[];
               variables?: string[];
               tags?: string[];
             } | null;
-            const rawVars = Array.isArray(json?.variables)
-              ? json.variables
-              : Array.isArray(json?.tags)
-                ? json.tags
-                : [];
+            const rawVars = Array.isArray(json?.tagNilai)
+              ? json.tagNilai
+              : Array.isArray(json?.variables)
+                ? json.variables
+                : Array.isArray(json?.tags)
+                  ? json.tags
+                  : [];
             if (rawVars.length > 0) {
               const synthetic = rawVars.map((v) => `{{${String(v || "").trim()}}}`).join(" ");
               result = extractPlaceholdersFromTemplateText(synthetic, "gas_scan");
@@ -772,8 +799,14 @@ export function buildKp4DocumentModel(
   const alamat = nonEmptyOrDash(extra.alamat || extraProfile?.alamat || record.alamat);
   const pangkatGol =
     [record.pangkat, record.golongan].filter((x) => String(x || "").trim()).join(" / ") || "-";
+  const resolvedUnitEsIiRaw = String(record.unit_es_ii || extraProfile?.unit_es_ii || "").trim();
+  const resolvedUnitEsIiiRaw = String(record.unit_es_iii || extraProfile?.unit_es_iii || "").trim();
+  const resolvedUnitEsIvRaw = String(record.unit_es_iv || extraProfile?.unit_es_iv || "").trim();
+  const resolvedUnitEsIi = nonEmptyOrDash(resolvedUnitEsIiRaw);
+  const resolvedUnitEsIii = nonEmptyOrDash(resolvedUnitEsIiiRaw);
+  const resolvedUnitEsIv = nonEmptyOrDash(resolvedUnitEsIvRaw);
   const unitKerja =
-    [record.unit_es_iv, record.unit_es_iii, record.unit_es_ii]
+    [resolvedUnitEsIvRaw, resolvedUnitEsIiiRaw, resolvedUnitEsIiRaw]
       .filter((x) => String(x || "").trim())
       .join(" — ") || "-";
 
@@ -832,7 +865,7 @@ export function buildKp4DocumentModel(
     record.atasan_tutam || metaAtasanTutam || record.atasan_jabatan || "Atasan Langsung"
   );
   const atasanJabatan = atasanTutam;
-  const atasanUnit = nonEmptyOrDash(record.atasan_unit || record.unit_es_ii);
+  const atasanUnit = nonEmptyOrDash(record.atasan_unit || resolvedUnitEsIiRaw);
   const filenameBase =
     record.dokumen_filename_base ||
     buildKp4FilenameBase(record.nama_lengkap, record.nip, record.tahun);
@@ -1103,12 +1136,28 @@ export function buildKp4DocumentModel(
     pangkat_gol: pangkatGol,
     jabatan: nonEmptyOrDash(record.jabatan),
     jenis_jab: nonEmptyOrDash(extraProfile?.jenis_jab),
-    unit_es_ii: nonEmptyOrDash(record.unit_es_ii),
-    unit_es_iii: nonEmptyOrDash(record.unit_es_iii),
-    unit_es_iv: nonEmptyOrDash(record.unit_es_iv),
+    unit_es_ii: resolvedUnitEsIi,
+    UNIT_ES_II: resolvedUnitEsIi,
+    Unit_Es_II: resolvedUnitEsIi,
+    Unit_Es_ii: resolvedUnitEsIi,
+    unit_es_2: resolvedUnitEsIi,
+    unit_es2: resolvedUnitEsIi,
+    unit_esii: resolvedUnitEsIi,
+    unit_eselon_ii: resolvedUnitEsIi,
+    unit_eselon_2: resolvedUnitEsIi,
+    unit_kerja_es_ii: resolvedUnitEsIi,
+    unit_kerja_ii: resolvedUnitEsIi,
+    unit_kerja_2: resolvedUnitEsIi,
+    unit_kerja_pegawai: resolvedUnitEsIi,
+    nama_unit_kerja: resolvedUnitEsIi,
+    nama_unit: resolvedUnitEsIi,
+    satuan_kerja: resolvedUnitEsIi,
+    satker: resolvedUnitEsIi,
+    unit_es_iii: resolvedUnitEsIii,
+    unit_es_iv: resolvedUnitEsIv,
     unit_kerja: unitKerja,
-    unit: nonEmptyOrDash(record.unit_es_ii || unitKerja),
-    fakultas: nonEmptyOrDash(record.unit_es_ii),
+    unit: nonEmptyOrDash(resolvedUnitEsIiRaw || unitKerja),
+    fakultas: resolvedUnitEsIi,
     instansi,
     status_menikah: statusMenikah,
     status_perkawinan: statusMenikah,
@@ -1255,14 +1304,20 @@ export function buildKp4DocumentModel(
   };
 
   // Gabungkan input custom_placeholders dari Tahap 2 (selalu otomatis "-" jika kosong)
+  // JANGAN izinkan custom_placeholders menimpa field otomatis Data Utama (seperti unit_es_ii)
   const customMap = extra.custom_placeholders || {};
   for (const [k, v] of Object.entries(customMap)) {
-    if (!k || KP4_SIGNATURE_OR_MEDIA_KEY_RE.test(k)) continue;
+    const cleanKey = String(k || "").trim();
+    const lowerKey = cleanKey.toLowerCase();
+    if (!cleanKey || KP4_SIGNATURE_OR_MEDIA_KEY_RE.test(cleanKey)) continue;
+    if (KNOWN_KP4_AUTO_OR_STANDARD_KEYS.has(lowerKey) && placeholders[lowerKey] !== undefined) {
+      continue;
+    }
     const formatted =
-      inferPlaceholderInputType(k) === "date" ? formatOptionalDateId(v) : String(v ?? "").trim();
+      inferPlaceholderInputType(cleanKey) === "date" ? formatOptionalDateId(v) : String(v ?? "").trim();
     const resolvedVal = nonEmptyOrDash(formatted);
-    placeholders[k] = resolvedVal;
-    placeholders[k.toLowerCase()] = resolvedVal;
+    placeholders[cleanKey] = resolvedVal;
+    placeholders[lowerKey] = resolvedVal;
   }
 
   // Ikat otomatis setiap nama loop tabel yang dipindai dari template aktif (mis. keluarga_loop / keluarga)
@@ -1367,7 +1422,9 @@ function cleanKp4WordXmlBraces(zip: PizZip): void {
 
     const cleaned = rawXml.replace(/(<w:p\b[^>]*>)([\s\S]*?)(<\/w:p>)/gi, (pMatch, pOpen, pBody, pClose) => {
       if (!pBody.includes("{") && !pBody.includes("[")) return pMatch;
-      let body = pBody.replace(/<w:proofErr[^>]*\/>|<w:noProof[^>]*\/>|<w:lang[^>]*\/>/gi, "");
+      let body = pBody
+        .replace(/<w:proofErr[^>]*\/>|<w:noProof[^>]*\/>|<w:lang[^>]*\/>/gi, "")
+        .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, "");
 
       // Satukan run XML yang terpecah (termasuk 3+ run dari ekspor Google Docs & teks sebelum tag)
       // sambil mempertahankan seluruh properti font (<w:rPr>) tanpa memotong tag bookmark/hyperlink.

@@ -1282,6 +1282,7 @@ button[data-loading="true"] {
 @media (prefers-reduced-motion: reduce) {
 
   .sidebar,
+  .app-layout > .main-content,
   .sidebar-backdrop,
   .sidebar .nav-chevron,
   .guide-modal-overlay,

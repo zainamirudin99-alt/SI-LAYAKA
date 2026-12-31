@@ -527,6 +527,7 @@ export function Kp4ReviewPanel({
                     ["KTP", selected.dokumen_pendukung?.ktp_url],
                     ["Kartu Keluarga", selected.dokumen_pendukung?.kk_url],
                     ["Buku Nikah", selected.dokumen_pendukung?.buku_nikah_url],
+                    ["Surat Cerai", selected.dokumen_pendukung?.surat_cerai_url],
                     ["Akta Kelahiran", selected.dokumen_pendukung?.akta_kelahiran_url],
                     ["Akta Kematian", selected.dokumen_pendukung?.akta_kematian_url],
                     ["KP4 Hardfile (TTD Basah)", selected.dokumen_pendukung?.hardfile_signed_url],
