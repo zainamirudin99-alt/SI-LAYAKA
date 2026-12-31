@@ -17414,12 +17414,12 @@ const methods = {
         };
       }
 
-      const rawTmp = data?.form_data?.tmp_lhr || data?.form_data?.tempat_lahir || emp?.tmp_lhr || emp?.tempat_lahir || '';
-      const rawTgl = data?.form_data?.tgl_lhr || data?.form_data?.tanggal_lahir || emp?.tgl_lhr || emp?.tanggal_lahir || '';
-      const tmpLhr = rawTmp ? String(rawTmp).trim() : '';
-      const tglLhr = rawTgl ? (String(rawTgl).includes('-') || String(rawTgl).includes('/') ? formatTanggalIndonesia(rawTgl) : String(rawTgl)) : '';
-      const pend = data?.form_data?.pendidikan || emp?.pendidikan || emp?.pendidikan_terakhir || emp?.jenjang_pendidikan || '';
-      const jur = data?.form_data?.jurusan || emp?.jurusan || emp?.program_studi || '';
+      const perjanjianFields = resolveKontrakPerjanjianFields(data, emp);
+      const pfEff = perjanjianFields.effective;
+      const tmpLhr = pfEff.tmp_lhr || '';
+      const tglLhr = pfEff.tgl_lhr || '';
+      const pend = pfEff.pendidikan || '';
+      const jur = pfEff.jurusan || '';
       const alamatEmp = data?.form_data?.alamat || data?.alamat || emp?.alamat || '';
       const telpEmp = data?.form_data?.nomor_telepon || data?.nomor_telepon || emp?.no_hp || emp?.nomor_telepon || emp?.telepon || '';
       const emailEmp = data?.form_data?.email || data?.email || emp?.email || decoded?.email || '';
@@ -17435,16 +17435,19 @@ const methods = {
         return cleaned;
       };
 
-      const formDataEnriched = stripBase64ImageFields(Object.assign({
+      const formDataEnriched = stripBase64ImageFields(Object.assign({}, data?.form_data || {}, {
+        nama_lengkap: pfEff.nama_lengkap,
         tmp_lhr: tmpLhr,
         tgl_lhr: tglLhr,
         tanggal_lahir: tglLhr,
         pendidikan: pend,
         jurusan: jur,
+        unit_es_ii: pfEff.unit_es_ii,
+        jabatan: pfEff.jabatan,
         alamat: alamatEmp,
         nomor_telepon: telpEmp,
         email: emailEmp
-      }, data?.form_data || {}));
+      }));
 
       const ttl = (data?.form_data?.tempat_tanggal_lahir || data?.form_data?.ttl || (tmpLhr || tglLhr ? (tmpLhr + (tglLhr ? ', ' + tglLhr : '')) : (emp ? ((emp.tmp_lhr || emp.tempat_lahir || '') + (emp.tgl_lhr || emp.tanggal_lahir ? (', ' + formatTanggalIndonesia(emp.tgl_lhr || emp.tanggal_lahir)) : '')) : ''))) || '-';
 
@@ -17509,6 +17512,7 @@ const methods = {
         tst_bulan: data.tst_bulan || data.form_data?.tst_bulan || '',
         tst_tahun: data.tst_tahun || data.form_data?.tst_tahun || '',
         nomor_surat: data.nomor_surat || data.form_data?.nomor_surat || data.form_data?.nomor_perjanjian || '',
+        nama_lengkap: pfEff.nama_lengkap || data.nama || '',
         tempat_tanggal_lahir: ttl,
         tempat_lahir: tmpLhr,
         tanggal_lahir: tglLhr,
@@ -17516,9 +17520,11 @@ const methods = {
         tgl_lhr: tglLhr,
         pendidikan: pend,
         jurusan: jur,
+        unit_es_ii: pfEff.unit_es_ii || data.unit || '',
         alamat: alamatEmp,
         nomor_telepon: telpEmp,
         email: emailEmp,
+        perjanjian_fields: perjanjianFields,
         form_data: formDataEnriched,
         berkas_kelengkapan: berkasKelengkapanMap,
         lampiran_awal_catatan: lampAwalNotes,
@@ -18523,13 +18529,17 @@ const methods = {
       skp_data: skpDataObj,
       berkas_kelengkapan_data: berkasDataObj
     }, normalizedEvalKriteria ? { evaluasi_kriteria: normalizedEvalKriteria.kriteria } : {});
-    const ttl = (formDataObj.tempat_tanggal_lahir || formDataObj.ttl || (emp ? ((emp.tempat_lahir || '') + (emp.tanggal_lahir ? (', ' + formatTanggalIndonesia(emp.tanggal_lahir)) : '')) : '')) || '-';
+    const perjanjianFields = resolveKontrakPerjanjianFields(normalizedRow, emp);
+    const ttl = (perjanjianFields.effective.tmp_lhr || perjanjianFields.effective.tgl_lhr)
+      ? [perjanjianFields.effective.tmp_lhr, perjanjianFields.effective.tgl_lhr].filter(Boolean).join(', ')
+      : ((formDataObj.tempat_tanggal_lahir || formDataObj.ttl || (emp ? ((emp.tempat_lahir || '') + (emp.tanggal_lahir ? (', ' + formatTanggalIndonesia(emp.tanggal_lahir)) : '')) : '')) || '-');
     return {
       success: true,
       usulan: Object.assign({}, normalizedRow, {
         tempat_tanggal_lahir: ttl,
         periode_kontrak: data.periode_kontrak || formDataObj.periode_kontrak || '',
         nomor_surat: data.nomor_surat || formDataObj.nomor_surat || formDataObj.nomor_perjanjian || '',
+        perjanjian_fields: perjanjianFields,
         berkas_kelengkapan: berkasKelengkapanMap,
         lampiran_awal_catatan: lampAwalNotes,
         alur_dosen_tendik_aktif: alurDosenAktif,
@@ -18537,6 +18547,13 @@ const methods = {
         has_atasan_evaluasi_or_skp: hasUsulanAtasanEvaluasiOrSkp(normalizedRow)
       })
     };
+  },
+
+  async updateUsulanKontrakPerjanjianFields(args) {
+    const [token, usulanId, rawFields] = extractArgs(args);
+    const decoded = requireRole(token, ['admin', 'super_admin']);
+    const db = getDb();
+    return applyUpdateUsulanKontrakPerjanjianFields(db, decoded, usulanId, rawFields, findEmployeeByNip);
   },
 
   async updateUsulanKontrakPeriode(args) {
@@ -21738,9 +21755,12 @@ const methods = {
     let empData = (await findEmployeeByNip(usulan.nip)) || {};
 
     if (customFormData && typeof customFormData === 'object') {
-      const merged = Object.assign({}, usulan.form_data || {}, customFormData);
-      await db.from('usulan_kontrak').update({ form_data: merged }).eq('id', usulanId);
-      usulan.form_data = merged;
+      const safeCustom = sanitizeKontrakUserCustomFormData(customFormData, role);
+      if (Object.keys(safeCustom).length > 0) {
+        const merged = Object.assign({}, parseJsonObjectSafe(usulan.form_data), safeCustom);
+        await db.from('usulan_kontrak').update({ form_data: merged }).eq('id', usulanId);
+        usulan.form_data = merged;
+      }
     }
 
     // Validasi berkas kelengkapan untuk Kontrak Tendik maupun Dosen alur bertahap
@@ -24795,34 +24815,246 @@ function sanitizeKontrakSingleLine(val) {
     .trim();
 }
 
+const KONTRAK_PERJANJIAN_ADMIN_FIELDS = Object.freeze([
+  'nama_lengkap',
+  'tmp_lhr',
+  'tgl_lhr',
+  'pendidikan',
+  'jurusan',
+  'unit_es_ii',
+  'jabatan'
+]);
+
+const KONTRAK_USER_EDITABLE_CUSTOM_FIELDS = Object.freeze([
+  'alamat',
+  'nomor_telepon',
+  'email',
+  'nomor_surat_perjanjian'
+]);
+
+function sanitizeKontrakPerjanjianFieldValue(val) {
+  return sanitizeKontrakSingleLine(val).slice(0, 250);
+}
+
+function formatKontrakTanggalLahirDefault(rawVal) {
+  const s = sanitizeKontrakPerjanjianFieldValue(rawVal);
+  if (!s) return '';
+  if (s.includes('-') || s.includes('/')) {
+    const formatted = formatTanggalIndonesia(s);
+    if (formatted) return sanitizeKontrakPerjanjianFieldValue(formatted);
+  }
+  return s;
+}
+
+function extractKontrakDataUtamaDefaults(usulan, employee) {
+  const emp = employee && typeof employee === 'object' ? employee : {};
+  const u = usulan && typeof usulan === 'object' ? usulan : {};
+  const fd = parseJsonObjectSafe(u.form_data);
+
+  let namaDefault = sanitizeKontrakPerjanjianFieldValue(emp.nama_lengkap);
+  if (!namaDefault) {
+    let baseNama = sanitizeKontrakPerjanjianFieldValue(emp.nama || u.nama_lengkap || u.nama || fd.nama_lengkap || fd.nama);
+    const gDepan = sanitizeKontrakPerjanjianFieldValue(emp.gelar_depan || emp.glr_dpn);
+    const gBelakang = sanitizeKontrakPerjanjianFieldValue(emp.gelar_belakang || emp.glr_blk);
+    if (baseNama) {
+      if (gDepan && !baseNama.startsWith(gDepan)) baseNama = `${gDepan} ${baseNama}`;
+      if (gBelakang && !baseNama.includes(gBelakang)) baseNama = `${baseNama}, ${gBelakang}`;
+    }
+    namaDefault = sanitizeKontrakPerjanjianFieldValue(baseNama);
+  }
+
+  const tmpLhrDefault = sanitizeKontrakPerjanjianFieldValue(
+    emp.tmp_lhr || emp.tempat_lahir || fd.tmp_lhr || fd.tempat_lahir || u.tempat_lahir
+  );
+  const tglLhrDefault = formatKontrakTanggalLahirDefault(
+    emp.tgl_lhr || emp.tanggal_lahir || fd.tgl_lhr || fd.tanggal_lahir || u.tanggal_lahir
+  );
+  const pendidikanDefault = sanitizeKontrakPerjanjianFieldValue(
+    emp.pendidikan || emp.pendidikan_terakhir || emp.jenjang_pendidikan || fd.pendidikan || u.pendidikan
+  );
+  const jurusanDefault = sanitizeKontrakPerjanjianFieldValue(
+    emp.jurusan || emp.program_studi || fd.jurusan || u.jurusan
+  );
+  const unitDefault = sanitizeKontrakPerjanjianFieldValue(
+    emp.unit_es_ii || emp.unit_kerja || u.unit || fd.unit_es_ii || fd.unit_kerja
+  );
+  const jabatanDefault = sanitizeKontrakPerjanjianFieldValue(
+    emp.jabatan || u.jabatan || fd.jabatan
+  );
+
+  return {
+    nama_lengkap: namaDefault,
+    tmp_lhr: tmpLhrDefault,
+    tgl_lhr: tglLhrDefault,
+    pendidikan: pendidikanDefault,
+    jurusan: jurusanDefault,
+    unit_es_ii: unitDefault,
+    jabatan: jabatanDefault
+  };
+}
+
+function sanitizeKontrakPerjanjianOverrides(rawOverrides, defaults) {
+  const src = rawOverrides && typeof rawOverrides === 'object' && !Array.isArray(rawOverrides) ? rawOverrides : {};
+  const def = defaults && typeof defaults === 'object' ? defaults : {};
+  const cleaned = {};
+  for (const key of KONTRAK_PERJANJIAN_ADMIN_FIELDS) {
+    if (!Object.prototype.hasOwnProperty.call(src, key)) continue;
+    const val = sanitizeKontrakPerjanjianFieldValue(src[key]);
+    if (!val) continue;
+    const defVal = sanitizeKontrakPerjanjianFieldValue(def[key]);
+    if (defVal && val === defVal) continue;
+    cleaned[key] = val;
+  }
+  return cleaned;
+}
+
+function resolveKontrakPerjanjianFields(usulan, employee) {
+  const u = usulan && typeof usulan === 'object' ? usulan : {};
+  const fd = parseJsonObjectSafe(u.form_data);
+  const defaults = extractKontrakDataUtamaDefaults(u, employee);
+  const rawStoredOverrides = fd.admin_perjanjian_overrides && typeof fd.admin_perjanjian_overrides === 'object' && !Array.isArray(fd.admin_perjanjian_overrides)
+    ? fd.admin_perjanjian_overrides
+    : {};
+  const overrides = sanitizeKontrakPerjanjianOverrides(rawStoredOverrides, defaults);
+  const effective = {};
+  const customizedKeys = [];
+  for (const key of KONTRAK_PERJANJIAN_ADMIN_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(overrides, key)) {
+      effective[key] = overrides[key];
+      customizedKeys.push(key);
+    } else {
+      effective[key] = defaults[key] || '';
+    }
+  }
+  return {
+    defaults,
+    overrides,
+    effective,
+    customizedKeys,
+    updatedAt: customizedKeys.length > 0 ? String(fd.admin_perjanjian_updated_at || '') : '',
+    updatedBy: customizedKeys.length > 0 ? String(fd.admin_perjanjian_updated_by || '') : ''
+  };
+}
+
+function sanitizeKontrakUserCustomFormData(customFormData, role) {
+  if (!customFormData || typeof customFormData !== 'object' || Array.isArray(customFormData)) {
+    return {};
+  }
+  const normalizedRole = String(role || 'normal').toLowerCase();
+  if (normalizedRole === 'admin' || normalizedRole === 'super_admin') {
+    const out = {};
+    for (const [k, v] of Object.entries(customFormData)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      out[k] = v;
+    }
+    return out;
+  }
+  const out = {};
+  for (const key of KONTRAK_USER_EDITABLE_CUSTOM_FIELDS) {
+    if (!Object.prototype.hasOwnProperty.call(customFormData, key)) continue;
+    const rawVal = customFormData[key];
+    out[key] = key === 'alamat'
+      ? String(rawVal === null || rawVal === undefined ? '' : rawVal).trim().slice(0, 500)
+      : sanitizeKontrakPerjanjianFieldValue(rawVal);
+  }
+  return out;
+}
+
+async function applyUpdateUsulanKontrakPerjanjianFields(db, decoded, usulanId, rawFields, employeeFinder) {
+  if (!usulanId) {
+    return { success: false, message: 'ID usulan wajib diisi.' };
+  }
+  if (!rawFields || typeof rawFields !== 'object' || Array.isArray(rawFields)) {
+    return { success: false, message: 'Data isian perjanjian kerja tidak valid.' };
+  }
+  const { data: row, error: fetchErr } = await db
+    .from('usulan_kontrak')
+    .select('*')
+    .eq('id', usulanId)
+    .maybeSingle();
+  if (fetchErr) throw fetchErr;
+  if (!row) {
+    return { success: false, message: 'Usulan kontrak tidak ditemukan.' };
+  }
+
+  const finder = typeof employeeFinder === 'function' ? employeeFinder : findEmployeeByNip;
+  const emp = await finder(row.nip).catch(() => null);
+  const defaults = extractKontrakDataUtamaDefaults(row, emp);
+  const overrides = sanitizeKontrakPerjanjianOverrides(rawFields, defaults);
+  const nowIso = new Date().toISOString();
+  const actorLabel = sanitizeKontrakPerjanjianFieldValue((decoded && (decoded.nama || decoded.nip)) || 'Admin');
+
+  const existingFormData = parseJsonObjectSafe(row.form_data);
+  const updatedFormData = Object.assign({}, existingFormData, {
+    admin_perjanjian_overrides: overrides
+  });
+  if (Object.keys(overrides).length > 0) {
+    updatedFormData.admin_perjanjian_updated_at = nowIso;
+    updatedFormData.admin_perjanjian_updated_by = actorLabel;
+  } else {
+    delete updatedFormData.admin_perjanjian_updated_at;
+    delete updatedFormData.admin_perjanjian_updated_by;
+  }
+
+  const { error: updErr } = await db
+    .from('usulan_kontrak')
+    .update({ form_data: updatedFormData })
+    .eq('id', usulanId);
+  if (updErr) throw updErr;
+
+  const updatedRow = Object.assign({}, row, { form_data: updatedFormData });
+  const perjanjianFields = resolveKontrakPerjanjianFields(updatedRow, emp);
+  const count = perjanjianFields.customizedKeys.length;
+  const msg = count > 0
+    ? `Pengaturan data perjanjian kerja berhasil disimpan (${count} kolom disesuaikan).`
+    : 'Data perjanjian kerja berhasil dikembalikan ke bawaan Data Utama.';
+
+  return {
+    success: true,
+    message: msg,
+    perjanjian_fields: perjanjianFields
+  };
+}
+
 function buildKontrakDataContext(usulan, formData, employee) {
   const tglSekarang = formatTanggalIndonesia(new Date());
   const emp = employee || {};
-  const fd = Object.assign({}, emp, formData || (usulan ? usulan.form_data : {}) || {});
-  
-  let namaLengkapUtama = sanitizeKontrakSingleLine(emp.nama_lengkap);
-  let namaForm = sanitizeKontrakSingleLine(fd.nama_lengkap || (usulan && usulan.nama_lengkap));
-  let namaDasar = sanitizeKontrakSingleLine(emp.nama || fd.nama || (usulan && usulan.nama) || fd.nama_pegawai || 'PEGAWAI');
+  const rawFormObj = parseJsonObjectSafe(formData || (usulan ? usulan.form_data : {}));
+  const fd = Object.assign({}, emp, rawFormObj);
+  const pf = resolveKontrakPerjanjianFields(
+    usulan ? Object.assign({}, usulan, { form_data: rawFormObj }) : { form_data: rawFormObj },
+    emp
+  );
+  const pfOv = pf.overrides || {};
 
-  let rawNama = namaLengkapUtama;
-  if (!rawNama || (namaForm && namaForm.includes(','))) {
-    rawNama = namaForm;
-  }
-  if (!rawNama) {
-    rawNama = namaForm || namaDasar;
-  }
+  let namaPegawai = '';
+  if (pfOv.nama_lengkap) {
+    namaPegawai = sanitizeKontrakSingleLine(pfOv.nama_lengkap);
+  } else {
+    let namaLengkapUtama = sanitizeKontrakSingleLine(emp.nama_lengkap);
+    let namaForm = sanitizeKontrakSingleLine(fd.nama_lengkap || (usulan && usulan.nama_lengkap));
+    let namaDasar = sanitizeKontrakSingleLine(emp.nama || fd.nama || (usulan && usulan.nama) || fd.nama_pegawai || 'PEGAWAI');
 
-  const gDepan = sanitizeKontrakSingleLine(emp.gelar_depan || emp.glr_dpn || fd.gelar_depan || fd.glr_dpn || (usulan && usulan.gelar_depan));
-  const gBelakang = sanitizeKontrakSingleLine(emp.gelar_belakang || emp.glr_blk || fd.gelar_belakang || fd.glr_blk || (usulan && usulan.gelar_belakang));
+    let rawNama = namaLengkapUtama;
+    if (!rawNama || (namaForm && namaForm.includes(','))) {
+      rawNama = namaForm;
+    }
+    if (!rawNama) {
+      rawNama = namaForm || namaDasar;
+    }
 
-  if (gDepan && !rawNama.startsWith(gDepan)) {
-    rawNama = `${gDepan} ${rawNama}`;
-  }
-  if (gBelakang && !rawNama.includes(gBelakang)) {
-    rawNama = `${rawNama}, ${gBelakang}`;
-  }
+    const gDepan = sanitizeKontrakSingleLine(emp.gelar_depan || emp.glr_dpn || fd.gelar_depan || fd.glr_dpn || (usulan && usulan.gelar_depan));
+    const gBelakang = sanitizeKontrakSingleLine(emp.gelar_belakang || emp.glr_blk || fd.gelar_belakang || fd.glr_blk || (usulan && usulan.gelar_belakang));
 
-  const namaPegawai = sanitizeKontrakSingleLine(rawNama);
+    if (gDepan && !rawNama.startsWith(gDepan)) {
+      rawNama = `${gDepan} ${rawNama}`;
+    }
+    if (gBelakang && !rawNama.includes(gBelakang)) {
+      rawNama = `${rawNama}, ${gBelakang}`;
+    }
+
+    namaPegawai = sanitizeKontrakSingleLine(rawNama);
+  }
   const nipPegawai = sanitizeKontrakSingleLine((usulan && usulan.nip) || fd.nip || emp.nip);
   const nikPegawai = sanitizeKontrakSingleLine((formData && formData.nik) || fd.nik || emp.nik || (usulan && usulan.nik) || (usulan && usulan.form_data && usulan.form_data.nik));
 
@@ -24854,16 +25086,18 @@ function buildKontrakDataContext(usulan, formData, employee) {
         ? `${selisihBulan} (${docxTerbilang(selisihBulan)}) bulan`
         : sanitizeKontrakSingleLine(fd.jangka_waktu_kontrak || fd.jangka_waktu));
 
-  const pendidikanVal = sanitizeKontrakSingleLine(fd.pendidikan || emp.pendidikan);
+  const pendidikanVal = sanitizeKontrakSingleLine(pfOv.pendidikan || fd.pendidikan || emp.pendidikan);
   const besaranUpahVal = sanitizeKontrakSingleLine(fd.besaran_upah_override || fd.besaran_upah || kontrakGenBesaranUpahText(pendidikanVal));
-  const tglLhrFormatted = sanitizeKontrakSingleLine(formatTanggalIndonesia(fd.tgl_lhr || emp.tgl_lhr) || fd.tgl_lhr || emp.tgl_lhr);
-  const tmpLhrVal = sanitizeKontrakSingleLine(fd.tmp_lhr || fd.tempat_lahir || emp.tmp_lhr);
-  const unitVal = sanitizeKontrakSingleLine(fd.unit_es_ii || fd.unit_kerja || emp.unit_es_ii || (usulan && usulan.unit));
+  const tglLhrFormatted = pfOv.tgl_lhr
+    ? sanitizeKontrakSingleLine(pfOv.tgl_lhr)
+    : sanitizeKontrakSingleLine(formatTanggalIndonesia(fd.tgl_lhr || emp.tgl_lhr) || fd.tgl_lhr || emp.tgl_lhr);
+  const tmpLhrVal = sanitizeKontrakSingleLine(pfOv.tmp_lhr || fd.tmp_lhr || fd.tempat_lahir || emp.tmp_lhr);
+  const unitVal = sanitizeKontrakSingleLine(pfOv.unit_es_ii || fd.unit_es_ii || fd.unit_kerja || emp.unit_es_ii || (usulan && usulan.unit));
   const nomorSuratVal = sanitizeKontrakSingleLine(fd.nomor_surat_perjanjian || fd.nomor_surat || (usulan && usulan.nomor_surat));
   const nomorTeleponVal = sanitizeKontrakSingleLine(fd.nomor_telepon || fd.no_hp || fd.telepon || emp.nomor_telepon);
   const alamatVal = sanitizeKontrakSingleLine(fd.alamat || emp.alamat);
-  const jurusanVal = sanitizeKontrakSingleLine(fd.jurusan || emp.jurusan);
-  const jabatanVal = sanitizeKontrakSingleLine(fd.jabatan || emp.jabatan);
+  const jurusanVal = sanitizeKontrakSingleLine(pfOv.jurusan || fd.jurusan || emp.jurusan);
+  const jabatanVal = sanitizeKontrakSingleLine(pfOv.jabatan || fd.jabatan || emp.jabatan);
 
   const aliases = {
     _preservePageLayout: true,
@@ -25893,6 +26127,13 @@ module.exports._internals = {
   getRejectedInitialAttachments,
   hasAllRequiredFinalBerkasApproved,
   kontrakReviewBulk,
+  KONTRAK_PERJANJIAN_ADMIN_FIELDS,
+  extractKontrakDataUtamaDefaults,
+  sanitizeKontrakPerjanjianOverrides,
+  resolveKontrakPerjanjianFields,
+  sanitizeKontrakUserCustomFormData,
+  applyUpdateUsulanKontrakPerjanjianFields,
+  buildKontrakDataContext,
   sendUsulanKontrakEmailSafe,
   KONTRAK_CONTOH_HASIL_KERJA_SETTING_KEY,
   validateKontrakContohHasilKerjaUrl,

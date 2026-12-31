@@ -620,6 +620,13 @@ export const TRACKED_RPC_METHODS: Readonly<Record<string, TrackedRpcDescriptor>>
     resourceType: "Periode Usulan Kontrak",
     summary: "Memperbarui periode usulan kontrak",
   },
+  updateUsulanKontrakPerjanjianFields: {
+    actionType: "update",
+    menuKey: "kontrak",
+    menuLabel: "Kontrak · Review Usulan Unit",
+    resourceType: "Data Perjanjian Kerja",
+    summary: "Menyimpan pengaturan isian terkunci formulir perjanjian kerja",
+  },
   simpanBatasWaktuEvaluasiAtasan: {
     actionType: "update",
     menuKey: "kontrak",

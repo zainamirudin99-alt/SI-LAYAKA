@@ -9078,3 +9078,245 @@
       padding: 16px;
     }
   }
+
+  /* =========================================================================
+     PENGATURAN ISIAN TERKUNCI FORMULIR PERJANJIAN KERJA (ADMIN REVIEW DETAIL)
+     ========================================================================= */
+  .kontrak-perjanjian-admin-card {
+    margin-top: 20px;
+    padding: 18px;
+    background: var(--surface, #ffffff);
+    border: 1.5px solid var(--border, #cbd5e1);
+    border-left: 4px solid var(--primary, #1d4ed8);
+    border-radius: 10px;
+    box-sizing: border-box;
+  }
+  body.theme-dark .kontrak-perjanjian-admin-card {
+    background: rgba(15, 23, 42, 0.82);
+    border-color: rgba(148, 163, 184, 0.28);
+    border-left-color: #38bdf8;
+  }
+  .kontrak-perjanjian-admin-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .kontrak-perjanjian-admin-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text, #0f172a);
+    line-height: 1.35;
+  }
+  body.theme-dark .kontrak-perjanjian-admin-title {
+    color: #f1f5f9;
+  }
+  .kontrak-perjanjian-admin-sub {
+    margin: 4px 0 0;
+    font-size: 12.5px;
+    color: var(--text-muted, #475569);
+    line-height: 1.45;
+  }
+  body.theme-dark .kontrak-perjanjian-admin-sub {
+    color: #cbd5e1;
+  }
+  .kontrak-perjanjian-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+    white-space: nowrap;
+    border: 1px solid #cbd5e1;
+    background: #f1f5f9;
+    color: #334155;
+  }
+  .kontrak-perjanjian-badge.is-custom {
+    border-color: #93c5fd;
+    background: #eff6ff;
+    color: #1d4ed8;
+  }
+  body.theme-dark .kontrak-perjanjian-badge {
+    border-color: rgba(148, 163, 184, 0.35);
+    background: rgba(30, 41, 59, 0.9);
+    color: #e2e8f0;
+  }
+  body.theme-dark .kontrak-perjanjian-badge.is-custom {
+    border-color: rgba(56, 189, 248, 0.55);
+    background: rgba(14, 116, 144, 0.32);
+    color: #7dd3fc;
+  }
+  .kontrak-perjanjian-admin-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding: 9px 12px;
+    margin-bottom: 14px;
+    border-radius: 8px;
+    background: var(--surface-alt, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+    font-size: 12px;
+    color: var(--text-muted, #475569);
+  }
+  body.theme-dark .kontrak-perjanjian-admin-meta {
+    background: rgba(30, 41, 59, 0.72);
+    border-color: rgba(148, 163, 184, 0.22);
+    color: #cbd5e1;
+  }
+  .kontrak-perjanjian-admin-meta strong {
+    color: var(--text, #0f172a);
+  }
+  body.theme-dark .kontrak-perjanjian-admin-meta strong {
+    color: #f8fafc;
+  }
+  .kontrak-perjanjian-admin-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 12px 16px;
+  }
+  .kontrak-perjanjian-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+  }
+  .kontrak-perjanjian-field-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .kontrak-perjanjian-field-head label {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text, #1e293b);
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+    margin: 0;
+  }
+  body.theme-dark .kontrak-perjanjian-field-head label {
+    color: #e2e8f0;
+  }
+  .kontrak-perjanjian-field-tag {
+    display: none;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    background: #dbeafe;
+    color: #1e40af;
+  }
+  .kontrak-perjanjian-field.is-modified .kontrak-perjanjian-field-tag {
+    display: inline-flex;
+  }
+  body.theme-dark .kontrak-perjanjian-field-tag {
+    background: rgba(56, 189, 248, 0.22);
+    color: #7dd3fc;
+  }
+  .kontrak-perjanjian-field input.kontrak-perjanjian-input {
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 40px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #0f172a;
+    font-size: 13.5px;
+    font-weight: 500;
+    transition: border-color 0.18s ease, box-shadow 0.18s ease;
+  }
+  .kontrak-perjanjian-field input.kontrak-perjanjian-input:focus-visible {
+    outline: 2px solid var(--primary, #1d4ed8);
+    outline-offset: 1px;
+    border-color: var(--primary, #1d4ed8);
+  }
+  .kontrak-perjanjian-field.is-modified input.kontrak-perjanjian-input {
+    border-color: #2563eb;
+    background: #f8fbff;
+  }
+  body.theme-dark .kontrak-perjanjian-field input.kontrak-perjanjian-input {
+    background: #0f172a;
+    border-color: rgba(148, 163, 184, 0.38);
+    color: #f8fafc;
+    -webkit-text-fill-color: #f8fafc;
+  }
+  body.theme-dark .kontrak-perjanjian-field.is-modified input.kontrak-perjanjian-input {
+    border-color: #38bdf8;
+    background: rgba(15, 23, 42, 0.96);
+  }
+  body.theme-dark .kontrak-perjanjian-field input.kontrak-perjanjian-input:focus-visible {
+    outline-color: #38bdf8;
+    border-color: #38bdf8;
+  }
+  .kontrak-perjanjian-field-hint {
+    display: none;
+    font-size: 11.5px;
+    color: #475569;
+    line-height: 1.35;
+  }
+  .kontrak-perjanjian-field.is-modified .kontrak-perjanjian-field-hint {
+    display: block;
+  }
+  body.theme-dark .kontrak-perjanjian-field-hint {
+    color: #94a3b8;
+  }
+  .kontrak-perjanjian-admin-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border, #e2e8f0);
+  }
+  body.theme-dark .kontrak-perjanjian-admin-footer {
+    border-top-color: rgba(148, 163, 184, 0.22);
+  }
+  .kontrak-perjanjian-status-note {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-muted, #475569);
+    flex: 1 1 220px;
+  }
+  .kontrak-perjanjian-status-note.is-dirty {
+    color: #b45309;
+  }
+  body.theme-dark .kontrak-perjanjian-status-note {
+    color: #cbd5e1;
+  }
+  body.theme-dark .kontrak-perjanjian-status-note.is-dirty {
+    color: #fbbf24;
+  }
+  .kontrak-perjanjian-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .kontrak-perjanjian-actions .btn {
+    min-height: 40px;
+  }
+  @media (max-width: 640px) {
+    .kontrak-perjanjian-admin-card {
+      padding: 14px;
+    }
+    .kontrak-perjanjian-admin-grid {
+      grid-template-columns: 1fr;
+    }
+    .kontrak-perjanjian-actions {
+      width: 100%;
+    }
+    .kontrak-perjanjian-actions .btn {
+      flex: 1 1 140px;
+      justify-content: center;
+    }
+  }

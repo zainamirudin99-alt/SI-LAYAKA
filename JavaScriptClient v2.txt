@@ -13316,6 +13316,136 @@ function updatePeriodePreviewAdmin(usulanId) {
   }
 }
 
+async function saveKontrakPerjanjianFieldsAdmin(usulanId) {
+  const id = String(usulanId || '').trim();
+  if (!id) return;
+  const fields = ['nama_lengkap', 'tmp_lhr', 'tgl_lhr', 'pendidikan', 'jurusan', 'unit_es_ii', 'jabatan'];
+  const payload = {};
+  fields.forEach(key => {
+    const input = document.getElementById(`kontrakReview_pf_${key}_${id}`);
+    if (input) payload[key] = input.value.trim();
+  });
+
+  const btn = document.getElementById(`kontrakReview_pfSaveBtn_${id}`);
+  if (btn && btn.disabled) return;
+  if (btn) setBtnLoading(btn, true, 'Menyimpan...');
+
+  try {
+    const res = await rpc('updateUsulanKontrakPerjanjianFields', [SESSION.token, id, payload]);
+    if (btn) setBtnLoading(btn, false, 'Simpan Data Perjanjian Kerja');
+    if (res && res.success) {
+      const pf = res.perjanjian_fields || {};
+      showToast('success', res.message || 'Data perjanjian kerja berhasil disimpan.');
+      if (typeof CURRENT_KONTRAK_REVIEW_USULAN !== 'undefined' && CURRENT_KONTRAK_REVIEW_USULAN && String(CURRENT_KONTRAK_REVIEW_USULAN.id) === id) {
+        CURRENT_KONTRAK_REVIEW_USULAN.perjanjian_fields = pf;
+        if (!CURRENT_KONTRAK_REVIEW_USULAN.form_data) CURRENT_KONTRAK_REVIEW_USULAN.form_data = {};
+        CURRENT_KONTRAK_REVIEW_USULAN.form_data.admin_perjanjian_overrides = pf.overrides || {};
+        CURRENT_KONTRAK_REVIEW_USULAN.form_data.admin_perjanjian_updated_at = pf.updatedAt || '';
+        CURRENT_KONTRAK_REVIEW_USULAN.form_data.admin_perjanjian_updated_by = pf.updatedBy || '';
+      }
+      if (!window._kontrakPerjanjianAdminState) window._kontrakPerjanjianAdminState = {};
+      window._kontrakPerjanjianAdminState[id] = {
+        defaults: Object.assign({}, pf.defaults || {}),
+        savedEffective: Object.assign({}, pf.effective || payload),
+        overrides: Object.assign({}, pf.overrides || {})
+      };
+      fields.forEach(key => {
+        const input = document.getElementById(`kontrakReview_pf_${key}_${id}`);
+        if (input && pf.effective && Object.prototype.hasOwnProperty.call(pf.effective, key)) {
+          input.value = pf.effective[key] || '';
+        }
+      });
+      syncKontrakPerjanjianAdminUi_(id, pf);
+    } else {
+      showToast('error', res?.message || 'Gagal menyimpan data perjanjian kerja.');
+    }
+  } catch (err) {
+    if (btn) setBtnLoading(btn, false, 'Simpan Data Perjanjian Kerja');
+    showToast('error', 'Gagal menyimpan data perjanjian kerja: ' + (err.message || err));
+  }
+}
+
+function resetKontrakPerjanjianFieldsAdmin(usulanId) {
+  const id = String(usulanId || '').trim();
+  const st = window._kontrakPerjanjianAdminState && window._kontrakPerjanjianAdminState[id];
+  if (!st || !st.defaults) return;
+  const fields = ['nama_lengkap', 'tmp_lhr', 'tgl_lhr', 'pendidikan', 'jurusan', 'unit_es_ii', 'jabatan'];
+  fields.forEach(key => {
+    const input = document.getElementById(`kontrakReview_pf_${key}_${id}`);
+    if (input) input.value = st.defaults[key] || '';
+  });
+  syncKontrakPerjanjianAdminUi_(id);
+}
+
+function onKontrakPerjanjianFieldInputAdmin(usulanId) {
+  syncKontrakPerjanjianAdminUi_(String(usulanId || '').trim());
+}
+
+function syncKontrakPerjanjianAdminUi_(usulanId, savedMeta = null) {
+  const id = String(usulanId || '').trim();
+  const st = window._kontrakPerjanjianAdminState && window._kontrakPerjanjianAdminState[id];
+  if (!st) return;
+  const fields = ['nama_lengkap', 'tmp_lhr', 'tgl_lhr', 'pendidikan', 'jurusan', 'unit_es_ii', 'jabatan'];
+  let modifiedCount = 0;
+  let dirtyCount = 0;
+
+  fields.forEach(key => {
+    const input = document.getElementById(`kontrakReview_pf_${key}_${id}`);
+    const wrap = document.getElementById(`kontrakReview_pfWrap_${key}_${id}`);
+    if (!input) return;
+    const curVal = input.value.trim();
+    const defVal = String((st.defaults && st.defaults[key]) || '').trim();
+    const savedVal = String((st.savedEffective && st.savedEffective[key]) || '').trim();
+    const isModified = Boolean(curVal && curVal !== defVal);
+    if (isModified) modifiedCount++;
+    if (curVal !== savedVal) dirtyCount++;
+    if (wrap) wrap.classList.toggle('is-modified', isModified);
+  });
+
+  const badgeEl = document.getElementById(`kontrakReview_pfBadge_${id}`);
+  if (badgeEl) {
+    const savedKeysCount = Object.keys(st.overrides || {}).length;
+    if (savedKeysCount > 0) {
+      badgeEl.className = 'kontrak-perjanjian-badge is-custom';
+      badgeEl.textContent = `Disesuaikan Admin (${savedKeysCount} kolom)`;
+    } else {
+      badgeEl.className = 'kontrak-perjanjian-badge';
+      badgeEl.textContent = 'Bawaan Data Utama';
+    }
+  }
+
+  const metaUpdatedEl = document.getElementById(`kontrakReview_pfUpdatedMeta_${id}`);
+  if (metaUpdatedEl && savedMeta) {
+    if (savedMeta.updatedAt) {
+      const who = savedMeta.updatedBy ? ` oleh ${savedMeta.updatedBy}` : '';
+      metaUpdatedEl.textContent = `Terakhir disesuaikan${who} (${formatTanggalIndonesia(savedMeta.updatedAt)})`;
+      metaUpdatedEl.style.display = 'inline';
+    } else {
+      metaUpdatedEl.textContent = '';
+      metaUpdatedEl.style.display = 'none';
+    }
+  }
+
+  const noteEl = document.getElementById(`kontrakReview_pfStatusNote_${id}`);
+  if (noteEl) {
+    if (dirtyCount > 0) {
+      noteEl.className = 'kontrak-perjanjian-status-note is-dirty';
+      noteEl.textContent = `Ada ${dirtyCount} perubahan belum disimpan. Klik Simpan Data Perjanjian Kerja agar tampil di formulir pengusul.`;
+    } else if (Object.keys(st.overrides || {}).length > 0) {
+      noteEl.className = 'kontrak-perjanjian-status-note';
+      noteEl.textContent = 'Perubahan sudah tersimpan dan aktif pada Formulir Perjanjian Kerja pengusul.';
+    } else {
+      noteEl.className = 'kontrak-perjanjian-status-note';
+      noteEl.textContent = 'Menggunakan nilai bawaan Data Utama (belum ada penyesuaian Admin).';
+    }
+  }
+
+  const resetBtn = document.getElementById(`kontrakReview_pfResetBtn_${id}`);
+  if (resetBtn) {
+    resetBtn.disabled = modifiedCount === 0 && Object.keys(st.overrides || {}).length === 0;
+  }
+}
+
 async function saveKontrakPeriodeAdmin(usulanId) {
   const tmtB = document.getElementById(`kontrakReview_tmtBulan_${usulanId}`)?.value || '';
   const tmtY = document.getElementById(`kontrakReview_tmtTahun_${usulanId}`)?.value || '';
@@ -16497,7 +16627,17 @@ function handleUsulanKontrakSayaResult(res) {
         }
       }
 
-      const pendStr = String(fd.pendidikan || u.pendidikan || '').toUpperCase().replace(/[\s.\-]/g, '');
+      const pf = u.perjanjian_fields?.effective || {};
+      const pfNip = u.nip || SESSION.user?.nip || '';
+      const pfNama = pf.nama_lengkap || fd.nama_lengkap || u.nama_lengkap || u.nama || SESSION.user?.nama || SESSION.user?.nama_lengkap || '';
+      const pfTmpLhr = pf.tmp_lhr || fd.tmp_lhr || u.tempat_lahir || SESSION.user?.tmp_lhr || SESSION.user?.tempat_lahir || '-';
+      const pfTglLhr = pf.tgl_lhr || fd.tgl_lhr || u.tanggal_lahir || SESSION.user?.tgl_lhr || SESSION.user?.tanggal_lahir || '-';
+      const pfPend = pf.pendidikan || fd.pendidikan || u.pendidikan || SESSION.user?.pendidikan || '-';
+      const pfJur = pf.jurusan || fd.jurusan || u.jurusan || SESSION.user?.jurusan || '-';
+      const pfUnit = pf.unit_es_ii || fd.unit_es_ii || u.unit || SESSION.user?.unit_es_ii || '-';
+      const pfJab = pf.jabatan || fd.jabatan || u.jabatan || '-';
+
+      const pendStr = String(pfPend === '-' ? '' : pfPend).toUpperCase().replace(/[\s.\-]/g, '');
       let besaranUpahStr = 'Pendidikan belum dikenali (harus S2/Sp1 atau S3/Sp2) - besaran upah tidak bisa dihitung otomatis.';
       if (pendStr === 'S2' || pendStr === 'SP1') {
         besaranUpahStr = 'Rp 2.903.600,- (dua juta sembilan ratus tiga ribu enam ratus rupiah)';
@@ -16539,41 +16679,41 @@ function handleUsulanKontrakSayaResult(res) {
           <div style="${!canGenerateFinal ? 'opacity:0.6; pointer-events:none;' : ''}">
             <div class="stack-field" style="margin-bottom:16px; margin-top:14px;">
               <label>DATA PEGAWAI</label>
-              <input type="text" value="${escapeHtml((u.nama || SESSION.user?.nama || SESSION.user?.nama_lengkap || '') + ' (' + (u.nip || SESSION.user?.nip || '') + ')')}" readonly disabled class="field-input-dark" />
+              <input type="text" value="${escapeHtml(pfNama + ' (' + pfNip + ')')}" readonly disabled class="field-input-dark" />
             </div>
 
             <div class="grid-2 kp-grid" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap:16px; margin-bottom:16px;">
               <div class="stack-field">
                 <label>NIP/NPPU/NUPK</label>
-                <input type="text" value="${escapeHtml(u.nip || SESSION.user?.nip || '')}" readonly disabled class="field-input-dark" />
+                <input type="text" value="${escapeHtml(pfNip)}" readonly disabled class="field-input-dark" />
               </div>
               <div class="stack-field">
                 <label>NAMA LENGKAP</label>
-                <input type="text" value="${escapeHtml(u.nama || SESSION.user?.nama || SESSION.user?.nama_lengkap || '')}" readonly disabled class="field-input-dark" />
+                <input type="text" value="${escapeHtml(pfNama)}" readonly disabled class="field-input-dark" />
               </div>
               <div class="stack-field">
                 <label>TEMPAT LAHIR</label>
-                <input type="text" value="${escapeHtml(fd.tmp_lhr || u.tempat_lahir || SESSION.user?.tmp_lhr || SESSION.user?.tempat_lahir || '-')}" readonly disabled class="field-input-dark" />
+                <input type="text" value="${escapeHtml(pfTmpLhr)}" readonly disabled class="field-input-dark" />
               </div>
               <div class="stack-field">
                 <label>TANGGAL LAHIR</label>
-                <input type="text" value="${escapeHtml(fd.tgl_lhr || u.tanggal_lahir || SESSION.user?.tgl_lhr || SESSION.user?.tanggal_lahir || '-')}" readonly disabled class="field-input-dark" />
+                <input type="text" value="${escapeHtml(pfTglLhr)}" readonly disabled class="field-input-dark" />
               </div>
               <div class="stack-field">
                 <label>PENDIDIKAN</label>
-                <input type="text" value="${escapeHtml(fd.pendidikan || u.pendidikan || SESSION.user?.pendidikan || '-')}" readonly disabled class="field-input-dark" />
+                <input type="text" value="${escapeHtml(pfPend)}" readonly disabled class="field-input-dark" />
               </div>
               <div class="stack-field">
                 <label>JURUSAN</label>
-                <input type="text" value="${escapeHtml(fd.jurusan || u.jurusan || SESSION.user?.jurusan || '-')}" readonly disabled class="field-input-dark" />
+                <input type="text" value="${escapeHtml(pfJur)}" readonly disabled class="field-input-dark" />
               </div>
               <div class="stack-field">
                 <label>UNIT KERJA</label>
-                <input type="text" value="${escapeHtml(u.unit || SESSION.user?.unit_es_ii || '-')}" readonly disabled class="field-input-dark" />
+                <input type="text" value="${escapeHtml(pfUnit)}" readonly disabled class="field-input-dark" />
               </div>
               <div class="stack-field">
                 <label>JABATAN</label>
-                <input type="text" value="${escapeHtml(fd.jabatan || u.jabatan || '-')}" readonly disabled class="field-input-dark" />
+                <input type="text" value="${escapeHtml(pfJab)}" readonly disabled class="field-input-dark" />
               </div>
             </div>
 
@@ -21686,6 +21826,112 @@ function renderKontrakReviewDetailContent_(u) {
     years.push(y);
   }
 
+  const pfMeta = (u.perjanjian_fields && typeof u.perjanjian_fields === 'object') ? u.perjanjian_fields : {};
+  const pfDefaults = Object.assign({
+    nama_lengkap: u.nama_lengkap || u.nama || '',
+    tmp_lhr: fd.tmp_lhr || fd.tempat_lahir || u.tempat_lahir || '',
+    tgl_lhr: fd.tgl_lhr || fd.tanggal_lahir || u.tanggal_lahir || '',
+    pendidikan: fd.pendidikan || u.pendidikan || '',
+    jurusan: fd.jurusan || u.jurusan || '',
+    unit_es_ii: u.unit || fd.unit_es_ii || '',
+    jabatan: fd.jabatan || u.jabatan || ''
+  }, pfMeta.defaults || {});
+  const pfOverrides = (pfMeta.overrides && typeof pfMeta.overrides === 'object') ? pfMeta.overrides : {};
+  const pfEffective = Object.assign({}, pfDefaults, pfMeta.effective || {});
+  const pfCustomCount = Object.keys(pfOverrides).length;
+  const uidEsc = escapeHtml(String(u.id || ''));
+
+  if (!window._kontrakPerjanjianAdminState) window._kontrakPerjanjianAdminState = {};
+  window._kontrakPerjanjianAdminState[String(u.id || '')] = {
+    defaults: Object.assign({}, pfDefaults),
+    savedEffective: Object.assign({}, pfEffective),
+    overrides: Object.assign({}, pfOverrides)
+  };
+
+  const pfFieldDefs = [
+    { key: 'nama_lengkap', label: 'Nama Lengkap', placeholder: 'Nama lengkap sesuai perjanjian kerja' },
+    { key: 'tmp_lhr', label: 'Tempat Lahir', placeholder: 'Contoh: Semarang' },
+    { key: 'tgl_lhr', label: 'Tanggal Lahir', placeholder: 'Contoh: 20 Maret 1998' },
+    { key: 'pendidikan', label: 'Pendidikan', placeholder: 'Contoh: S1 / S2 / D3' },
+    { key: 'jurusan', label: 'Jurusan', placeholder: 'Contoh: Ilmu Komputer' },
+    { key: 'unit_es_ii', label: 'Unit Kerja', placeholder: 'Nama Unit Kerja Eselon II' },
+    { key: 'jabatan', label: 'Jabatan', placeholder: 'Nama Jabatan Pegawai' }
+  ];
+
+  const perjanjianAdminCardHtml = `
+    <div class="kontrak-perjanjian-admin-card">
+      <div class="kontrak-perjanjian-admin-head">
+        <div>
+          <h4 class="kontrak-perjanjian-admin-title">Pengaturan Isian Terkunci Formulir Perjanjian Kerja</h4>
+          <p class="kontrak-perjanjian-admin-sub">
+            Menampilkan nilai bawaan dari Data Utama. Jika Admin/Super Admin mengubah nilai di sini, klik <strong>Simpan Data Perjanjian Kerja</strong> agar langsung tampil pada formulir pengusul (tanpa mengubah Data Utama).
+          </p>
+        </div>
+        <span id="kontrakReview_pfBadge_${uidEsc}" class="kontrak-perjanjian-badge${pfCustomCount > 0 ? ' is-custom' : ''}">
+          ${pfCustomCount > 0 ? `Disesuaikan Admin (${pfCustomCount} kolom)` : 'Bawaan Data Utama'}
+        </span>
+      </div>
+
+      <div class="kontrak-perjanjian-admin-meta">
+        <span><strong>NIP/NPPU/NUPK:</strong> ${escapeHtml(u.nip || '-')} (terkunci sebagai identitas akun)</span>
+        <span id="kontrakReview_pfUpdatedMeta_${uidEsc}" style="${pfMeta.updatedAt ? '' : 'display:none;'}">
+          ${pfMeta.updatedAt ? `Terakhir disesuaikan${pfMeta.updatedBy ? ' oleh ' + escapeHtml(pfMeta.updatedBy) : ''} (${escapeHtml(formatTanggalIndonesia(pfMeta.updatedAt))})` : ''}
+        </span>
+      </div>
+
+      <div class="kontrak-perjanjian-admin-grid">
+        ${pfFieldDefs.map(def => {
+          const val = String(pfEffective[def.key] || '');
+          const defVal = String(pfDefaults[def.key] || '');
+          const isMod = Boolean(val && val !== defVal);
+          const inputId = `kontrakReview_pf_${def.key}_${uidEsc}`;
+          return `
+            <div id="kontrakReview_pfWrap_${def.key}_${uidEsc}" class="kontrak-perjanjian-field${isMod ? ' is-modified' : ''}">
+              <div class="kontrak-perjanjian-field-head">
+                <label for="${inputId}">${escapeHtml(def.label)}</label>
+                <span class="kontrak-perjanjian-field-tag">Diubah</span>
+              </div>
+              <input
+                type="text"
+                id="${inputId}"
+                class="kontrak-perjanjian-input"
+                value="${escapeHtml(val)}"
+                placeholder="${escapeHtml(def.placeholder)}"
+                oninput="onKontrakPerjanjianFieldInputAdmin('${uidEsc}')"
+              />
+              <div class="kontrak-perjanjian-field-hint">Data Utama: ${escapeHtml(defVal || '-')}</div>
+            </div>`;
+        }).join('')}
+      </div>
+
+      <div class="kontrak-perjanjian-admin-footer">
+        <div id="kontrakReview_pfStatusNote_${uidEsc}" class="kontrak-perjanjian-status-note" aria-live="polite">
+          ${pfCustomCount > 0 ? 'Perubahan sudah tersimpan dan aktif pada Formulir Perjanjian Kerja pengusul.' : 'Menggunakan nilai bawaan Data Utama (belum ada penyesuaian Admin).'}
+        </div>
+        <div class="kontrak-perjanjian-actions">
+          <button
+            type="button"
+            id="kontrakReview_pfResetBtn_${uidEsc}"
+            class="btn btn-outline"
+            ${pfCustomCount === 0 ? 'disabled' : ''}
+            onclick="resetKontrakPerjanjianFieldsAdmin('${uidEsc}')"
+          >
+            Reset ke Data Utama
+          </button>
+          <button
+            type="button"
+            id="kontrakReview_pfSaveBtn_${uidEsc}"
+            class="btn btn-primary"
+            style="font-weight:600;"
+            onclick="saveKontrakPerjanjianFieldsAdmin('${uidEsc}')"
+          >
+            Simpan Data Perjanjian Kerja
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+
   const periodeInputHtml = `
     <div style="margin-top:20px; padding:16px; background:var(--surface-alt); border:1px solid var(--border); border-radius:8px;">
       <label style="font-weight:700; font-size:14px; color:var(--text); display:block; margin-bottom:12px;">
@@ -21977,6 +22223,7 @@ function renderKontrakReviewDetailContent_(u) {
       </div>
     </div>
 
+    ${perjanjianAdminCardHtml}
     ${periodeInputHtml}
 
     <div style="display:flex; gap:12px; justify-content:flex-end; margin-top:20px; border-top:1px solid #eee; padding-top:16px; flex-wrap:wrap;">
