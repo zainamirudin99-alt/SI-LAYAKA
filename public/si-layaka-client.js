@@ -14406,6 +14406,9 @@ async function openKontrakUserNewForm() {
   if (statusState) statusState.style.display = 'none';
   if (formState) formState.style.display = 'block';
   if (btnBack) btnBack.style.display = 'inline-block';
+  if (typeof renderUsulanKontrakRiwayatPanel_ === 'function') {
+    renderUsulanKontrakRiwayatPanel_(window._usulanKontrakSayaRiwayat || [], '', { inFormMode: true });
+  }
 
   try {
     const cachedAkses = (window._kontrakMenuAksesCache && window._kontrakMenuAksesCache.token === SESSION.token && (Date.now() - window._kontrakMenuAksesCache.ts) < KONTRAK_MENU_AKSES_TTL_MS)
@@ -14433,7 +14436,7 @@ function backToKontrakUserStatus() {
   if (statusState) statusState.style.display = 'block';
   if (formState) formState.style.display = 'none';
   if (btnBack) btnBack.style.display = 'none';
-  loadUsulanKontrakSaya();
+  loadUsulanKontrakSaya({ force: true, usulanId: window._selectedUsulanKontrakSayaId || activeUsulanSayaId || null });
 }
 
 function toggleEvaluasiKinerjaUser() {
@@ -16069,6 +16072,7 @@ async function submitUsulanKontrak(e) {
         applyDosenAtasanChangeState_(null);
       }
       resetKontrakUserFormInputs_();
+      window._selectedUsulanKontrakSayaId = null;
       showToast('success', res.message || 'Usulan berhasil diajukan.');
       const tabStatus = document.getElementById('tabBtnKontrakUserStatus');
       if (tabStatus && !tabStatus.classList.contains('active')) {
@@ -16279,6 +16283,125 @@ async function populateKontrakUserFormProfile(bootstrapData = null) {
 }
 
 window._usulanKontrakSayaReqSeq = 0;
+window._usulanKontrakSayaRiwayat = [];
+window._selectedUsulanKontrakSayaId = null;
+window._usulanKontrakSayaOwnerNip = '';
+
+function getKontrakRiwayatStatusMeta_(item) {
+  if (!item || typeof item !== 'object') {
+    return { label: 'Diajukan', tone: 'info' };
+  }
+  const st = String(item.status || '').trim();
+  const isGenerated = Boolean(item.perjanjian_dibuat || st === 'Selesai' || st === 'contract_generated');
+  if (isGenerated) {
+    if (item.pengusul_konfirmasi_generate) {
+      return { label: 'Sudah Generate · Terkonfirmasi', tone: 'done' };
+    }
+    return { label: 'Menunggu Konfirmasi Generate', tone: 'warn' };
+  }
+  if (st === 'validated_by_admin' || st === 'Disetujui') {
+    return { label: 'Divalidasi Admin', tone: 'done' };
+  }
+  if (st === 'validated_by_atasan' || st === 'evaluated_renewed' || st === 'evaluated_extend') {
+    return { label: 'Direkomendasikan Atasan', tone: 'info' };
+  }
+  if (['evaluated_not_renewed', 'evaluated_not_extend', 'closed_not_renewed', 'closed_not_extended', 'Ditolak'].includes(st)) {
+    return { label: 'Tidak Diperbarui / Ditolak', tone: 'danger' };
+  }
+  if (st === 'perlu_perbaikan' || st === 'koreksi_atasan') {
+    return { label: 'Perlu Perbaikan', tone: 'warn' };
+  }
+  if (st === 'under_atasan_review') {
+    return { label: 'Ditinjau Atasan', tone: 'info' };
+  }
+  if (st === 'submitted_to_atasan') {
+    return { label: 'Menunggu Evaluasi Atasan', tone: 'warn' };
+  }
+  return { label: st || 'Diajukan', tone: 'info' };
+}
+
+function renderUsulanKontrakRiwayatPanel_(riwayatList, activeId, opts = {}) {
+  const panel = document.getElementById('kontrakUserRiwayatPanel');
+  if (!panel) return;
+
+  const list = Array.isArray(riwayatList) ? riwayatList : [];
+  if (list.length === 0) {
+    panel.style.display = 'none';
+    panel.innerHTML = '';
+    return;
+  }
+
+  const activeKey = String(activeId || '').trim();
+  const inFormMode = Boolean(opts && opts.inFormMode);
+  const subtitle = inFormMode
+    ? 'Anda sedang membuka formulir pengajuan baru. Pilih riwayat di bawah untuk kembali membuka usulan sebelumnya.'
+    : 'Pilih riwayat usulan untuk melihat status, berkas, atau mengenerate ulang dokumen perjanjian kerja.';
+  const listClass = list.length === 1 ? 'kontrak-riwayat-list kontrak-riwayat-list--single' : 'kontrak-riwayat-list';
+
+  const checkSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+  const chevronSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>';
+
+  panel.innerHTML = `
+    <div class="kontrak-riwayat-head">
+      <div class="kontrak-riwayat-title-wrap">
+        <div class="kontrak-riwayat-title-row">
+          <h4 class="kontrak-riwayat-title">Riwayat Usulan Kontrak Anda</h4>
+          <span class="kontrak-riwayat-count">${list.length} Usulan</span>
+        </div>
+        <div class="kontrak-riwayat-sub">${escapeHtml(subtitle)}</div>
+      </div>
+    </div>
+    <ul class="${listClass}">
+      ${list.map(item => {
+        const idStr = String(item.id || '').trim();
+        const isCurrent = Boolean(!inFormMode && activeKey && idStr === activeKey);
+        const statusMeta = getKontrakRiwayatStatusMeta_(item);
+        const metaParts = [];
+        if (item.sub_menu || item.layanan) {
+          metaParts.push([item.layanan, item.sub_menu].filter(Boolean).join(' · '));
+        }
+        if (item.periode_kontrak) {
+          metaParts.push('Periode: ' + item.periode_kontrak);
+        }
+        if (item.tanggal_diajukan) {
+          metaParts.push('Diajukan: ' + item.tanggal_diajukan);
+        }
+        return `
+          <li class="kontrak-riwayat-li">
+            <button
+              type="button"
+              class="kontrak-riwayat-item"
+              data-usulan-id="${escapeHtml(idStr)}"
+              aria-current="${isCurrent ? 'true' : 'false'}"
+              onclick="selectUsulanKontrakRiwayat(this.getAttribute('data-usulan-id'))"
+            >
+              <span class="kontrak-riwayat-main">
+                <span class="kontrak-riwayat-top">
+                  <span class="kontrak-riwayat-year">Tahun ${escapeHtml(item.tahun || '-')}</span>
+                  <span class="kontrak-riwayat-jenis">${escapeHtml(item.jenis_usulan || 'Pembaruan Kontrak')}</span>
+                </span>
+                <span class="kontrak-riwayat-meta">${escapeHtml(metaParts.join(' · ') || 'Usulan mandiri pegawai')}</span>
+              </span>
+              <span class="kontrak-riwayat-side">
+                <span class="kontrak-riwayat-status" data-tone="${escapeHtml(statusMeta.tone)}">${escapeHtml(statusMeta.label)}</span>
+                <span class="kontrak-riwayat-cta">${isCurrent ? (checkSvg + ' Sedang Dibuka') : ('Buka Usulan ' + chevronSvg)}</span>
+              </span>
+            </button>
+          </li>
+        `;
+      }).join('')}
+    </ul>
+  `;
+  panel.style.display = 'block';
+}
+
+function selectUsulanKontrakRiwayat(usulanId) {
+  const cleanId = String(usulanId || '').trim();
+  if (!cleanId) return;
+  window._selectedUsulanKontrakSayaId = cleanId;
+  renderUsulanKontrakRiwayatPanel_(window._usulanKontrakSayaRiwayat || [], cleanId, { inFormMode: false });
+  loadUsulanKontrakSaya({ force: true, usulanId: cleanId });
+}
 
 function ensureKontrakUserStatusCard_(statusState) {
   let card = document.getElementById('kontrakUserStatusCard');
@@ -16296,9 +16419,20 @@ async function loadUsulanKontrakSaya(options = {}) {
   const formState = document.getElementById('kontrakUserFormState');
   if (!statusState || !formState) return;
 
+  const currentNip = String((SESSION && SESSION.user && SESSION.user.nip) || '').trim();
+  if (window._usulanKontrakSayaOwnerNip && currentNip && window._usulanKontrakSayaOwnerNip !== currentNip) {
+    window._selectedUsulanKontrakSayaId = null;
+    window._usulanKontrakSayaRiwayat = [];
+  }
+
   const force = !!(options && options.force);
+  const hasExplicitId = Boolean(options && Object.prototype.hasOwnProperty.call(options, 'usulanId'));
+  const requestedId = hasExplicitId
+    ? String(options.usulanId || '').trim()
+    : String(window._selectedUsulanKontrakSayaId || '').trim();
   const token = (SESSION && SESSION.token) || '';
-  if (!force && window._usulanKontrakSayaInflight && window._usulanKontrakSayaInflight.token === token) {
+  const inflightKey = `${token}|${requestedId}`;
+  if (!force && window._usulanKontrakSayaInflight && window._usulanKontrakSayaInflight.key === inflightKey) {
     return window._usulanKontrakSayaInflight.promise;
   }
 
@@ -16319,13 +16453,14 @@ async function loadUsulanKontrakSaya(options = {}) {
     statusState.style.display = 'block';
     const targetCard = ensureKontrakUserStatusCard_(statusState);
     if (targetCard) {
-      targetCard.innerHTML = renderErrorStateHtml(msg, 'loadUsulanKontrakSaya()', { title: 'Gagal Memuat Usulan Kontrak Saya' });
+      targetCard.innerHTML = renderErrorStateHtml(msg, 'loadUsulanKontrakSaya({ force: true })', { title: 'Gagal Memuat Usulan Kontrak Saya' });
     }
   };
 
+  const rpcArgs = requestedId ? [token, requestedId] : [token];
   const runPromise = (async () => {
     try {
-      const res = await rpc('getUsulanKontrakSaya', [token]);
+      const res = await rpc('getUsulanKontrakSaya', rpcArgs);
       if (reqSeq !== window._usulanKontrakSayaReqSeq) return;
       if (res && res.success) {
         handleUsulanKontrakSayaResult(res);
@@ -16343,7 +16478,7 @@ async function loadUsulanKontrakSaya(options = {}) {
             else renderErr({ message: res?.message || 'Gagal memuat status usulan kontrak.' });
           })
           .withFailureHandler(renderErr)
-          .getUsulanKontrakSaya(token);
+          .getUsulanKontrakSaya(token, requestedId);
         return;
       }
       renderErr(err);
@@ -16354,7 +16489,7 @@ async function loadUsulanKontrakSaya(options = {}) {
     }
   })();
 
-  window._usulanKontrakSayaInflight = { token, promise: runPromise };
+  window._usulanKontrakSayaInflight = { key: inflightKey, promise: runPromise };
   return runPromise;
 }
 
@@ -16393,7 +16528,7 @@ async function submitSingleBerkasKelengkapan(usulanId, docKey, inputId) {
     const res = await rpc('submitBerkasKelengkapanTendik', [SESSION.token, usulanId, { [docKey]: cleanUrl }]);
     if (res && res.success) {
       showToast('success', res.message || 'Berkas berhasil disimpan dan dikirim untuk verifikasi Admin.');
-      loadUsulanKontrakSaya({ force: true });
+      loadUsulanKontrakSaya({ force: true, usulanId });
     } else {
       showToast('error', res?.message || 'Gagal menyimpan berkas.');
     }
@@ -16431,7 +16566,7 @@ async function submitReuploadLampiranAwal(usulanId, lampKey, inputId, btnEl) {
     if (btnEl) setBtnLoading(btnEl, false, 'Unggah Ulang');
     if (res && res.success) {
       showToast('success', res.message || 'Lampiran awal berhasil diunggah ulang.');
-      loadUsulanKontrakSaya({ force: true });
+      loadUsulanKontrakSaya({ force: true, usulanId });
     } else {
       showToast('error', res?.message || 'Gagal mengunggah ulang lampiran awal.');
     }
@@ -16506,7 +16641,7 @@ async function submitSemuaBerkasKelengkapan(usulanId) {
     if (res && res.success) {
       showToast('success', res.message || 'Seluruh berkas kelengkapan berhasil disimpan dan dikirim ke Admin.');
       if (typeof loadUsulanKontrakSaya === 'function') {
-        loadUsulanKontrakSaya({ force: true });
+        loadUsulanKontrakSaya({ force: true, usulanId });
       }
     } else {
       showToast('error', res?.message || 'Gagal mengirim berkas.');
@@ -16536,9 +16671,15 @@ function handleUsulanKontrakSayaResult(res) {
     return;
   }
   
+  const riwayatList = Array.isArray(res.riwayat) ? res.riwayat : [];
+  window._usulanKontrakSayaRiwayat = riwayatList;
+  window._usulanKontrakSayaOwnerNip = String((SESSION && SESSION.user && SESSION.user.nip) || '').trim();
+
   if (!res.usulan) {
     window.currentUsulanSaya = null;
+    window._selectedUsulanKontrakSayaId = null;
     resetKontrakUserFormInputs_();
+    renderUsulanKontrakRiwayatPanel_(riwayatList, '', { inFormMode: true });
     statusState.style.display = 'none';
     if (card) card.innerHTML = '';
     if (btnBack) btnBack.style.display = 'none';
@@ -16560,7 +16701,9 @@ function handleUsulanKontrakSayaResult(res) {
       window._alurDosenTendikAktif = !!u.alur_dosen_tendik_aktif;
     }
     activeUsulanSayaId = u.id;
+    window._selectedUsulanKontrakSayaId = String(u.id || '').trim() || null;
     window.currentUsulanSaya = u;
+    renderUsulanKontrakRiwayatPanel_(riwayatList, u.id, { inFormMode: false });
     const isTendik = isUsulanKontrakAlurBertahap_(u);
     
     let statusBadge = `<span class="badge" style="background:#ff9800; color:#fff; padding:4px 10px; border-radius:6px; font-weight:600;">Diajukan</span>`;
@@ -19141,7 +19284,19 @@ async function toggleKonfirmasiGenerateKontrakUser(usulanId, checkboxEl) {
   try {
     const res = await rpc('setKonfirmasiGenerateKontrakUser', [SESSION.token, id, nextChecked]);
     if (res && res.success) {
-      applyVisual(Boolean(res.pengusul_konfirmasi_generate));
+      const confirmedNow = Boolean(res.pengusul_konfirmasi_generate);
+      applyVisual(confirmedNow);
+      if (window.currentUsulanSaya && String(window.currentUsulanSaya.id || '') === id) {
+        window.currentUsulanSaya.pengusul_konfirmasi_generate = confirmedNow;
+      }
+      if (Array.isArray(window._usulanKontrakSayaRiwayat) && window._usulanKontrakSayaRiwayat.length > 0) {
+        window._usulanKontrakSayaRiwayat = window._usulanKontrakSayaRiwayat.map(item => (
+          String(item.id || '') === id
+            ? Object.assign({}, item, { pengusul_konfirmasi_generate: confirmedNow })
+            : item
+        ));
+        renderUsulanKontrakRiwayatPanel_(window._usulanKontrakSayaRiwayat, id, { inFormMode: false });
+      }
       showToast('success', res.message || 'Status konfirmasi Sudah Generate Dokumen tersimpan.');
     } else {
       checkboxEl.checked = !nextChecked;
@@ -19188,7 +19343,7 @@ async function generateKontrakUserSelf(usulanId) {
         readyTitle: 'Buka preview dokumen Perjanjian Kerja hasil generate'
       });
       showToast('success', res.message || 'Dokumen kontrak berhasil dibuat.');
-      loadUsulanKontrakSaya();
+      loadUsulanKontrakSaya({ force: true, usulanId });
       if (res.outputType === 'pdf') {
         openKontrakResultModal({ outputType: 'pdf', pdfUrl: res.pdfUrl, docViewUrl: res.pdfUrl, fileName: res.fileName });
       } else if (res.outputType === 'docx') {

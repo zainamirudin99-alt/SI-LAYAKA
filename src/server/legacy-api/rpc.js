@@ -4238,6 +4238,39 @@ function hasAnyLampiranUrlOnUsulan(u) {
   });
 }
 
+function extractKontrakCycleYears(u) {
+  if (!u || typeof u !== 'object') {
+    return { proposalYear: 0, tmtYear: 0, tstYear: 0, contractCoverageYear: 0 };
+  }
+  const fd = parseJsonObjectSafe(u.form_data);
+  const parseYear4 = (val) => {
+    const s = String(val || '').trim();
+    return /^\d{4}$/.test(s) ? parseInt(s, 10) : 0;
+  };
+  const rawTahun = String(
+    u.tahun ||
+    u.tahun_evaluasi ||
+    fd.tahun ||
+    fd.tahun_evaluasi ||
+    (u.tanggal_diajukan ? new Date(u.tanggal_diajukan).getFullYear() : '') ||
+    ''
+  ).trim();
+  const proposalYear = parseYear4(rawTahun);
+
+  let tmtYear = parseYear4(u.tmt_tahun || fd.tmt_tahun);
+  let tstYear = parseYear4(u.tst_tahun || fd.tst_tahun);
+  const periodeStr = String(u.periode_kontrak || fd.periode_kontrak || '').trim();
+  if ((!tmtYear || !tstYear) && periodeStr) {
+    const foundYears = periodeStr.match(/\b(19|20)\d{2}\b/g);
+    if (foundYears && foundYears.length > 0) {
+      if (!tmtYear) tmtYear = parseInt(foundYears[0], 10) || 0;
+      if (!tstYear) tstYear = parseInt(foundYears[foundYears.length - 1], 10) || 0;
+    }
+  }
+  const contractCoverageYear = Math.max(tmtYear || 0, tstYear || 0);
+  return { proposalYear, tmtYear, tstYear, contractCoverageYear };
+}
+
 function isLegacySelfProposalExcludedRow(u, jenisUsulanCfg, opts = {}) {
   if (!u || typeof u !== 'object') return true;
   if (isAdminDirectBuatKontrakRow(u)) return true;
@@ -4265,23 +4298,94 @@ function isLegacySelfProposalExcludedRow(u, jenisUsulanCfg, opts = {}) {
     return true;
   }
 
-  // 3. Baris Selesai dari tahun sebelumnya (tahun < tahun berjalan) tidak boleh menahan pengajuan perpanjangan tahun baru
-  const nowYear = Number(opts.nowYear) || new Date().getFullYear();
-  const fd = parseJsonObjectSafe(u.form_data);
-  const rawTahun = String(
-    u.tahun ||
-    u.tahun_evaluasi ||
-    fd.tahun ||
-    fd.tahun_evaluasi ||
-    (u.tanggal_diajukan ? new Date(u.tanggal_diajukan).getFullYear() : '') ||
-    ''
-  ).trim();
-  const parsedYear = /^\d{4}$/.test(rawTahun) ? parseInt(rawTahun, 10) : 0;
-  if (parsedYear > 0 && parsedYear < nowYear) {
+  // 3. Baris Selesai dari tahun sebelumnya (tahun < tahun berjalan) tidak boleh menahan pengajuan perpanjangan tahun baru,
+  //    KECUALI (Opsi 1):
+  //    (a) periode kontrak hasil perpanjangannya mencakup tahun berjalan (tmt_tahun / tst_tahun >= nowYear), ATAU
+  //    (b) masih dalam masa transisi awal tahun (Q1: Jan-Mar) untuk usulan tahun lalu yang belum dikonfirmasi generate pengusul.
+  const nowDate = opts.nowDate instanceof Date ? opts.nowDate : null;
+  const hasExplicitYear = opts.nowYear !== undefined && opts.nowYear !== null;
+  const nowYear = Number(opts.nowYear) || (nowDate ? nowDate.getFullYear() : new Date().getFullYear());
+  const nowMonth = Number(opts.nowMonth) || (nowDate ? (nowDate.getMonth() + 1) : (hasExplicitYear ? 12 : (new Date().getMonth() + 1)));
+  const { proposalYear, contractCoverageYear } = extractKontrakCycleYears(u);
+  if (proposalYear > 0 && proposalYear < nowYear) {
+    if (contractCoverageYear >= nowYear) {
+      return false;
+    }
+    if (proposalYear === (nowYear - 1) && nowMonth <= 3 && !hasPengusulKonfirmasiGenerate(u)) {
+      return false;
+    }
     return true;
   }
 
   return false;
+}
+
+function isSelfProposalVisibleInRiwayatRow(u) {
+  if (!u || typeof u !== 'object' || !String(u.id || '').trim()) return false;
+  if (isAdminDirectBuatKontrakRow(u)) return false;
+
+  const statusRaw = String(u.status || '').trim();
+  const isCompletedStatus = ['Selesai', 'contract_generated'].includes(statusRaw) || Boolean(u.perjanjian_dibuat);
+  if (isCompletedStatus && !hasAnyLampiranUrlOnUsulan(u) && !hasUsulanAtasanEvaluasiOrSkp(u)) {
+    return false;
+  }
+  return true;
+}
+
+function buildUsulanKontrakRiwayatList(rawRows, opts = {}) {
+  const rows = Array.isArray(rawRows) ? rawRows : [];
+  const selectedId = String(opts.selectedId || '').trim();
+  const defaultActiveId = String(opts.defaultActiveId || '').trim();
+
+  return rows
+    .filter(r => isSelfProposalVisibleInRiwayatRow(r))
+    .map(r => {
+      const fd = parseJsonObjectSafe(r.form_data);
+      const { proposalYear, tmtYear, tstYear } = extractKontrakCycleYears(r);
+      const id = String(r.id || '').trim();
+      const tahunLabel = String(r.tahun || r.tahun_evaluasi || fd.tahun || fd.tahun_evaluasi || (proposalYear || '')).trim();
+      const periodeStr = String(r.periode_kontrak || fd.periode_kontrak || '').trim();
+      return {
+        id,
+        tahun: tahunLabel || '-',
+        jenis_usulan: String(r.jenis_usulan || 'Pembaruan Kontrak').trim(),
+        layanan: String(r.layanan || '').trim(),
+        sub_menu: String(r.sub_menu || '').trim(),
+        status: String(r.status || 'Diajukan').trim(),
+        perjanjian_dibuat: Boolean(r.perjanjian_dibuat),
+        pengusul_konfirmasi_generate: hasPengusulKonfirmasiGenerate(r),
+        periode_kontrak: periodeStr,
+        tmt_tahun: tmtYear ? String(tmtYear) : '',
+        tst_tahun: tstYear ? String(tstYear) : '',
+        tanggal_diajukan: formatTanggalIndonesia(r.tanggal_diajukan),
+        is_selected: Boolean(selectedId && id === selectedId),
+        is_default_active: Boolean(defaultActiveId && id === defaultActiveId)
+      };
+    });
+}
+
+function resolveUsulanKontrakSayaSelection(rawRows, jenisUsulanCfg, opts = {}) {
+  const rows = Array.isArray(rawRows) ? rawRows : [];
+  const selectedUsulanId = String(opts.selectedUsulanId || '').trim();
+  const visibleRows = rows.filter(r => isSelfProposalVisibleInRiwayatRow(r));
+  const defaultActiveRow = opts.defaultActiveRow !== undefined
+    ? opts.defaultActiveRow
+    : (rows.find(r => !isLegacySelfProposalExcludedRow(r, jenisUsulanCfg, opts)) || null);
+
+  let selectedRow = defaultActiveRow;
+  if (selectedUsulanId) {
+    const matched = visibleRows.find(r => String(r.id || '').trim() === selectedUsulanId);
+    if (matched) {
+      selectedRow = matched;
+    }
+  }
+
+  const riwayat = buildUsulanKontrakRiwayatList(visibleRows, {
+    selectedId: selectedRow ? selectedRow.id : '',
+    defaultActiveId: defaultActiveRow ? defaultActiveRow.id : ''
+  });
+
+  return { selectedRow, defaultActiveRow, riwayat };
 }
 
 function isKontrakReviewUsulanForTahun(u, targetTahun) {
@@ -17422,10 +17526,11 @@ const methods = {
   },
 
   async getUsulanKontrakSaya(args) {
-    const [token] = extractArgs(args);
+    const [token, selectedUsulanIdRaw] = extractArgs(args);
     const decoded = verifyToken(token);
     const db = getDb();
     const cleanNip = String(decoded.nip || '').trim();
+    const selectedUsulanId = String(selectedUsulanIdRaw || '').trim();
     try {
       const [usulanQueryRes, emp, jenisUsulanCfg] = await Promise.all([
         db.from('usulan_kontrak')
@@ -17439,7 +17544,13 @@ const methods = {
       const rawRows = Array.isArray(usulanQueryRes?.data)
         ? usulanQueryRes.data
         : (usulanQueryRes?.data ? [usulanQueryRes.data] : []);
-      const data = rawRows.find(r => !isLegacySelfProposalExcludedRow(r, jenisUsulanCfg)) || null;
+      const defaultActiveRow = rawRows.find(r => !isLegacySelfProposalExcludedRow(r, jenisUsulanCfg)) || null;
+      const selection = resolveUsulanKontrakSayaSelection(rawRows, jenisUsulanCfg, {
+        selectedUsulanId,
+        defaultActiveRow
+      });
+      const data = selection.selectedRow;
+      const riwayat = selection.riwayat;
       const error = usulanQueryRes ? usulanQueryRes.error : null;
       if (error) {
         console.warn('[rpc] getUsulanKontrakSaya db warning:', error.message);
@@ -17473,7 +17584,8 @@ const methods = {
             atasan_change_request: activeChangeReq,
             atasan_tendik: atasanTendik,
             atasan_dosen: atasanDosen
-          }
+          },
+          riwayat
         };
       }
 
@@ -17621,11 +17733,12 @@ const methods = {
 
       return {
         success: true,
-        usulan: safeUsulan
+        usulan: safeUsulan,
+        riwayat
       };
     } catch (err) {
       console.warn('[rpc] getUsulanKontrakSaya catch:', err.message);
-      return { success: true, usulan: null };
+      return { success: true, usulan: null, riwayat: [] };
     }
   },
 
@@ -26511,7 +26624,11 @@ module.exports._internals = {
   classifyKontrakJenisPegawai,
   formatKontrakAtasanReviewItem,
   isAdminDirectBuatKontrakRow,
+  extractKontrakCycleYears,
   isLegacySelfProposalExcludedRow,
+  isSelfProposalVisibleInRiwayatRow,
+  buildUsulanKontrakRiwayatList,
+  resolveUsulanKontrakSayaSelection,
   isKontrakReviewUsulanForTahun,
   isTendikReviewUsulanForTahun,
   extractEvaluasiKriteriaScores,

@@ -627,12 +627,14 @@
 
           <!-- SECTION: USER PROPOSAL (Normal / User Accounts) -->
           <div id="kontrakUserProposalSection" class="card kp-panel" style="display:none;">
+             <!-- Panel Riwayat Usulan Kontrak Anda -->
+             <section id="kontrakUserRiwayatPanel" class="kontrak-riwayat-panel" aria-label="Riwayat Usulan Kontrak Anda" style="display:none;"></section>
              <!-- State: Status Usulan Aktif -->
              <div id="kontrakUserStatusState" style="display:none;">
                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
                  <h3 style="margin:0;">Status Usulan Kontrak Anda</h3>
                  <div style="display:flex; align-items:center; gap:8px;">
-                   <button type="button" class="btn btn-outline kp-small-btn" onclick="loadUsulanKontrakSaya()">🔄 Refresh</button>
+                   <button type="button" class="btn btn-outline kp-small-btn" onclick="loadUsulanKontrakSaya({ force: true, usulanId: window._selectedUsulanKontrakSayaId || null })">🔄 Refresh</button>
                    <button type="button" class="btn btn-outline kp-small-btn" onclick="openKontrakUserNewForm()">➕ Buat Pengajuan Usulan Baru</button>
                  </div>
                </div>
