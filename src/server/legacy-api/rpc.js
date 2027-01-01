@@ -5848,6 +5848,10 @@ function computeKontrakReviewInfoMetrics(data, filters = {}) {
   let jumlahUsulanMasuk = 0;
   let usulanSudahDinilai = 0;
   let usulanBelumDinilai = 0;
+  let usulanSudahGenerate = 0;
+  let usulanMenungguKonfirmasiGenerate = 0;
+  let usulanSudahKonfirmasiGenerate = 0;
+  let usulanBelumGenerate = 0;
 
   const breakdownMap = new Map();
   const ensureBreakdownRow = (jenisPeg, statusKep) => {
@@ -5859,7 +5863,11 @@ function computeKontrakReviewInfoMetrics(data, filters = {}) {
         pegawai_kontrak: 0,
         usulan_masuk: 0,
         belum_dinilai: 0,
-        sudah_dinilai: 0
+        sudah_dinilai: 0,
+        sudah_generate: 0,
+        menunggu_konfirmasi_generate: 0,
+        sudah_konfirmasi_generate: 0,
+        belum_generate: 0
       });
     }
     return breakdownMap.get(key);
@@ -5890,14 +5898,27 @@ function computeKontrakReviewInfoMetrics(data, filters = {}) {
     const tot = Number(b.total) || 0;
     const done = Number(b.sudah_dinilai) || 0;
     const wait = Number(b.belum_dinilai) || 0;
+    const genConfirmed = Number(b.sudah_konfirmasi_generate) || 0;
+    const genWaiting = Number(b.menunggu_konfirmasi_generate) || 0;
+    const genTotal = b.sudah_generate !== undefined ? (Number(b.sudah_generate) || 0) : (genConfirmed + genWaiting);
+    const genNotYet = b.belum_generate !== undefined ? (Number(b.belum_generate) || 0) : Math.max(0, tot - genTotal);
+
     jumlahUsulanMasuk += tot;
     usulanSudahDinilai += done;
     usulanBelumDinilai += wait;
+    usulanSudahGenerate += genTotal;
+    usulanMenungguKonfirmasiGenerate += genWaiting;
+    usulanSudahKonfirmasiGenerate += genConfirmed;
+    usulanBelumGenerate += genNotYet;
 
     const row = ensureBreakdownRow(jp, sk);
     row.usulan_masuk += tot;
     row.sudah_dinilai += done;
     row.belum_dinilai += wait;
+    row.sudah_generate += genTotal;
+    row.menunggu_konfirmasi_generate += genWaiting;
+    row.sudah_konfirmasi_generate += genConfirmed;
+    row.belum_generate += genNotYet;
   }
 
   const unclassifiedObj = (data && data.pegawaiKontrakUnclassified) || {};
@@ -5931,6 +5952,18 @@ function computeKontrakReviewInfoMetrics(data, filters = {}) {
   const persenPengusulan = jumlahSemuaPegawaiKontrak > 0
     ? Math.round((jumlahUsulanMasuk / jumlahSemuaPegawaiKontrak) * 100)
     : 0;
+  const persenSudahGenerate = jumlahUsulanMasuk > 0
+    ? Math.round((usulanSudahGenerate / jumlahUsulanMasuk) * 100)
+    : 0;
+  const persenSudahKonfirmasi = jumlahUsulanMasuk > 0
+    ? Math.round((usulanSudahKonfirmasiGenerate / jumlahUsulanMasuk) * 100)
+    : 0;
+  const persenMenungguKonfirmasi = jumlahUsulanMasuk > 0
+    ? Math.max(0, Math.min(100 - persenSudahKonfirmasi, Math.round((usulanMenungguKonfirmasiGenerate / jumlahUsulanMasuk) * 100)))
+    : 0;
+  const persenBelumGenerate = jumlahUsulanMasuk > 0
+    ? Math.max(0, 100 - persenSudahGenerate)
+    : 0;
 
   return {
     filters: {
@@ -5942,11 +5975,19 @@ function computeKontrakReviewInfoMetrics(data, filters = {}) {
     jumlahSemuaPegawaiKontrak,
     usulanBelumDinilai,
     usulanSudahDinilai,
+    usulanSudahGenerate,
+    usulanMenungguKonfirmasiGenerate,
+    usulanSudahKonfirmasiGenerate,
+    usulanBelumGenerate,
     unclassifiedPegawaiKontrak: unclassifiedCount,
     persenDinilai,
     persenBelumDinilai,
     persenPengusulan,
     barPersenPengusulan: Math.min(100, persenPengusulan),
+    persenSudahGenerate,
+    persenSudahKonfirmasi,
+    persenMenungguKonfirmasi,
+    persenBelumGenerate,
     breakdownRows
   };
 }
@@ -6052,6 +6093,12 @@ function buildKontrakReviewInfoDashboardData(emps, usulanRows, nowDate = new Dat
 
     const evalObj = extractUsulanEvaluasiDataLightweight(u);
     const sudahDinilai = hasUsulanEvaluasiSelesai(u, evalObj);
+    const statusRaw = String(u.status || '').trim();
+    const isGenerated = Boolean(u.perjanjian_dibuat || statusRaw === 'Selesai' || statusRaw === 'contract_generated');
+    const isConfirmedGenerate = isGenerated && (
+      hasPengusulKonfirmasiGenerate(u) ||
+      String(u.fd_pengusul_konfirmasi_generate || '').trim().toLowerCase() === 'true'
+    );
 
     const key = `${tahun}|||${jenisPeg}|||${statusKep}`;
     let bucket = usulanBucketMap.get(key);
@@ -6062,13 +6109,24 @@ function buildKontrakReviewInfoDashboardData(emps, usulanRows, nowDate = new Dat
         status_kepegawaian: statusKep,
         total: 0,
         sudah_dinilai: 0,
-        belum_dinilai: 0
+        belum_dinilai: 0,
+        sudah_generate: 0,
+        menunggu_konfirmasi_generate: 0,
+        sudah_konfirmasi_generate: 0,
+        belum_generate: 0
       };
       usulanBucketMap.set(key, bucket);
     }
     bucket.total += 1;
     if (sudahDinilai) bucket.sudah_dinilai += 1;
     else bucket.belum_dinilai += 1;
+    if (isGenerated) {
+      bucket.sudah_generate += 1;
+      if (isConfirmedGenerate) bucket.sudah_konfirmasi_generate += 1;
+      else bucket.menunggu_konfirmasi_generate += 1;
+    } else {
+      bucket.belum_generate += 1;
+    }
   }
 
   const extraStatuses = Array.from(observedStatuses)
@@ -20926,7 +20984,8 @@ const methods = {
         'fd_tahun_evaluasi:form_data->>tahun_evaluasi',
         'fd_jenis_pegawai:form_data->>jenis_pegawai',
         'fd_status_kepegawaian:form_data->>status_kepegawaian',
-        'fd_sub_menu:form_data->>sub_menu'
+        'fd_sub_menu:form_data->>sub_menu',
+        'fd_pengusul_konfirmasi_generate:form_data->>pengusul_konfirmasi_generate'
       ].join(',');
 
       const paginateQuery = async (selectExpr) => {

@@ -58,6 +58,14 @@ function formatBulkDocLabels(keys) {
   return (Array.isArray(keys) ? keys : []).map((k) => KONTRAK_BULK_DOC_LABELS[k] || k);
 }
 
+function buildBulkPendingFiles(keys, resolveUrlFn) {
+  return (Array.isArray(keys) ? keys : []).map((k) => ({
+    key: k,
+    label: KONTRAK_BULK_DOC_LABELS[k] || k,
+    url: typeof resolveUrlFn === "function" ? String(resolveUrlFn(k) || "").trim() : ""
+  }));
+}
+
 function sortPendingItems(items) {
   return items.sort(
     (a, b) =>
@@ -647,6 +655,7 @@ function computeBulkStageStatus(scopedRows, rawFilters, alurDosenAktif, helpers)
         unit: String(row.unit || "-"),
         pendingKeys: i1.pendingKeys.slice(),
         pendingLabels: formatBulkDocLabels(i1.pendingKeys),
+        pendingFiles: buildBulkPendingFiles(i1.pendingKeys, (k) => getInitialAttachmentUrl(row, k, helpers)),
         pendingFileCount: i1.pendingKeys.length
       });
     } else if (i1.allUploadedApproved) {
@@ -702,6 +711,7 @@ function computeBulkStageStatus(scopedRows, rawFilters, alurDosenAktif, helpers)
           unit: String(row.unit || "-"),
           pendingKeys: i4.pendingKeys.slice(),
           pendingLabels: formatBulkDocLabels(i4.pendingKeys),
+          pendingFiles: buildBulkPendingFiles(i4.pendingKeys, (k) => getFinalBerkasUrl(row, k, helpers)),
           pendingFileCount: i4.pendingKeys.length
         });
       } else if (isAlreadyContractDone || (i4.hasAllRequiredApproved && i4.rejectedKeys.length === 0)) {

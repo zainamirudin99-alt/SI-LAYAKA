@@ -20261,6 +20261,10 @@ function openKontrakReviewBulkModal(stageKey) {
   }
 
   if (confirmBtn && stageKey !== 'periode') confirmBtn.disabled = false;
+  const modalBox = modal ? modal.querySelector('.kontrak-bulk-modal-box') : null;
+  if (modalBox) {
+    modalBox.classList.toggle('is-pending-wide', stageKey === 'stage1' || stageKey === 'stage4');
+  }
   if (modal) {
     window._kontrakBulkLastTriggerEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     st.prevBodyOverflow = document.body.style.overflow || '';
@@ -20309,22 +20313,33 @@ function renderKontrakBulkPendingList_() {
     return;
   }
 
-  listEl.innerHTML = filtered.map(it => {
+  const MAX_CHIPS = 3;
+  listEl.innerHTML = filtered.map((it, idx) => {
     const idEsc = escapeHtml(String(it.id || ''));
     const labels = Array.isArray(it.pendingLabels) ? it.pendingLabels : [];
-    const chipsHtml = labels.map(lbl => `<span class="kontrak-bulk-pending-chip">${escapeHtml(lbl)}</span>`).join('');
+    const visibleLabels = labels.slice(0, MAX_CHIPS);
+    const hiddenCount = Math.max(0, labels.length - visibleLabels.length);
+    const chipsHtml = visibleLabels.map(lbl => `<span class="kontrak-bulk-pending-chip">${escapeHtml(lbl)}</span>`).join('')
+      + (hiddenCount > 0 ? `<span class="kontrak-bulk-pending-chip is-more">+${hiddenCount} lainnya</span>` : '');
+    const fileCount = Number(it.pendingFileCount || labels.length || 0);
     return `
       <div class="kontrak-bulk-pending-row" id="kontrakBulkPendingRow_${idEsc}">
-        <div class="kontrak-bulk-pending-info">
-          <div class="kontrak-bulk-pending-name">${escapeHtml(it.nama || '-')}</div>
-          <div class="kontrak-bulk-pending-meta">NIP: <strong>${escapeHtml(it.nip || '-')}</strong> &bull; ${escapeHtml(it.unit || '-')}</div>
-          <div class="kontrak-bulk-pending-chips">${chipsHtml}</div>
+        <div class="kontrak-bulk-pending-left">
+          <span class="kontrak-bulk-pending-idx" aria-hidden="true">${idx + 1}</span>
+          <div class="kontrak-bulk-pending-info">
+            <div class="kontrak-bulk-pending-name-row">
+              <div class="kontrak-bulk-pending-name">${escapeHtml(it.nama || '-')}</div>
+              <span class="kontrak-bulk-pending-count-pill">${fileCount} berkas</span>
+            </div>
+            <div class="kontrak-bulk-pending-meta">NIP: <strong>${escapeHtml(it.nip || '-')}</strong> &bull; ${escapeHtml(it.unit || '-')}</div>
+            <div class="kontrak-bulk-pending-chips">${chipsHtml}</div>
+          </div>
         </div>
         <div class="kontrak-bulk-pending-actions">
-          <button type="button" class="btn btn-outline" onclick="openPendingDetailFromBulkModal('${idEsc}')" title="Buka halaman detail untuk melihat berkas">
+          <button type="button" class="btn btn-outline" data-usulan-id="${idEsc}" onclick="openPendingDetailFromBulkModal(this.getAttribute('data-usulan-id'), this)" title="Lihat mini pop-up rincian berkas pending pengusul ini">
             Detail
           </button>
-          <button type="button" class="btn btn-primary" onclick="quickValidateKontrakBulkRow('${idEsc}', this)" title="Validasi berkas pending milik pengusul ini sekarang">
+          <button type="button" class="btn btn-primary" data-usulan-id="${idEsc}" onclick="quickValidateKontrakBulkRow(this.getAttribute('data-usulan-id'), this)" title="Validasi berkas pending milik pengusul ini sekarang">
             Validasi
           </button>
         </div>
@@ -20332,16 +20347,162 @@ function renderKontrakBulkPendingList_() {
   }).join('');
 }
 
-function openPendingDetailFromBulkModal(usulanId) {
+window._kontrakBulkMiniState = {
+  usulanId: null,
+  stageKey: null,
+  lastTriggerEl: null
+};
+
+function onKontrakBulkMiniKeydown_(e) {
+  if (!e || e.key !== 'Escape') return;
+  const previewOverlay = document.getElementById('modalOverlay');
+  if (previewOverlay && previewOverlay.style.display !== 'none') {
+    if (typeof closeModal === 'function') closeModal();
+    e.stopImmediatePropagation();
+    return;
+  }
+  const miniModal = document.getElementById('kontrakBulkPendingDetailModal');
+  if (miniModal && miniModal.style.display !== 'none') {
+    closeKontrakBulkPendingDetailModal();
+    e.stopImmediatePropagation();
+  }
+}
+
+function openPendingDetailFromBulkModal(usulanId, triggerEl) {
   const id = String(usulanId || '').trim();
+  const st = window._kontrakBulkStageState;
+  if (!id || !st || !st.status) return;
+  const stageKey = st.activeStageKey;
+  if (stageKey !== 'stage1' && stageKey !== 'stage4') return;
+
+  const items = Array.isArray(st.status[stageKey]?.pendingItems) ? st.status[stageKey].pendingItems : [];
+  const item = items.find(x => String(x.id || '').trim() === id);
+  if (!item) {
+    showToast('info', 'Data pengusul tidak ditemukan pada daftar pending saat ini.');
+    return;
+  }
+
+  const miniModal = document.getElementById('kontrakBulkPendingDetailModal');
+  if (!miniModal) {
+    closeKontrakReviewBulkModal(true);
+    if (typeof viewKontrakReviewDetail === 'function') viewKontrakReviewDetail(id);
+    return;
+  }
+
+  window._kontrakBulkMiniState.usulanId = id;
+  window._kontrakBulkMiniState.stageKey = stageKey;
+  window._kontrakBulkMiniState.lastTriggerEl = triggerEl instanceof HTMLElement ? triggerEl : (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+
+  const badgeEl = document.getElementById('kontrakBulkMiniStepBadge');
+  const titleEl = document.getElementById('kontrakBulkMiniTitle');
+  const metaEl = document.getElementById('kontrakBulkMiniMeta');
+  const bodyEl = document.getElementById('kontrakBulkMiniBody');
+  const validateBtn = document.getElementById('btnKontrakBulkMiniValidate');
+
+  const files = Array.isArray(item.pendingFiles) && item.pendingFiles.length > 0
+    ? item.pendingFiles
+    : (Array.isArray(item.pendingLabels) ? item.pendingLabels.map((lbl, idx) => ({ key: String((item.pendingKeys && item.pendingKeys[idx]) || idx), label: lbl, url: '' })) : []);
+
+  if (badgeEl) {
+    badgeEl.textContent = stageKey === 'stage1'
+      ? `Tahap 1 · Lampiran Awal (${files.length} pending)`
+      : `Tahap 4 · Lampiran Lanjutan (${files.length} pending)`;
+  }
+  if (titleEl) titleEl.textContent = item.nama || '-';
+  if (metaEl) {
+    metaEl.innerHTML = `NIP: <strong>${escapeHtml(item.nip || '-')}</strong> &bull; ${escapeHtml(item.unit || '-')}`;
+  }
+  if (validateBtn) {
+    validateBtn.disabled = false;
+    validateBtn.textContent = `Validasi (${files.length} Berkas)`;
+  }
+  if (bodyEl) {
+    if (files.length === 0) {
+      bodyEl.innerHTML = '<div class="kontrak-bulk-pending-empty">Tidak ada berkas pending untuk pengusul ini.</div>';
+    } else {
+      bodyEl.innerHTML = files.map((f, idx) => {
+        const cleanUrl = String(f.url || '').trim();
+        const urlEsc = escapeHtml(cleanUrl);
+        const labelEsc = escapeHtml(f.label || f.key || 'Berkas');
+        return `
+          <div class="kontrak-bulk-mini-file-row">
+            <div class="kontrak-bulk-mini-file-info">
+              <span class="kontrak-bulk-mini-file-num" aria-hidden="true">${idx + 1}</span>
+              <span class="kontrak-bulk-mini-file-name">${labelEsc}</span>
+            </div>
+            <div class="kontrak-bulk-mini-file-actions">
+              ${cleanUrl ? `
+                <button type="button" class="btn btn-outline" data-preview-url="${urlEsc}" data-preview-label="${labelEsc}" onclick="previewKontrakBulkPendingFile(this.getAttribute('data-preview-url'), this.getAttribute('data-preview-label'))">
+                  Preview
+                </button>
+                <a class="btn btn-outline" href="${urlEsc}" target="_blank" rel="noopener noreferrer">
+                  GDrive ↗
+                </a>
+              ` : '<span style="font-size:11.5px; color:var(--text-muted);">Link belum tersedia</span>'}
+            </div>
+          </div>`;
+      }).join('');
+    }
+  }
+
+  miniModal.style.display = 'flex';
+  document.addEventListener('keydown', onKontrakBulkMiniKeydown_, true);
+  const closeBtn = document.getElementById('btnCloseKontrakBulkMiniModal');
+  if (closeBtn && typeof closeBtn.focus === 'function') {
+    setTimeout(() => closeBtn.focus(), 0);
+  }
+}
+
+function closeKontrakBulkPendingDetailModal(skipRestoreFocus) {
+  const miniModal = document.getElementById('kontrakBulkPendingDetailModal');
+  if (miniModal) miniModal.style.display = 'none';
+  document.removeEventListener('keydown', onKontrakBulkMiniKeydown_, true);
+  const prevTrigger = window._kontrakBulkMiniState && window._kontrakBulkMiniState.lastTriggerEl;
+  if (window._kontrakBulkMiniState) {
+    window._kontrakBulkMiniState.usulanId = null;
+    window._kontrakBulkMiniState.stageKey = null;
+    window._kontrakBulkMiniState.lastTriggerEl = null;
+  }
+  if (!skipRestoreFocus && prevTrigger && document.contains(prevTrigger) && typeof prevTrigger.focus === 'function') {
+    prevTrigger.focus();
+  }
+}
+
+function previewKontrakBulkPendingFile(url, label) {
+  const cleanUrl = String(url || '').trim();
+  if (!cleanUrl) {
+    showToast('error', 'Tautan berkas tidak tersedia.');
+    return;
+  }
+  if (typeof openPreviewModal === 'function') {
+    openPreviewModal(cleanUrl, {
+      title: String(label || 'Preview Berkas Lampiran'),
+      subtitle: 'Pratinjau Berkas Pending · Review Usulan Unit'
+    });
+    const overlay = document.getElementById('modalOverlay');
+    if (overlay) overlay.style.zIndex = '10020';
+  } else {
+    window.open(cleanUrl, '_blank', 'noopener,noreferrer');
+  }
+}
+
+function openFullDetailFromBulkPendingModal() {
+  const id = String((window._kontrakBulkMiniState && window._kontrakBulkMiniState.usulanId) || '').trim();
   if (!id) return;
+  closeKontrakBulkPendingDetailModal(true);
   closeKontrakReviewBulkModal(true);
   if (typeof viewKontrakReviewDetail === 'function') {
     viewKontrakReviewDetail(id);
   }
 }
 
-async function quickValidateKontrakBulkRow(usulanId, btnEl) {
+async function validateFromKontrakBulkMiniModal(btnEl) {
+  const id = String((window._kontrakBulkMiniState && window._kontrakBulkMiniState.usulanId) || '').trim();
+  if (!id) return;
+  await quickValidateKontrakBulkRow(id, btnEl, { fromMiniModal: true });
+}
+
+async function quickValidateKontrakBulkRow(usulanId, btnEl, opts = {}) {
   const st = window._kontrakBulkStageState;
   const id = String(usulanId || '').trim();
   if (!st || !st.status || !id || st.submitting) return;
@@ -20357,10 +20518,14 @@ async function quickValidateKontrakBulkRow(usulanId, btnEl) {
     ? [SESSION.token, filters, { targetIds: [id] }]
     : [SESSION.token, filters, { sendEmail, targetIds: [id], batchSize: 1 }];
 
+  const restoreLabel = (opts && opts.fromMiniModal) ? 'Validasi Orang Ini' : 'Validasi';
   if (btnEl) setBtnLoading(btnEl, true, 'Validasi...');
   try {
     const res = await rpc(methodName, params);
     if (res && res.success) {
+      if (opts && opts.fromMiniModal) {
+        closeKontrakBulkPendingDetailModal(true);
+      }
       if (res.status) {
         st.status = res.status;
         st.skipNextSummaryBulkReload = true;
@@ -20379,11 +20544,11 @@ async function quickValidateKontrakBulkRow(usulanId, btnEl) {
         closeKontrakReviewBulkModal(true);
       }
     } else {
-      if (btnEl) setBtnLoading(btnEl, false, 'Validasi');
+      if (btnEl) setBtnLoading(btnEl, false, restoreLabel);
       showToast('error', (res && res.message) || 'Gagal memvalidasi usulan tersebut.');
     }
   } catch (err) {
-    if (btnEl) setBtnLoading(btnEl, false, 'Validasi');
+    if (btnEl) setBtnLoading(btnEl, false, restoreLabel);
     showToast('error', 'Gagal memvalidasi: ' + ((err && err.message) || err));
   }
 }
@@ -20433,6 +20598,7 @@ function onKontrakBulkPeriodeModeChange() {
 function closeKontrakReviewBulkModal(force) {
   const st = window._kontrakBulkStageState;
   if (st && st.submitting && !force) return;
+  closeKontrakBulkPendingDetailModal(true);
   const modal = document.getElementById('kontrakReviewBulkModal');
   if (modal) modal.style.display = 'none';
   document.body.style.overflow = (st && st.prevBodyOverflow) ? st.prevBodyOverflow : '';
@@ -21828,6 +21994,10 @@ function computeKontrakReviewInfoMetricsClient_(data, filters) {
   let jumlahUsulanMasuk = 0;
   let usulanSudahDinilai = 0;
   let usulanBelumDinilai = 0;
+  let usulanSudahGenerate = 0;
+  let usulanMenungguKonfirmasiGenerate = 0;
+  let usulanSudahKonfirmasiGenerate = 0;
+  let usulanBelumGenerate = 0;
 
   const breakdownMap = new Map();
   const ensureRow = (jp, sk) => {
@@ -21839,7 +22009,11 @@ function computeKontrakReviewInfoMetricsClient_(data, filters) {
         pegawai_kontrak: 0,
         usulan_masuk: 0,
         belum_dinilai: 0,
-        sudah_dinilai: 0
+        sudah_dinilai: 0,
+        sudah_generate: 0,
+        menunggu_konfirmasi_generate: 0,
+        sudah_konfirmasi_generate: 0,
+        belum_generate: 0
       });
     }
     return breakdownMap.get(key);
@@ -21872,14 +22046,27 @@ function computeKontrakReviewInfoMetricsClient_(data, filters) {
     const tot = Number(b.total) || 0;
     const done = Number(b.sudah_dinilai) || 0;
     const wait = Number(b.belum_dinilai) || 0;
+    const genConfirmed = Number(b.sudah_konfirmasi_generate) || 0;
+    const genWaiting = Number(b.menunggu_konfirmasi_generate) || 0;
+    const genTotal = b.sudah_generate !== undefined ? (Number(b.sudah_generate) || 0) : (genConfirmed + genWaiting);
+    const genNotYet = b.belum_generate !== undefined ? (Number(b.belum_generate) || 0) : Math.max(0, tot - genTotal);
+
     jumlahUsulanMasuk += tot;
     usulanSudahDinilai += done;
     usulanBelumDinilai += wait;
+    usulanSudahGenerate += genTotal;
+    usulanMenungguKonfirmasiGenerate += genWaiting;
+    usulanSudahKonfirmasiGenerate += genConfirmed;
+    usulanBelumGenerate += genNotYet;
 
     const row = ensureRow(jp, sk);
     row.usulan_masuk += tot;
     row.sudah_dinilai += done;
     row.belum_dinilai += wait;
+    row.sudah_generate += genTotal;
+    row.menunggu_konfirmasi_generate += genWaiting;
+    row.sudah_konfirmasi_generate += genConfirmed;
+    row.belum_generate += genNotYet;
   }
 
   const unclassObj = (data && data.pegawaiKontrakUnclassified) || {};
@@ -21905,6 +22092,12 @@ function computeKontrakReviewInfoMetricsClient_(data, filters) {
   const persenDinilai = jumlahUsulanMasuk > 0 ? Math.round((usulanSudahDinilai / jumlahUsulanMasuk) * 100) : 0;
   const persenBelumDinilai = jumlahUsulanMasuk > 0 ? Math.max(0, 100 - persenDinilai) : 0;
   const persenPengusulan = jumlahSemuaPegawaiKontrak > 0 ? Math.round((jumlahUsulanMasuk / jumlahSemuaPegawaiKontrak) * 100) : 0;
+  const persenSudahGenerate = jumlahUsulanMasuk > 0 ? Math.round((usulanSudahGenerate / jumlahUsulanMasuk) * 100) : 0;
+  const persenSudahKonfirmasi = jumlahUsulanMasuk > 0 ? Math.round((usulanSudahKonfirmasiGenerate / jumlahUsulanMasuk) * 100) : 0;
+  const persenMenungguKonfirmasi = jumlahUsulanMasuk > 0
+    ? Math.max(0, Math.min(100 - persenSudahKonfirmasi, Math.round((usulanMenungguKonfirmasiGenerate / jumlahUsulanMasuk) * 100)))
+    : 0;
+  const persenBelumGenerate = jumlahUsulanMasuk > 0 ? Math.max(0, 100 - persenSudahGenerate) : 0;
 
   return {
     filters: { jenisPegawai: jenisFilter, statusKepegawaian: statusFilter, tahun: tahunFilter },
@@ -21912,11 +22105,19 @@ function computeKontrakReviewInfoMetricsClient_(data, filters) {
     jumlahSemuaPegawaiKontrak,
     usulanBelumDinilai,
     usulanSudahDinilai,
+    usulanSudahGenerate,
+    usulanMenungguKonfirmasiGenerate,
+    usulanSudahKonfirmasiGenerate,
+    usulanBelumGenerate,
     unclassifiedPegawaiKontrak,
     persenDinilai,
     persenBelumDinilai,
     persenPengusulan,
     barPersenPengusulan: Math.min(100, persenPengusulan),
+    persenSudahGenerate,
+    persenSudahKonfirmasi,
+    persenMenungguKonfirmasi,
+    persenBelumGenerate,
     breakdownRows
   };
 }
@@ -22078,11 +22279,14 @@ function renderKontrakReviewInfoDashboard() {
           <td class="num-col"><strong>${fmt(r.usulan_masuk)}</strong></td>
           <td class="num-col">${fmt(r.belum_dinilai)}</td>
           <td class="num-col">${fmt(r.sudah_dinilai)}</td>
+          <td class="num-col"><strong>${fmt(r.sudah_generate)}</strong></td>
+          <td class="num-col">${fmt(r.menunggu_konfirmasi_generate)}</td>
+          <td class="num-col">${fmt(r.sudah_konfirmasi_generate)}</td>
         </tr>
       `).join('')
     : `
         <tr>
-          <td colspan="6" style="text-align:center; padding:18px; color:var(--text-muted);">
+          <td colspan="9" style="text-align:center; padding:18px; color:var(--text-muted);">
             Tidak ada data pegawai kontrak atau usulan masuk untuk kombinasi filter ini.
           </td>
         </tr>
@@ -22093,6 +22297,7 @@ function renderKontrakReviewInfoDashboard() {
     : '';
 
   bodyEl.innerHTML = `
+    <div class="kontrak-info-kpi-group-title">Pengusulan &amp; Penilaian Atasan Langsung</div>
     <div class="kontrak-info-kpi-grid">
       <div class="kontrak-info-kpi-card is-masuk">
         <span class="kontrak-info-kpi-label">Jumlah Usulan Masuk</span>
@@ -22113,6 +22318,30 @@ function renderKontrakReviewInfoDashboard() {
         <span class="kontrak-info-kpi-label">Sudah Dinilai Atasan Langsung</span>
         <strong class="kontrak-info-kpi-value" id="kontrakInfoKpiSudahDinilai">${fmt(m.usulanSudahDinilai)}</strong>
         <span class="kontrak-info-kpi-sub">${m.persenDinilai}% dari usulan masuk</span>
+      </div>
+    </div>
+
+    <div class="kontrak-info-kpi-group-title">Penerbitan &amp; Konfirmasi Perjanjian Kerja</div>
+    <div class="kontrak-info-kpi-grid">
+      <div class="kontrak-info-kpi-card is-gen-belum">
+        <span class="kontrak-info-kpi-label">Belum Generate Dokumen</span>
+        <strong class="kontrak-info-kpi-value" id="kontrakInfoKpiBelumGenerate">${fmt(m.usulanBelumGenerate)}</strong>
+        <span class="kontrak-info-kpi-sub">${m.persenBelumGenerate}% dari usulan masuk</span>
+      </div>
+      <div class="kontrak-info-kpi-card is-gen-total">
+        <span class="kontrak-info-kpi-label">Total Sudah Generate</span>
+        <strong class="kontrak-info-kpi-value" id="kontrakInfoKpiSudahGenerate">${fmt(m.usulanSudahGenerate)}</strong>
+        <span class="kontrak-info-kpi-sub">${m.persenSudahGenerate}% dari usulan masuk</span>
+      </div>
+      <div class="kontrak-info-kpi-card is-gen-wait">
+        <span class="kontrak-info-kpi-label">Menunggu Konfirmasi Pengusul</span>
+        <strong class="kontrak-info-kpi-value" id="kontrakInfoKpiMenungguKonfirmasi">${fmt(m.usulanMenungguKonfirmasiGenerate)}</strong>
+        <span class="kontrak-info-kpi-sub">${m.persenMenungguKonfirmasi}% belum centang toggle</span>
+      </div>
+      <div class="kontrak-info-kpi-card is-gen-done">
+        <span class="kontrak-info-kpi-label">Sudah Konfirmasi Generate</span>
+        <strong class="kontrak-info-kpi-value" id="kontrakInfoKpiSudahKonfirmasi">${fmt(m.usulanSudahKonfirmasiGenerate)}</strong>
+        <span class="kontrak-info-kpi-sub">${m.persenSudahKonfirmasi}% sudah terkonfirmasi</span>
       </div>
     </div>
 
@@ -22138,10 +22367,27 @@ function renderKontrakReviewInfoDashboard() {
         </div>
         <div class="kontrak-info-progress-meta">${fmt(m.jumlahUsulanMasuk)} usulan masuk dibandingkan ${fmt(m.jumlahSemuaPegawaiKontrak)} pegawai kontrak</div>
       </div>
+
+      <div class="kontrak-info-progress-card is-full-span">
+        <div class="kontrak-info-progress-head">
+          <span>Progres Generate &amp; Konfirmasi Perjanjian Kerja</span>
+          <span class="kontrak-info-progress-pct">${m.persenSudahGenerate}% Generate &bull; ${m.persenSudahKonfirmasi}% Konfirmasi</span>
+        </div>
+        <div class="kontrak-info-progress-segmented" role="img" aria-label="Progres generate: ${m.persenSudahKonfirmasi}% sudah konfirmasi, ${m.persenMenungguKonfirmasi}% menunggu konfirmasi, ${m.persenBelumGenerate}% belum generate">
+          <div class="kontrak-info-seg-done" style="width:${m.persenSudahKonfirmasi}%;"></div>
+          <div class="kontrak-info-seg-wait" style="width:${m.persenMenungguKonfirmasi}%;"></div>
+        </div>
+        <div class="kontrak-info-seg-legend">
+          <span class="kontrak-info-seg-legend-item"><span class="kontrak-info-seg-dot is-done"></span>Sudah Konfirmasi: <strong>${fmt(m.usulanSudahKonfirmasiGenerate)}</strong></span>
+          <span class="kontrak-info-seg-legend-item"><span class="kontrak-info-seg-dot is-wait"></span>Menunggu Konfirmasi: <strong>${fmt(m.usulanMenungguKonfirmasiGenerate)}</strong></span>
+          <span class="kontrak-info-seg-legend-item"><span class="kontrak-info-seg-dot is-belum"></span>Belum Generate: <strong>${fmt(m.usulanBelumGenerate)}</strong></span>
+        </div>
+      </div>
     </div>
 
     <div class="kontrak-info-table-section">
       <div class="kontrak-info-table-title">Rincian per Jenis Pegawai &amp; Status Kepegawaian</div>
+      <div class="kontrak-info-table-scroll-hint">Geser tabel ke samping untuk melihat seluruh kolom angka.</div>
       <div class="kontrak-info-table-scroll">
         <table class="kontrak-info-table">
           <thead>
@@ -22152,6 +22398,9 @@ function renderKontrakReviewInfoDashboard() {
               <th class="num-col">Usulan Masuk</th>
               <th class="num-col">Belum Dinilai</th>
               <th class="num-col">Sudah Dinilai</th>
+              <th class="num-col">Sudah Generate</th>
+              <th class="num-col">Menunggu Konf.</th>
+              <th class="num-col">Sudah Konf.</th>
             </tr>
           </thead>
           <tbody>
@@ -22164,6 +22413,9 @@ function renderKontrakReviewInfoDashboard() {
               <td class="num-col">${fmt(m.jumlahUsulanMasuk)}</td>
               <td class="num-col">${fmt(m.usulanBelumDinilai)}</td>
               <td class="num-col">${fmt(m.usulanSudahDinilai)}</td>
+              <td class="num-col">${fmt(m.usulanSudahGenerate)}</td>
+              <td class="num-col">${fmt(m.usulanMenungguKonfirmasiGenerate)}</td>
+              <td class="num-col">${fmt(m.usulanSudahKonfirmasiGenerate)}</td>
             </tr>
           </tfoot>
         </table>

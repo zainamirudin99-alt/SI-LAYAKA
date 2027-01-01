@@ -849,6 +849,34 @@
     </div>
   </div>
 
+  <!-- ======================= MINI POP-UP: DETAIL BERKAS PENDING PER NAMA (TAHAP 1 & 4) ======================= -->
+  <div class="modal-overlay" id="kontrakBulkPendingDetailModal" role="dialog" aria-modal="true" aria-labelledby="kontrakBulkMiniTitle" style="display:none; z-index:9999;" onclick="if(event.target===this) closeKontrakBulkPendingDetailModal()">
+    <div class="modal-box kontrak-bulk-mini-modal-box">
+      <div class="kontrak-bulk-mini-head">
+        <div class="kontrak-bulk-mini-head-copy">
+          <span id="kontrakBulkMiniStepBadge" class="kontrak-bulk-step-tag">Detail Berkas Pending</span>
+          <h4 id="kontrakBulkMiniTitle" class="kontrak-bulk-mini-title">Detail Pengusul</h4>
+          <div id="kontrakBulkMiniMeta" class="kontrak-bulk-mini-meta"></div>
+        </div>
+        <button type="button" class="btn btn-secondary kp-small-btn" id="btnCloseKontrakBulkMiniModal" onclick="closeKontrakBulkPendingDetailModal()" aria-label="Tutup mini popup detail pengusul">
+          ✕ Tutup
+        </button>
+      </div>
+      <div id="kontrakBulkMiniBody" class="kontrak-bulk-mini-body"></div>
+      <div class="kontrak-bulk-mini-footer">
+        <button type="button" class="btn btn-outline kp-small-btn" id="btnKontrakBulkMiniFullPage" onclick="openFullDetailFromBulkPendingModal()">
+          Buka Halaman Penuh
+        </button>
+        <div class="kontrak-bulk-mini-footer-right">
+          <button type="button" class="btn btn-outline" onclick="closeKontrakBulkPendingDetailModal()">Tutup</button>
+          <button type="button" class="btn btn-primary" id="btnKontrakBulkMiniValidate" onclick="validateFromKontrakBulkMiniModal(this)">
+            Validasi Orang Ini
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ======================= MODAL NOTA DINAS REVIEW USULAN KONTRAK ======================= -->
   <div class="modal-overlay" id="modalNotaDinasKontrak" role="dialog" aria-modal="true" aria-labelledby="modalNotaDinasTitle" onclick="if(event.target===this && typeof tutupModalNotaDinas==='function')tutupModalNotaDinas()" style="display:none; z-index:9997;">
     <div class="modal-box" style="max-width:560px; width:92%; padding:24px; border-radius:14px; box-shadow:0 20px 40px rgba(0,0,0,0.25);">

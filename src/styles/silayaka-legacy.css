@@ -8861,9 +8861,9 @@
 
   /* MODAL KONFIRMASI AKSI MASSAL */
   .kontrak-bulk-modal-box {
-    max-width: 620px;
+    max-width: 660px;
     width: 94%;
-    max-height: 90vh;
+    max-height: 90dvh;
     overflow-y: auto;
     padding: 22px 24px;
     border-radius: 14px;
@@ -8871,6 +8871,9 @@
     color: var(--text, #0f172a);
     border: 1px solid var(--border, #cbd5e1);
     box-shadow: 0 24px 48px rgba(15, 23, 42, 0.28);
+  }
+  .kontrak-bulk-modal-box.is-pending-wide {
+    max-width: 780px;
   }
   .kontrak-bulk-modal-head {
     display: flex;
@@ -8906,7 +8909,7 @@
   }
   .kontrak-bulk-modal-summary {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 10px;
     margin-bottom: 14px;
   }
@@ -9059,10 +9062,16 @@
   .kontrak-bulk-modal-footer {
     display: flex;
     justify-content: flex-end;
+    align-items: center;
     gap: 10px;
     flex-wrap: wrap;
     padding-top: 12px;
     border-top: 1px solid var(--border, #e2e8f0);
+  }
+  .kontrak-bulk-modal-footer .btn {
+    width: auto;
+    min-height: 40px;
+    padding: 8px 18px;
   }
 
   @media (max-width: 960px) {
@@ -9865,13 +9874,13 @@
     color: #cbd5e1;
   }
   .kontrak-bulk-pending-search {
-    width: min(100%, 230px);
-    padding: 6px 10px !important;
+    width: min(100%, 260px);
+    padding: 7px 12px !important;
     font-size: 12.5px !important;
-    min-height: 36px;
+    min-height: 38px;
   }
   .kontrak-bulk-pending-list {
-    max-height: 240px;
+    max-height: min(44vh, 360px);
     overflow-y: auto;
     overscroll-behavior: contain;
     display: flex;
@@ -9883,23 +9892,65 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    flex-wrap: wrap;
-    padding: 10px 12px;
-    border-radius: 8px;
+    gap: 12px;
+    padding: 11px 14px;
+    border-radius: 10px;
     border: 1px solid var(--border, #e2e8f0);
     background: var(--surface, #ffffff);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  .kontrak-bulk-pending-row:hover {
+    border-color: #93c5fd;
+    box-shadow: 0 2px 8px rgba(37, 99, 235, 0.08);
   }
   body.theme-dark .kontrak-bulk-pending-row {
     background: rgba(30, 41, 59, 0.92);
     border-color: rgba(148, 163, 184, 0.26);
   }
-  .kontrak-bulk-pending-info {
-    flex: 1 1 220px;
+  body.theme-dark .kontrak-bulk-pending-row:hover {
+    border-color: rgba(96, 165, 250, 0.55);
+  }
+  .kontrak-bulk-pending-left {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    flex: 1 1 0;
     min-width: 0;
   }
+  .kontrak-bulk-pending-idx {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 26px;
+    height: 26px;
+    padding: 0 6px;
+    border-radius: 7px;
+    font-size: 11.5px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    background: #eff6ff;
+    color: #1d4ed8;
+    border: 1px solid #bfdbfe;
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+  body.theme-dark .kontrak-bulk-pending-idx {
+    background: rgba(37, 99, 235, 0.22);
+    color: #93c5fd;
+    border-color: rgba(96, 165, 250, 0.4);
+  }
+  .kontrak-bulk-pending-info {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .kontrak-bulk-pending-name-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
   .kontrak-bulk-pending-name {
-    font-size: 13px;
+    font-size: 13.5px;
     font-weight: 700;
     color: var(--text, #0f172a);
     line-height: 1.3;
@@ -9907,10 +9958,29 @@
   body.theme-dark .kontrak-bulk-pending-name {
     color: #f8fafc;
   }
+  .kontrak-bulk-pending-count-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 800;
+    background: #e0f2fe;
+    color: #075985;
+    border: 1px solid #7dd3fc;
+    white-space: nowrap;
+  }
+  body.theme-dark .kontrak-bulk-pending-count-pill {
+    background: rgba(14, 165, 233, 0.2);
+    color: #7dd3fc;
+    border-color: rgba(56, 189, 248, 0.42);
+  }
   .kontrak-bulk-pending-meta {
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--text-muted, #475569);
     margin-top: 2px;
+    line-height: 1.4;
+    word-break: break-word;
   }
   body.theme-dark .kontrak-bulk-pending-meta {
     color: #cbd5e1;
@@ -9923,7 +9993,7 @@
   }
   .kontrak-bulk-pending-chip {
     display: inline-flex;
-    padding: 2px 7px;
+    padding: 2px 8px;
     border-radius: 999px;
     font-size: 10.5px;
     font-weight: 700;
@@ -9931,10 +10001,20 @@
     color: #92400e;
     border: 1px solid #fcd34d;
   }
+  .kontrak-bulk-pending-chip.is-more {
+    background: #f1f5f9;
+    color: #334155;
+    border-color: #cbd5e1;
+  }
   body.theme-dark .kontrak-bulk-pending-chip {
     background: rgba(217, 119, 6, 0.24);
     color: #fde68a;
     border-color: rgba(251, 191, 36, 0.4);
+  }
+  body.theme-dark .kontrak-bulk-pending-chip.is-more {
+    background: rgba(148, 163, 184, 0.2);
+    color: #e2e8f0;
+    border-color: rgba(148, 163, 184, 0.4);
   }
   .kontrak-bulk-pending-actions {
     display: flex;
@@ -9943,16 +10023,153 @@
     flex-shrink: 0;
   }
   .kontrak-bulk-pending-actions .btn {
-    min-height: 36px;
+    min-height: 38px;
     padding: 6px 12px;
     font-size: 12px;
     font-weight: 700;
+    white-space: nowrap;
   }
   .kontrak-bulk-pending-empty {
     text-align: center;
-    padding: 16px 10px;
+    padding: 18px 10px;
     font-size: 12.5px;
     color: var(--text-muted, #64748b);
+  }
+
+  /* MINI POP-UP DETAIL BERKAS PENDING PER NAMA (BERLAPIS DI ATAS MODAL AKSI MASSAL) */
+  .kontrak-bulk-mini-modal-box {
+    max-width: 560px;
+    width: 94%;
+    max-height: 86dvh;
+    overflow-y: auto;
+    padding: 18px 20px;
+    border-radius: 14px;
+    background: var(--surface, #ffffff);
+    color: var(--text, #0f172a);
+    border: 1px solid var(--border, #cbd5e1);
+    box-shadow: 0 28px 60px rgba(15, 23, 42, 0.36);
+  }
+  body.theme-dark .kontrak-bulk-mini-modal-box {
+    background: #0f1b31;
+    border-color: #334155;
+    color: #f8fafc;
+  }
+  .kontrak-bulk-mini-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border, #e2e8f0);
+    margin-bottom: 14px;
+  }
+  .kontrak-bulk-mini-head-copy {
+    min-width: 0;
+  }
+  .kontrak-bulk-mini-title {
+    margin: 6px 0 3px;
+    font-size: 16px;
+    font-weight: 800;
+    color: var(--text, #0f172a);
+    line-height: 1.3;
+  }
+  body.theme-dark .kontrak-bulk-mini-title {
+    color: #f8fafc;
+  }
+  .kontrak-bulk-mini-meta {
+    font-size: 12.5px;
+    color: var(--text-muted, #475569);
+    line-height: 1.45;
+  }
+  body.theme-dark .kontrak-bulk-mini-meta {
+    color: #cbd5e1;
+  }
+  .kontrak-bulk-mini-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  .kontrak-bulk-mini-file-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border, #e2e8f0);
+    background: var(--surface-alt, #f8fafc);
+  }
+  body.theme-dark .kontrak-bulk-mini-file-row {
+    background: rgba(30, 41, 59, 0.85);
+    border-color: rgba(148, 163, 184, 0.25);
+  }
+  .kontrak-bulk-mini-file-info {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 0;
+  }
+  .kontrak-bulk-mini-file-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 800;
+    background: #fef3c7;
+    color: #92400e;
+    flex-shrink: 0;
+  }
+  body.theme-dark .kontrak-bulk-mini-file-num {
+    background: rgba(217, 119, 6, 0.28);
+    color: #fde68a;
+  }
+  .kontrak-bulk-mini-file-name {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text, #0f172a);
+    word-break: break-word;
+  }
+  body.theme-dark .kontrak-bulk-mini-file-name {
+    color: #f8fafc;
+  }
+  .kontrak-bulk-mini-file-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .kontrak-bulk-mini-file-actions .btn {
+    min-height: 36px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 700;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .kontrak-bulk-mini-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding-top: 12px;
+    border-top: 1px solid var(--border, #e2e8f0);
+  }
+  .kontrak-bulk-mini-footer-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .kontrak-bulk-mini-footer .btn {
+    width: auto;
+    min-height: 40px;
   }
 
   /* Toggle Konfirmasi "Sudah Generate Dokumen" pada Formulir Perjanjian Kerja Pengusul */
@@ -10367,21 +10584,208 @@
   body.theme-dark .kontrak-riwayat-cta {
     color: #93c5fd;
   }
+  /* INFO MODAL — GRUP KPI GENERATE & KONFIRMASI + SEGMENTED BAR + RESPONSIVE MOBILE */
+  .kontrak-info-modal-box {
+    max-width: 1040px;
+  }
+  .kontrak-info-kpi-group-title {
+    font-size: 11.5px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-muted, #475569);
+    margin: 4px 0 -4px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  body.theme-dark .kontrak-info-kpi-group-title {
+    color: #94a3b8;
+  }
+  .kontrak-info-kpi-card.is-gen-belum { border-top-color: #64748b; }
+  .kontrak-info-kpi-card.is-gen-total { border-top-color: #0284c7; }
+  .kontrak-info-kpi-card.is-gen-wait { border-top-color: #d97706; }
+  .kontrak-info-kpi-card.is-gen-done { border-top-color: #16a34a; }
+  .kontrak-info-kpi-card.is-gen-belum .kontrak-info-kpi-value { color: #334155; }
+  .kontrak-info-kpi-card.is-gen-total .kontrak-info-kpi-value { color: #0369a1; }
+  .kontrak-info-kpi-card.is-gen-wait .kontrak-info-kpi-value { color: #b45309; }
+  .kontrak-info-kpi-card.is-gen-done .kontrak-info-kpi-value { color: #15803d; }
+  body.theme-dark .kontrak-info-kpi-card.is-gen-belum .kontrak-info-kpi-value { color: #cbd5e1; }
+  body.theme-dark .kontrak-info-kpi-card.is-gen-total .kontrak-info-kpi-value { color: #7dd3fc; }
+  body.theme-dark .kontrak-info-kpi-card.is-gen-wait .kontrak-info-kpi-value { color: #fcd34d; }
+  body.theme-dark .kontrak-info-kpi-card.is-gen-done .kontrak-info-kpi-value { color: #4ade80; }
+  .kontrak-info-progress-card.is-full-span {
+    grid-column: 1 / -1;
+  }
+  .kontrak-info-progress-segmented {
+    display: flex;
+    width: 100%;
+    height: 10px;
+    border-radius: 999px;
+    overflow: hidden;
+    background: var(--border, #e2e8f0);
+  }
+  body.theme-dark .kontrak-info-progress-segmented {
+    background: rgba(51, 65, 85, 0.9);
+  }
+  .kontrak-info-seg-done {
+    height: 100%;
+    background: #16a34a;
+    transition: width 0.25s ease;
+  }
+  .kontrak-info-seg-wait {
+    height: 100%;
+    background: #f59e0b;
+    transition: width 0.25s ease;
+  }
+  .kontrak-info-seg-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--text-muted, #475569);
+  }
+  body.theme-dark .kontrak-info-seg-legend {
+    color: #cbd5e1;
+  }
+  .kontrak-info-seg-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .kontrak-info-seg-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 999px;
+    display: inline-block;
+    flex-shrink: 0;
+  }
+  .kontrak-info-seg-dot.is-done { background: #16a34a; }
+  .kontrak-info-seg-dot.is-wait { background: #f59e0b; }
+  .kontrak-info-seg-dot.is-belum { background: #94a3b8; }
+  .kontrak-info-table-scroll-hint {
+    display: none;
+    font-size: 11px;
+    color: var(--text-muted, #64748b);
+    margin-top: 4px;
+  }
   @media (prefers-reduced-motion: reduce) {
-    .kontrak-riwayat-item {
+    .kontrak-riwayat-item,
+    .kontrak-bulk-pending-row,
+    .kontrak-info-seg-done,
+    .kontrak-info-seg-wait {
       transition: none;
     }
   }
   @media (max-width: 640px) {
+    .kontrak-bulk-modal-box,
+    .kontrak-bulk-modal-box.is-pending-wide {
+      width: 96vw;
+      max-height: 92dvh;
+      padding: 14px 14px 16px;
+    }
+    .kontrak-bulk-modal-summary {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .kontrak-bulk-sum-tile {
+      padding: 9px 10px;
+    }
+    .kontrak-bulk-sum-tile-val {
+      font-size: 18px;
+    }
+    .kontrak-bulk-pending-head {
+      padding: 10px 12px;
+    }
+    .kontrak-bulk-pending-search {
+      width: 100%;
+      min-height: 44px;
+    }
+    .kontrak-bulk-pending-list {
+      max-height: 38dvh;
+      padding: 8px;
+    }
+    .kontrak-bulk-pending-row {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+      padding: 12px;
+    }
+    .kontrak-bulk-pending-actions {
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .kontrak-bulk-pending-actions .btn {
+      width: 100%;
+      min-height: 44px;
+      justify-content: center;
+    }
+    .kontrak-bulk-modal-footer {
+      flex-direction: column-reverse;
+      align-items: stretch;
+    }
+    .kontrak-bulk-modal-footer .btn {
+      width: 100%;
+      min-height: 44px;
+    }
+    .kontrak-bulk-mini-modal-box {
+      width: 96vw;
+      max-height: 90dvh;
+      padding: 14px;
+    }
+    .kontrak-bulk-mini-file-row {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+    }
+    .kontrak-bulk-mini-file-actions {
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .kontrak-bulk-mini-file-actions .btn {
+      width: 100%;
+      min-height: 40px;
+      justify-content: center;
+    }
+    .kontrak-bulk-mini-footer {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .kontrak-bulk-mini-footer-right {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      width: 100%;
+    }
+    .kontrak-bulk-mini-footer .btn {
+      width: 100%;
+      min-height: 44px;
+      justify-content: center;
+    }
+    .kontrak-info-kpi-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      gap: 8px;
+    }
+    .kontrak-info-kpi-card {
+      padding: 11px 12px;
+    }
+    .kontrak-info-kpi-value {
+      font-size: 22px;
+    }
+    .kontrak-info-table-scroll-hint {
+      display: block;
+    }
     .kontrak-bulk-toggle-btn {
       flex-direction: column;
       align-items: stretch;
     }
     .kontrak-bulk-toggle-cta {
       justify-content: space-between;
-    }
-    .kontrak-bulk-pending-search {
-      width: 100%;
     }
     .kontrak-gen-confirm-label {
       align-items: flex-start;
